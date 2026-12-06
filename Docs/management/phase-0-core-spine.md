@@ -13,11 +13,11 @@
 
 ## 0.2 Core Foundation & Domain-Split SQLite (`backend/src/alberto/core/`)
 - [x] **`P0-05` Config & Cross-Platform File ACLs:** `ALBERTO_*` Pydantic settings loader (reading shared root `.env`) + `0600`/`0700` Linux permission helper with Windows dev shim + ULID/logging helpers.
-- [ ] **`P0-06` SQLite Runner & Initial Migrations:** WAL connection factory + `PRAGMA user_version` runner + `0001_initial.sql` across all 6 Control DBs (`registry.db` [9 tables], `vault.db`, `auth.db`, `automation.db`, `runtime_state.db`, `audit_logs.db`) and per-bot `sessions.db`.
-- [ ] **`P0-07` MultiFernet Credential Vault (`vault.db`):** `master.key` generation, encrypt/decrypt scoped by `(owner_type, owner_id)`, zero-downtime key rotation, and log secret-redaction filter.
+- [x] **`P0-06` SQLite Runner & Initial Migrations:** WAL connection factory + `PRAGMA user_version` runner + `0001_initial.sql` across all 6 Control DBs (`registry.db` [9 tables], `vault.db`, `auth.db`, `automation.db`, `runtime_state.db`, `audit_logs.db`) and per-bot `sessions.db`.
+- [x] **`P0-07` MultiFernet Credential Vault (`vault.db`):** `master.key` generation, encrypt/decrypt scoped by `(owner_type, owner_id)`, zero-downtime key rotation, and log secret-redaction filter.
 
 ## 0.3 Reusable Bot Worker & Productivity MCP (`backend/src/alberto/worker/`, `backend/mcps/tasks-mcp/`)
-- [ ] **`P0-08` Self-Contained `tasks-mcp` Server:** Local `stdio` MCP server exposing `read` (`list_tasks`, `search_notes`), `write` (`create_task`, `update_task`), and `destructive` (`delete_task`) tools for Phase 0 E2E testing.
+- [x] **`P0-08` Self-Contained `tasks-mcp` Server:** Local `stdio` MCP server exposing `read` (`list_tasks`, `search_notes`), `write` (`create_task`, `update_task`), and `destructive` (`delete_task`) tools for Phase 0 E2E testing.
 - [ ] **`P0-09` Canonical `ModelFactory` & Usage Ledger:** Per-agent `llm_endpoints` resolution (`openai_compatible` -> `ChatOpenAI(stream_usage=True)`), retry/fallback wrapper, and TTFT/tok-s/token recording in `sessions.db`.
 - [ ] **`P0-10` `MCPClientManager` & Deterministic Tool Guard:** Connect `stdio`/HTTP MCPs, **alphabetical tool sorting** (for oMLX KV-cache prefix stability), `agent_tool_permissions` allowlist filter, and `requires_approval` `interrupt()` gate.
 - [ ] **`P0-11` Runtime Adapters (`master_graph` & `langgraph_agent`) + A2A Server:** 4-node metadata-driven `master_graph` (`RoutingPlan` `json_schema`, bounded `Send` fan-out `max_parallel_delegations=2`), `create_agent` specialist wrapper, and loopback `a2a-sdk` server (`127.0.0.1:8100-8199`).
