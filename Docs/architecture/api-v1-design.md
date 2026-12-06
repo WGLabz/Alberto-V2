@@ -1,6 +1,6 @@
 # Butler v2 — Shared `/api/v1` Client API & Mobile-First Specification
 
-**Authoritative Scope:** Single canonical `/api/v1` REST, SSE, and WebSocket contract shared identically by the **Vite + React Web Console (`ui/`)** and the **Flutter Mobile App (`mobile/` for iOS & Android)** over LAN and Home VPN; strict boundary separating owner `/api/v1/*` from internal adapter `/internal/*` endpoints.
+**Authoritative Scope:** Single canonical `/api/v1` REST, SSE, and WebSocket contract shared identically by the **Vite + Vue 3 Web App (`ui/`)** and the **Flutter Mobile App (`mobile/` for iOS & Android)** over LAN and Home VPN; strict boundary separating owner `/api/v1/*` from internal adapter `/internal/*` endpoints.
 **Related Documents:** [system-architecture.md](./system-architecture.md), [control-plane-design.md](./control-plane-design.md), [a2a-mesh-design.md](./a2a-mesh-design.md), [memory-agent/api-and-tool-contracts.md](./memory-agent/api-and-tool-contracts.md)
 
 ---

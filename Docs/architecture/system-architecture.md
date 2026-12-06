@@ -1,6 +1,6 @@
 # Butler v2 — System Architecture
 
-**Authoritative Scope:** Overall system topology, component responsibilities, deployment model, sequence diagrams, data flows, Channels, Event Bridge, and Frontend (Vite + React 2D Bot Village) architecture.
+**Authoritative Scope:** Overall system topology, component responsibilities, deployment model, sequence diagrams, data flows, Channels, Event Bridge, and Frontend (Vite + Vue 3 2D Bot Village) architecture.
 **Related Documents:** [api-v1-design.md](./api-v1-design.md), [integration-agent-architecture.md](./integration-agent-architecture.md), [agent-provisioning-design.md](./agent-provisioning-design.md), [prompt-management-design.md](./prompt-management-design.md), [integration-security-design.md](./integration-security-design.md), [framework-evaluation.md](./framework-evaluation.md), [bot-worker-design.md](./bot-worker-design.md), [a2a-mesh-design.md](./a2a-mesh-design.md), [security-threat-model.md](./security-threat-model.md), [control-plane-design.md](./control-plane-design.md)
 
 ---
@@ -14,7 +14,7 @@ Butler v2 is an **integration-centric, single-deployment, multi-process personal
 ```mermaid
 flowchart TD
     subgraph Clients["Thin User & External Surfaces"]
-        UI["Butler Web Console (Vite + React: Marketplace, Provisioning, 2D Village)"]
+        UI["Butler Web App (Vite + Vue 3: Marketplace, Provisioning, 2D Village)"]
         MOB["Butler Mobile App (Flutter iOS/Android — Same /api/v1 + WS)"]
         TG["Telegram Adapter (Non-LLM)"]
         WA["Future WhatsApp Adapter (Non-LLM)"]
@@ -250,9 +250,9 @@ Messaging adapters and event listeners are **strictly non-LLM deterministic serv
 
 ---
 
-## 5. Client Architecture (Vite + React Web Console & Flutter Mobile App)
+## 5. Client Architecture (Vite + Vue 3 Web App & Flutter Mobile App)
 
-Both the Web Console (`ui/`, Vite + React + TypeScript) and the Mobile App (`mobile/`, **Flutter** for iOS & Android) are **thin, stateless clients** sharing the **exact same `/api/v1/*` OpenAPI 3.1, SSE, and WebSocket contract** served by `mesh-hub` (specified in full in [api-v1-design.md](./api-v1-design.md)). Neither client holds business logic, permission authority, or direct connections to bot workers or SQLite.
+Both the Web App (`ui/`, **Vite + Vue 3 + TypeScript**, using global CSS custom properties in `src/styles/` and reusable base components in `src/components/base/`) and the Mobile App (`mobile/`, **Flutter** for iOS & Android) are **thin, stateless clients** sharing the **exact same `/api/v1/*` OpenAPI 3.1, SSE, and WebSocket contract** served by `mesh-hub` (specified in full in [api-v1-design.md](./api-v1-design.md)). Neither client holds business logic, permission authority, or direct connections to bot workers or SQLite.
 
 ### 5.1 Single Real-Time Telemetry Contract (`WS /api/v1/ws/village`)
 All 2D Village animations and live feed updates are driven by a small, versioned JSON event stream emitted exclusively by `mesh-hub`:

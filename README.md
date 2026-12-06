@@ -1,13 +1,13 @@
 # Alberto v2 — Local-First Personal AI Butler
 
-Clean-slate, local-first multi-agent AI butler built on a strict **Master–Child Star Topology** (`Butler ↔ Mesh Hub ↔ Bots / Helpers`), domain-partitioned embedded SQLite WAL stores, first-class bi-temporal **Memory Bot** (LadybugDB + Markdown + derived Chroma), OOB **Browser Bot** (Playwright), and a single mobile-ready **`/api/v1`** contract shared by the **Vite + React Web App (`ui/`)** and **Flutter Mobile App (`mobile/`)**.
+Clean-slate, local-first multi-agent AI butler built on a strict **Master–Child Star Topology** (`Butler ↔ Mesh Hub ↔ Bots / Helpers`), domain-partitioned embedded SQLite WAL stores, first-class bi-temporal **Memory Bot** (LadybugDB + Markdown + derived Chroma), OOB **Browser Bot** (Playwright), and a single mobile-ready **`/api/v1`** contract shared by the **Vite + Vue 3 Web App (`ui/`)** and **Flutter Mobile App (`mobile/`)**.
 
 ## Self-Contained Monorepo Structure
 
 | Folder | Purpose |
 |---|---|
-| [`backend/`](./backend/) | Python `3.12+` (`alberto` package, FastAPI `/api/v1` + `/internal`, Pydantic v2 `models/`, `agents/{butler,bots,helpers}`, domain-split `migrations/`, first-party `mcps/`) |
-| [`ui/`](./ui/) | Vite + React `19` + TypeScript + Tailwind `v4` Web App & 2D SVG Bot Village |
+| [`backend/`](./backend/) | Python `3.12+` (`alberto` reusable shared modules in `core/`, `models/` Pydantic v2, `worker/` shell, FastAPI `/api/v1` + `/internal`, `agents/{butler,bots,helpers}`, domain-split `migrations/`, first-party `mcps/`) |
+| [`ui/`](./ui/) | Vite + **Vue 3** + TypeScript Web App with global CSS custom properties (`src/styles/`), reusable base components (`src/components/base/`), composables & 2D SVG Bot Village |
 | [`mobile/`](./mobile/) | Flutter iOS/Android Mobile App consuming the exact same `/api/v1` contract |
 | [`infra/`](./infra/) | Single-container multi-UID `Dockerfile`, `docker-compose.yml` & `/data` bind-mount `entrypoint.sh` |
 | [`scripts/`](./scripts/) | All operational scripts & interactive operator CLI (`./scripts/butler.sh`) |

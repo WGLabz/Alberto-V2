@@ -4,7 +4,7 @@
 #
 # Self-contained layout:
 #   backend/   Python 3.12+ Control Plane, Workers, Memory Agent, MCPs, Migrations
-#   ui/        Vite + React + TypeScript Web App & 2D SVG Bot Village
+#   ui/        Vite + Vue 3 + TypeScript Web App (Global CSS Variables & 2D SVG Bot Village)
 #   mobile/    Flutter iOS/Android Mobile App (shared /api/v1)
 #   data/      Domain-split SQLite WAL DBs, LadybugDB, Markdown, Chroma, Backups
 #   Docs/      Architecture & ADR specifications
@@ -36,7 +36,7 @@ fi
 cmd_setup()   { echo "[setup]   Bootstrap ${BACKEND_DIR}/.venv, ${UI_DIR}/node_modules & .env files (pending Phase 0)"; }
 cmd_dev()     { echo "[dev]     Start backend (:8000) + ui (:5173) concurrently (pending Phase 0)"; }
 cmd_backend() { echo "[backend] Start Mesh Hub + Control Plane + Workers in ${BACKEND_DIR} (pending Phase 0)"; }
-cmd_ui()      { echo "[ui]      Start Vite + React Web App in ${UI_DIR} on :5173 (pending Phase 3)"; }
+cmd_ui()      { echo "[ui]      Start Vite + Vue 3 Web App in ${UI_DIR} on :5173 (pending Phase 3)"; }
 cmd_mobile()  { echo "[mobile]  Run Flutter Mobile App in ${MOBILE_DIR} (pending Phase 3)"; }
 cmd_pocs()    { echo "[pocs]    Execute Phase 0 & Memory Phase M0 validation POCs in ${SCRIPT_DIR}/pocs/"; }
 cmd_migrate() { echo "[migrate] Apply forward-only SQL migrations in ${BACKEND_DIR}/migrations/ -> ${DATA_DIR}/"; }
@@ -57,7 +57,7 @@ Commands:
   setup     Install backend (backend/.venv), web (ui/node_modules) & .env files
   dev       Run full local stack (backend/ + ui/)
   backend   Run Control Plane (Mesh Hub + Launcher + Workers) only
-  ui        Run Web App (ui/ Vite + React) dev server
+  ui        Run Web App (ui/ Vite + Vue 3) dev server
   mobile    Run Flutter Mobile App (mobile/)
   pocs      Run Phase 0 & Memory M0 validation POCs (scripts/pocs/)
   migrate   Apply numbered SQLite migrations across data/control/ & data/memory/ops/

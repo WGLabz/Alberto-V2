@@ -9,7 +9,8 @@
 - [ ] **`P3-01` `WS /api/v1/ws/village` Event Stream:** Emit versioned `village.snapshot`, `bot.status_changed`, `mesh.message_routed`, `helper.invoked`, `approval.created/resolved`, and `activity.appended` with `?since_event_id=` ring-buffer replay.
 - [ ] **`P3-02` Typed Client SDK Generation:** Generate TypeScript types (`ui/src/api/schema.d.ts` via `openapi-typescript`) and Dart `dio` models (`mobile/lib/api/` via `swagger_parser`) directly from `/api/v1/openapi.json`.
 
-## 3.2 Web App (`ui/` — Vite + React 19 + TypeScript + Tailwind v4)
+## 3.2 Web App (`ui/` — Vite + Vue 3 + TypeScript + Global CSS Variables)
+- [ ] **`P3-02b` Global CSS Design Tokens & Reusable Base Components:** Define `:root` CSS variables (`ui/src/styles/{variables,base,layout}.css` — colors, spacing, typography, radii, elevation), reusable primitives (`ui/src/components/base/` — `BaseButton`, `BaseCard`, `BaseModal`, `BaseDrawer`, `BaseBadge`, `BaseInput`), and shared composables (`ui/src/composables/` — `useApi`, `useVillageWs`, `useChatStream`).
 - [ ] **`P3-03` Auth, Setup & 1-Scan Mobile QR Modal:** First-boot owner password setup, login/refresh flow, active `client_sessions` device manager (1-click phone revoke), and 60s QR pairing modal.
 - [ ] **`P3-04` View 1 — 2D SVG/CSS Bot Village:** Town Square (`master`), dynamic ring of specialist cottages (1 per integration instance), star-road animated message packets, amber `!` HITL badges, and slide-over Villager Drawer (0-hop chat, live per-bot `llm_endpoints` `/v1/models` switcher, permissions, restart).
 - [ ] **`P3-05` View 2 — Marketplace, LLM Endpoints & Provisioning Wizard:** Configure `llm_endpoints` (Mac mini oMLX + cloud), connect integrations, review/edit Master-proposed Layer 2 + Layer 3 + tool toggles, 1-click Activate.

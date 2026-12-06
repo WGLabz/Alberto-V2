@@ -41,10 +41,10 @@ Alberto V2/
 │   │   └── channels/                   # Deterministic Telegram & future WhatsApp adapters
 │   ├── migrations/{control,bot,memory}/
 │   └── mcps/{tasks-mcp,http-tool-proxy,browser-mcp}/
-├── ui/                                 # Self-contained Vite + React + TypeScript Web App (2D SVG Bot Village)
+├── ui/                                 # Self-contained Vite + Vue 3 + TS Web App (Global CSS Variables & 2D Village)
 │   ├── package.json
 │   ├── tsconfig.json
-│   └── src/{api,components,views,village,stores}/
+│   └── src/{api,styles,components/base,composables,views,village,stores}/
 ├── mobile/                             # Self-contained Flutter iOS/Android App (consumes identical /api/v1)
 │   ├── pubspec.yaml
 │   └── lib/{api,features,shared}/
@@ -140,11 +140,11 @@ Before scaffolding the application codebase, run 3 focused Phase 0 validation ex
 ---
 
 ### Phase 3 — Butler Web Console (`ui/`) & Flutter Mobile App (`mobile/`)
-**Goal:** Ship both the lightweight Vite + React web interface and the cross-platform **Flutter Mobile App (iOS/Android)** over the shared `/api/v1` REST/SSE/WS contract (operating seamlessly over LAN and Home VPN).
+**Goal:** Ship both the lightweight **Vite + Vue 3** web app (reusable base components + global CSS custom properties) and the cross-platform **Flutter Mobile App (iOS/Android)** over the shared `/api/v1` REST/SSE/WS contract (operating seamlessly over LAN and Home VPN).
 
 - **Deliverables:**
   1. `mesh-hub` WebSocket telemetry stream (`WS /api/v1/ws/village?ticket=...&since_event_id=...`).
-  2. Vite + React SPA (`ui/`) with 5 compact views:
+  2. **Vite + Vue 3 SPA (`ui/`)** built on global CSS variables (`src/styles/`), reusable primitives (`src/components/base/`), and composables (`src/composables/`) with 5 compact views:
      - **2D SVG/CSS Bot Village** (Master in town square, 1 villager cottage per connected integration instance on star roads, Tool Shed, live `working` / `message_in_flight` / `input_required` amber `!` / `offline` `zzz` states, click-to-chat drawer).
      - **Integration Marketplace & Provisioning Review Wizard** (connect integration → live tool discovery → edit name/Layer 2/Layer 3/model/tool permissions → 1-click Activate drops new cottage live into the Village; Disconnect/Reconnect controls).
      - **Chat Workspace** (Master default + instant direct specialist switcher + SSE streaming).
