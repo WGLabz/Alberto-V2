@@ -6,13 +6,13 @@
 ---
 
 ## 0.1 Environment & Validation POCs (`scripts/pocs/`)
-- [ ] **`P0-01` Dev Toolchain & Package Bootstrap:** Install `uv` (on existing Python `3.13.14`), wire `./butler.sh setup` (Git Bash on Windows / bash on Linux), create `backend/.venv`, add package `__init__.py` files under `backend/src/alberto/`, install core deps (`-e .` + `requirements-dev.txt`), and verify `ruff` & `pytest`.
-- [ ] **`P0-02` `POC-1` Worker Footprint:** Spawn `1` Master + `3` Specialist `bot-worker` processes; verify cold start `<= 3s` and idle RSS `<= 180 MB`/worker.
-- [ ] **`P0-03` `POC-3` Remote oMLX Contract:** Populate root `.env` with real Mac mini 16 GB oMLX IP/key/model; validate `langchain-openai` (`stream_usage=True`) against `/v1/chat/completions` & `/v1/models` for `usage_metadata`, MCP tool calls, and `.with_structured_output(..., method="json_schema")`.
-- [ ] **`P0-04` `POC-4` A2A Cancel & Checkpoint Recovery:** Verify `a2a-sdk 1.4.0` `tasks/cancel` and `AsyncSqliteSaver` state after `SIGKILL` during `interrupt()`.
+- [x] **`P0-01` Dev Toolchain & Package Bootstrap:** Install `uv` (on existing Python `3.13.14`), wire `./butler.sh setup` (Git Bash on Windows / bash on Linux), create `backend/.venv`, add package `__init__.py` files under `backend/src/alberto/`, install core deps (`-e .` + `requirements-dev.txt`), and verify `ruff` & `pytest`.
+- [x] **`P0-02` `POC-1` Worker Footprint:** Spawn `1` Master + `3` Specialist `bot-worker` processes; verify cold start `<= 3s` and idle RSS `<= 180 MB`/worker.
+- [x] **`P0-03` `POC-3` Remote oMLX Contract:** Populate root `.env` with real Mac mini 16 GB oMLX IP/key/model; validate `langchain-openai` (`stream_usage=True`) against `/v1/chat/completions` & `/v1/models` for `usage_metadata`, MCP tool calls, and `.with_structured_output(..., method="json_schema")`.
+- [x] **`P0-04` `POC-4` A2A Cancel & Checkpoint Recovery:** Verify `a2a-sdk 1.4.0` `tasks/cancel` and `AsyncSqliteSaver` state after `SIGKILL` during `interrupt()`.
 
 ## 0.2 Core Foundation & Domain-Split SQLite (`backend/src/alberto/core/`)
-- [ ] **`P0-05` Config & Cross-Platform File ACLs:** `ALBERTO_*` Pydantic settings loader (reading shared root `.env`) + `0600`/`0700` Linux permission helper with Windows dev shim + ULID/logging helpers.
+- [x] **`P0-05` Config & Cross-Platform File ACLs:** `ALBERTO_*` Pydantic settings loader (reading shared root `.env`) + `0600`/`0700` Linux permission helper with Windows dev shim + ULID/logging helpers.
 - [ ] **`P0-06` SQLite Runner & Initial Migrations:** WAL connection factory + `PRAGMA user_version` runner + `0001_initial.sql` across all 6 Control DBs (`registry.db` [9 tables], `vault.db`, `auth.db`, `automation.db`, `runtime_state.db`, `audit_logs.db`) and per-bot `sessions.db`.
 - [ ] **`P0-07` MultiFernet Credential Vault (`vault.db`):** `master.key` generation, encrypt/decrypt scoped by `(owner_type, owner_id)`, zero-downtime key rotation, and log secret-redaction filter.
 
