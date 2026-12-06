@@ -28,7 +28,7 @@
 
 ## 0.5 Mesh Hub & Mobile-Ready `/api/v1` (`backend/src/alberto/hub/`)
 - [ ] **`P0-14` Internal A2A Hub & Master Registry MCP:** Worker registration, 45s heartbeat monitor, 4-state routing (`online`/`offline`/`unconfigured`/`detached`), `max_hops=1` star enforcement, and Master-only `/internal/mcp/master` (`discover_agents`, `ask_bot`).
-- [ ] **`P0-15` Single-Owner Auth & 1-Scan Flutter QR Pairing (`auth.db`):** Argon2id `/api/v1/auth/setup` & `login`, token refresh, 60s QR `/api/v1/auth/pair/qr` & `claim`, revocable `client_sessions`, and 30s `ws-ticket`.
+- [ ] **`P0-15` Single-Owner `.env` Auth & 1-Scan Flutter QR Pairing (`auth.db`):** Constant-time `.env` owner login (`POST /api/v1/auth/login`, zero user creation), token refresh, 60s QR `/api/v1/auth/pair/qr` & `claim`, revocable `client_sessions`, and 30s `ws-ticket`.
 - [ ] **`P0-16` Shared `/api/v1` Core Endpoints:** `/api/v1/bootstrap`, `Idempotency-Key` middleware, disconnect-safe `/api/v1/chat/{agent_id}` SSE proxy (continues on mobile lock-screen drop), `?after_id=` message catch-up, `/api/v1/llm-endpoints/{id}/models` live oMLX discovery, `/api/v1/files`, `/api/v1/schedules` CRUD, and `/api/v1/openapi.json`.
 
 ## 0.6 Phase 0 Exit Gate (`tests/backend/` & `tests/integration/`)

@@ -1,0 +1,112 @@
+# Alberto v2 — Consistent UI & UX Design System (Web `ui/` & Flutter `mobile/`)
+
+**Authoritative Scope:** Shared visual tokens, global CSS custom properties (`ui/src/styles/`), Flutter theme parity (`mobile/lib/shared/`), reusable base component contracts, 5-view responsive layouts, 2D Bot Village visual language, and deterministic interaction/error UX rules.
+**Related Documents:** [system-architecture.md](./system-architecture.md), [api-v1-design.md](./api-v1-design.md), [../../ui/AGENTS.md](../../ui/AGENTS.md), [../../mobile/AGENTS.md](../../mobile/AGENTS.md)
+
+---
+
+## 1. Design Principles
+
+1. **Calm, High-Signal Personal Control Room:** Information-dense without clutter — dark-mode default with clean light-mode parity, restrained accents, crisp hierarchy, and monospace rendering for tool arguments, JSON, and Markdown frontmatter.
+2. **One Token System Across Web & Mobile:** Every color, spacing step, radius, font size, and status color is defined once as a semantic token. Web (`ui/`) consumes CSS custom properties (`var(--...)` in `ui/src/styles/variables.css`); Flutter (`mobile/`) mirrors the exact same token names in `ThemeExtension` (`mobile/lib/shared/theme.dart`).
+3. **Reusable Primitives First:** Views (`ui/src/views/`, `mobile/lib/features/`) compose shared base primitives (`BaseButton`, `BaseCard`, `BaseBadge`, `BaseDrawer`, `BaseModal`, `ApprovalCard`) — never hand-rolling duplicate button styles, modal backdrops, or status pills.
+4. **Trust & Transparency by Design:** High-risk HITL approvals always surface exact `tool_name` + formatted `tool_args` + countdown TTL; Memory search cards surface provenance (`source_tier`, timestamp) and unresolved conflicts unmistakably; Layer 1 platform prompt instructions always render read-only.
+
+---
+
+## 2. Canonical Design Tokens (`ui/src/styles/variables.css` <-> Flutter Theme)
+
+### 2.1 Color & Surface Tokens (WCAG AA `>= 4.5:1` Text Contrast)
+
+| Token (`CSS` / Flutter Key) | Dark Default | Light Mode (`[data-theme="light"]`) | Usage |
+|---|---|---|---|
+| `--bg-canvas` | `#0E1116` | `#F6F8FA` | App viewport & Village backdrop |
+| `--bg-surface` | `#161B22` | `#FFFFFF` | Cards, sidebar, chat bubbles |
+| `--bg-elevated` | `#1F2630` | `#F0F3F6` | Drawers, modals, hover states, dropdowns |
+| `--border-subtle` | `#2B3440` | `#D8DEE4` | 1px dividers, card outlines, input borders |
+| `--text-primary` | `#E6EDF3` | `#1F2328` | Headings, body copy, primary labels |
+| `--text-secondary` | `#8B949E` | `#59636E` | Timestamps, metadata, helper captions |
+| `--accent-primary` | `#4F8CFF` | `#2563EB` | Primary CTA, active nav, Master star-road pulse |
+| `--accent-primary-hover` | `#6BA0FF` | `#1D4ED8` | Hover/pressed state |
+| `--status-online` | `#2EA043` | `#1A7F37` | Bot `online`, healthy integration, synced memory |
+| `--status-working` | `#38BDF8` | `#0284C7` | Bot `working`, streaming SSE, packet in flight |
+| `--status-approval` | `#F59E0B` | `#D97706` | `input_required` amber `!` badge, conflict warning |
+| `--status-offline` | `#6E7681` | `#8C959F` | Bot `offline` (`zzz`), dormant/unconfigured |
+| `--status-danger` | `#F85149` | `#CF222E` | Destructive tools, Deny button, error banners |
+
+### 2.2 Typography, Spacing, Radii & Motion Tokens
+
+- **Fonts:**
+  - `--font-sans`: `'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif`
+  - `--font-mono`: `'JetBrains Mono', 'Fira Code', ui-monospace, monospace` (used for tool args, ULIDs, `.md` frontmatter, cron expressions)
+- **Type Scale:** `--text-xs: 0.75rem (12px)` · `--text-sm: 0.875rem (14px)` · `--text-base: 0.9375rem (15px)` · `--text-lg: 1.125rem (18px)` · `--text-xl: 1.375rem (22px)` · `--text-2xl: 1.75rem (28px)`
+- **Spacing Scale (`4px` grid):** `--space-1: 4px`, `--space-2: 8px`, `--space-3: 12px`, `--space-4: 16px`, `--space-6: 24px`, `--space-8: 32px`, `--space-12: 48px`
+- **Radii:** `--radius-sm: 6px` (badges/inputs) · `--radius-md: 10px` (cards/buttons) · `--radius-lg: 16px` (modals/drawers) · `--radius-full: 9999px` (pills/avatars)
+- **Motion:** `--transition-fast: 120ms ease` · `--transition-base: 200ms ease` · Honor `@media (prefers-reduced-motion: reduce)` (disables Village packet/glow animations cleanly).
+- **Z-Index Layers:** `--z-base: 1` · `--z-sticky: 20` · `--z-drawer: 40` · `--z-modal: 60` · `--z-toast: 80`
+
+---
+
+## 3. Reusable Base Component Contract (`ui/src/components/base/` & `mobile/lib/shared/`)
+
+| Component | Standard Props / Variants | Behavioral Rules |
+|---|---|---|
+| **`BaseButton`** | `variant`: `primary` \| `secondary` \| `ghost` \| `danger` · `size`: `sm` \| `md` \| `lg` · `loading`, `disabled` | Minimum `44px` tap target on Mobile; disabled automatically while `loading=true` to prevent double submits |
+| **`BaseCard`** | `elevated`, `interactive`, `padding` (`sm`\|`md`\|`lg`) | Consistent `1px solid var(--border-subtle)` + `var(--radius-md)` |
+| **`BaseBadge`** | `tone`: `online` \| `working` \| `approval` \| `offline` \| `danger` \| `neutral` | Single source of truth for agent states, permission classes (`read`/`write`/`destructive`), and memory sync states |
+| **`BaseDrawer` / Sheet** | `open`, `title`, `width` (Web right slide-over `420px`; Mobile `DraggableScrollableSheet`) | `Esc` or scrim click dismisses cleanly |
+| **`BaseModal`** | `open`, `title`, `destructive` | Focus-trapped; destructive confirmations require explicit action label (e.g., *"Disconnect Gmail — Work"*, never generic *"OK"*) |
+| **`BaseInput` / `BaseSelect`** | `label`, `error`, `hint`, `monospace` | Consistent inline validation errors; never browser-default alert popups |
+| **`ApprovalCard`** | `approval` (`tool_name`, `tool_args`, `expires_at`, `agent_id`) | Prominent amber left border (`--status-approval`), collapsible JSON args in `--font-mono`, live TTL countdown, 1-click **Approve** / **Deny** (`Idempotency-Key` attached) |
+| **`MarkdownViewer`** | `content`, `editable`, `ifMatchHash` | Sanitized rendering (`DOMPurify` on Web; `flutter_markdown` on Mobile); `409 Conflict` opens side-by-side diff banner |
+
+---
+
+## 4. App Shell, Compact Layout & Login Flow
+
+### 4.1 Compact Web App Shell (`ui/`)
+- **Top App Bar (`48px` fixed height, `--z-sticky`):** Left: sidebar collapse/expand toggle + current view title. Right: live Mesh Hub / Mac mini oMLX status dot, pending HITL approval counter pill, **Light / Dark theme toggle** (`[data-theme]`, persisted in `localStorage`), **Pair Mobile (QR)** button, and Logout button.
+- **Left Sidebar (Collapsed by Default, Expandable):**
+  - **Collapsed (`56px` icon rail — default):** Crisp `20px` Lucide icons + tooltips + active indicator bar (`Village`, `Chat`, `Marketplace`, `Approvals & Schedules`, `Memory`). Maximizes canvas space for the 2D Bot Village and Chat.
+  - **Expanded (`220px`):** Smooth `var(--transition-base)` transition showing icons + labels; state persisted in `localStorage`.
+- **Compact Density:** Default card padding `12px` (`--space-3`), table row height `36px`, tight `8px`–`12px` gaps — zero wasted whitespace.
+
+### 4.2 Login Page (`.env`-Sourced Owner Credentials — Zero User Creation)
+- **No Registration / No User Creation UI:** Butler is strictly single-owner with credentials configured in root `.env` (`ALBERTO_AUTH_USERNAME` + `ALBERTO_AUTH_PASSWORD`). There is no signup page, no password-reset email flow, and no multi-user management screen.
+- **Compact Centered Login Card:** Clean centered `BaseCard` (`max-width: 360px`) with Username + Password inputs, inline error state (`AUTH_REQUIRED` / invalid credentials), and Light/Dark theme toggle in the corner.
+- **Mobile (`mobile/`):** Supports either direct Login (same `.env` credentials) or 1-scan QR pairing from the Web Top App Bar.
+
+---
+
+## 5. Five-View Web & Mobile Parity Matrix
+
+| View | Web (`ui/` — Desktop `>=1024px`) | Flutter Mobile (`mobile/` — Phone) |
+|---|---|---|
+| **1. Bot Village (Home)** | Full-bleed interactive **2D SVG + CSS** star map (Butler Town Square center, specialist cottages in orbit, Tool Shed, animated packets) + slide-over Villager Drawer | Compact pinch-zoomable 2D SVG header + scrollable live Agent Status Cards + bottom sheet for 0-hop chat, LLM picker & restart |
+| **2. Chat Workspace** | Left session/agent rail (`Butler` default + direct specialist switch) + live SSE markdown stream + file dropzone | Single-column SSE stream + top agent chip switcher + native OS mic dictation button + camera/Share Sheet attachment button (`/api/v1/files`) |
+| **3. Marketplace, LLM Endpoints & Provisioning** | Tabbed `LLM Endpoints` (Mac mini oMLX + Cloud) & `Integrations` grid + 3-step Provisioning Review modal (Tools -> Prompts -> Activate) | Stacked list + stepper wizard; per-bot model dropdown populated from `GET /api/v1/llm-endpoints/{id}/models` |
+| **4. Approvals, Schedules & Activity** | Split pane: pending HITL Approval Cards + conversational `scheduled_jobs` list + live `activity_log` ticker | Segmented tabs (`Approvals` with badge count, `Schedules`, `Activity`); pull-to-refresh + live WS updates |
+| **5. Memory & Prompt Inspector** | Search bar + intent filter + fact cards (`score_breakdown` popover, temporal lineage, conflict resolver) + split Markdown editor | Search + filter chips + expandable provenance/history sheet + clean Markdown viewer/editor |
+
+### 2D Bot Village Visual Language (Consistent Across Web SVG & Mobile SVG)
+- **Online:** Steady subtle green lantern glow (`--status-online`).
+- **Working:** Soft cyan pulse (`--status-working`) + glowing dot traveling along the `Butler <-> Bot` star road (never Bot-to-Bot!).
+- **Input Required (HITL):** Bouncing amber `!` flag (`--status-approval`) above the cottage roof; clicking opens the Approval Card immediately.
+- **Offline / Unconfigured:** Dimmed cottage (`opacity: 0.45`, `--status-offline`) with `zzz` badge (offline) or dashed outline (dormant blueprint).
+
+---
+
+## 6. Interaction, Loading, Empty & Error States
+
+1. **No Blank Spinners:** Any fetch `> 200ms` displays a structural skeleton matching the card/list layout. Empty states explain the exact next action (e.g., *"No integrations connected yet — Open Marketplace"*).
+2. **Streaming & Mobile Resume UX:**
+   - Sending a message appends the user bubble optimistically and displays a **Stop** button (`POST /api/v1/tasks/{id}/cancel`) while SSE streams tokens + tool-call progress pills (`Calling tasks_list...`).
+   - If the phone locks or switches Wi-Fi <-> Home VPN, a subtle `"Reconnecting & syncing..."` top bar appears while `/api/v1/bootstrap` + `?after_id=` catches up without losing the user's draft input.
+3. **Deterministic `/api/v1` Error Mapping (Never Raw Stack Traces):**
+   - `INFERENCE_UNREACHABLE` -> *"Mac mini oMLX server is unreachable. Check LAN/power or switch this bot's LLM endpoint."* + **Retry** button.
+   - `AGENT_OFFLINE` -> *"Specialist is offline."* + **Start Bot** button.
+   - `APPROVAL_EXPIRED` / `APPROVAL_HASH_MISMATCH` -> *"Approval expired or changed — ask Butler to retry if still needed."*
+   - `CONFLICT_HASH_MISMATCH` (`409`) -> *"Markdown file changed on disk while you were editing."* + **Reload Disk Version / Keep My Copy** actions.
+4. **Navigation & Accessibility:**
+   - Web supports `Ctrl/Cmd + K` quick switcher (jump to any Bot chat, Approval, or Memory search) and `Esc` to close drawers/modals.
+   - Mobile uses a 4-item bottom navigation bar (`Village`, `Chat`, `Approvals/Tasks`, `Memory/More`) with `>= 44x44pt` touch targets.

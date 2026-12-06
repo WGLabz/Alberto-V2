@@ -26,6 +26,6 @@ cp .env.example .env       # Configure ALBERTO_* and remote Mac mini oMLX endpoi
 
 - **Execution Trackers & Backlog:** [docs/management/README.md](./docs/management/README.md)
 - **Architecture Index & Decisions:** [docs/architecture/architecture-review.md](./docs/architecture/architecture-review.md) · [open-decisions.md](./docs/architecture/open-decisions.md)
-- **Shared Web + Flutter API Spec:** [docs/architecture/api-v1-design.md](./docs/architecture/api-v1-design.md)
+- **Shared Web + Flutter API & UI/UX Specs:** [docs/architecture/api-v1-design.md](./docs/architecture/api-v1-design.md) · [docs/architecture/ui-ux-design-system.md](./docs/architecture/ui-ux-design-system.md)
 - **Control Plane & Split SQLite Schemas:** [docs/architecture/control-plane-design.md](./docs/architecture/control-plane-design.md)
 - **Memory Agent Architecture Suite:** [docs/architecture/memory-agent/README.md](./docs/architecture/memory-agent/README.md) · [ARCHITECTURE_FREEZE.md](./docs/architecture/memory-agent/ARCHITECTURE_FREEZE.md)

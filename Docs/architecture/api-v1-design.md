@@ -11,9 +11,9 @@
 2. **Strict Surface Separation (`/api/v1/*` vs `/internal/*`):**
    - `/api/v1/*` — Owner-facing client APIs (Web Console, Flutter Mobile, Owner CLI).
    - `/internal/*` — Non-owner machine-to-machine surfaces (`/internal/mcp/master`, `/internal/channels/telegram/ingest`, `/internal/events/dispatch`, worker heartbeats). Excluded from client OpenAPI codegen.
-3. **Single-Owner Auth + 1-Scan Flutter QR Pairing:**
-   - Initial owner bootstrap sets one `Argon2id`-hashed owner password stored in `system_settings` (`owner_auth`).
-   - **Web Login:** `POST /api/v1/auth/login` exchanges password for short-lived `access_token` (`15m` Bearer JWT/PASETO) + opaque `refresh_token` (`90d`, SHA-256 hashed in `client_sessions`).
+3. **Single-Owner `.env` Auth + 1-Scan Flutter QR Pairing (No User Creation):**
+   - Single-owner credentials are sourced directly from shared root `.env` (`ALBERTO_AUTH_USERNAME` + `ALBERTO_AUTH_PASSWORD`, compared in constant time / Argon2id-verified at boot). There is **no** user registration, signup, or multi-user creation endpoint.
+   - **Web & Mobile Login:** `POST /api/v1/auth/login` exchanges `.env` owner credentials for short-lived `access_token` (`15m` Bearer JWT/PASETO) + opaque `refresh_token` (`90d`, SHA-256 hashed in `client_sessions`).
    - **Flutter 1-Scan QR Pairing:** Logged-in Web Console calls `POST /api/v1/auth/pair/qr` -> renders a 60-second single-use QR payload `{base_url, lan_vpn_hint, pair_code}`. Flutter scans QR -> calls `POST /api/v1/auth/pair/claim` over plain HTTP on private LAN / encrypted Home VPN (enabled via iOS `NSAllowsLocalNetworking` and Android `network_security_config.xml` private-subnet rules, avoiding self-signed cert warnings) -> stores its own device-scoped `access_token` + `refresh_token` in iOS Keychain / Android Keystore (`flutter_secure_storage`). Lost phones are revoked in 1 click (`DELETE /api/v1/auth/sessions/{id}`).
 4. **Mobile Network Handoff & Lock-Screen Resilience:**
    - **`Idempotency-Key` Header:** Accepted (and required on mutating `POST`s from mobile) with 24h in-memory/SQLite dedupe so Wi-Fi <-> Home VPN retries never duplicate chat turns, approvals, or schedules.
@@ -53,9 +53,8 @@ sequenceDiagram
 ### 3.1 Auth, Device Pairing & Bootstrap
 | Method & Path | Purpose | Mobile Notes |
 |---|---|---|
-| `GET /api/v1/health` | Unauthenticated liveness + setup status (`setup_completed: bool`) | Fast `2s` LAN/VPN reachability probe |
-| `POST /api/v1/auth/setup` | First-boot single-owner password setup (disabled once configured) | — |
-| `POST /api/v1/auth/login` | Password login -> `{access_token, refresh_token, session}` | Creates `client_sessions` row |
+| `GET /api/v1/health` | Unauthenticated liveness & service status (`status: "ok"`) | Fast `2s` LAN/VPN reachability probe |
+| `POST /api/v1/auth/login` | `.env` owner username/password login -> `{access_token, refresh_token, session}` (no user creation) | Creates `client_sessions` row |
 | `POST /api/v1/auth/refresh` | Rotate `refresh_token` -> fresh `{access_token, refresh_token}` | Transparent `dio` 401 interceptor |
 | `POST /api/v1/auth/pair/qr` | Mint 60-second single-use QR pairing token (authenticated owner) | Rendered as QR in Web Console |
 | `POST /api/v1/auth/pair/claim` | Claim QR code from Flutter -> `{access_token, refresh_token, session}` | Zero typing on phone keyboard |

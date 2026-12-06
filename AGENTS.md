@@ -1,0 +1,45 @@
+---
+description: Core architectural invariants, folder boundaries, and workflow rules for Alberto v2 across all sessions.
+---
+
+# Alberto v2 — Global Project Invariants
+
+Authoritative specs live in `docs/architecture/`. Task trackers live in `docs/management/`.
+Scoped coding rules auto-load from `backend/AGENTS.md`, `ui/AGENTS.md`, and `mobile/AGENTS.md`.
+
+## 1. Self-Contained Monorepo Layout
+- `backend/` — Self-contained Python `3.12+` package (`alberto`, env prefix `ALBERTO_*`).
+- `ui/` — Self-contained **Vite + Vue 3 + TypeScript** Web App (global CSS variables + reusable components; **never** React or Tailwind).
+- `mobile/` — Self-contained **Flutter** (iOS/Android) Mobile App consuming the identical `/api/v1` contract.
+- `tests/` — Unified test suites for the entire stack (`tests/{backend,ui,mobile,integration}/`).
+- `infra/` — Single-container `Dockerfile`, `docker-compose.yml`, and `/data` bind-mount `entrypoint.sh`.
+- `scripts/` — All operational scripts; `scripts/butler.sh` is the unified interactive menu & CLI entrypoint.
+- `data/` — Runtime Docker-mounted volume ONLY (`../data:/data`). **Never** place code, migrations, or static assets inside `data/`.
+- Root holds only shared `.env` / `.env.example`, `.gitignore`, `.gitattributes`, `.dockerignore`, and `README.md`.
+
+## 2. Three Agent Types & Strict Star Topology
+1. **Butler (`agents/butler/`):** OOB Master Agent (`master_graph` LangGraph `StateGraph`). Zero external credentials.
+2. **Bot (`agents/bots/` + `data/bots/`):** Integration-specific & user-defined specialists (`1` connected integration instance = `1` dedicated Bot). OOB Bots: `memory` (first-class bi-temporal Memory Bot) and `browser` (OOB Playwright, Phase 2). User/config bot `.md` prompts live in `data/bots/<bot_id>/`.
+3. **Helper (`agents/helpers/` + `data/helpers/`):** Non-LLM deterministic JS functions in Deno (`--allow-none --no-remote`), exposed to Butler & Bots via `helpers-mcp`.
+
+- **Topology:** Strict `Butler <-> Mesh Hub <-> Bot`. **Zero** Bot-to-Bot calls, **zero** direct specialist-to-Memory calls (`Bot -> Butler -> Mesh Hub -> memory-agent`), `max_hops=1` on `child_report`.
+- **Prompts are NEVER security boundaries:** Enforce scope ACLs, tool allowlists, SSRF blocks, and HITL `interrupt()` gates in Python/OS code.
+
+## 3. Storage & Inference Invariants
+- **Domain-Partitioned SQLite WAL (No SQLAlchemy, No Alembic):** Use `aiosqlite` + Pydantic v2 + forward-only numbered `.sql` files (`PRAGMA user_version`) across:
+  - `data/control/{registry,vault,auth,automation,runtime_state,audit_logs}.db`
+  - `data/bots/<id>/{checkpoints,sessions}.db`
+  - `data/memory/ops/{memory_meta,memory_queue,memory_audit}.db`
+- **Memory Authority:** LadybugDB (structured/bi-temporal SoT) + Markdown (narrative SoT) + Chroma `1.5+` (`anonymized_telemetry=False`, **disposable derived index only**) + `tombstones.jsonl` (anti-resurrection).
+- **Inference:** Default local inference runs on remote 16 GB Mac mini **oMLX** (`openai_compatible`) via `llm_endpoints`, with independent per-bot LLM selection (`init_chat_model`).
+
+## 4. Shared `/api/v1`, UI/UX & Management Conventions
+- Web (`ui/`) and Flutter (`mobile/`) share one `/api/v1` contract (`docs/architecture/api-v1-design.md`: `.env`-sourced single-owner login with zero user creation, `Bearer` + revocable `client_sessions`, 1-scan QR pairing, `ws-ticket`, `Idempotency-Key`, disconnect-safe SSE + `?after_id=` catch-up). Internal adapters stay under `/internal/*`.
+- UI/UX parity (`docs/architecture/ui-ux-design-system.md`): compact layout, `48px` top app bar, collapsed-by-default (`56px`) expandable sidebar, Light/Dark `[data-theme]` tokens.
+- **Trackers (`docs/management/`):** Use strictly `[ ]` (open) and `[x]` (closed). Mark `[x]` only after runnable tests pass.
+- **New Session Kickoff:** Check `docs/management/README.md` and the active phase tracker for the next `[ ]` task, follow the relevant `docs/architecture/` spec, and verify via `./scripts/butler.sh test` before marking `[x]`.
+
+## 5. Git Commit Discipline
+- **Never commit automatically.** Only run `git add` / `git commit` when the user explicitly asks to commit.
+- **Categorical, Human-Readable Commits:** When asked to commit, group changed files by logical category (e.g., `docs(architecture)`, `docs(management)`, `chore(scaffold)`, `feat(backend)`, `feat(ui)`, `feat(mobile)`, `chore(infra)`) into separate clean commits with concise, human-readable commit messages — never bundle unrelated changes into one commit.
+- **Stop After Committing:** Once the requested commit batch completes, do not commit any further changes until explicitly instructed again.

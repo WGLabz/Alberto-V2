@@ -2,8 +2,9 @@
 
 **Status:** **Architecture Frozen for Phase 0** (Phase-0 decisions approved in [open-decisions.md](./open-decisions.md))
 **Scope:** Independent architecture validation, framework evaluation, security threat modeling, and phased roadmap for Butler v2 (clean-slate successor to Alberto v1).
-**Authoritative Document Index (16 Root Documents + 16 Memory Agent Documents):**
+**Authoritative Document Index (17 Root Documents + 16 Memory Agent Documents):**
 - [api-v1-design.md](./api-v1-design.md) — Shared Web (`ui/`) & Flutter Mobile (`mobile/`) `/api/v1` contract, QR pairing, bootstrap, SSE detach, `/api/v1/files` & `/api/v1/schedules`
+- [ui-ux-design-system.md](./ui-ux-design-system.md) — Consistent Web (`ui/` Vue 3 + global CSS variables) & Flutter (`mobile/`) tokens, reusable base components, 5-view parity & error UX
 - [integration-agent-architecture.md](./integration-agent-architecture.md) — Core 1-Integration-Instance = 1-Specialist-Agent principle, lifecycle & 15 Q&As
 - [agent-provisioning-design.md](./agent-provisioning-design.md) — Agent Provisioning Service, MCP/OpenAPI discovery, Capability Manifests & drift workflow
 - [prompt-management-design.md](./prompt-management-design.md) — 3-layer prompt ownership, precedence, versioning & non-destructive regeneration
