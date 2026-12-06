@@ -60,7 +60,7 @@ At runtime, `bot-worker` assembles the final system message deterministically in
 
 ## 3. Versioning & Authorship Tracking
 
-Every change to Layer 2 or Layer 3 creates an immutable row in `agent_prompt_versions` inside `control.db` (see [control-plane-design.md](./control-plane-design.md)):
+Every change to Layer 2 or Layer 3 creates an immutable row in `agent_prompt_versions` inside `data/control/registry.db` (see [control-plane-design.md](./control-plane-design.md)):
 
 - **`origin`:** `master_generated` | `master_regenerated` | `user_edited` | `rollback`
 - **`status`:** `active` | `proposed` | `superseded` | `rejected`
@@ -76,7 +76,7 @@ Every change to Layer 2 or Layer 3 creates an immutable row in `agent_prompt_ver
 sequenceDiagram
     participant U as User (Console)
     participant PROV as Agent Provisioning Service
-    participant DB as control.db (agent_prompt_versions)
+    participant DB as registry.db (agent_prompt_versions)
     participant M as Master Agent
     participant W as Specialist Worker
 

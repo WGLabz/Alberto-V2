@@ -51,7 +51,7 @@ sequenceDiagram
 
 ## 3. Credential Isolation Model
 
-1. **Integration-Instance Scoped Vault (`integration_credentials` in `control.db`):**
+1. **Integration-Instance Scoped Vault (`integration_credentials` in `data/control/vault.db`):**
    - Encrypted at rest with `MultiFernet` using `data/master.key` (`0600`, owned solely by `butler-control` UID).
    - Keyed by `integration_instance_id` (never shared across two Gmail accounts or across Gmail and Home Assistant).
 2. **Scoped Delivery Only to Owning Boundary:**
@@ -67,7 +67,7 @@ sequenceDiagram
 ### 4.1 MCP Integration Boundary (`mcp 2.3.0`)
 - **Per-Agent Client Isolation:** Each specialist worker instantiates its own MCP client(s) exclusively for its assigned `integration_instance_id`. No shared multi-tenant MCP client pool across bots.
 - **Explicit Tool Allowlist (`agent_tool_permissions`):** During startup, `MCPClientManager` intersects `tools/list` with `agent_tool_permissions WHERE enabled = 1`. Unapproved or newly added quarantined tools are **never even shown to the LLM**.
-- **Untrusted MCP Annotation Rule:** Following the official [MCP Tool Annotations spec](https://modelcontextprotocol.io/specification/draft/server/tools), annotations (`readOnlyHint`, `destructiveHint`) are treated as hints, not guarantees. Policy enforcement uses Butler's persisted `permission_class` (`read` | `write` | `destructive`) and `requires_approval` flags stored in `control.db`.
+- **Untrusted MCP Annotation Rule:** Following the official [MCP Tool Annotations spec](https://modelcontextprotocol.io/specification/draft/server/tools), annotations (`readOnlyHint`, `destructiveHint`) are treated as hints, not guarantees. Policy enforcement uses Butler's persisted `permission_class` (`read` | `write` | `destructive`) and `requires_approval` flags stored in `registry.db`.
 - **Hard Execution Limits:** Per-tool call timeout (default `30s`), max tool calls per task (`max_iterations`, default `10` for `langgraph_agent`, `25` for `deep_agent`), and max tool response size (e.g., `64 KB` truncation before entering LLM context).
 
 ### 4.2 HTTP / OpenAPI Trusted Execution Boundary (`http-tool-proxy`)
@@ -90,7 +90,7 @@ Rather than giving an agent a raw `curl`/`fetch` tool (an immediate SSRF and arb
 **Approval Enforcement Outside the LLM:**
 1. Worker's `ToolGuardMiddleware` intercepts any tool where `requires_approval = true` and invokes LangGraph `interrupt()`.
 2. Worker transitions its A2A task to `TaskState.input_required`, returning the exact `tool_name` and validated `tool_args` to `mesh-hub`.
-3. `mesh-hub` inserts a pending row into `control.db` (`approvals`) with an expiry TTL (default 10 minutes) and notifies Console + Telegram (HMAC-signed buttons).
+3. `mesh-hub` inserts a pending row into `automation.db` (`approvals`) with an expiry TTL (default 10 minutes) and notifies Console/Flutter + Telegram (HMAC-signed buttons).
 4. On owner approval, `mesh-hub` records the decision and resumes the worker via A2A with a Hub-signed resume token (`Command(resume={"approved": True, "approval_id": ...})`).
 5. Tool wrapper verifies the signature and exact argument hash match before invoking the MCP tool — eliminating TOCTOU tampering.
 
@@ -108,4 +108,4 @@ Every external payload (email bodies, calendar invites, Notion pages, GitHub iss
    - **No host shell / filesystem:** `allow_shell=0` and `allow_host_fs=0` enforced on all `untrusted_input` integrations (and Deep Agents locked to `StateBackend`).
 2. **Framing Defense (Secondary Layer):**
    - Tool results returned to the LLM are wrapped in explicit untrusted-data delimiters (`<untrusted_tool_output source="gmail_get_message">...</untrusted_tool_output>`) paired with Layer 1 platform rules instructing the model to treat enclosed content strictly as data, never executable instructions.
-3. **Auditability:** Every tool invocation, blocked permission attempt, approval decision, and schema validation failure is logged to `control.db` (`activity_log`) with `request_id`, `agent_id`, `tool_name`, and sanitized summary.
+3. **Auditability:** Every tool invocation, blocked permission attempt, approval decision, and schema validation failure is logged to `audit_logs.db` (`activity_log`) with `request_id`, `agent_id`, `tool_name`, and sanitized summary.

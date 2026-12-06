@@ -1,7 +1,7 @@
 # Butler v2 — System Architecture
 
 **Authoritative Scope:** Overall system topology, component responsibilities, deployment model, sequence diagrams, data flows, Channels, Event Bridge, and Frontend (Vite + React 2D Bot Village) architecture.
-**Related Documents:** [integration-agent-architecture.md](./integration-agent-architecture.md), [agent-provisioning-design.md](./agent-provisioning-design.md), [prompt-management-design.md](./prompt-management-design.md), [integration-security-design.md](./integration-security-design.md), [framework-evaluation.md](./framework-evaluation.md), [bot-worker-design.md](./bot-worker-design.md), [a2a-mesh-design.md](./a2a-mesh-design.md), [security-threat-model.md](./security-threat-model.md), [control-plane-design.md](./control-plane-design.md)
+**Related Documents:** [api-v1-design.md](./api-v1-design.md), [integration-agent-architecture.md](./integration-agent-architecture.md), [agent-provisioning-design.md](./agent-provisioning-design.md), [prompt-management-design.md](./prompt-management-design.md), [integration-security-design.md](./integration-security-design.md), [framework-evaluation.md](./framework-evaluation.md), [bot-worker-design.md](./bot-worker-design.md), [a2a-mesh-design.md](./a2a-mesh-design.md), [security-threat-model.md](./security-threat-model.md), [control-plane-design.md](./control-plane-design.md)
 
 ---
 
@@ -14,7 +14,8 @@ Butler v2 is an **integration-centric, single-deployment, multi-process personal
 ```mermaid
 flowchart TD
     subgraph Clients["Thin User & External Surfaces"]
-        UI["Butler Console (Vite + React: Marketplace, Provisioning, 2D Village)"]
+        UI["Butler Web Console (Vite + React: Marketplace, Provisioning, 2D Village)"]
+        MOB["Butler Mobile App (Flutter iOS/Android — Same /api/v1 + WS)"]
         TG["Telegram Adapter (Non-LLM)"]
         WA["Future WhatsApp Adapter (Non-LLM)"]
         EXT["External Systems (HA / MQTT / Webhooks)"]
@@ -24,15 +25,15 @@ flowchart TD
         HUB["Mesh Hub & Control API (FastAPI + A2A Hub + WS + helpers-mcp)"]
         PROV["Agent Provisioning Service (Discovery -> Manifest -> Validation -> Lifecycle)"]
         LAUNCH["Process Launcher & Supervisor"]
-        EVB["Event Bridge (Deterministic Rules + Dedupe)"]
+        EVB["Event Bridge & Deterministic Scheduler (Rules + Reminders/Cron)"]
         JS["Sandboxed JS Helper Runner (Deno / QuickJS)"]
-        CDB[("control.db (SQLite WAL — Integrations, Manifests, Agents, Prompts, Approvals)")]
-        KEY["master.key (0600 MultiFernet Key Ring)"]
+        CDB[("data/control/*.db (6 Domain-Split SQLite WAL DBs)")]
+        KEY["data/control/master.key (0600 MultiFernet Key Ring)"]
     end
 
     subgraph Workers["Isolated Agent Workers (1 Integration Instance = 1 Dedicated Specialist)"]
         MASTER["Master Agent (LangGraph StateGraph — 0 external creds)"]
-        MEM["memory-bot (Built-in LangGraph)"]
+        MEM["memory-agent (First-Class LangGraph System Agent)"]
         HOME["Home Agent (LangGraph — home.lan)"]
         GMAILP["Gmail Agent — Personal (LangGraph)"]
         GMAILW["Gmail Agent — Work (LangGraph)"]
@@ -40,7 +41,7 @@ flowchart TD
     end
 
     subgraph ExecBoundary["Trusted Integration Execution Boundary (Scoped Creds, SSRF & Allowlists)"]
-        MMEM["memory-mcp (Markdown + FTS5)"]
+        MMEM["Embedded Memory Stores (LadybugDB + Markdown + Chroma + 3 Ops SQLite DBs)"]
         MHA["ha-mcp (Home Assistant)"]
         MMAILP["Gmail MCP (Personal Token)"]
         MMAILW["Gmail MCP (Work Token)"]
@@ -52,8 +53,10 @@ flowchart TD
         REMA["Remote A2A Agent (LAN / Pi / NAS)"]
     end
 
-    UI -- "HTTPS / SSE / WS" --> HUB
+    UI -- "HTTPS / SSE / WS (/api/v1)" --> HUB
     UI -- "Onboard / Review / Activate" --> PROV
+    MOB -- "HTTPS / SSE / WS (/api/v1 over LAN / Home VPN)" --> HUB
+    MOB -- "Onboard / Review / Activate" --> PROV
     TG -- "Internal API + Request Correlation" --> HUB
     WA -. "Future" .-> HUB
     EXT -- "MQTT / HA WS / Signed Webhooks" --> EVB
@@ -85,7 +88,7 @@ flowchart TD
 
     EVB -- "Filtered Domain Events (via Hub Auth)" --> HUB
 
-    MEM -- "MCP" --> MMEM
+    MEM -- "In-Process Repositories" --> MMEM
     HOME -- "MCP" --> MHA
     GMAILP -- "MCP" --> MMAILP
     GMAILW -- "MCP" --> MMAILW
@@ -105,29 +108,29 @@ flowchart LR
         subgraph Net["Loopback Interface (127.0.0.1)"]
             P8000[":8000 Mesh Hub + Control API + Static Console"]
             P8100[":8100 Master Worker (A2A)"]
-            P8101[":8101 memory-bot (A2A)"]
+            P8101[":8101 memory-agent (A2A)"]
             P8102[":8102 home-bot (A2A)"]
             P8103[":8103 gmail-bot (A2A)"]
             P8104[":8104 research-bot (A2A)"]
         end
 
         subgraph Storage["Mounted Persistent Volume (/data)"]
-            D1["control.db (uid: control, 0600)"]
-            D2["master.key (uid: control, 0600)"]
+            D1["control/{registry,vault,auth,automation,runtime_state,audit_logs}.db (uid: control)"]
+            D2["control/master.key (uid: control, 0600)"]
             D3["bots/master/{checkpoints.db, sessions.db}"]
-            D4["bots/home-bot/{checkpoints.db, sessions.db}"]
-            D5["memory/{notes/*.md, memory_fts.db} (uid: memory-bot)"]
+            D4["bots/tasks-bot/{checkpoints.db, sessions.db}"]
+            D5["memory/{markdown/, graph/knowledge.lbdb, ops/{memory_meta,memory_queue,memory_audit}.db, index/chroma} (uid: butler-memory)"]
         end
     end
 
-    Browser["User Browser (LAN / Tailscale)"] -- "HTTPS :8000" --> P8000
+    Browser["Web Browser & Flutter Mobile App (Private LAN / Home VPN)"] -- "HTTP :8000 (/api/v1)" --> P8000
     Telegram["Telegram Bot API"] <-- "Outbound Long-Poll / Webhook" --> P8000
     P8100 & P8101 & P8102 & P8103 & P8104 -- "Per-Bot LLM Selection (LAN oMLX :8000/v1 or Cloud)" --> OMLX["Dedicated Inference Host (Mac mini 16GB · oMLX) / Cloud APIs"]
 ```
 
 - **Split-Host Local Inference + Per-Bot LLM Selection:** Local LLM inference runs on a dedicated LAN **Apple Silicon Mac mini (16 GB) running oMLX** (`http://<mac-mini-ip>:8000/v1`, registered in `llm_endpoints`), keeping **0 GB of model weights** on the Butler host. Every agent (`master` and each specialist) selects its own `llm_endpoint_id` + `model_name`, so `master` can be switched to a frontier cloud LLM later while child specialists stay on local oMLX.
-- **External exposure:** Only the Mesh Hub / Console reverse proxy port (`:8000` behind LAN TLS / Tailscale) is exposed on the Butler host. All worker A2A ports bind strictly to `127.0.0.1` (`loopback`).
-- **Process layout:** Control Plane (`mesh-hub` + `launcher` + `event-bridge` + `telegram-adapter`) runs under a dedicated `butler-control` UID; active `bot-worker` processes run under non-privileged bot UID(s) with no read access to `control.db` or `master.key` (see [security-threat-model.md](./security-threat-model.md)).
+- **External exposure:** Only the Mesh Hub / `/api/v1` port (`:8000` over private LAN / encrypted Home VPN) is exposed on the Butler host. All worker A2A ports bind strictly to `127.0.0.1` (`loopback`).
+- **Process layout:** Control Plane (`mesh-hub` + `launcher` + `event-bridge` + `telegram-adapter`) runs under a dedicated `butler-control` UID; active `bot-worker` processes run under non-privileged bot UID(s) with no read access to `data/control/*.db` or `master.key` (see [security-threat-model.md](./security-threat-model.md)).
 - **Dormant blueprints:** Unconfigured built-in bots (`gmail-bot`, `ops-bot`, etc.) consume **0 processes and 0 MB RAM** until credentials are supplied.
 
 ---
@@ -148,7 +151,7 @@ sequenceDiagram
     U->>T: "How many lights are on?"
     T->>T: Verify allowlisted chat_id
     T-->>U: Instant ack ("Checking with Master...") [<50ms, 0 tokens]
-    T->>H: POST /api/v1/ingest (request_id, trust=user_command)
+    T->>H: POST /internal/channels/telegram/ingest (request_id, trust=user_command)
     H->>M: A2A message/send (request_id, live roster summary)
     M->>H: MCP discover_agents(category="smart_home", tags=["lights"])
     alt home-bot is unconfigured
@@ -200,7 +203,7 @@ sequenceDiagram
     participant U as User (Telegram / Web)
     participant H as Mesh Hub
     participant HB as home-bot
-    participant DB as control.db
+    participant DB as automation.db
 
     H->>HB: A2A task ("Unlock front door")
     HB->>HB: Permission middleware matches requires_approval("unlock_door")
@@ -223,28 +226,28 @@ sequenceDiagram
 Messaging adapters and event listeners are **strictly non-LLM deterministic services** — never LLM bots.
 
 ### 4.1 Messaging Channels
-- **Telegram Adapter (Phase 2):** Outbound long-polling (no public inbound port required on home LAN). Validates `chat_id` against an explicit allowlist in `control.db`. Supports:
-  - Default messages → `POST /api/v1/ingest` routed to `master` (`trust=user_command`).
+- **Telegram Adapter (Phase 2):** Outbound long-polling (no public inbound port required on home LAN). Validates `chat_id` against an explicit allowlist in `registry.db`. Supports:
+  - Default messages → `POST /internal/channels/telegram/ingest` routed to `master` (`trust=user_command`).
   - Optional direct-child prefix (e.g., `/home ...`, `/ops ...`) → routed directly to authorized child via `mesh-hub` (0 Master hops).
   - Instant non-LLM ack message + `request_id` correlation, editing the ack in place on completion.
   - Inline keyboard callbacks (`approve:<id>` / `deny:<id>`) signed with HMAC to resolve HITL approvals.
-- **Web Console (Phase 0 API / Phase 3 UI):** Authenticates via local session cookie / bearer token; streams SSE from `mesh-hub` for Master or direct Child threads.
-- **Future WhatsApp Adapter (Phase 4):** Plugs into the exact same `/api/v1/ingest` + outbound notification interface with zero changes to Master or Children.
+- **Web Console (`console/`) & Flutter Mobile App (`mobile/`) (Phase 0 API / Phase 3 Clients):** Both clients consume the **exact same `/api/v1/*` REST, SSE, and WebSocket contract** over home Wi-Fi LAN or the owner's Home VPN (zero public port exposure). Authenticate via unified Bearer access token + revocable per-device refresh token (`client_sessions`). Background HITL approvals when the mobile app is closed route via Telegram initially (with optional FCM/ntfy plug-in later).
+- **Future WhatsApp Adapter (Phase 4):** Plugs into `/internal/channels/whatsapp/ingest` + outbound notification interface with zero changes to Master, Children, or `/api/v1`.
 
-### 4.2 Event Bridge (`services/event-bridge`)
-- **Inputs:** Home Assistant WebSocket event subscription, MQTT broker topics, and signed inbound HTTP webhooks (HMAC-SHA256 verified).
-- **Deterministic Processing First (0 LLM tokens):** Evaluates `event_rules` from `control.db`:
-  - Topic/entity filter matching.
+### 4.2 Event Bridge & Deterministic Scheduler (`services/event-bridge`)
+- **Inputs:** Home Assistant WebSocket event subscription, MQTT broker topics, signed inbound HTTP webhooks (HMAC-SHA256 verified), and due **`scheduled_jobs`** (`once` conversational reminders & `cron` recurring briefings created via `master` or `/api/v1/schedules`).
+- **Deterministic Processing First (0 LLM tokens):** Evaluates `event_rules` and due `scheduled_jobs` from `automation.db`:
+  - Topic/entity filter matching & cron/timestamp trigger check.
   - Per-rule debounce & deduplication window (`debounce_sec`) to prevent alert storms.
   - Quiet hours enforcement (suppress or downgrade non-critical events).
-  - Deterministic actions (log to `activity_log`, push straight to Console/Telegram) execute with **zero LLM invocation**.
-- **Escalation into Agent Reasoning:** Only events explicitly mapped to a `target_bot_id` are submitted **through `mesh-hub`** (`POST /api/v1/events/dispatch` with `trust=system_event`). The Event Bridge **never** calls child worker ports directly, guaranteeing all Mesh Hub auth, rate limits, hop limits, and Village telemetry apply uniformly.
+  - Deterministic actions (log to `activity_log`, push reminder notification straight to Console/Flutter WS & Telegram) execute with **zero LLM invocation**.
+- **Escalation into Agent Reasoning:** Only events/schedules explicitly configured with `action_mode='dispatch_agent'` (`target_agent_id`) are submitted **through `mesh-hub`** (`POST /internal/events/dispatch` with `trust=system_event`). The Event Bridge **never** calls child worker ports directly, guaranteeing all Mesh Hub auth, rate limits, hop limits, and Village telemetry apply uniformly.
 
 ---
 
-## 5. Frontend Architecture (Vite + React & 2D Bot Village)
+## 5. Client Architecture (Vite + React Web Console & Flutter Mobile App)
 
-The frontend (`console/`) is a **thin, stateless SPA client** built with Vite + React + TypeScript. It holds zero business logic, zero permission authority, and zero direct connections to bot workers or SQLite.
+Both the Web Console (`console/`, Vite + React + TypeScript) and the Mobile App (`mobile/`, **Flutter** for iOS & Android) are **thin, stateless clients** sharing the **exact same `/api/v1/*` OpenAPI 3.1, SSE, and WebSocket contract** served by `mesh-hub` (specified in full in [api-v1-design.md](./api-v1-design.md)). Neither client holds business logic, permission authority, or direct connections to bot workers or SQLite.
 
 ### 5.1 Single Real-Time Telemetry Contract (`WS /api/v1/ws/village`)
 All 2D Village animations and live feed updates are driven by a small, versioned JSON event stream emitted exclusively by `mesh-hub`:
@@ -266,7 +269,19 @@ All 2D Village animations and live feed updates are driven by a small, versioned
    - Allows LLM endpoint + model/runtime selection (defaulting to the `is_default_specialist` endpoint, e.g. local oMLX) and per-tool enable/approval toggles within platform security ceilings → 1-click **Activate** drops the cottage live into the Village.
 3. **Chat Workspace:** Full-screen chat defaulting to `master`, with an instant sidebar switcher to chat directly with any active specialist agent (SSE streaming + tool-call progress pills).
 4. **Approvals & Activity Feed:** Pending HITL approval queue (1-click Approve / Deny with exact tool arguments) + schema-drift / prompt-regeneration review diffs + chronological audit log.
-5. **Memory & Prompt Inspector:** Read/edit `memory-bot` Markdown files (via `mesh-hub` → `memory-mcp`) and inspect/rollback `agent_prompt_versions` (Layer 2 vs Layer 3 diff history).
+5. **Memory & Prompt Inspector:** Inspect/browse structured facts, relationships, temporal history, sync status, and edit Markdown memories (via `mesh-hub` → `memory-agent` Memory API; never bypassing `memory-agent`) and inspect/rollback `agent_prompt_versions` (Layer 2 vs Layer 3 diff history).
 
-### 5.3 Frontend Authority Invariant
-Frontend buttons (Approve, Restart Bot, Save Config, Direct Chat) strictly call authenticated `mesh-hub` Control API endpoints. Every state transition is validated server-side against `control.db` and broadcast back over WebSocket; the UI never trusts client-side state for permissions or task execution.
+### 5.3 Client Authority Invariant & Mobile-Ready `/api/v1` Contract (Enforced from Phase 0)
+Client buttons on both Web and Flutter (Approve, Restart Bot, Save Config, Direct Chat) strictly call authenticated `mesh-hub` `/api/v1/*` endpoints. To guarantee `mobile/` (Flutter) requires **zero backend refactoring** when built in Phase 3, `mesh-hub` enforces five mobile-ready `/api/v1` primitives starting in Phase 0:
+
+1. **Unified Device-Scoped Bearer Auth (No Browser-Only Cookie Lock-In):**
+   - `POST /api/v1/auth/login` & `POST /api/v1/auth/refresh` issue short-lived `Authorization: Bearer <access_token>` + revocable device refresh tokens tracked in `auth.db` (`client_sessions` with `platform IN ('web', 'ios', 'android')`). Flutter stores tokens in OS Keychain / Keystore (`flutter_secure_storage`); lost phones can be revoked individually from Web Console.
+2. **Cross-Client Single-Use WebSocket Tickets (`POST /api/v1/auth/ws-ticket`):**
+   - Exchanges Bearer auth for a 30-second single-use ticket (`WS /api/v1/ws/village?ticket=<t>&since_event_id=<n>`), working identically across Browser `WebSocket` (which cannot set custom headers) and Flutter `web_socket_channel` without exposing long-lived tokens in query logs.
+3. **Disconnect-Safe Agent Execution & Cursor Catch-Up (Mobile Lock-Screen Resilience):**
+   - Locking a phone mid-response drops the client SSE stream (`POST /api/v1/chat/{agent_id}`). `mesh-hub` treats SSE disconnect strictly as **viewer detach** — the worker finishes execution in the background and persists messages to `sessions.db` + `activity_log`. Only an explicit `POST /api/v1/tasks/{task_id}/cancel` cancels a run.
+   - On foreground resume (`AppLifecycleState.resumed`), Flutter fetches missed deltas via `GET /api/v1/sessions/{id}/messages?after_id=<last_id>` and reconnects `WS /api/v1/ws/village?since_event_id=<last_seq>`.
+4. **Shared OpenAPI 3.1 Contract (`/api/v1/openapi.json`):**
+   - FastAPI's strict Pydantic v2 schemas drive typed client generation for both TypeScript (`console/`) and Dart (`mobile/` `dio` models).
+5. **In-App Live Approvals + Telegram Background Continuity:**
+   - While Flutter is open over LAN / Home VPN, `WS /api/v1/ws/village` pushes live HITL Approval Cards (`POST /api/v1/approvals/{id}/decision`). When the app is closed/suspended by mobile OS, Telegram handles background push & inline approvals with zero third-party push cloud lock-in (optional FCM/ntfy webhook channel can subscribe to the same `approval.created` event later).

@@ -22,12 +22,12 @@ Deterministic services (Event Bridge, Telegram Adapter, sandboxed JS Helpers) do
 | **Agent Runtime Adapter** (`master_graph` \| `langgraph_agent` \| `deep_agent`) | **Yes** | No | Selects and compiles the bot's `CompiledStateGraph` |
 | **Model Adapter** (`init_chat_model` + fallback + async usage callback) | **Yes** | Pricing table shared as static module | Single canonical model path per [framework-evaluation.md](./framework-evaluation.md) |
 | **MCP Client & Tool Executor** | **Yes** | MCP test probe also in Control API | Each worker manages its own scoped MCP server connections |
-| **Tool-Level Permission & HITL Wrapper** | **Yes (Enforcement Gate)** | Policy stored in `control.db`; approval UI in `mesh-hub` | Wraps every MCP tool before binding to the model |
+| **Tool-Level Permission & HITL Wrapper** | **Yes (Enforcement Gate)** | Policy stored in `registry.db`; approval UI in `mesh-hub` | Wraps every MCP tool before binding to the model |
 | **Session & Checkpoint Manager** | **Yes** | Pruning schedule triggered via Control API | Owns `data/bots/<id>/checkpoints.db` and `sessions.db` |
 | **A2A Server Interface** (`a2a-sdk 1.4.0`) | **Yes** | A2A Hub/Registry & routing in `mesh-hub` | Exposes `/.well-known/agent-card.json` + JSON-RPC on loopback |
-| **Context Manager** | **Yes (minimal)** | Household long-term memory lives in `memory-bot` | Message window trimming / Deep Agents compaction only |
-| **Observability** | Emits structured logs + token/tool metrics | Aggregated in `control.db` `activity_log` + Village WS | No separate observability server required in Phase 0–3 |
-| **Secret Storage & Decryption** | **No** (receives scoped env only) | **Yes (`launcher` + `control.db`)** | Workers never touch `control.db` or `master.key` |
+| **Context Manager** | **Yes (minimal)** | Persistent long-term memory lives in `memory-agent` | Message window trimming / Deep Agents compaction only |
+| **Observability** | Emits structured logs + token/tool metrics | Aggregated in `audit_logs.db` `activity_log` + Village WS | No separate observability server required in Phase 0–3 |
+| **Secret Storage & Decryption** | **No** (receives scoped env only) | **Yes (`launcher` + `vault.db`)** | Workers never touch `data/control/*.db` or `master.key` |
 
 ---
 
@@ -123,7 +123,7 @@ LangGraph checkpoints are **not** a substitute for application sessions or busin
 |---|---|---|---|---|
 | **LangGraph Checkpoints** | `data/bots/<id>/checkpoints.db` | `AsyncSqliteSaver` inside worker | Resumable graph state snapshots per `thread_id` (enables `interrupt()` HITL resume and super-step replay) | Prunable (e.g., 30-day TTL on completed threads) |
 | **Application Sessions & Usage** | `data/bots/<id>/sessions.db` | `SessionManager` inside worker | Clean conversation list, human-readable message history, task status, token counts, and estimated cost per turn | Long-lived, exportable/deletable by user |
-| **Audit & Approvals** | `data/control.db` | `mesh-hub` (Control Plane only) | Cross-bot delegation audit, approval decisions, event log | Central governance record |
+| **Audit & Approvals** | `data/control/{audit_logs,automation}.db` | `mesh-hub` (Control Plane only) | Cross-bot delegation audit (`audit_logs.db`), approval decisions (`automation.db`) | Central governance record |
 
 ---
 

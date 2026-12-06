@@ -11,7 +11,7 @@ The **Agent Provisioning Service** is an independent, cleanly bounded Python mod
 
 **Core Separation of Authority:**
 - **Master Agent *proposes*** specialist name, description, Layer 2 instructions, suggested runtime, and suggested approval policies using **only** the validated Capability Manifest.
-- **Agent Provisioning Service *validates, persists, and provisions*** — it is the sole trusted authority that validates schemas, enforces platform security floors, writes `control.db` rows, binds credential references, and signals `launcher` to start the worker. Master **never** writes to `control.db`, creates processes, or grants permissions.
+- **Agent Provisioning Service *validates, persists, and provisions*** — it is the sole trusted authority that validates schemas, enforces platform security floors, writes `registry.db` & `vault.db` rows, binds credential references, and signals `launcher` to start the worker. Master **never** writes to `data/control/*.db`, creates processes, or grants permissions.
 
 ---
 
@@ -24,7 +24,7 @@ sequenceDiagram
     participant U as User (Console)
     participant PROV as Agent Provisioning Service
     participant EXT as External System (MCP / OpenAPI)
-    participant DB as control.db
+    participant DB as registry.db + vault.db
     participant M as Master Agent (via Mesh Hub)
     participant L as Launcher
     participant W as New Specialist Worker

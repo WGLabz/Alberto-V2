@@ -42,7 +42,7 @@
 ## ADR-005: Official A2A v1.0 (`a2a-sdk`) for Agents Only; MCP (`mcp`) for Tools & Helpers
 - **Context:** Need standardized inter-agent discovery/delegation without wrapping 5ms deterministic functions or Telegram relays in heavy agent protocols.
 - **Alternatives:** (a) Custom HTTP JSON protocol everywhere; (b) MCP everywhere; (c) A2A v1.0 everywhere including functions/channels; (d) Official `a2a-sdk` (`1.4.0`) strictly for independently running agents + official `mcp` (`2.3.0`) for integrations & shared deterministic JS helpers + FastAPI HTTP/WS for channels & Console.
-- **Decision:** **Option (d).** Standard A2A `AgentCard` (`skills`/`tags`) handles capability discovery; custom Butler metadata stays in `control.db`/Hub rather than polluting A2A schemas.
+- **Decision:** **Option (d).** Standard A2A `AgentCard` (`skills`/`tags`) handles capability discovery; custom Butler metadata stays in `registry.db`/Hub rather than polluting A2A schemas.
 - **Consequences:** Plug-and-play future support for remote external A2A agents while keeping helpers and channels fast and simple. Note: `a2a-sdk 1.x` uses Protobuf-first (ProtoJSON) types.
 - **References:** [A2A Protocol](https://a2a-protocol.org/) · [a2a-python](https://github.com/a2aproject/a2a-python) · [MCP Spec](https://modelcontextprotocol.io/) · [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk)
 
@@ -56,26 +56,29 @@
 
 ---
 
-## ADR-007: Physical Separation of `control.db`, Per-Bot `checkpoints.db`, and Per-Bot `sessions.db`
-- **Context:** Conflating control configuration, LangGraph binary checkpoints, and business audit/chat logs into one SQLite DB creates write contention, security exposure, and migration pain.
-- **Alternatives:** (a) Single shared SQLite DB; (b) External PostgreSQL; (c) Separate SQLite databases in WAL mode: `control.db` (single-writer Control API, `0600`, never accessed by bots), per-bot `checkpoints.db` (`AsyncSqliteSaver`), and per-bot `sessions.db` (transcripts + token/cost ledger).
-- **Decision:** **Option (c)** with forward-only numbered SQL migrations (`PRAGMA user_version`) instead of Alembic.
-- **Consequences:** Zero cross-bot DB contention, clean checkpoint pruning without deleting chat history, and strong filesystem ACL enforcement.
-- **References:** [SQLite WAL](https://www.sqlite.org/wal.html)
+## ADR-007: Logical Multi-File Embedded SQLite Partitioning (By Write Churn, Sensitivity & FK Coupling)
+- **Context:** Conflating read-mostly agent configuration, encrypted credentials, 5-second worker heartbeats, append-only audit logs, LangGraph binary checkpoints, and chat transcripts into one monolithic SQLite file causes WAL lock contention, bloated backups, and `VACUUM` stalls on lightweight embedded storage. Conversely, splitting into 1-file-per-table everywhere breaks SQLite `FOREIGN KEY` cascades and atomic provisioning transactions.
+- **Alternatives:** (a) Single monolithic `control.db`; (b) External PostgreSQL server; (c) Naive 1-file-per-table (loses SQLite FKs); (d) **Domain-partitioned embedded SQLite WAL files**:
+  - **Control Plane (`data/control/`):** `registry.db` (9 FK-linked config/manifest/agent tables, `< 2 MB`), `vault.db` (`0600` encrypted credentials), `auth.db` (`0600` owner & Web/Flutter `client_sessions`), `automation.db` (schedules, rules, HITL approvals, uploaded files), `runtime_state.db` (ephemeral 5s heartbeats — never backed up), and `audit_logs.db` (append-only `activity_log` — monthly rotatable without `VACUUM`).
+  - **Per-Bot (`data/bots/<id>/`):** `checkpoints.db` (`AsyncSqliteSaver`) and `sessions.db` (chat transcripts + token/cost ledger).
+  - **Memory Agent (`data/memory/ops/`):** `memory_meta.db` (type registry, sync hashes, tombstones), `memory_queue.db` (transient saga outbox), and `memory_audit.db` (append-only operation journal).
+- **Decision:** **Option (d)** with forward-only numbered SQL migrations (`PRAGMA user_version`) per `.db` file instead of Alembic.
+- **Consequences:** Preserves SQLite `FOREIGN KEY` integrity where needed while isolating logs, heartbeats, queues, and secrets into tiny, fast, independently rotatable/prunable files.
+- **References:** [SQLite WAL](https://www.sqlite.org/wal.html) · [control-plane-design.md](./control-plane-design.md)
 
 ---
 
-## ADR-008: Staged Memory Architecture — Markdown + SQLite FTS5 First; Vector & Graph Gated
-- **Context:** Shipping Markdown + Vector DB + Knowledge Graph in Phase 0–1 adds heavy dependencies and failure modes before real household memory volume justifies them.
-- **Alternatives:** (a) Full 3-engine stack on Day 1; (b) Vector-only DB; (c) Markdown `.md` source-of-truth + SQLite FTS5 index inside isolated `memory-mcp` (owned by `memory-bot`), with `sqlite-vec` Vector search and SQLite Graph strictly deferred to Phase 4 behind observable recall triggers.
-- **Decision:** **Option (c).** Also disables Deep Agents' cross-thread `/memories/` store so household memory has one auditable owner (`memory-bot`).
-- **Consequences:** Human-readable, Git-backupable, zero-drift memory on Day 1; zero rework when adding Vector index later because `memory-bot`'s A2A interface stays unchanged.
+## ADR-008: First-Class `memory-agent` with Dual Authoritative Stores (LadybugDB + Markdown) & Derived Chroma Index
+- **Context:** Butler v2 requires historical/bi-temporal structured knowledge, human-editable narrative Markdown notes/decisions, semantic similarity retrieval, automatic 5-source selective capture, and strict Master-mediated star-topology access from the outset — without external database containers or ambiguous sources of truth.
+- **Alternatives:** (a) Thin `memory-mcp` with Markdown + SQLite FTS5 only (lacks bi-temporal fact lineage, entity resolution, and semantic recall); (b) Vector-only DB as source of truth; (c) External Neo4j + Qdrant server containers; (d) First-class `memory-agent` worker hosting embedded **LadybugDB** (authoritative structured/temporal knowledge), **Markdown** (authoritative narrative knowledge), **Chroma `1.5.x` `PersistentClient`** (disposable derived vector index), and domain-split **SQLite WAL** (`memory_meta.db`, `memory_queue.db`, `memory_audit.db`).
+- **Decision:** **Option (d)** *(supersedes earlier FTS5-only staged draft; see [`./memory-agent/adrs.md`](./memory-agent/adrs.md) `MADR-001`–`MADR-012`)*. Disables Deep Agents' cross-thread `/memories/` store and forbids direct specialist-to-memory access (`Specialist -> Master -> Mesh Hub -> memory-agent`).
+- **Consequences:** Coherent bi-temporal + narrative + semantic retrieval inside a single embedded worker process (`butler-memory` UID), 100% rebuildable vector index across embedding upgrades, and tombstone-guaranteed irreversible deletion. LadybugDB and Chroma runtime specifics are gated by Phase `M0` validation POCs ([`./memory-agent/ARCHITECTURE_FREEZE.md`](./memory-agent/ARCHITECTURE_FREEZE.md)).
 
 ---
 
 ## ADR-009: Deterministic HITL Approval Gate Outside LLM Reasoning
 - **Context:** Prompt instructions ("ask before unlocking door") can be bypassed by prompt injection or model error.
-- **Alternatives:** (a) Prompt-only safety; (b) Frontend-only confirmation; (c) Deterministic tool-wrapper `interrupt()` inside `bot-worker` backed by `control.db` `approvals` state and signed Mesh Hub resume tokens.
+- **Alternatives:** (a) Prompt-only safety; (b) Frontend-only confirmation; (c) Deterministic tool-wrapper `interrupt()` inside `bot-worker` backed by `automation.db` `approvals` state and signed Mesh Hub resume tokens.
 - **Decision:** **Option (c).** Maps cleanly onto LangGraph `interrupt()` and A2A `TaskState.input_required`.
 - **Consequences:** High-risk MCP tools cannot execute without an explicit server-verified owner decision from Console or Telegram.
 
@@ -89,11 +92,11 @@
 
 ---
 
-## ADR-011: Thin Vite + React Console with Pure 2D SVG/CSS Bot Village
-- **Context:** Alberto v1's 17-screen Next.js frontend accumulated massive monolith components (`chat.tsx` 2,751 lines) and duplicated server logic.
-- **Alternatives:** (a) Reuse Alberto v1 Next.js console; (b) 3D WebGL/Canvas game engine village; (c) Thin Vite + React SPA with 5 compact views and a pure 2D SVG/CSS Village driven by one `mesh-hub` WebSocket stream.
-- **Decision:** **Option (c).** Zero SSR/Next.js server layer needed for a local-first console; static bundle can even be served directly by FastAPI in production.
-- **Consequences:** Fast builds, small bundle, crisp vector scaling, and strict separation of UI state from Control Plane authority.
+## ADR-011: Thin Dual Clients (Vite + React Web Console & Flutter Mobile App) Over One Shared `/api/v1` Contract
+- **Context:** Alberto v1's 17-screen Next.js frontend accumulated massive monolith components (`chat.tsx` 2,751 lines) and browser-coupled server logic. Butler v2 requires both a desktop Web Console (`console/`) and a native cross-platform **Flutter Mobile App** (`mobile/` for iOS & Android) operating over home Wi-Fi LAN and the owner's Home VPN without backend duplication.
+- **Alternatives:** (a) Reuse Alberto v1 Next.js console + separate mobile BFF API; (b) 3D WebGL/game-engine village; (c) Thin Vite + React SPA (`console/`) and thin Flutter Mobile App (`mobile/`) consuming the **exact same mobile-ready `/api/v1` REST, SSE, and WebSocket contract** (`Bearer` + revocable `client_sessions`, single-use `ws-ticket`, disconnect-safe SSE runs + cursor catch-up).
+- **Decision:** **Option (c).** Zero SSR/Next.js server layer and zero separate mobile BFF; `/api/v1` is built mobile-ready in Phase 0, and both Web and Flutter clients ship in Phase 3 (with Telegram handling background mobile approvals when the app is closed).
+- **Consequences:** Single OpenAPI 3.1 surface for TypeScript and Dart clients, independent per-device token revocation, lock-screen resilience on mobile SSE drops, and strict separation of UI state from Control Plane authority.
 
 ---
 
@@ -107,7 +110,7 @@
 
 ## ADR-013: Dedicated Agent Provisioning Service ("Master Proposes, Platform Validates")
 - **Context:** Manually writing system prompts and permission policies every time a user connects an MCP or OpenAPI integration is tedious, yet allowing the Master LLM to directly write database records or grant permissions violates least privilege.
-- **Alternatives:** (a) Manual prompt/tool authoring only; (b) Let Master write directly to `control.db` and spawn workers; (c) Dedicated Control Plane **Agent Provisioning Service** (`services/provisioning`) that runs discovery, builds immutable Capability Manifests, asks Master for a structured proposal, deterministically validates against security floors, and stages for user review & activation.
+- **Alternatives:** (a) Manual prompt/tool authoring only; (b) Let Master write directly to `registry.db` and spawn workers; (c) Dedicated Control Plane **Agent Provisioning Service** (`services/provisioning`) that runs discovery, builds immutable Capability Manifests, asks Master for a structured proposal, deterministically validates against security floors, and stages for user review & activation.
 - **Decision:** **Option (c).**
 - **Consequences:** Zero-friction onboarding grounded in actual discovered tools (never phantom capabilities), deterministic fallback if Master is unavailable, and hard security boundaries that Master cannot override.
 

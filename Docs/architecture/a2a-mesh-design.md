@@ -11,7 +11,7 @@ Use the **official `a2a-sdk` (`1.4.0`)** strictly for independently running AI a
 
 | Communication Path | Protocol | Justification |
 |---|---|---|
-| **Mesh Hub ↔ Local LLM Bot Workers** (`master`, `home-bot`, `memory-bot`, `research-bot`, etc.) | **A2A v1.0 (`a2a-sdk 1.4.0`)** | Official `AgentCard`, `AgentExecutor`, `DefaultRequestHandler`, `TaskState`, SSE streaming (`tasks/sendSubscribe`), and cancellation (`tasks/cancel`) |
+| **Mesh Hub ↔ Local LLM Bot Workers** (`master`, `memory-agent`, `home-bot`, `research-bot`, etc.) | **A2A v1.0 (`a2a-sdk 1.4.0`)** | Official `AgentCard`, `AgentExecutor`, `DefaultRequestHandler`, `TaskState`, SSE streaming (`tasks/sendSubscribe`), and cancellation (`tasks/cancel`) |
 | **Mesh Hub ↔ External / Remote Agents** (LAN Pi, NAS, ADK/LangGraph agent) | **A2A v1.0 (`a2a-sdk 1.4.0`)** | Native cross-framework interoperability via standard `/.well-known/agent-card.json` |
 | **Master / Child → Tools & Deterministic JS Helpers** | **MCP (`mcp 2.3.0`)** | Zero A2A overhead for 5ms pure functions (`json-to-md-table`) or external tool integrations (`ha-mcp`, Gmail, Docker) |
 | **Channels (`telegram`, `console`) ↔ Mesh Hub** | **FastAPI HTTP / SSE / WebSocket** | Thin non-LLM ingestion, instant acks, and real-time 2D Village telemetry |
@@ -32,7 +32,7 @@ Use the **official `a2a-sdk` (`1.4.0`)** strictly for independently running AI a
 
 ### 2.2 First-Class Agent Metadata & Registry Directory (Metadata-Driven Routing)
 
-Every registered agent maintains a structured, lightweight **Registry Metadata Record** combining standard A2A `AgentCard` fields (`name`, `description`, `skills[].tags`) with Control Plane metadata in `control.db` / `mesh-hub`:
+Every registered agent maintains a structured, lightweight **Registry Metadata Record** combining standard A2A `AgentCard` fields (`name`, `description`, `skills[].tags`) with Control Plane metadata in `registry.db` / `mesh-hub`:
 
 ```json
 {
@@ -70,7 +70,7 @@ Additional internal Mesh Hub operational fields: `role` (`master` | `specialist`
 > **Mandatory Separation — Routing Metadata vs Execution Permissions:**
 > - `category` and `tags` **only** help discover candidate agents.
 > - `capabilities` **only** describe supported operations for routing.
-> - `agent_tool_permissions` (inside `control.db` / worker guard) solely governs what tools an agent can execute.
+> - `agent_tool_permissions` (inside `registry.db` / worker guard) solely governs what tools an agent can execute.
 > - `mesh-hub` solely enforces inter-agent communication permissions and hop limits.
 > - **A tag, category, or capability string NEVER acts as an authorisation grant.** Adding `"admin"` or `"unlock_doors"` to a bot's tags grants zero additional execution permissions.
 
@@ -81,7 +81,7 @@ Additional internal Mesh Hub operational fields: `role` (`master` | `specialist`
 1. **Worker Startup:** `launcher` spawns a worker with an ephemeral `WORKER_BEARER_TOKEN`, a `HUB_REGISTRATION_TOKEN`, and its assigned loopback port.
 2. **Registration:** Once FastAPI + MCP clients initialize, the worker calls `POST http://127.0.0.1:8000/internal/registry/register` with its `bot_id`, `worker_instance_id`, and loopback URL. `mesh-hub` immediately fetches and validates `GET http://127.0.0.1:<port>/.well-known/agent-card.json` using the official A2A card parser and transitions the bot to `online`.
 3. **Heartbeats:** Every **15 seconds**, the worker posts a lightweight heartbeat (`{worker_instance_id, active_tasks, mcp_health}`). `mesh-hub` also tracks active A2A call health.
-4. **Offline Detection:** If no heartbeat is received within **45 seconds** (3 missed beats) or an A2A call gets `ConnectionRefused`, `mesh-hub` transitions the bot to `offline`, updates `worker_instances` in `control.db`, and broadcasts `bot.status_changed(offline)` to the 2D Village WebSocket.
+4. **Offline Detection:** If no heartbeat is received within **45 seconds** (3 missed beats) or an A2A call gets `ConnectionRefused`, `mesh-hub` transitions the bot to `offline`, updates `worker_instances` in `runtime_state.db`, and broadcasts `bot.status_changed(offline)` to the 2D Village WebSocket.
 5. **Graceful Deregistration:** On `SIGTERM` (UI disable, delete, or config reload), the worker calls `POST /internal/registry/deregister` so Master stops routing immediately with zero stale-heartbeat window.
 
 ---
@@ -124,7 +124,7 @@ Every request entering `mesh-hub` carries an immutable **Hub-managed envelope** 
 |---|---|---|
 | `submitted` | Log delegation start in `activity_log` | Packet launches along `Master → Child` road |
 | `working` | Stream `TaskStatusUpdateEvent` / `TaskArtifactUpdateEvent` to caller | Villager shows animated speech bubble |
-| `input-required` | Create pending row in `control.db` `approvals`, notify Telegram + Console | Villager raises amber `!` flag |
+| `input-required` | Create pending row in `automation.db` `approvals`, notify Telegram + Console/Flutter | Villager raises amber `!` flag |
 | `completed` | Return final artifact to Master/User, emit return packet | Return packet animates; villager returns to `idle` |
 | `failed` | Sanitize error, log failure, return graceful error to Master/User | Brief error indicator; check worker health |
 | `canceled` | Forward `tasks/cancel` to worker, close SSE stream cleanly | Villager returns to `idle` |

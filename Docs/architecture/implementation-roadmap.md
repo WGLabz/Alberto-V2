@@ -9,7 +9,36 @@
 
 1. **Every phase ships a working, independently testable system.**
 2. **Phase 0 requires ZERO Phase 2–4 features:** No Telegram adapter, no Event Bridge, no 2D Village UI, no Deep Agents, no Vector/Graph memory, and no Remote A2A agents are needed to pass Phase 0 acceptance.
-3. **Measure before scaling:** Run 4 tiny POC scripts at the start of Phase 0 to validate assumptions before writing production modules.
+3. **Measure before scaling:** Run focused POC scripts at the start of Phase 0 / `M0` to validate assumptions before writing production modules.
+
+### 1.1 Canonical Repository & Monorepo Layout (`alberto` · `ALBERTO_*`)
+
+```text
+Alberto V2/
+├── Docs/architecture/                  # Frozen system & memory-agent architecture specs
+├── pyproject.toml                      # Single uv workspace / root 'alberto' Python 3.12+ package
+├── uv.lock                             # Pinned reproducible lockfile
+├── src/alberto/
+│   ├── core/                           # Config (ALBERTO_*), MultiFernet vault, SQLite runner, SSRF, ULIDs
+│   ├── hub/                            # Mesh Hub, /api/v1 REST/SSE/WS, QR pairing, scheduler, JSHelperRunner
+│   ├── provisioning/                   # MCP/OpenAPI discovery, Capability Manifests, drift & validation
+│   ├── launcher/                       # Process supervisor, loopback port pool, scoped env & UID drop
+│   ├── worker/                         # Reusable bot-worker (A2A server, master_graph, langgraph_agent, MCP guard)
+│   ├── memory/                         # First-class memory-agent (13 modules: LadybugDB, Chroma, Markdown, outbox)
+│   ├── events/                         # Deterministic Event Bridge & scheduled_jobs runner
+│   └── channels/                       # Deterministic Telegram (Phase 2) & WhatsApp (Phase 4) adapters
+├── migrations/                         # Forward-only numbered SQL per domain-split SQLite DB
+│   ├── control/{registry,vault,auth,automation,runtime_state,audit_logs}/
+│   ├── bot/sessions/
+│   └── memory/{meta,queue,audit}/
+├── mcps/
+│   ├── tasks-mcp/                      # Self-contained Phase 0 Productivity MCP server
+│   └── http-tool-proxy/                # Validated SSRF-guarded OpenAPI/REST MCP boundary
+├── console/                            # Phase 3 Vite + React + TypeScript SPA (2D SVG Bot Village)
+├── mobile/                             # Phase 3 Flutter iOS/Android app (consumes identical /api/v1)
+├── scripts/pocs/                       # Phase 0 & Phase M0 validation POC scripts
+└── tests/{unit,protocol,security,fault}/
+```
 
 ---
 
@@ -28,33 +57,33 @@ Before scaffolding the application codebase, run 3 focused Phase 0 validation ex
 
 ## 3. Dependency-Ordered Phases
 
-### Phase 0 — Working Core Spine & First Provisioned Integration
-**Goal:** End-to-end integration onboarding (`Home Assistant` MCP instance → Capability Manifest → Master-proposed Layer 2 config → Provisioning validation → active `Home Agent`), Master → Mesh Hub → Home Agent → MCP → HA loop, direct Child chat, isolated restart, checkpoint recovery, and star-topology enforcement — driven via Control API / Swagger / CLI (zero frontend required yet).
+### Phase 0 — Working Core Spine & First Provisioned Productivity Integration
+**Goal:** End-to-end integration onboarding (`Productivity / Tasks-Notes` local MCP instance → Capability Manifest → Master-proposed Layer 2 config → Provisioning validation → active Specialist Agent; keeping Home Assistant strictly optional), `Master → Mesh Hub → Specialist Agent → MCP → Result` loop, direct Child chat, isolated restart, checkpoint recovery, and star-topology enforcement — driven via `/api/v1` / Swagger / CLI (`alberto` package, `ALBERTO_*` env prefix).
 
 - **Deliverables:**
-  1. `control.db` SQLite schema (14 normalized tables including `llm_endpoints` for per-agent LLM selection + `GET /api/v1/llm-endpoints/{id}/models` discovery, separating `integration_instances` & `agents` with DB-enforced 1:1 unique index, WAL mode, numbered SQL migrations, `MultiFernet` `integration_credentials` encryption).
+  1. `data/control/*.db` domain-split SQLite WAL schemas (18 tables across 6 small `.db` files: `registry.db` [9 FK-linked config tables], `vault.db` [`MultiFernet` secrets], `auth.db` [Argon2id + `client_sessions`], `automation.db` [schedules, rules, approvals, files], `runtime_state.db` [ephemeral heartbeats], `audit_logs.db` [rotatable `activity_log`], with numbered SQL migrations per DB).
   2. `services/provisioning` (MVP): MCP discovery (`tools/list` + conservative read/write/destructive classification), immutable `integration_manifests` + `integration_tools`, Master structured-output proposal (`ProposedAgentConfig`), deterministic platform validation, 3-layer prompt assembly (`Layer 1 + Layer 2 + Layer 3`), and agent activation.
   3. `services/bot-worker` supporting `master_graph` (`StateGraph` + `Send`) and `langgraph_agent` (`langchain.agents.create_agent`), canonical `init_chat_model`, official `mcp 2.3.0` client + `agent_tool_permissions` allowlist wrapper, per-bot `AsyncSqliteSaver` (`checkpoints.db`) + `sessions.db`, and official `a2a-sdk 1.4.0` server.
   4. `services/launcher` (isolated env injection, ephemeral per-worker tokens, loopback port allocation, single-agent hot-reload, crash backoff).
-  5. `services/mesh-hub` (A2A Hub & Registry, heartbeats, 4-state roster, Master-only `/internal/mcp/master`, direct `/api/v1/chat/{agent_id}` SSE proxy, Control CRUD API).
+  5. `services/mesh-hub` (A2A Hub & Registry, heartbeats, 4-state roster, Master-only `/internal/mcp/master`, and **mobile-ready `/api/v1` contract** per [api-v1-design.md](./api-v1-design.md): single-owner setup + QR pairing, `Idempotency-Key`, `/api/v1/bootstrap`, `/api/v1/files`, `/api/v1/schedules`, `ws-ticket`, disconnect-safe SSE proxy, `?after_id=` cursor catch-up, and OpenAPI 3.1 schema).
 - **Phase 0 Acceptance Criteria:**
-  - Connecting a Home Assistant MCP instance automatically generates Manifest v1, gets a Master-proposed Layer 2 prompt referencing only discovered HA tools, validates permissions, and activates `Home Agent`.
-  - `User (API) → Master → Mesh Hub → Home Agent → ha-mcp → Home Assistant → Result → User` passes end-to-end.
-  - Direct `User → Mesh Hub → Home Agent` SSE chat works with 0 Master LLM hops.
-  - Stopping `Home Agent` causes Master to reply *"Home Agent is offline right now"* without affecting Master.
-  - Disconnecting the HA integration cleanly revokes/wipes credentials, stops `Home Agent`, deregisters from `mesh-hub`, and marks the agent `detached` while preserving session history.
-  - Restarting `Home Agent` preserves `sessions.db` and resumes a paused `interrupt()` checkpoint cleanly.
-  - Security smoke tests pass: `Home Agent` receives `403` on `/internal/mcp/master`, `401` on sibling A2A ports, and `EACCES` on `control.db` (Linux deployment).
+  - Connecting a Productivity / Custom MCP instance automatically generates Manifest v1, gets a Master-proposed Layer 2 prompt referencing only discovered MCP tools, validates permissions, and activates the specialist agent (`Tasks Agent`).
+  - `User (/api/v1) → Master → Mesh Hub → Tasks Agent → tasks-mcp → Result → User` passes end-to-end.
+  - Direct `User → Mesh Hub → Tasks Agent` SSE chat works with 0 Master LLM hops (and continues cleanly in background if client SSE disconnects).
+  - Stopping `Tasks Agent` causes Master to reply *"Tasks Agent is offline right now"* without affecting Master.
+  - Disconnecting the integration cleanly revokes/wipes credentials, stops `Tasks Agent`, deregisters from `mesh-hub`, and marks the agent `detached` while preserving session history.
+  - Restarting `Tasks Agent` preserves `sessions.db` and resumes a paused `interrupt()` checkpoint cleanly.
+  - Security smoke tests pass: `Tasks Agent` receives `403` on `/internal/mcp/master`, `401` on sibling A2A ports, and `EACCES` on `data/control/*.db` (Linux deployment).
 
 ---
 
-### Phase 1 — Multi-Instance Integrations, OpenAPI Boundary, Memory & Selective Deep Agents
-**Goal:** Prove true multi-instance isolation (e.g., Personal Gmail + Work Gmail), add OpenAPI/HTTP integration discovery via `http-tool-proxy`, add built-in `memory-bot` (Markdown + FTS5), parallel briefings, and opt-in Deep Agents.
+### Phase 1 — Multi-Instance Integrations, OpenAPI Boundary, First-Class Memory Agent & Selective Deep Agents
+**Goal:** Prove true multi-instance isolation (e.g., Personal Gmail + Work Gmail), add OpenAPI/HTTP integration discovery via `http-tool-proxy`, ship the first-class **`memory-agent`** ([memory-agent/README.md](./memory-agent/README.md) Phases `M0`–`M2`: LadybugDB + Markdown + derived Chroma + SQLite outbox), parallel briefings, and opt-in Deep Agents.
 
 - **Deliverables:**
   1. **Multi-Instance Provisioning & OAuth 2.1 PKCE:** Connect two Gmail accounts (`gmail-personal`, `gmail-work`) + Google Calendar; verify separate credentials, separate prompts, and accurate Master disambiguation.
   2. **OpenAPI / HTTP Discovery & `mcps/http-tool-proxy`:** Import OpenAPI 3.x spec, classify endpoints (`GET` read vs `POST/PUT` write vs `DELETE` destructive), user endpoint selection, SSRF-guarded out-of-band auth injection.
-  3. **`mcps/memory-mcp` + `memory-bot`:** Built-in active household memory (Markdown `.md` + SQLite FTS5 + `.trash/`).
+  3. **First-Class `memory-agent` (Phases `M0`–`M2`):** Embedded LadybugDB structured/bi-temporal graph + Markdown narrative store + derived Chroma `1.5.x` vector index + domain-split `ops/{memory_meta,memory_queue,memory_audit}.db`, accessed strictly via `Master -> Mesh Hub -> memory-agent` (see [memory-agent/implementation-roadmap.md](./memory-agent/implementation-roadmap.md)).
   4. **3-Layer Prompt Versioning & Rollback:** `agent_prompt_versions` history tracking `master_generated` vs `user_edited`, Layer 3 preservation, and 1-click rollback.
   5. **Master Parallel Fan-Out & Opt-In Deep Agents:** Master `Send` concurrent A2A briefings with partial-failure resilience; opt-in `deep_agent` adapter (`deepagents 0.7.45`, locked to `StateBackend`) for `research-bot`.
 - **Phase 1 Acceptance Criteria:**
@@ -70,10 +99,10 @@ Before scaffolding the application codebase, run 3 focused Phase 0 validation ex
 
 - **Deliverables:**
   1. **10-Step Integration Change & Drift Pipeline:** Periodic/manual rediscovery, manifest `vN → vN+1` diff, automatic quarantine (`enabled=0`) of newly added `write`/`destructive` tools, non-destructive Master Layer 2 regeneration (`status='proposed'`, Layer 3 untouched), and stale-checkpoint `schema_changed` invalidation.
-  2. **HITL Approval Engine:** Full `LangGraph interrupt()` ↔ A2A `input-required` ↔ `control.db` `approvals` (with `tool_args_hash` anti-TOCTOU check) ↔ signed Resume flow.
+  2. **HITL Approval Engine:** Full `LangGraph interrupt()` ↔ A2A `input-required` ↔ `automation.db` `approvals` (with `tool_args_hash` anti-TOCTOU check) ↔ signed Resume flow.
   3. **Telegram Adapter (Non-LLM):** Long-polling, strict `chat_id` allowlist, <50ms non-LLM ack + `request_id` message edit, direct-child `/<alias>` shortcut, HMAC-signed inline Approve/Deny buttons.
-  4. **`services/event-bridge`:** HA WebSocket + MQTT + HMAC-signed webhooks, deterministic `event_rules` (debounce, dedupe, quiet hours), escalating strictly through `mesh-hub` (`max_hops=1`).
-  5. **Automated Security & Recovery Suite:** Prompt-injection cross-bot tests, SSRF tests, approval-bypass tests, crash-loop circuit breaker tests.
+  4. **`services/event-bridge` & Deterministic Scheduler:** HA WebSocket + MQTT + HMAC-signed webhooks + due `scheduled_jobs` (`once` conversational reminders & `cron` briefings created via `master` or `/api/v1/schedules`), deterministic `event_rules` (debounce, dedupe, quiet hours), escalating strictly through `mesh-hub` (`/internal/events/dispatch`, `max_hops=1`).
+  5. **Automated Security, Whole-System Backup & Recovery Suite:** Unified passphrase-encrypted system backup/restore (`POST /api/v1/system/backups` to `ALBERTO_BACKUP_DIR`), prompt-injection cross-bot tests, SSRF tests, approval-bypass tests, crash-loop circuit breaker tests.
 - **Phase 2 Acceptance Criteria:**
   - Upstream MCP adding a new `destructive` tool quarantines it (`enabled=0`) and surfaces a proposed Layer 2 prompt diff without overwriting Layer 3 user edits.
   - High-risk action (`unlock_door` or `gmail_send_message`) pauses in `input-required`, posts Telegram Approve/Deny buttons, verifies argument hash on resume, and aborts cleanly on Deny/expiry.
@@ -81,17 +110,19 @@ Before scaffolding the application codebase, run 3 focused Phase 0 validation ex
 
 ---
 
-### Phase 3 — Butler Console: Marketplace, Provisioning Wizard & 2D Bot Village
-**Goal:** Ship the lightweight Vite + React web interface uniting Integration Marketplace, Automatic Agent Provisioning Review, and the live 2D SVG Bot Village.
+### Phase 3 — Butler Web Console (`console/`) & Flutter Mobile App (`mobile/`)
+**Goal:** Ship both the lightweight Vite + React web interface and the cross-platform **Flutter Mobile App (iOS/Android)** over the shared `/api/v1` REST/SSE/WS contract (operating seamlessly over LAN and Home VPN).
 
 - **Deliverables:**
-  1. `mesh-hub` WebSocket telemetry stream (`WS /api/v1/ws/village`).
+  1. `mesh-hub` WebSocket telemetry stream (`WS /api/v1/ws/village?ticket=...&since_event_id=...`).
   2. Vite + React SPA (`console/`) with 5 compact views:
      - **2D SVG/CSS Bot Village** (Master in town square, 1 villager cottage per connected integration instance on star roads, Tool Shed, live `working` / `message_in_flight` / `input_required` amber `!` / `offline` `zzz` states, click-to-chat drawer).
      - **Integration Marketplace & Provisioning Review Wizard** (connect integration → live tool discovery → edit name/Layer 2/Layer 3/model/tool permissions → 1-click Activate drops new cottage live into the Village; Disconnect/Reconnect controls).
      - **Chat Workspace** (Master default + instant direct specialist switcher + SSE streaming).
      - **Approvals, Drift Diffs & Activity Feed** (1-click Approve/Deny + side-by-side Layer 2 regeneration diff approval).
-     - **Memory & Prompt Inspector** (`memory-bot` `.md` viewer/editor + `agent_prompt_versions` rollback).
+     - **Memory & Prompt Inspector** (`memory-agent` Graph/Timeline/Markdown browser, conflict resolver & sync status via `mesh-hub`, plus `agent_prompt_versions` rollback).
+  3. **Flutter Mobile App (`mobile/` — iOS & Android, zero separate BFF):**
+     - Consumes exact same `/api/v1/*` endpoints and `WS /api/v1/ws/village` stream using `flutter_secure_storage` (`client_sessions` Bearer/refresh), compact mobile Village/Roster view, Master + direct-specialist SSE chat with lock-screen resume (`?after_id=` catch-up), 1-tap HITL Approval Cards (complemented by Telegram when app is closed), per-bot LLM model switcher, and Memory Inspector.
 - **Phase 3 Acceptance Criteria:**
   - Connecting a second Gmail account in the Marketplace walks through discovery → Master-generated preview → user review → spawns a second Gmail cottage live in the 2D Village without restarting Master.
   - Telegram `"How many lights are on?"` visibly animates `Telegram Gate → Master → Home Agent → Master → Telegram` in real time.
@@ -105,9 +136,8 @@ Before scaffolding the application codebase, run 3 focused Phase 0 validation ex
 - **Deliverables:**
   1. **Deterministic JS Helpers (`kind=function`):** Zero-permission Deno/QuickJS sandbox + `helpers-mcp` shared with Master and Children + Tool Shed UI editor.
   2. **Remote A2A Agents (`kind=a2a_remote`):** SSRF-guarded external A2A onboarding (`/.well-known/agent-card.json`), periodic health polling, remote untrusted zone enforcement.
-  3. **Optional Vector Search (`memory-mcp`):** `sqlite-vec` + local FastEmbed hybrid RRF index over existing `.md` files (only if FTS5 misses justify it).
-  4. **Gated Knowledge Graph (`memory-mcp`):** Lightweight SQLite `entities`/`relations` tables derived from Markdown (only if multi-hop queries justify it).
-  5. **Additional Channels:** WhatsApp adapter / Voice ingress reusing `/api/v1/ingest`.
+  3. **`memory-agent` Phase `M4` Deep Synthesis:** Opt-in `StateBackend`-locked synthesis across large cross-project knowledge bases ([memory-agent/implementation-roadmap.md](./memory-agent/implementation-roadmap.md)).
+  4. **Additional Channels & Server Voice:** WhatsApp adapter (`/internal/channels/whatsapp/ingest`) and optional server-side `/api/v1/audio` STT/TTS complementing phone OS voice dictation.
 
 ---
 
@@ -115,8 +145,8 @@ Before scaffolding the application codebase, run 3 focused Phase 0 validation ex
 
 | Layer | Scope | Tooling | Gate |
 |---|---|---|---|
-| **Unit Tests** | SQLite schema/migrations, `MultiFernet` rotation, SSRF validator, hop-count/trust rules, tool allowlist/HITL wrapper, `event_rules` debounce, `memory-mcp` FTS5 | `pytest` (offline, mocked LLM) | Every commit |
+| **Unit Tests** | SQLite schema/migrations, `MultiFernet` rotation, SSRF validator, hop-count/trust rules, tool allowlist/HITL wrapper, `event_rules` debounce, `memory-agent` bi-temporal/secret/tombstone engines | `pytest` (offline, mocked LLM) | Every commit |
 | **Protocol Contract Tests** | Official `a2a-sdk` Agent Card validation, `tasks/sendSubscribe` streaming, `tasks/cancel`, `mcp` tool discovery | `pytest-asyncio` against local test workers | Every commit |
 | **Security & Isolation Tests** | `403` on child calling Master MCP, `401` on cross-worker A2A, `child_report` hop-limit block, Deep Agents `StateBackend` zero-disk check, JS sandbox escape attempts | Dedicated `tests/security/` suite | Required to exit Phase 0 & Phase 2 |
 | **Fault & Recovery Tests** | `SIGKILL` worker during idle / `working` / `input_required`, crash-loop circuit breaker, partial failure in parallel fan-out | Subprocess harness | Required to exit Phase 0 & Phase 2 |
-| **Frontend Tests** | 2D Village WS state reducer, approval modal, onboarding wizard validation | Vitest + Playwright smoke (Phase 3) | Required to exit Phase 3 |
+| **Client Tests** | 2D Village WS state reducer, approval modal, onboarding wizard validation (`console/` Vitest + Playwright); Dart `/api/v1` OpenAPI contract & reconnect/catch-up widget tests (`mobile/` `flutter test`) | Vitest + Playwright + `flutter test` (Phase 3) | Required to exit Phase 3 |
