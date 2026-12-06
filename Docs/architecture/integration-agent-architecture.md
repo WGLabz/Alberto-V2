@@ -25,6 +25,7 @@ Instead of binding every connected external account into one sprawling agent, Bu
 **Non-integration / Deterministic Exceptions (No Unnecessary LLM Agents):**
 - **Master Agent (`master`):** Pure orchestrator with zero integration instances and zero external credentials.
 - **First-Class Memory Agent (`memory-agent`):** Built-in system agent owning embedded LadybugDB (structured/temporal SoT), Markdown (narrative SoT), derived Chroma vector index, and `ops/{memory_meta,memory_queue,memory_audit}.db` — active without external integration credentials ([memory-agent/README.md](./memory-agent/README.md)).
+- **Out-of-the-Box Browser Agent (`browser-agent`):** Built-in web automation specialist (`builtin=1`, `trust_zone='untrusted_input'`, Phase 2) backed by headless Playwright (`browser-mcp`) with accessibility-tree snapshots, persistent isolated profile (`data/bots/browser-agent/profile/`), SSRF private-network blocking, and HITL form/action gates.
 - **Pure-Purpose LLM Bots** (optional): User-created zero-integration specialists (e.g., `summarizer-bot`, `translator-bot`).
 - **Deterministic Non-Agent Components:** Messaging channels (`telegram-adapter`, future `whatsapp-adapter`), `event-bridge` (MQTT/HA/webhook rules), and sandboxed JS Helpers (`json-to-md-table`) do **not** spawn an LLM agent unless the user explicitly enables an AI-driven specialist for them.
 

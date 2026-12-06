@@ -1,0 +1,47 @@
+# ==============================================================================
+# infra/docker-compose.yml — Single-Deployment Local AI Butler (Alberto v2)
+# Usage:
+#   docker compose -f infra/docker-compose.yml --env-file .env up -d --build
+#   (or via ./scripts/butler.sh docker-up)
+# ==============================================================================
+
+name: alberto-v2
+
+services:
+  butler:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile
+    image: alberto-v2:latest
+    container_name: alberto-butler
+    restart: unless-stopped
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      ALBERTO_ENV: ${ALBERTO_ENV:-production}
+      ALBERTO_HOST: 0.0.0.0
+      ALBERTO_PORT: ${ALBERTO_PORT:-8000}
+      ALBERTO_DATA_DIR: /data
+      ALBERTO_BACKUP_DIR: /data/backups
+      # Connects over LAN to dedicated Apple Silicon Mac mini 16GB running oMLX
+      ALBERTO_DEFAULT_LLM_ENDPOINT_ID: ${ALBERTO_DEFAULT_LLM_ENDPOINT_ID:-omlx-mini}
+      ALBERTO_DEFAULT_LLM_BASE_URL: ${ALBERTO_DEFAULT_LLM_BASE_URL:-http://192.168.1.50:8000/v1}
+      ALBERTO_DEFAULT_LLM_MODEL: ${ALBERTO_DEFAULT_LLM_MODEL:-mlx-community/Qwen3-8B-4bit}
+    ports:
+      # Only Mesh Hub /api/v1 & static UI exposed on LAN / Home VPN; workers stay on 127.0.0.1
+      - "${ALBERTO_PORT:-8000}:8000"
+    volumes:
+      - ../data:/data
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+      - CHOWN
+      - FOWNER
+    shm_size: "256mb"

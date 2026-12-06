@@ -1,0 +1,30 @@
+# Alberto v2 — Product Backlog, Deferred Ideas & Active Risk Register
+
+---
+
+## 1. Active Pre-Code Validation & Risk Register
+
+| ID | Item | Target Gate | Mitigation / Contingency | Status |
+|---|---|---|---|---|
+| `R-01` | Local Windows dev host currently has MS Store `python.exe` stub (`0.0.0.0`) | `P0-01` | Install Python `3.12+` & `uv` via `winget` / official installer | Open |
+| `R-02` | `M0-1`: Verify exact `LadybugDB` PyPI wheel hash (`ladybug` coordinate check) & Parquet `EXPORT DATABASE` on Win11 + Linux | `P1-M0-01` | Wrapped behind `GraphRepository`; SQLite recursive-CTE fallback documented | Open |
+| `R-03` | `M0-2`: Verify Chroma `1.5.x` `PersistentClient` releases NTFS file handles on retired blue/green collection drop | `P1-M0-02` | Wrapped behind `VectorRepository`; `LanceDB` embedded fallback documented | Open |
+| `R-04` | `M0-3` / `POC-3`: Benchmark remote 16 GB Mac mini **oMLX** `json_schema` latency & batch-32 `/v1/embeddings` throughput | `P0-03` / `P1-M0-03` | Tune `max_parallel_delegations=2`, `enable_thinking=false` on fast routers | Open |
+| `R-05` | Mac mini sleep / LAN wake drops inference mid-day | Ops Setup | Set `sudo pmset -a sleep 0` on Mac mini + `3s` connect timeout & `INFERENCE_UNREACHABLE` badge in Hub | Open |
+
+---
+
+## 2. Prioritized Product Backlog (Post-Core Enhancements)
+
+### Priority `P1` — High-Value Near-Term Additions (Slot into Phase 1–3 Once Core Runs)
+- [ ] **`BKL-01` Built-In Provider Presets:** Turnkey Marketplace templates for Google Calendar, Gmail, GitHub, Notion, CalDAV/IMAP, and optional Home Assistant.
+- [ ] **`BKL-02` Neural Reranker Option in `memory-agent`:** Optional hook calling Mac mini oMLX `POST /v1/rerank` on top-20 hybrid candidates if RRF precision needs a boost on long research notes.
+- [ ] **`BKL-03` Worker Idle-Reap Mode:** Optional idle timeout (`ALBERTO_WORKER_IDLE_REAP_SEC`) stopping rarely used specialist workers after `30m` idle and waking them transparently on next A2A request (`<2.5s`).
+- [ ] **`BKL-04` Docker Compose / Linux `systemd` Production Unit (`infra/`):** Single-container Linux image creating `butler-control`, `butler-memory`, and `butler-worker` UIDs with `0600`/`0700` volume init.
+
+### Priority `P2` — Deferred / Icebox (Explicitly Out of MVP Scope per YAGNI)
+- [ ] **`ICE-01` Native Background Mobile Push (`ntfy` / UnifiedPush / FCM):** Deferred — in-app WebSocket + Telegram inline buttons cover Phase 2–3 with zero cloud push accounts.
+- [ ] **`ICE-02` Server-Side `/api/v1/audio` STT & TTS (Local Whisper / Kokoro on Mac mini):** Deferred — Flutter uses native iOS/Android OS voice dictation first.
+- [ ] **`ICE-03` Telegram Supergroup Forum Topics Mode:** Deferred — single bot with `/<alias>` slash prefixes ships first.
+- [ ] **`ICE-04` Multi-User Household Accounts:** Deferred — Butler v2 is single-owner (`usr_primary`), though `memory-agent` `scope='user', owner_id=...` already prevents schema lock-in if ever needed.
+- [ ] **`ICE-05` Cross-Integration Secondary Tool Sharing:** Deferred — strict 1-Integration-Instance = 1-Specialist-Agent (`ADR-012`) enforced by default.

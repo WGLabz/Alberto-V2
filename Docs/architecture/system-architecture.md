@@ -34,7 +34,8 @@ flowchart TD
     subgraph Workers["Isolated Agent Workers (1 Integration Instance = 1 Dedicated Specialist)"]
         MASTER["Master Agent (LangGraph StateGraph — 0 external creds)"]
         MEM["memory-agent (First-Class LangGraph System Agent)"]
-        HOME["Home Agent (LangGraph — home.lan)"]
+        BROW["browser-agent (OOB Playwright — untrusted_input)"]
+        HOME["Home Agent (LangGraph — optional)"]
         GMAILP["Gmail Agent — Personal (LangGraph)"]
         GMAILW["Gmail Agent — Work (LangGraph)"]
         RES["Research Agent (Deep Agents — opt-in)"]
@@ -42,6 +43,7 @@ flowchart TD
 
     subgraph ExecBoundary["Trusted Integration Execution Boundary (Scoped Creds, SSRF & Allowlists)"]
         MMEM["Embedded Memory Stores (LadybugDB + Markdown + Chroma + 3 Ops SQLite DBs)"]
+        MBROW["browser-mcp (Playwright · SSRF Guard · Isolated Profile)"]
         MHA["ha-mcp (Home Assistant)"]
         MMAILP["Gmail MCP (Personal Token)"]
         MMAILW["Gmail MCP (Work Token)"]
@@ -73,6 +75,7 @@ flowchart TD
 
     LAUNCH -. "spawns / hot-reloads" .-> MASTER
     LAUNCH -. "spawns / hot-reloads" .-> MEM
+    LAUNCH -. "spawns / hot-reloads" .-> BROW
     LAUNCH -. "spawns / hot-reloads" .-> HOME
     LAUNCH -. "spawns / hot-reloads" .-> GMAILP
     LAUNCH -. "spawns / hot-reloads" .-> GMAILW
@@ -80,6 +83,7 @@ flowchart TD
 
     HUB <== "A2A v1.0 (Bearer Auth)" ==> MASTER
     HUB <== "A2A v1.0 (Per-Worker Token)" ==> MEM
+    HUB <== "A2A v1.0 (Per-Worker Token)" ==> BROW
     HUB <== "A2A v1.0 (Per-Worker Token)" ==> HOME
     HUB <== "A2A v1.0 (Per-Worker Token)" ==> GMAILP
     HUB <== "A2A v1.0 (Per-Worker Token)" ==> GMAILW
@@ -89,6 +93,7 @@ flowchart TD
     EVB -- "Filtered Domain Events (via Hub Auth)" --> HUB
 
     MEM -- "In-Process Repositories" --> MMEM
+    BROW -- "MCP" --> MBROW
     HOME -- "MCP" --> MHA
     GMAILP -- "MCP" --> MMAILP
     GMAILW -- "MCP" --> MMAILW
@@ -231,7 +236,7 @@ Messaging adapters and event listeners are **strictly non-LLM deterministic serv
   - Optional direct-child prefix (e.g., `/home ...`, `/ops ...`) → routed directly to authorized child via `mesh-hub` (0 Master hops).
   - Instant non-LLM ack message + `request_id` correlation, editing the ack in place on completion.
   - Inline keyboard callbacks (`approve:<id>` / `deny:<id>`) signed with HMAC to resolve HITL approvals.
-- **Web Console (`console/`) & Flutter Mobile App (`mobile/`) (Phase 0 API / Phase 3 Clients):** Both clients consume the **exact same `/api/v1/*` REST, SSE, and WebSocket contract** over home Wi-Fi LAN or the owner's Home VPN (zero public port exposure). Authenticate via unified Bearer access token + revocable per-device refresh token (`client_sessions`). Background HITL approvals when the mobile app is closed route via Telegram initially (with optional FCM/ntfy plug-in later).
+- **Web Console (`ui/`) & Flutter Mobile App (`mobile/`) (Phase 0 API / Phase 3 Clients):** Both clients consume the **exact same `/api/v1/*` REST, SSE, and WebSocket contract** over home Wi-Fi LAN or the owner's Home VPN (zero public port exposure). Authenticate via unified Bearer access token + revocable per-device refresh token (`client_sessions`). Background HITL approvals when the mobile app is closed route via Telegram initially (with optional FCM/ntfy plug-in later).
 - **Future WhatsApp Adapter (Phase 4):** Plugs into `/internal/channels/whatsapp/ingest` + outbound notification interface with zero changes to Master, Children, or `/api/v1`.
 
 ### 4.2 Event Bridge & Deterministic Scheduler (`services/event-bridge`)
@@ -247,7 +252,7 @@ Messaging adapters and event listeners are **strictly non-LLM deterministic serv
 
 ## 5. Client Architecture (Vite + React Web Console & Flutter Mobile App)
 
-Both the Web Console (`console/`, Vite + React + TypeScript) and the Mobile App (`mobile/`, **Flutter** for iOS & Android) are **thin, stateless clients** sharing the **exact same `/api/v1/*` OpenAPI 3.1, SSE, and WebSocket contract** served by `mesh-hub` (specified in full in [api-v1-design.md](./api-v1-design.md)). Neither client holds business logic, permission authority, or direct connections to bot workers or SQLite.
+Both the Web Console (`ui/`, Vite + React + TypeScript) and the Mobile App (`mobile/`, **Flutter** for iOS & Android) are **thin, stateless clients** sharing the **exact same `/api/v1/*` OpenAPI 3.1, SSE, and WebSocket contract** served by `mesh-hub` (specified in full in [api-v1-design.md](./api-v1-design.md)). Neither client holds business logic, permission authority, or direct connections to bot workers or SQLite.
 
 ### 5.1 Single Real-Time Telemetry Contract (`WS /api/v1/ws/village`)
 All 2D Village animations and live feed updates are driven by a small, versioned JSON event stream emitted exclusively by `mesh-hub`:
@@ -282,6 +287,6 @@ Client buttons on both Web and Flutter (Approve, Restart Bot, Save Config, Direc
    - Locking a phone mid-response drops the client SSE stream (`POST /api/v1/chat/{agent_id}`). `mesh-hub` treats SSE disconnect strictly as **viewer detach** — the worker finishes execution in the background and persists messages to `sessions.db` + `activity_log`. Only an explicit `POST /api/v1/tasks/{task_id}/cancel` cancels a run.
    - On foreground resume (`AppLifecycleState.resumed`), Flutter fetches missed deltas via `GET /api/v1/sessions/{id}/messages?after_id=<last_id>` and reconnects `WS /api/v1/ws/village?since_event_id=<last_seq>`.
 4. **Shared OpenAPI 3.1 Contract (`/api/v1/openapi.json`):**
-   - FastAPI's strict Pydantic v2 schemas drive typed client generation for both TypeScript (`console/`) and Dart (`mobile/` `dio` models).
+   - FastAPI's strict Pydantic v2 schemas drive typed client generation for both TypeScript (`ui/`) and Dart (`mobile/` `dio` models).
 5. **In-App Live Approvals + Telegram Background Continuity:**
    - While Flutter is open over LAN / Home VPN, `WS /api/v1/ws/village` pushes live HITL Approval Cards (`POST /api/v1/approvals/{id}/decision`). When the app is closed/suspended by mobile OS, Telegram handles background push & inline approvals with zero third-party push cloud lock-in (optional FCM/ntfy webhook channel can subscribe to the same `approval.created` event later).

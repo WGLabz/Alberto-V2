@@ -93,8 +93,8 @@
 ---
 
 ## ADR-011: Thin Dual Clients (Vite + React Web Console & Flutter Mobile App) Over One Shared `/api/v1` Contract
-- **Context:** Alberto v1's 17-screen Next.js frontend accumulated massive monolith components (`chat.tsx` 2,751 lines) and browser-coupled server logic. Butler v2 requires both a desktop Web Console (`console/`) and a native cross-platform **Flutter Mobile App** (`mobile/` for iOS & Android) operating over home Wi-Fi LAN and the owner's Home VPN without backend duplication.
-- **Alternatives:** (a) Reuse Alberto v1 Next.js console + separate mobile BFF API; (b) 3D WebGL/game-engine village; (c) Thin Vite + React SPA (`console/`) and thin Flutter Mobile App (`mobile/`) consuming the **exact same mobile-ready `/api/v1` REST, SSE, and WebSocket contract** (`Bearer` + revocable `client_sessions`, single-use `ws-ticket`, disconnect-safe SSE runs + cursor catch-up).
+- **Context:** Alberto v1's 17-screen Next.js frontend accumulated massive monolith components (`chat.tsx` 2,751 lines) and browser-coupled server logic. Butler v2 requires both a desktop Web Console (`ui/`) and a native cross-platform **Flutter Mobile App** (`mobile/` for iOS & Android) operating over home Wi-Fi LAN and the owner's Home VPN without backend duplication.
+- **Alternatives:** (a) Reuse Alberto v1 Next.js console + separate mobile BFF API; (b) 3D WebGL/game-engine village; (c) Thin Vite + React SPA (`ui/`) and thin Flutter Mobile App (`mobile/`) consuming the **exact same mobile-ready `/api/v1` REST, SSE, and WebSocket contract** (`Bearer` + revocable `client_sessions`, single-use `ws-ticket`, disconnect-safe SSE runs + cursor catch-up).
 - **Decision:** **Option (c).** Zero SSR/Next.js server layer and zero separate mobile BFF; `/api/v1` is built mobile-ready in Phase 0, and both Web and Flutter clients ship in Phase 3 (with Telegram handling background mobile approvals when the app is closed).
 - **Consequences:** Single OpenAPI 3.1 surface for TypeScript and Dart clients, independent per-device token revocation, lock-screen resilience on mobile SSE drops, and strict separation of UI state from Control Plane authority.
 

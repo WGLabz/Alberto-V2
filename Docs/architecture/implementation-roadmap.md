@@ -15,29 +15,57 @@
 
 ```text
 Alberto V2/
-├── Docs/architecture/                  # Frozen system & memory-agent architecture specs
-├── pyproject.toml                      # Single uv workspace / root 'alberto' Python 3.12+ package
-├── uv.lock                             # Pinned reproducible lockfile
-├── src/alberto/
-│   ├── core/                           # Config (ALBERTO_*), MultiFernet vault, SQLite runner, SSRF, ULIDs
-│   ├── hub/                            # Mesh Hub, /api/v1 REST/SSE/WS, QR pairing, scheduler, JSHelperRunner
-│   ├── provisioning/                   # MCP/OpenAPI discovery, Capability Manifests, drift & validation
-│   ├── launcher/                       # Process supervisor, loopback port pool, scoped env & UID drop
-│   ├── worker/                         # Reusable bot-worker (A2A server, master_graph, langgraph_agent, MCP guard)
-│   ├── memory/                         # First-class memory-agent (13 modules: LadybugDB, Chroma, Markdown, outbox)
-│   ├── events/                         # Deterministic Event Bridge & scheduled_jobs runner
-│   └── channels/                       # Deterministic Telegram (Phase 2) & WhatsApp (Phase 4) adapters
-├── migrations/                         # Forward-only numbered SQL per domain-split SQLite DB
-│   ├── control/{registry,vault,auth,automation,runtime_state,audit_logs}/
-│   ├── bot/sessions/
-│   └── memory/{meta,queue,audit}/
-├── mcps/
-│   ├── tasks-mcp/                      # Self-contained Phase 0 Productivity MCP server
-│   └── http-tool-proxy/                # Validated SSRF-guarded OpenAPI/REST MCP boundary
-├── console/                            # Phase 3 Vite + React + TypeScript SPA (2D SVG Bot Village)
-├── mobile/                             # Phase 3 Flutter iOS/Android app (consumes identical /api/v1)
-├── scripts/pocs/                       # Phase 0 & Phase M0 validation POC scripts
-└── tests/{unit,protocol,security,fault}/
+├── .env.example                        # Shared root env template across backend/, ui/, mobile/ & scripts/
+├── .gitignore                          # Tracks data/**/.gitkeep skeleton; ignores all runtime DBs & secrets
+├── .gitattributes                      # Enforces LF line endings on scripts/butler.sh & cross-OS sources
+├── Docs/
+│   ├── README.md                       # Project & stack overview
+│   └── architecture/                   # Frozen system & memory-agent architecture specs (32 docs)
+├── backend/                            # Self-contained Python 3.12+ backend
+│   ├── pyproject.toml                  # Canonical 'alberto' package & optional [cloud,deepagents] extras
+│   ├── requirements.txt                # Runtime dependencies
+│   ├── requirements-dev.txt            # Test, benchmark & lint dependencies
+│   ├── src/alberto/
+│   │   ├── api/{v1,internal}/          # FastAPI routers: shared /api/v1 (Web+Flutter) & /internal (Hub/Adapters)
+│   │   ├── models/{api,domain,llm}/    # Pydantic v2 schemas: /api/v1 DTOs, domain models & LLM json_schema outputs
+│   │   ├── core/                       # Config (ALBERTO_*), MultiFernet vault, SQLite runner, SSRF, ULIDs
+│   │   ├── hub/                        # A2A mesh routing, heartbeat tracker, Village WS broker
+│   │   ├── provisioning/               # MCP/OpenAPI discovery, Capability Manifests, drift & validation
+│   │   ├── launcher/                   # Process supervisor, loopback port pool, scoped env & UID drop
+│   │   ├── worker/                     # Reusable bot-worker shell (A2A server, ModelFactory, MCP guard)
+│   │   ├── agents/                     # 3 Agent Types: Butler (Master), Bots (OOB/Blueprints), Helpers (JS)
+│   │   │   ├── butler/                 # Butler — OOB Master Agent StateGraph + Layer 1 prompt
+│   │   │   ├── bots/{memory,browser,blueprints}/ # OOB Memory & Browser bots + dormant provider blueprints
+│   │   │   └── helpers/{runner,builtin}/ # Non-LLM deterministic JS Deno sandbox + helpers-mcp + OOB helpers
+│   │   ├── events/                     # Deterministic Event Bridge & scheduled_jobs runner
+│   │   └── channels/                   # Deterministic Telegram & future WhatsApp adapters
+│   ├── migrations/{control,bot,memory}/
+│   └── mcps/{tasks-mcp,http-tool-proxy,browser-mcp}/
+├── ui/                                 # Self-contained Vite + React + TypeScript Web App (2D SVG Bot Village)
+│   ├── package.json
+│   ├── tsconfig.json
+│   └── src/{api,components,views,village,stores}/
+├── mobile/                             # Self-contained Flutter iOS/Android App (consumes identical /api/v1)
+│   ├── pubspec.yaml
+│   └── lib/{api,features,shared}/
+├── tests/                              # Unified test suites across the entire stack
+│   ├── backend/{unit,protocol,security,fault}/
+│   ├── ui/{unit,e2e}/
+│   ├── mobile/
+│   └── integration/
+├── infra/                              # Container & deployment definitions
+│   ├── Dockerfile                      # Multi-stage build (ui/ static dist + Python 3.12 + 3 Linux UIDs)
+│   └── docker-compose.yml              # Single-container deployment mounting ../data & ../.env
+├── scripts/                            # All operational scripts & interactive operator CLI
+│   ├── butler.sh                       # Interactive menu & subcommand runner (dev, setup, pocs, migrate, test...)
+│   └── {pocs,db,ops}/
+└── data/                               # Runtime persistent volume skeleton (.gitkeep tracked; data gitignored)
+    ├── control/                        # registry.db, vault.db, auth.db, automation.db, runtime_state.db, audit_logs.db
+    ├── bots/                           # <bot_id>/{checkpoints.db, sessions.db, *.md user/config bot prompts}
+    ├── helpers/                        # User-authored deterministic JS helper scripts (.js)
+    ├── files/                          # /api/v1/files staged attachments
+    ├── backups/                        # Default ALBERTO_BACKUP_DIR encrypted whole-system archives
+    └── memory/{markdown,graph,ops,journal,index/chroma,staging,backups}/
 ```
 
 ---
@@ -102,7 +130,8 @@ Before scaffolding the application codebase, run 3 focused Phase 0 validation ex
   2. **HITL Approval Engine:** Full `LangGraph interrupt()` ↔ A2A `input-required` ↔ `automation.db` `approvals` (with `tool_args_hash` anti-TOCTOU check) ↔ signed Resume flow.
   3. **Telegram Adapter (Non-LLM):** Long-polling, strict `chat_id` allowlist, <50ms non-LLM ack + `request_id` message edit, direct-child `/<alias>` shortcut, HMAC-signed inline Approve/Deny buttons.
   4. **`services/event-bridge` & Deterministic Scheduler:** HA WebSocket + MQTT + HMAC-signed webhooks + due `scheduled_jobs` (`once` conversational reminders & `cron` briefings created via `master` or `/api/v1/schedules`), deterministic `event_rules` (debounce, dedupe, quiet hours), escalating strictly through `mesh-hub` (`/internal/events/dispatch`, `max_hops=1`).
-  5. **Automated Security, Whole-System Backup & Recovery Suite:** Unified passphrase-encrypted system backup/restore (`POST /api/v1/system/backups` to `ALBERTO_BACKUP_DIR`), prompt-injection cross-bot tests, SSRF tests, approval-bypass tests, crash-loop circuit breaker tests.
+  5. **Out-of-the-Box `browser-agent` (`mcps/browser-mcp`):** Headless Playwright MCP using accessibility-tree snapshots first (optional VLM screenshots), lazy-spawn/idle-reap Chromium, persistent isolated profile (`data/bots/browser-agent/profile/`), hard SSRF route blocking (loopback + RFC1918 LAN), HITL `interrupt()` gates on form submits/uploads/downloads, and CAPTCHA `input_required` pause.
+  6. **Automated Security, Whole-System Backup & Recovery Suite:** Unified passphrase-encrypted system backup/restore (`POST /api/v1/system/backups` to `ALBERTO_BACKUP_DIR`), prompt-injection cross-bot tests (including malicious web page -> `browser-agent` containment), SSRF tests, approval-bypass tests, crash-loop circuit breaker tests.
 - **Phase 2 Acceptance Criteria:**
   - Upstream MCP adding a new `destructive` tool quarantines it (`enabled=0`) and surfaces a proposed Layer 2 prompt diff without overwriting Layer 3 user edits.
   - High-risk action (`unlock_door` or `gmail_send_message`) pauses in `input-required`, posts Telegram Approve/Deny buttons, verifies argument hash on resume, and aborts cleanly on Deny/expiry.
@@ -110,12 +139,12 @@ Before scaffolding the application codebase, run 3 focused Phase 0 validation ex
 
 ---
 
-### Phase 3 — Butler Web Console (`console/`) & Flutter Mobile App (`mobile/`)
+### Phase 3 — Butler Web Console (`ui/`) & Flutter Mobile App (`mobile/`)
 **Goal:** Ship both the lightweight Vite + React web interface and the cross-platform **Flutter Mobile App (iOS/Android)** over the shared `/api/v1` REST/SSE/WS contract (operating seamlessly over LAN and Home VPN).
 
 - **Deliverables:**
   1. `mesh-hub` WebSocket telemetry stream (`WS /api/v1/ws/village?ticket=...&since_event_id=...`).
-  2. Vite + React SPA (`console/`) with 5 compact views:
+  2. Vite + React SPA (`ui/`) with 5 compact views:
      - **2D SVG/CSS Bot Village** (Master in town square, 1 villager cottage per connected integration instance on star roads, Tool Shed, live `working` / `message_in_flight` / `input_required` amber `!` / `offline` `zzz` states, click-to-chat drawer).
      - **Integration Marketplace & Provisioning Review Wizard** (connect integration → live tool discovery → edit name/Layer 2/Layer 3/model/tool permissions → 1-click Activate drops new cottage live into the Village; Disconnect/Reconnect controls).
      - **Chat Workspace** (Master default + instant direct specialist switcher + SSE streaming).
@@ -149,4 +178,4 @@ Before scaffolding the application codebase, run 3 focused Phase 0 validation ex
 | **Protocol Contract Tests** | Official `a2a-sdk` Agent Card validation, `tasks/sendSubscribe` streaming, `tasks/cancel`, `mcp` tool discovery | `pytest-asyncio` against local test workers | Every commit |
 | **Security & Isolation Tests** | `403` on child calling Master MCP, `401` on cross-worker A2A, `child_report` hop-limit block, Deep Agents `StateBackend` zero-disk check, JS sandbox escape attempts | Dedicated `tests/security/` suite | Required to exit Phase 0 & Phase 2 |
 | **Fault & Recovery Tests** | `SIGKILL` worker during idle / `working` / `input_required`, crash-loop circuit breaker, partial failure in parallel fan-out | Subprocess harness | Required to exit Phase 0 & Phase 2 |
-| **Client Tests** | 2D Village WS state reducer, approval modal, onboarding wizard validation (`console/` Vitest + Playwright); Dart `/api/v1` OpenAPI contract & reconnect/catch-up widget tests (`mobile/` `flutter test`) | Vitest + Playwright + `flutter test` (Phase 3) | Required to exit Phase 3 |
+| **Client Tests** | 2D Village WS state reducer, approval modal, onboarding wizard validation (`ui/` Vitest + Playwright); Dart `/api/v1` OpenAPI contract & reconnect/catch-up widget tests (`mobile/` `flutter test`) | Vitest + Playwright + `flutter test` (Phase 3) | Required to exit Phase 3 |

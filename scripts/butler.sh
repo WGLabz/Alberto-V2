@@ -1,0 +1,146 @@
+#!/usr/bin/env bash
+# ==============================================================================
+# scripts/butler.sh — Unified CLI & Interactive Menu for Alberto v2
+#
+# Self-contained layout:
+#   backend/   Python 3.12+ Control Plane, Workers, Memory Agent, MCPs, Migrations
+#   ui/        Vite + React + TypeScript Web App & 2D SVG Bot Village
+#   mobile/    Flutter iOS/Android Mobile App (shared /api/v1)
+#   data/      Domain-split SQLite WAL DBs, LadybugDB, Markdown, Chroma, Backups
+#   Docs/      Architecture & ADR specifications
+#   scripts/   Operational scripts, POCs & this interactive CLI
+#
+# Usage:
+#   ./scripts/butler.sh              -> Launch interactive menu
+#   ./scripts/butler.sh <command>    -> Run command directly (e.g. butler.sh dev)
+# ==============================================================================
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+BACKEND_DIR="${ROOT_DIR}/backend"
+UI_DIR="${ROOT_DIR}/ui"
+MOBILE_DIR="${ROOT_DIR}/mobile"
+DATA_DIR="${ROOT_DIR}/data"
+TESTS_DIR="${ROOT_DIR}/tests"
+INFRA_DIR="${ROOT_DIR}/infra"
+
+# Load shared root .env if present
+if [[ -f "${ROOT_DIR}/.env" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "${ROOT_DIR}/.env"
+  set +a
+fi
+
+cmd_setup()   { echo "[setup]   Bootstrap ${BACKEND_DIR}/.venv, ${UI_DIR}/node_modules & .env files (pending Phase 0)"; }
+cmd_dev()     { echo "[dev]     Start backend (:8000) + ui (:5173) concurrently (pending Phase 0)"; }
+cmd_backend() { echo "[backend] Start Mesh Hub + Control Plane + Workers in ${BACKEND_DIR} (pending Phase 0)"; }
+cmd_ui()      { echo "[ui]      Start Vite + React Web App in ${UI_DIR} on :5173 (pending Phase 3)"; }
+cmd_mobile()  { echo "[mobile]  Run Flutter Mobile App in ${MOBILE_DIR} (pending Phase 3)"; }
+cmd_pocs()    { echo "[pocs]    Execute Phase 0 & Memory Phase M0 validation POCs in ${SCRIPT_DIR}/pocs/"; }
+cmd_migrate() { echo "[migrate] Apply forward-only SQL migrations in ${BACKEND_DIR}/migrations/ -> ${DATA_DIR}/"; }
+cmd_test()    { echo "[test]    Run unified suites in ${TESTS_DIR}/{backend,ui,mobile,integration}/"; }
+cmd_lint()    { echo "[lint]    Run ruff & mypy (backend/), eslint & tsc (ui/), flutter analyze (mobile/)"; }
+cmd_backup()    { echo "[backup]    Create passphrase-encrypted whole-system snapshot in ${DATA_DIR}/backups/"; }
+cmd_restore()   { echo "[restore]   Restore verified encrypted snapshot (with tombstone replay)"; }
+cmd_status()    { echo "[status]    Inspect Mesh Hub (:8000), active worker ports & Mac mini oMLX connectivity"; }
+cmd_docker_up() { docker compose -f "${INFRA_DIR}/docker-compose.yml" --env-file "${ROOT_DIR}/.env" up -d --build; }
+cmd_docker_dn() { docker compose -f "${INFRA_DIR}/docker-compose.yml" down; }
+
+cmd_help() {
+  cat <<'EOF'
+Usage: ./scripts/butler.sh [command]
+
+Commands:
+  (none)    Launch interactive menu
+  setup     Install backend (backend/.venv), web (ui/node_modules) & .env files
+  dev       Run full local stack (backend/ + ui/)
+  backend   Run Control Plane (Mesh Hub + Launcher + Workers) only
+  ui        Run Web App (ui/ Vite + React) dev server
+  mobile    Run Flutter Mobile App (mobile/)
+  pocs      Run Phase 0 & Memory M0 validation POCs (scripts/pocs/)
+  migrate   Apply numbered SQLite migrations across data/control/ & data/memory/ops/
+  test      Run backend, ui & mobile test suites
+  lint      Run static analysis & type checks across backend/, ui/ & mobile/
+  backup      Trigger encrypted whole-system backup
+  restore     Restore from encrypted whole-system backup
+  docker-up   Build & start production container via infra/docker-compose.yml
+  docker-down Stop container via infra/docker-compose.yml
+  status      Show running workers, DB health & remote Mac mini oMLX status
+  help      Show this help message
+EOF
+}
+
+dispatch() {
+  case "${1:-}" in
+    setup)   cmd_setup ;;
+    dev)     cmd_dev ;;
+    backend) cmd_backend ;;
+    ui)      cmd_ui ;;
+    mobile)  cmd_mobile ;;
+    pocs)    cmd_pocs ;;
+    migrate) cmd_migrate ;;
+    test)    cmd_test ;;
+    lint)    cmd_lint ;;
+    backup)      cmd_backup ;;
+    restore)     cmd_restore ;;
+    docker-up)   cmd_docker_up ;;
+    docker-down) cmd_docker_dn ;;
+    status)      cmd_status ;;
+    help|-h|--help) cmd_help ;;
+    *) echo "Unknown command: $1" >&2; cmd_help; exit 1 ;;
+  esac
+}
+
+interactive_menu() {
+  while true; do
+    cat <<'EOF'
+
+========================================================
+  Alberto v2 — Personal AI Butler Control Menu
+========================================================
+  1) dev       Start full dev stack (backend/ + ui/)
+  2) backend   Start Control Plane & Workers (backend/)
+  3) ui        Start Vite Web App (ui/ :5173)
+  4) mobile    Run Flutter Mobile App (mobile/)
+  5) setup     Bootstrap environments & dependencies
+  6) pocs      Run Phase 0 & Memory M0 validation POCs
+  7) migrate   Run SQLite schema migrations
+  8) test      Run test suites
+  9) lint      Run linters & type checks
+ 10) status    Check Mesh Hub, Workers & oMLX health
+ 11) backup      Create encrypted whole-system backup
+ 12) restore     Restore encrypted backup
+ 13) docker-up   Build & start Docker stack (infra/)
+ 14) docker-down Stop Docker stack (infra/)
+  0) exit        Quit menu
+--------------------------------------------------------
+EOF
+    read -r -p "Select option [0-14]: " choice
+    case "${choice}" in
+      1)  cmd_dev ;;
+      2)  cmd_backend ;;
+      3)  cmd_ui ;;
+      4)  cmd_mobile ;;
+      5)  cmd_setup ;;
+      6)  cmd_pocs ;;
+      7)  cmd_migrate ;;
+      8)  cmd_test ;;
+      9)  cmd_lint ;;
+      10) cmd_status ;;
+      11) cmd_backup ;;
+      12) cmd_restore ;;
+      13) cmd_docker_up ;;
+      14) cmd_docker_dn ;;
+      0|q|quit|exit) echo "Bye."; exit 0 ;;
+      *)  echo "Invalid choice: ${choice}" ;;
+    esac
+  done
+}
+
+if [[ $# -eq 0 ]]; then
+  interactive_menu
+else
+  dispatch "$@"
+fi

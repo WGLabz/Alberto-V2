@@ -3,7 +3,7 @@
 **Status:** **Architecture Frozen for Phase 0** (Phase-0 decisions approved in [open-decisions.md](./open-decisions.md))
 **Scope:** Independent architecture validation, framework evaluation, security threat modeling, and phased roadmap for Butler v2 (clean-slate successor to Alberto v1).
 **Authoritative Document Index (16 Root Documents + 16 Memory Agent Documents):**
-- [api-v1-design.md](./api-v1-design.md) — Shared Web (`console/`) & Flutter Mobile (`mobile/`) `/api/v1` contract, QR pairing, bootstrap, SSE detach, `/api/v1/files` & `/api/v1/schedules`
+- [api-v1-design.md](./api-v1-design.md) — Shared Web (`ui/`) & Flutter Mobile (`mobile/`) `/api/v1` contract, QR pairing, bootstrap, SSE detach, `/api/v1/files` & `/api/v1/schedules`
 - [integration-agent-architecture.md](./integration-agent-architecture.md) — Core 1-Integration-Instance = 1-Specialist-Agent principle, lifecycle & 15 Q&As
 - [agent-provisioning-design.md](./agent-provisioning-design.md) — Agent Provisioning Service, MCP/OpenAPI discovery, Capability Manifests & drift workflow
 - [prompt-management-design.md](./prompt-management-design.md) — 3-layer prompt ownership, precedence, versioning & non-destructive regeneration
@@ -55,7 +55,7 @@ However, independent architectural review identified **six significant gaps and 
   2. `data/bots/<id>/checkpoints.db` — Per-bot LangGraph `AsyncSqliteSaver` execution checkpoints.
   3. `data/bots/<id>/sessions.db` — Per-bot application session metadata & token/cost ledger.
   4. `data/memory/` — Owned solely by `memory-agent` (`knowledge.lbdb` structured/temporal SoT + `markdown/*.md` narrative SoT + `ops/{memory_meta,memory_queue,memory_audit}.db` + derived `chroma/` index).
-- **Clients (Web & Mobile):** Thin Vite + React Web Console (`console/`) and native **Flutter Mobile App** (`mobile/` for iOS & Android) sharing the **exact same mobile-ready `/api/v1` REST/SSE/WS contract** over LAN / Home VPN (`mesh-hub` WebSocket + disconnect-safe SSE + `client_sessions` Bearer auth).
+- **Clients (Web & Mobile):** Thin Vite + React Web Console (`ui/`) and native **Flutter Mobile App** (`mobile/` for iOS & Android) sharing the **exact same mobile-ready `/api/v1` REST/SSE/WS contract** over LAN / Home VPN (`mesh-hub` WebSocket + disconnect-safe SSE + `client_sessions` Bearer auth).
 
 ---
 
@@ -73,7 +73,7 @@ However, independent architectural review identified **six significant gaps and 
 | `control.db` for bot definitions & encrypted secrets | **Retained & Partitioned** | 18 tables logically split across 6 small `.db` files under `data/control/` (`registry.db`, `vault.db`, `auth.db`, `automation.db`, `runtime_state.db`, `audit_logs.db`) so logs and heartbeats never bloat config or backups ([control-plane-design.md](./control-plane-design.md)). |
 | Markdown + Vector + Knowledge Graph memory | **Retained with Strict Authority Split** | Isolated inside `memory-agent`: LadybugDB (structured/bi-temporal SoT), Markdown (narrative SoT), Chroma (disposable derived index), domain-split SQLite WAL (`memory_meta.db`, `memory_queue.db`, `memory_audit.db`) ([memory-agent/README.md](./memory-agent/README.md)). |
 | Dormant built-in blueprints (`unconfigured` = 0 RAM) | **Retained** | Clean 4-state routing (`online` / `offline` / `unconfigured` / `missing`) with zero idle cost ([a2a-mesh-design.md](./a2a-mesh-design.md)). |
-| 2D SVG/CSS Bot Village Console (Vite + React) | **Retained & Extended to Flutter Mobile** | Both Web (`console/`) and Flutter (`mobile/`) act as thin clients over the exact same `/api/v1` + `WS /api/v1/ws/village` contract; zero client ownership of permissions or execution state ([system-architecture.md](./system-architecture.md)). | |
+| 2D SVG/CSS Bot Village Console (Vite + React) | **Retained & Extended to Flutter Mobile** | Both Web (`ui/`) and Flutter (`mobile/`) act as thin clients over the exact same `/api/v1` + `WS /api/v1/ws/village` contract; zero client ownership of permissions or execution state ([system-architecture.md](./system-architecture.md)). | |
 | Single-process in-memory global secrets / `.env`-only isolation | **Rejected** | Insufficient against compromised workers; replaced with MultiFernet-encrypted `integration_credentials`, `0600` permissions, per-bot OS UIDs, and default-deny shell/filesystem ([security-threat-model.md](./security-threat-model.md)). |
 | Conflating LangGraph checkpoints with application sessions/audit logs | **Rejected** | Separated into `checkpoints.db` (graph state), `sessions.db` (chat/cost ledger), and `audit_logs.db` (`activity_log`) ([control-plane-design.md](./control-plane-design.md)). |
 

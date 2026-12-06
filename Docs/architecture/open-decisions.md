@@ -1,6 +1,6 @@
 # Butler v2 — Frozen Product & Operational Decisions
 
-**Authoritative Scope:** Record of all 14 resolved product, client, security, namespace, storage-partitioning, and operational decisions for Alberto / Butler v2 (`0` unresolved architectural decisions remaining).
+**Authoritative Scope:** Record of all 15 resolved product, client, security, namespace, storage-partitioning, and operational decisions for Alberto / Butler v2 (`0` unresolved architectural decisions remaining).
 **Related Documents:** [architecture-review.md](./architecture-review.md), [architecture-decisions.md](./architecture-decisions.md), [api-v1-design.md](./api-v1-design.md), [implementation-roadmap.md](./implementation-roadmap.md)
 
 ---
@@ -50,7 +50,7 @@
 ## Decision 7: Local OAuth 2.1 Callback & Mobile Client Strategy — **APPROVED**
 - **Decision:**
   - **Connectivity:** Home Wi-Fi LAN + owner's existing **Home VPN** (zero public port exposure required for Web or Flutter Mobile).
-  - **Mobile Client (`mobile/`):** Native **Flutter** (iOS/Android) consuming the **exact same `/api/v1` contract** as Web (`console/`), scheduled in Phase 3 with mobile-ready `/api/v1` primitives ([api-v1-design.md](./api-v1-design.md)) built in Phase 0. Background alerts when Flutter is closed use Telegram initially (optional FCM/ntfy later).
+  - **Mobile Client (`mobile/`):** Native **Flutter** (iOS/Android) consuming the **exact same `/api/v1` contract** as Web (`ui/`), scheduled in Phase 3 with mobile-ready `/api/v1` primitives ([api-v1-design.md](./api-v1-design.md)) built in Phase 0. Background alerts when Flutter is closed use Telegram initially (optional FCM/ntfy later).
   - **OAuth 2.1 Redirects:** `http://localhost:8000/api/v1/oauth/callback` for local desktop browser onboarding + optional `butler://oauth/callback` deep-link / LAN-VPN callback relay when initiating OAuth from Flutter Custom Tabs / `ASWebAuthenticationSession`.
 - **Status:** **Frozen.**
 
@@ -98,6 +98,17 @@
 
 ---
 
+## Decision 15: Out-of-the-Box (OOB) Browser Agent (`browser-agent`) — **APPROVED**
+- **Decision:** Include a built-in OOB **`browser-agent`** (`builtin=1`, `trust_zone='untrusted_input'`, `allow_shell=0`, `allow_host_fs=0`) backed by headless **Playwright** (`backend/mcps/browser-mcp/`), delivering in **Phase 2** right after the HITL approval engine.
+- **Details:**
+  - **Accessibility-tree snapshots first** (minimal tokens for Mac mini 16 GB oMLX; optional screenshots when pointed at a VLM via `llm_endpoints`).
+  - **Lazy-spawn / idle-reap Chromium** (`0 MB` browser RAM when idle).
+  - **Persistent isolated profile** under `data/bots/browser-agent/profile/` (`0700`, stays logged in across tasks; 1-click session clear in UI; never shares host Chrome profile).
+  - **Hard SSRF route interception** blocking `file://`, `chrome://`, loopback, cloud metadata, and private RFC1918 LAN IPs (protecting Butler `:8000` and Mac mini oMLX `:8000/admin`); interactive form submits/uploads/downloads gated by HITL `interrupt()`; CAPTCHAs pause in `input_required` for owner takeover.
+- **Status:** **Frozen.**
+
+---
+
 ## Summary Checklist for Architecture Freeze
 
 | # | Decision | Status / Resolution | Blocking Phase 0? |
@@ -116,3 +127,4 @@
 | 12 | LAN / Home VPN transport | **Approved:** Plain HTTP on private LAN/VPN + iOS/Android local-network config | Resolved |
 | 13 | Whole-system backup & target | **Approved:** Passphrase-encrypted unified bundle (`control` + `sessions` + `memory`) to configurable path/NAS | Resolved |
 | 14 | Multi-file SQLite partitioning | **Approved:** 6 Control DBs + 2 Per-Bot DBs + 3 Memory Ops DBs (logs/heartbeats/queues isolated) | Resolved |
+| 15 | OOB Browser Agent (`browser-agent`) | **Approved:** Phase 2 Playwright `browser-mcp`, persistent isolated profile, SSRF-blocked, HITL-gated | Resolved |

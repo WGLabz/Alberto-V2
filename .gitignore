@@ -1,0 +1,69 @@
+# ==============================================================================
+# Alberto v2 (Local-First Personal AI Butler) — Git Ignore Rules
+# ==============================================================================
+
+# --- Environment & Secrets (NEVER commit; keep per-folder .env.example) ---
+**/.env
+**/.env.*
+!**/.env.example
+**/*.key
+**/*.pem
+**/master.key
+
+# --- Runtime Data Directory (Keep empty data/ mount point via .gitkeep; ignore all runtime data) ---
+data/*
+!data/.gitkeep
+
+# --- Standalone Database / Index Artifacts Anywhere ---
+**/*.db
+**/*.db-wal
+**/*.db-shm
+**/*.db-journal
+**/*.sqlite
+**/*.sqlite3
+**/*.lbdb/
+**/tombstones.jsonl
+
+# --- Backend (Python / uv / Packaging) ---
+**/__pycache__/
+**/*.py[cod]
+**/*$py.class
+backend/.venv/
+.venv/
+venv/
+backend/build/
+backend/dist/
+**/*.egg-info/
+**/.pytest_cache/
+**/.ruff_cache/
+**/.mypy_cache/
+**/.coverage
+**/htmlcov/
+
+# --- Web App (ui/ — Vite + React) ---
+ui/node_modules/
+ui/dist/
+ui/.vite/
+ui/playwright-report/
+ui/test-results/
+**/*.tsbuildinfo
+
+# --- Mobile App (mobile/ — Flutter) ---
+mobile/.dart_tool/
+mobile/.packages
+mobile/build/
+mobile/.flutter-plugins
+mobile/.flutter-plugins-dependencies
+mobile/ios/Pods/
+mobile/ios/.symlinks/
+mobile/android/.gradle/
+mobile/android/local.properties
+
+# --- OS / Editor Noise ---
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
+**/*.log
+**/*.tmp

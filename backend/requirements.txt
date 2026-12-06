@@ -1,0 +1,39 @@
+# ==============================================================================
+# Alberto v2 — Core Backend Runtime Dependencies (Python 3.12+)
+# Mirrors [project.dependencies] in pyproject.toml.
+# Optional cloud/deepagents extras live in pyproject.toml ([cloud], [deepagents]).
+# ==============================================================================
+
+# --- Control Plane, Shared /api/v1 & Async Networking ---
+fastapi>=0.115.0
+uvicorn[standard]>=0.34.0
+pydantic>=2.14.0
+pydantic-settings>=2.7.0
+httpx>=0.28.0
+python-multipart>=0.0.20
+websockets>=14.0
+
+# --- Agent Runtime, Canonical Model Factory (oMLX / OpenAI-Compatible) & Protocols ---
+langgraph>=1.2.25
+langgraph-checkpoint-sqlite>=3.1.3
+langchain>=1.0.0
+langchain-core>=1.0.0
+langchain-openai>=1.0.0
+mcp>=2.3.0
+langchain-mcp-adapters>=0.2.0
+a2a-sdk>=1.4.0
+
+# --- Domain-Partitioned Embedded Storage & First-Class Memory Agent ---
+aiosqlite>=0.21.0
+ladybug>=0.22.0
+chromadb>=1.5.0
+pyyaml>=6.0.2
+watchfiles>=1.0.4
+
+# --- Vault Crypto, Argon2id Auth, Cron Scheduler & Structured Logging ---
+cryptography>=44.0.0
+argon2-cffi>=23.1.0
+PyJWT>=2.10.0
+croniter>=6.0.0
+python-ulid>=3.0.0
+structlog>=25.1.0

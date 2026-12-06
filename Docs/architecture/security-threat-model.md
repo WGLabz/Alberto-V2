@@ -42,7 +42,7 @@ flowchart LR
 | **Zone 4 (Control Plane)** | `mesh-hub`, `launcher`, `event-bridge` (`uid: butler-control`) | Read/write `data/control/*.db` (`0600`) & `master.key` (`0600`), spawn workers, validate approvals | Direct LLM tool execution |
 | **Zone 3 (Master)** | `master` worker (`uid: butler-master`) | `discover_agents`, `ask_bot` via `mesh-hub` | All external system credentials, MCP integrations, `data/control/*.db` |
 | **Zone 2 (Domain Children)** | `home-bot`, `memory-agent`, `ops-bot` (`uid: butler-bot-<id>` on Linux) | Scoped MCP tools + `helpers-mcp` + `notify_master` | `ask_bot`, sibling tokens, `data/control/*.db`, host shell (unless explicitly sandboxed) |
-| **Zone 1 (Untrusted-Input Children)** | `gmail-bot`, `research-bot` (`uid: butler-bot-<id>`) | Read/search scoped MCPs; `StateBackend` only if Deep Agents | Host shell (`allow_shell=false` mandatory), host filesystem, home/ops tools |
+| **Zone 1 (Untrusted-Input Children)** | `browser-agent`, `gmail-bot`, `research-bot` (`uid: butler-bot-<id>`) | Scoped MCPs (Playwright `browser-mcp` with SSRF route block & isolated `data/bots/browser-agent/profile/`); `StateBackend` only if Deep Agents | Host shell (`allow_shell=false` mandatory), host filesystem, LAN/loopback URLs (`file://`, `127.0.0.0/8`, RFC1918), home/ops/memory tools |
 | **Zone 0 (External)** | Email bodies, web scrapes, inbound webhooks, remote A2A servers | Untrusted data only | Any direct command authority |
 
 ---

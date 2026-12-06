@@ -1,0 +1,30 @@
+# ==============================================================================
+# .dockerignore — Keep Docker build context fast & secret-free
+# ==============================================================================
+.git
+.gitignore
+.env
+.env.*
+*.key
+*.pem
+
+# Never bake local runtime databases, memories, or mobile builds into image
+data/
+mobile/
+docs/
+tests/
+scripts/
+
+# Local caches & virtualenvs
+**/__pycache__/
+**/*.py[cod]
+**/.venv/
+**/venv/
+**/node_modules/
+**/dist/
+**/build/
+**/.pytest_cache/
+**/.ruff_cache/
+**/.mypy_cache/
+*.log
+*.tmp

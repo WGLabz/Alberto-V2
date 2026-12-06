@@ -1,0 +1,40 @@
+name: alberto_mobile
+description: "Alberto v2 Mobile Butler — Cross-platform Flutter client consuming shared /api/v1."
+publish_to: "none"
+version: 0.1.0+1
+
+environment:
+  sdk: ">=3.6.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+  # Networking, SSE & Village WebSocket (/api/v1)
+  dio: ^5.8.0+1
+  web_socket_channel: ^3.0.2
+
+  # Device-Scoped Secure Auth & 1-Scan QR Pairing
+  flutter_secure_storage: ^9.2.4
+  mobile_scanner: ^6.0.6
+
+  # State Management & Navigation
+  flutter_riverpod: ^2.6.1
+  go_router: ^14.8.0
+
+  # 2D Bot Village SVG, Markdown & File/Image Uploads (/api/v1/files)
+  flutter_svg: ^2.0.17
+  flutter_markdown: ^0.7.6+2
+  file_picker: ^9.0.0
+  image_picker: ^1.1.2
+  intl: ^0.20.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+  build_runner: ^2.4.15
+  swagger_parser: ^1.21.0
+
+flutter:
+  uses-material-design: true

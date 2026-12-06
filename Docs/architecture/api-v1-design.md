@@ -1,13 +1,13 @@
 # Butler v2 — Shared `/api/v1` Client API & Mobile-First Specification
 
-**Authoritative Scope:** Single canonical `/api/v1` REST, SSE, and WebSocket contract shared identically by the **Vite + React Web Console (`console/`)** and the **Flutter Mobile App (`mobile/` for iOS & Android)** over LAN and Home VPN; strict boundary separating owner `/api/v1/*` from internal adapter `/internal/*` endpoints.
+**Authoritative Scope:** Single canonical `/api/v1` REST, SSE, and WebSocket contract shared identically by the **Vite + React Web Console (`ui/`)** and the **Flutter Mobile App (`mobile/` for iOS & Android)** over LAN and Home VPN; strict boundary separating owner `/api/v1/*` from internal adapter `/internal/*` endpoints.
 **Related Documents:** [system-architecture.md](./system-architecture.md), [control-plane-design.md](./control-plane-design.md), [a2a-mesh-design.md](./a2a-mesh-design.md), [memory-agent/api-and-tool-contracts.md](./memory-agent/api-and-tool-contracts.md)
 
 ---
 
 ## 1. Core API Principles (Zero Mobile BFF, Mobile-Resilient from Phase 0)
 
-1. **One Contract, Two Thin Clients:** `mesh-hub` exposes `/api/v1/openapi.json` (OpenAPI 3.1 generated from Pydantic v2 models). Both `console/` (TypeScript) and `mobile/` (Flutter Dart + `dio`) consume the exact same endpoints with zero client-side permission logic and zero separate mobile BFF.
+1. **One Contract, Two Thin Clients:** `mesh-hub` exposes `/api/v1/openapi.json` (OpenAPI 3.1 generated from Pydantic v2 models). Both `ui/` (TypeScript) and `mobile/` (Flutter Dart + `dio`) consume the exact same endpoints with zero client-side permission logic and zero separate mobile BFF.
 2. **Strict Surface Separation (`/api/v1/*` vs `/internal/*`):**
    - `/api/v1/*` — Owner-facing client APIs (Web Console, Flutter Mobile, Owner CLI).
    - `/internal/*` — Non-owner machine-to-machine surfaces (`/internal/mcp/master`, `/internal/channels/telegram/ingest`, `/internal/events/dispatch`, worker heartbeats). Excluded from client OpenAPI codegen.
