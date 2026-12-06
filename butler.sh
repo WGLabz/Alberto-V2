@@ -1,23 +1,23 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# scripts/butler.sh — Unified CLI & Interactive Menu for Alberto v2
+# butler.sh — Unified Root CLI & Interactive Menu for Alberto v2
 #
 # Self-contained layout:
 #   backend/   Python 3.12+ Control Plane, Workers, Memory Agent, MCPs, Migrations
 #   ui/        Vite + Vue 3 + TypeScript Web App (Global CSS Variables & 2D SVG Bot Village)
 #   mobile/    Flutter iOS/Android Mobile App (shared /api/v1)
 #   data/      Domain-split SQLite WAL DBs, LadybugDB, Markdown, Chroma, Backups
-#   Docs/      Architecture & ADR specifications
-#   scripts/   Operational scripts, POCs & this interactive CLI
+#   docs/      Architecture, ADRs & management trackers
+#   scripts/   POC, DB & operational helper scripts invoked by ./butler.sh
 #
 # Usage:
-#   ./scripts/butler.sh              -> Launch interactive menu
-#   ./scripts/butler.sh <command>    -> Run command directly (e.g. butler.sh dev)
+#   ./butler.sh              -> Launch interactive menu
+#   ./butler.sh <command>    -> Run command directly (e.g. ./butler.sh dev)
 # ==============================================================================
 set -euo pipefail
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SCRIPTS_DIR="${ROOT_DIR}/scripts"
 BACKEND_DIR="${ROOT_DIR}/backend"
 UI_DIR="${ROOT_DIR}/ui"
 MOBILE_DIR="${ROOT_DIR}/mobile"
@@ -38,7 +38,7 @@ cmd_dev()     { echo "[dev]     Start backend (:8000) + ui (:5173) concurrently 
 cmd_backend() { echo "[backend] Start Mesh Hub + Control Plane + Workers in ${BACKEND_DIR} (pending Phase 0)"; }
 cmd_ui()      { echo "[ui]      Start Vite + Vue 3 Web App in ${UI_DIR} on :5173 (pending Phase 3)"; }
 cmd_mobile()  { echo "[mobile]  Run Flutter Mobile App in ${MOBILE_DIR} (pending Phase 3)"; }
-cmd_pocs()    { echo "[pocs]    Execute Phase 0 & Memory Phase M0 validation POCs in ${SCRIPT_DIR}/pocs/"; }
+cmd_pocs()    { echo "[pocs]    Execute Phase 0 & Memory Phase M0 validation POCs in ${SCRIPTS_DIR}/pocs/"; }
 cmd_migrate() { echo "[migrate] Apply forward-only SQL migrations in ${BACKEND_DIR}/migrations/ -> ${DATA_DIR}/"; }
 cmd_test()    { echo "[test]    Run unified suites in ${TESTS_DIR}/{backend,ui,mobile,integration}/"; }
 cmd_lint()    { echo "[lint]    Run ruff & mypy (backend/), eslint & tsc (ui/), flutter analyze (mobile/)"; }
@@ -50,7 +50,7 @@ cmd_docker_dn() { docker compose -f "${INFRA_DIR}/docker-compose.yml" down; }
 
 cmd_help() {
   cat <<'EOF'
-Usage: ./scripts/butler.sh [command]
+Usage: ./butler.sh [command]
 
 Commands:
   (none)    Launch interactive menu

@@ -10,7 +10,7 @@ Clean-slate, local-first multi-agent AI butler built on a strict **Master–Chil
 | [`ui/`](./ui/) | Vite + **Vue 3** + TypeScript Web App with global CSS custom properties (`src/styles/`), reusable base components (`src/components/base/`), composables & 2D SVG Bot Village |
 | [`mobile/`](./mobile/) | Flutter iOS/Android Mobile App consuming the exact same `/api/v1` contract |
 | [`infra/`](./infra/) | Single-container multi-UID `Dockerfile`, `docker-compose.yml` & `/data` bind-mount `entrypoint.sh` |
-| [`scripts/`](./scripts/) | All operational scripts & interactive operator CLI (`./scripts/butler.sh`) |
+| [`scripts/`](./scripts/) | Operational, DB & POC helper scripts (invoked via root [`./butler.sh`](./butler.sh)) |
 | [`tests/`](./tests/) | Unified test suites across `backend/`, `ui/`, `mobile/`, and cross-stack `integration/` |
 | [`data/`](./data/) | Runtime persistent volume mount (`../data:/data` in Docker; gitignored runtime state) |
 | [`docs/`](./docs/) | Frozen architecture specs ([`docs/architecture/`](./docs/architecture/)) & phase task trackers ([`docs/management/`](./docs/management/README.md)) |
@@ -19,7 +19,7 @@ Clean-slate, local-first multi-agent AI butler built on a strict **Master–Chil
 
 ```bash
 cp .env.example .env       # Configure ALBERTO_* and remote Mac mini oMLX endpoint
-./scripts/butler.sh        # Launch interactive menu (or: ./scripts/butler.sh dev)
+./butler.sh                # Launch interactive menu (or: ./butler.sh dev)
 ```
 
 ## Documentation & Trackers

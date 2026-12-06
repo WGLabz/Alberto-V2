@@ -6,7 +6,7 @@
 
 | ID | Item | Target Gate | Mitigation / Contingency | Status |
 |---|---|---|---|---|
-| `R-01` | Local Windows dev host currently has MS Store `python.exe` stub (`0.0.0.0`) | `P0-01` | Install Python `3.12+` & `uv` via `winget` / official installer | Open |
+| `R-01` | Local Windows dev host has Python `3.13.14` + `pip 26.1.2`, but lacks `uv` (needed for `P0-01`) and `docker` (needed for Linux UID `0600` exit gate unless run in WSL) | `P0-01` / `P0-18` | Install `uv` (`pip install uv` or `winget`); run Linux UID smoke tests in WSL/Docker at Phase 0 exit | Open |
 | `R-02` | `M0-1`: Verify exact `LadybugDB` PyPI wheel hash (`ladybug` coordinate check) & Parquet `EXPORT DATABASE` on Win11 + Linux | `P1-M0-01` | Wrapped behind `GraphRepository`; SQLite recursive-CTE fallback documented | Open |
 | `R-03` | `M0-2`: Verify Chroma `1.5.x` `PersistentClient` releases NTFS file handles on retired blue/green collection drop | `P1-M0-02` | Wrapped behind `VectorRepository`; `LanceDB` embedded fallback documented | Open |
 | `R-04` | `M0-3` / `POC-3`: Benchmark remote 16 GB Mac mini **oMLX** `json_schema` latency & batch-32 `/v1/embeddings` throughput | `P0-03` / `P1-M0-03` | Tune `max_parallel_delegations=2`, `enable_thinking=false` on fast routers | Open |
@@ -20,7 +20,7 @@
 - [ ] **`BKL-01` Built-In Provider Presets:** Turnkey Marketplace templates for Google Calendar, Gmail, GitHub, Notion, CalDAV/IMAP, and optional Home Assistant.
 - [ ] **`BKL-02` Neural Reranker Option in `memory-agent`:** Optional hook calling Mac mini oMLX `POST /v1/rerank` on top-20 hybrid candidates if RRF precision needs a boost on long research notes.
 - [ ] **`BKL-03` Worker Idle-Reap Mode:** Optional idle timeout (`ALBERTO_WORKER_IDLE_REAP_SEC`) stopping rarely used specialist workers after `30m` idle and waking them transparently on next A2A request (`<2.5s`).
-- [ ] **`BKL-04` Docker Compose / Linux `systemd` Production Unit (`infra/`):** Single-container Linux image creating `butler-control`, `butler-memory`, and `butler-worker` UIDs with `0600`/`0700` volume init.
+- [ ] **`BKL-04` Docker Compose / Linux Multi-UID Launcher Privilege Drop (`infra/`):** Because `infra/entrypoint.sh` currently drops to `butler-control` (`1001`) before starting `alberto.hub`, `launcher` cannot `setuid` child workers to `1002`/`1003` inside the container. Solve cleanly for Linux prod via either a minimal root-owned `launcher` supervisor (or `s6-overlay`) that spawns `hub` (`1001`), `memory-agent` (`1002`), and specialist workers (`1003`) with exact `0600`/`0700` isolation.
 
 ### Priority `P2` — Deferred / Icebox (Explicitly Out of MVP Scope per YAGNI)
 - [ ] **`ICE-01` Native Background Mobile Push (`ntfy` / UnifiedPush / FCM):** Deferred — in-app WebSocket + Telegram inline buttons cover Phase 2–3 with zero cloud push accounts.

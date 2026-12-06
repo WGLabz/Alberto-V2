@@ -15,6 +15,7 @@
 
 ```text
 Alberto V2/
+├── butler.sh                           # Root interactive menu & CLI entrypoint (./butler.sh dev | setup | test...)
 ├── .env.example                        # Shared root env template across backend/, ui/, mobile/ & scripts/
 ├── .gitignore                          # Tracks data/**/.gitkeep skeleton; ignores all runtime DBs & secrets
 ├── .gitattributes                      # Enforces LF line endings on scripts/butler.sh & cross-OS sources
@@ -56,8 +57,7 @@ Alberto V2/
 ├── infra/                              # Container & deployment definitions
 │   ├── Dockerfile                      # Multi-stage build (ui/ static dist + Python 3.12 + 3 Linux UIDs)
 │   └── docker-compose.yml              # Single-container deployment mounting ../data & ../.env
-├── scripts/                            # All operational scripts & interactive operator CLI
-│   ├── butler.sh                       # Interactive menu & subcommand runner (dev, setup, pocs, migrate, test...)
+├── scripts/                            # Helper POC, DB & operational scripts invoked by ./butler.sh
 │   └── {pocs,db,ops}/
 └── data/                               # Runtime persistent volume skeleton (.gitkeep tracked; data gitignored)
     ├── control/                        # registry.db, vault.db, auth.db, automation.db, runtime_state.db, audit_logs.db

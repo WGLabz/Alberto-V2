@@ -28,10 +28,8 @@ dependencies = [
     "langchain-mcp-adapters>=0.2.0",
     "a2a-sdk>=1.4.0",
 
-    # --- Embedded Storage, Memory Agent (LadybugDB + Chroma) & Watcher ---
+    # --- Domain-Partitioned Embedded SQLite & Markdown Helpers ---
     "aiosqlite>=0.21.0",
-    "ladybug>=0.22.0",
-    "chromadb>=1.5.0",
     "pyyaml>=6.0.2",
     "watchfiles>=1.0.4",
 
@@ -45,6 +43,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Phase 1 Memory Agent embedded graph & derived vector stores (gated by M0-1 / M0-2 POCs)
+memory = [
+    "ladybug>=0.22.0",
+    "chromadb>=1.5.0",
+]
 # Optional cloud LLM providers for per-agent switching via llm_endpoints
 cloud = [
     "langchain-anthropic>=1.0.0",

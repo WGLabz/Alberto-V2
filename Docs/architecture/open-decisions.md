@@ -57,7 +57,7 @@
 ---
 
 ## Decision 8: Identity & Mobile Pairing Model — **APPROVED**
-- **Decision:** **Single-owner Butler** (`1` `Argon2id`-hashed owner password in `system_settings`) paired with **1-scan QR code onboarding** (`POST /api/v1/auth/pair/qr` -> `POST /api/v1/auth/pair/claim`) that provisions an independently revocable `client_sessions` token for the Flutter Mobile App.
+- **Decision:** **Single-owner Butler** with credentials sourced directly from shared root `.env` (`ALBERTO_AUTH_USERNAME` + `ALBERTO_AUTH_PASSWORD`, zero user creation/signup UI or endpoints per [api-v1-design.md](./api-v1-design.md)), paired with **1-scan QR code onboarding** (`POST /api/v1/auth/pair/qr` -> `POST /api/v1/auth/pair/claim`) that provisions an independently revocable `client_sessions` token in `auth.db` for the Flutter Mobile App.
 - **Status:** **Frozen.**
 
 ---
@@ -120,7 +120,7 @@
 | 5 | JS Helper sandbox runtime | **Approved:** Deno `--allow-none --no-remote` | Resolved |
 | 6 | Telegram direct-child UX | **Approved:** Single bot + `/<alias>` slash prefix | Resolved |
 | 7 | Network, Mobile (`Flutter`) & OAuth strategy | **Approved:** LAN + Home VPN; shared `/api/v1` ready in Phase 0, Flutter app in Phase 3 | Resolved |
-| 8 | Identity & mobile pairing | **Approved:** Single-owner Argon2id + 1-scan QR pairing (`client_sessions`) | Resolved |
+| 8 | Identity & mobile pairing | **Approved:** Single-owner `.env` login (zero user creation) + 1-scan QR pairing (`client_sessions`) | Resolved |
 | 9 | Reminders & recurring schedules | **Approved:** Built-in deterministic `scheduled_jobs` (`once` + `cron`) | Resolved |
 | 10 | File/image uploads & voice | **Approved:** `POST /api/v1/files` (`uploaded_files`) + phone OS dictation first | Resolved |
 | 11 | Phase 0 anchor integration | **Approved:** Productivity / Custom MCP in Phase 0 (Home Assistant optional) | Resolved |

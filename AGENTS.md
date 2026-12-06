@@ -13,9 +13,9 @@ Scoped coding rules auto-load from `backend/AGENTS.md`, `ui/AGENTS.md`, and `mob
 - `mobile/` — Self-contained **Flutter** (iOS/Android) Mobile App consuming the identical `/api/v1` contract.
 - `tests/` — Unified test suites for the entire stack (`tests/{backend,ui,mobile,integration}/`).
 - `infra/` — Single-container `Dockerfile`, `docker-compose.yml`, and `/data` bind-mount `entrypoint.sh`.
-- `scripts/` — All operational scripts; `scripts/butler.sh` is the unified interactive menu & CLI entrypoint.
+- `scripts/` — Helper operational/POC/DB scripts invoked by root `./butler.sh`.
 - `data/` — Runtime Docker-mounted volume ONLY (`../data:/data`). **Never** place code, migrations, or static assets inside `data/`.
-- Root holds only shared `.env` / `.env.example`, `.gitignore`, `.gitattributes`, `.dockerignore`, and `README.md`.
+- Root holds only `./butler.sh`, shared `.env` / `.env.example`, `.gitignore`, `.gitattributes`, `.dockerignore`, `AGENTS.md`, and `README.md`.
 
 ## 2. Three Agent Types & Strict Star Topology
 1. **Butler (`agents/butler/`):** OOB Master Agent (`master_graph` LangGraph `StateGraph`). Zero external credentials.
@@ -37,7 +37,7 @@ Scoped coding rules auto-load from `backend/AGENTS.md`, `ui/AGENTS.md`, and `mob
 - Web (`ui/`) and Flutter (`mobile/`) share one `/api/v1` contract (`docs/architecture/api-v1-design.md`: `.env`-sourced single-owner login with zero user creation, `Bearer` + revocable `client_sessions`, 1-scan QR pairing, `ws-ticket`, `Idempotency-Key`, disconnect-safe SSE + `?after_id=` catch-up). Internal adapters stay under `/internal/*`.
 - UI/UX parity (`docs/architecture/ui-ux-design-system.md`): compact layout, `48px` top app bar, collapsed-by-default (`56px`) expandable sidebar, Light/Dark `[data-theme]` tokens.
 - **Trackers (`docs/management/`):** Use strictly `[ ]` (open) and `[x]` (closed). Mark `[x]` only after runnable tests pass.
-- **New Session Kickoff:** Check `docs/management/README.md` and the active phase tracker for the next `[ ]` task, follow the relevant `docs/architecture/` spec, and verify via `./scripts/butler.sh test` before marking `[x]`.
+- **New Session Kickoff:** Check `docs/management/README.md` and the active phase tracker for the next `[ ]` task, follow the relevant `docs/architecture/` spec, and verify via `./butler.sh test` before marking `[x]`.
 
 ## 5. Git Commit Discipline
 - **Never commit automatically.** Only run `git add` / `git commit` when the user explicitly asks to commit.

@@ -22,10 +22,10 @@
 
 - **Checkboxes (Standard GitHub Markdown Only):** `[ ]` Open · `[x]` Closed
 - **Task IDs:** `P<Phase>-<Seq>` (e.g., `P0-01`, `P1-M0-01`) so commits can reference exact tracker items (`feat(hub): implement QR pairing [P0-15]`).
-- **Done Rule:** Mark `[x]` only after the task's runnable check/test passes via `./scripts/butler.sh test`.
+- **Done Rule:** Mark `[x]` only after the task's runnable check/test passes via `./butler.sh test`.
 
 ## 3. Completed Pre-Phase Foundation
 - [x] **`PRE-01` System, Security & Shared `/api/v1` Architecture Freeze:** Locked 16 root architecture specs, 14 product/ops decisions, and 6 domain-split Control SQLite schemas (`fcdc0e1`).
 - [x] **`PRE-02` First-Class Memory Agent Architecture Freeze:** Locked 16 `memory-agent/` specs (`LadybugDB` + `Markdown` + derived `Chroma` + 3-DB SQLite ops + `MADR-001`..`012`).
-- [x] **`PRE-03` Self-Contained Monorepo Scaffold:** Created `backend/`, `ui/`, `mobile/`, `scripts/butler.sh`, `data/`, shared root `.env.example`, `.gitignore`, and `.gitattributes`.
+- [x] **`PRE-03` Self-Contained Monorepo Scaffold:** Created `backend/`, `ui/`, `mobile/`, root `butler.sh`, `scripts/`, `infra/`, `tests/`, `data/`, shared root `.env.example`, `.gitignore`, and `.gitattributes`.
 - [x] **`PRE-04` Management Trackers & Backlog:** Created phase trackers (`Phase 0`–`Phase 4`) and `backlog.md` under `docs/management/`.

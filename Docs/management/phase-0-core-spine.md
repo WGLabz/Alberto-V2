@@ -6,9 +6,9 @@
 ---
 
 ## 0.1 Environment & Validation POCs (`scripts/pocs/`)
-- [ ] **`P0-01` Dev Toolchain Bootstrap:** Install Python `3.12+` & `uv`, wire `./scripts/butler.sh setup`, create `backend/.venv`, verify `ruff` & `pytest`.
+- [ ] **`P0-01` Dev Toolchain & Package Bootstrap:** Install `uv` (on existing Python `3.13.14`), wire `./butler.sh setup` (Git Bash on Windows / bash on Linux), create `backend/.venv`, add package `__init__.py` files under `backend/src/alberto/`, install core deps (`-e .` + `requirements-dev.txt`), and verify `ruff` & `pytest`.
 - [ ] **`P0-02` `POC-1` Worker Footprint:** Spawn `1` Master + `3` Specialist `bot-worker` processes; verify cold start `<= 3s` and idle RSS `<= 180 MB`/worker.
-- [ ] **`P0-03` `POC-3` Remote oMLX Contract:** Validate `langchain-openai` (`stream_usage=True`) against LAN Mac mini 16 GB oMLX (`/v1/chat/completions` & `/v1/models`) for `usage_metadata`, MCP tool calls, and `.with_structured_output(..., method="json_schema")`.
+- [ ] **`P0-03` `POC-3` Remote oMLX Contract:** Populate root `.env` with real Mac mini 16 GB oMLX IP/key/model; validate `langchain-openai` (`stream_usage=True`) against `/v1/chat/completions` & `/v1/models` for `usage_metadata`, MCP tool calls, and `.with_structured_output(..., method="json_schema")`.
 - [ ] **`P0-04` `POC-4` A2A Cancel & Checkpoint Recovery:** Verify `a2a-sdk 1.4.0` `tasks/cancel` and `AsyncSqliteSaver` state after `SIGKILL` during `interrupt()`.
 
 ## 0.2 Core Foundation & Domain-Split SQLite (`backend/src/alberto/core/`)
