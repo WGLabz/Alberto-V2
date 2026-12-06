@@ -81,7 +81,12 @@ cmd_pocs() {
   done
 }
 
-cmd_migrate() { echo "[migrate] Apply forward-only SQL migrations in ${BACKEND_DIR}/migrations/ -> ${DATA_DIR}/"; }
+cmd_migrate() {
+  local py
+  py="$(resolve_python)"
+  echo "[migrate] Applying forward-only SQL migrations in ${BACKEND_DIR}/migrations/ -> ${DATA_DIR}/..."
+  "${py}" -m alberto.core.db
+}
 
 cmd_test() {
   local py
