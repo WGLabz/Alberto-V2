@@ -33,15 +33,69 @@ if [[ -f "${ROOT_DIR}/.env" ]]; then
   set +a
 fi
 
-cmd_setup()   { echo "[setup]   Bootstrap ${BACKEND_DIR}/.venv, ${UI_DIR}/node_modules & .env files (pending Phase 0)"; }
+# Resolve host Python executable (no virtualenv)
+resolve_python() {
+  if command -v python >/dev/null 2>&1; then
+    echo "python"
+  elif command -v python3 >/dev/null 2>&1; then
+    echo "python3"
+  else
+    echo "Error: python 3.12+ not found on PATH." >&2
+    exit 1
+  fi
+}
+
+cmd_setup() {
+  local py
+  py="$(resolve_python)"
+  echo "[setup] Bootstrapping Alberto v2 (system Python, no venv)..."
+  if [[ ! -f "${ROOT_DIR}/.env" && -f "${ROOT_DIR}/.env.example" ]]; then
+    cp "${ROOT_DIR}/.env.example" "${ROOT_DIR}/.env"
+    echo "[setup] Created ${ROOT_DIR}/.env from .env.example (update oMLX IP/key & auth password)."
+  fi
+
+  echo "[setup] Installing backend editable package + dev dependencies into user/system Python..."
+  "${py}" -m pip install --user -e "${BACKEND_DIR}" -r "${BACKEND_DIR}/requirements-dev.txt"
+  echo "[setup] Done."
+}
+
 cmd_dev()     { echo "[dev]     Start backend (:8000) + ui (:5173) concurrently (pending Phase 0)"; }
 cmd_backend() { echo "[backend] Start Mesh Hub + Control Plane + Workers in ${BACKEND_DIR} (pending Phase 0)"; }
 cmd_ui()      { echo "[ui]      Start Vite + Vue 3 Web App in ${UI_DIR} on :5173 (pending Phase 3)"; }
 cmd_mobile()  { echo "[mobile]  Run Flutter Mobile App in ${MOBILE_DIR} (pending Phase 3)"; }
-cmd_pocs()    { echo "[pocs]    Execute Phase 0 & Memory Phase M0 validation POCs in ${SCRIPTS_DIR}/pocs/"; }
+
+cmd_pocs() {
+  local py
+  py="$(resolve_python)"
+  echo "[pocs] Running validation POCs in ${SCRIPTS_DIR}/pocs/..."
+  shopt -s nullglob
+  local pocs=("${SCRIPTS_DIR}/pocs"/poc*.py)
+  shopt -u nullglob
+  if [[ ${#pocs[@]} -eq 0 ]]; then
+    echo "[pocs] No POC scripts found."
+    return 0
+  fi
+  for poc in "${pocs[@]}"; do
+    echo "[pocs] -> $(basename "${poc}")"
+    "${py}" "${poc}"
+  done
+}
+
 cmd_migrate() { echo "[migrate] Apply forward-only SQL migrations in ${BACKEND_DIR}/migrations/ -> ${DATA_DIR}/"; }
-cmd_test()    { echo "[test]    Run unified suites in ${TESTS_DIR}/{backend,ui,mobile,integration}/"; }
-cmd_lint()    { echo "[lint]    Run ruff & mypy (backend/), eslint & tsc (ui/), flutter analyze (mobile/)"; }
+
+cmd_test() {
+  local py
+  py="$(resolve_python)"
+  echo "[test] Running backend test suite..."
+  (cd "${BACKEND_DIR}" && "${py}" -m pytest)
+}
+
+cmd_lint() {
+  local py
+  py="$(resolve_python)"
+  echo "[lint] Running ruff & mypy on backend/..."
+  (cd "${BACKEND_DIR}" && "${py}" -m ruff check src ../tests/backend ../tests/integration && "${py}" -m mypy src)
+}
 cmd_backup()    { echo "[backup]    Create passphrase-encrypted whole-system snapshot in ${DATA_DIR}/backups/"; }
 cmd_restore()   { echo "[restore]   Restore verified encrypted snapshot (with tombstone replay)"; }
 cmd_status()    { echo "[status]    Inspect Mesh Hub (:8000), active worker ports & Mac mini oMLX connectivity"; }
@@ -54,7 +108,7 @@ Usage: ./butler.sh [command]
 
 Commands:
   (none)    Launch interactive menu
-  setup     Install backend (backend/.venv), web (ui/node_modules) & .env files
+  setup     Install backend (system/user Python), web (ui/node_modules) & .env files
   dev       Run full local stack (backend/ + ui/)
   backend   Run Control Plane (Mesh Hub + Launcher + Workers) only
   ui        Run Web App (ui/ Vite + Vue 3) dev server
