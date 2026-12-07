@@ -60,13 +60,29 @@ cmd_setup() {
 }
 
 cmd_dev() {
-  local py
+  local py backend_pid="" ui_pid=""
   py="$(resolve_python)"
   echo "[dev] Starting Alberto v2 Mesh Hub (:${ALBERTO_PORT:-8000}) + Web UI (:5173)..."
   echo "[dev] Open http://localhost:5173  (Ctrl+C stops both)"
-  trap 'kill 0 2>/dev/null || true' INT TERM EXIT
+
+  _stop_dev() {
+    echo ""
+    echo "[dev] Stopping backend and UI..."
+    if [[ "${OSTYPE:-}" == msys* || "${OSTYPE:-}" == cygwin* ]]; then
+      [[ -n "${ui_pid}" ]] && taskkill //PID "${ui_pid}" //T //F >/dev/null 2>&1 || true
+      [[ -n "${backend_pid}" ]] && taskkill //PID "${backend_pid}" //T //F >/dev/null 2>&1 || true
+    else
+      [[ -n "${ui_pid}" ]] && kill -TERM "${ui_pid}" 2>/dev/null || true
+      [[ -n "${backend_pid}" ]] && kill -TERM "${backend_pid}" 2>/dev/null || true
+    fi
+    exit 0
+  }
+  trap _stop_dev INT TERM EXIT
+
   "${py}" -m alberto.hub &
+  backend_pid=$!
   (cd "${UI_DIR}" && npm run dev) &
+  ui_pid=$!
   wait
 }
 cmd_backend() {
