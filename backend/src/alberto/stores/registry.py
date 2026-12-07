@@ -87,12 +87,19 @@ async def register_agent(
 
 
 async def list_agents(settings: Settings | None = None) -> list[dict[str, Any]]:
-    """Return all non-archived agents from registry.db."""
+    """Return all non-archived agents with active runtime model info from registry.db."""
     cfg = settings or get_settings()
     async with open_sqlite(cfg.control_db_path("registry")) as conn:
         async with conn.execute(
-            "SELECT id, name, role, category, summary, lifecycle_status, avatar_style "
-            "FROM agents WHERE lifecycle_status != 'archived' ORDER BY id ASC"
+            """
+            SELECT a.id, a.name, a.role, a.category, a.summary, a.lifecycle_status,
+                   a.avatar_style, rc.runtime_type, rc.llm_endpoint_id, rc.model_name
+            FROM agents a
+            LEFT JOIN agent_runtime_configs rc
+              ON rc.agent_id = a.id AND rc.version = a.active_runtime_version
+            WHERE a.lifecycle_status != 'archived'
+            ORDER BY a.id ASC
+            """
         ) as cur:
             return [dict(r) for r in await cur.fetchall()]
 
