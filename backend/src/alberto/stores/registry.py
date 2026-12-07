@@ -10,10 +10,17 @@ from alberto.core.bot_files import ensure_bot_prompt_files
 from alberto.core.config import Settings, get_settings
 from alberto.core.db import open_sqlite
 
-AgentRole = Literal["master", "specialist"]
-AgentKind = Literal["llm_agent", "deterministic_helper"]
+AgentRole = Literal["master", "specialist", "helper"]
+AgentKind = Literal["llm_agent", "function", "a2a_remote"]
 TrustZone = Literal["orchestrator", "trusted_local", "untrusted_input", "remote_untrusted"]
-RuntimeType = Literal["master_graph", "langgraph_agent", "deep_agent", "deterministic_js"]
+RuntimeType = Literal[
+    "master_graph",
+    "memory_graph",
+    "langgraph_agent",
+    "deep_agent",
+    "js_sandbox",
+    "remote_a2a",
+]
 
 
 async def register_agent(
@@ -88,21 +95,34 @@ async def register_agent(
     return agent_id
 
 
-async def list_agents(settings: Settings | None = None) -> list[dict[str, Any]]:
+async def list_agents(
+    settings: Settings | None = None, *, include_helpers: bool = False
+) -> list[dict[str, Any]]:
     """Return all non-archived agents with active runtime model info from registry.db."""
     cfg = settings or get_settings()
+    sql = (
+        """
+        SELECT a.id, a.name, a.role, a.kind, a.category, a.summary, a.lifecycle_status,
+               a.avatar_style, rc.runtime_type, rc.llm_endpoint_id, rc.model_name
+        FROM agents a
+        LEFT JOIN agent_runtime_configs rc
+          ON rc.agent_id = a.id AND rc.version = a.active_runtime_version
+        WHERE a.lifecycle_status != 'archived'
+        ORDER BY a.id ASC
+        """
+        if include_helpers
+        else """
+        SELECT a.id, a.name, a.role, a.kind, a.category, a.summary, a.lifecycle_status,
+               a.avatar_style, rc.runtime_type, rc.llm_endpoint_id, rc.model_name
+        FROM agents a
+        LEFT JOIN agent_runtime_configs rc
+          ON rc.agent_id = a.id AND rc.version = a.active_runtime_version
+        WHERE a.lifecycle_status != 'archived' AND a.role != 'helper'
+        ORDER BY a.id ASC
+        """
+    )
     async with open_sqlite(cfg.control_db_path("registry")) as conn:
-        async with conn.execute(
-            """
-            SELECT a.id, a.name, a.role, a.category, a.summary, a.lifecycle_status,
-                   a.avatar_style, rc.runtime_type, rc.llm_endpoint_id, rc.model_name
-            FROM agents a
-            LEFT JOIN agent_runtime_configs rc
-              ON rc.agent_id = a.id AND rc.version = a.active_runtime_version
-            WHERE a.lifecycle_status != 'archived'
-            ORDER BY a.id ASC
-            """
-        ) as cur:
+        async with conn.execute(sql) as cur:
             return [dict(r) for r in await cur.fetchall()]
 
 
@@ -258,7 +278,7 @@ async def list_specialist_agents(reg_db: Path) -> list[dict[str, Any]]:
             """
             SELECT id, name, category, tags_json, capabilities_json, summary, lifecycle_status
             FROM agents
-            WHERE role != 'master' AND lifecycle_status != 'archived'
+            WHERE role = 'specialist' AND lifecycle_status != 'archived'
             ORDER BY id ASC
             """
         ) as cur:
@@ -414,3 +434,172 @@ async def get_prompt_version_texts(
     if row is None:
         return None
     return str(row["layer2_specialist_text"]), str(row["layer3_user_text"])
+
+
+def _row_to_helper_dict(row: Any) -> dict[str, Any]:
+    raw_schema = row["input_schema_json"]
+    try:
+        schema = json.loads(raw_schema) if raw_schema else {"type": "object", "properties": {}}
+    except json.JSONDecodeError:
+        schema = {"type": "object", "properties": {}}
+    return {
+        "id": str(row["id"]),
+        "name": str(row["name"]),
+        "summary": str(row["summary"] or ""),
+        "builtin": bool(row["builtin"]),
+        "lifecycle_status": str(row["lifecycle_status"]),
+        "code_source": str(row["code_source"] or ""),
+        "input_schema": schema,
+        "updated_at": str(row["updated_at"]),
+    }
+
+
+async def upsert_helper(
+    *,
+    helper_id: str,
+    name: str,
+    summary: str,
+    code_source: str,
+    input_schema: dict[str, Any] | None = None,
+    builtin: bool = False,
+    ignore_existing: bool = False,
+    settings: Settings | None = None,
+) -> dict[str, Any]:
+    """Create or update a deterministic JS helper (kind='function', runtime_type='js_sandbox')."""
+    cfg = settings or get_settings()
+    schema_json = json.dumps(input_schema or {"type": "object", "properties": {}})
+
+    async with open_sqlite(cfg.control_db_path("registry")) as conn:
+        await conn.execute("BEGIN IMMEDIATE;")
+        try:
+            async with conn.execute(
+                "SELECT id, builtin, active_runtime_version FROM agents WHERE id = ?",
+                (helper_id,),
+            ) as cur:
+                existing = await cur.fetchone()
+
+            if existing is not None and ignore_existing:
+                await conn.execute("COMMIT;")
+            elif existing is None:
+                await conn.execute(
+                    """
+                    INSERT INTO agents(
+                        id, name, role, kind, builtin, shared_helper, lifecycle_status,
+                        category, tags_json, capabilities_json, summary,
+                        avatar_style, trust_zone, allow_shell, allow_host_fs, active_runtime_version
+                    ) VALUES (?, ?, 'helper', 'function', ?, 1, 'active',
+                              'helper', '["helper","js"]', '["deterministic_js"]', ?,
+                              'tool_shed', 'trusted_local', 0, 0, 1)
+                    """,
+                    (helper_id, name, 1 if builtin else 0, summary),
+                )
+                await conn.execute(
+                    """
+                    INSERT INTO agent_runtime_configs(
+                        agent_id, version, runtime_type, code_source, input_schema_json,
+                        task_timeout_sec, max_iterations
+                    ) VALUES (?, 1, 'js_sandbox', ?, ?, 5, 1)
+                    """,
+                    (helper_id, code_source, schema_json),
+                )
+                await conn.execute("COMMIT;")
+            else:
+                ver = int(existing["active_runtime_version"])
+                await conn.execute(
+                    """
+                    UPDATE agents
+                    SET name = ?, summary = ?, lifecycle_status = 'active',
+                        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                    WHERE id = ?
+                    """,
+                    (name, summary, helper_id),
+                )
+                await conn.execute(
+                    """
+                    UPDATE agent_runtime_configs
+                    SET code_source = ?, input_schema_json = ?
+                    WHERE agent_id = ? AND version = ?
+                    """,
+                    (code_source, schema_json, helper_id, ver),
+                )
+                await conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                await conn.execute("ROLLBACK;")
+            raise
+
+    helper = await get_helper(helper_id, settings=cfg)
+    assert helper is not None  # noqa: S101
+    return helper
+
+
+async def list_helpers(settings: Settings | None = None) -> list[dict[str, Any]]:
+    """Return all active deterministic JS helpers from registry.db."""
+    cfg = settings or get_settings()
+    async with open_sqlite(cfg.control_db_path("registry")) as conn:
+        async with conn.execute(
+            """
+            SELECT a.id, a.name, a.summary, a.builtin, a.lifecycle_status, a.updated_at,
+                   rc.code_source, rc.input_schema_json
+            FROM agents a
+            JOIN agent_runtime_configs rc
+              ON rc.agent_id = a.id AND rc.version = a.active_runtime_version
+            WHERE a.kind = 'function' AND a.lifecycle_status != 'archived'
+            ORDER BY a.builtin DESC, a.id ASC
+            """
+        ) as cur:
+            return [_row_to_helper_dict(r) for r in await cur.fetchall()]
+
+
+async def get_helper(helper_id: str, settings: Settings | None = None) -> dict[str, Any] | None:
+    """Return a single active deterministic JS helper or None."""
+    cfg = settings or get_settings()
+    async with open_sqlite(cfg.control_db_path("registry")) as conn:
+        async with conn.execute(
+            """
+            SELECT a.id, a.name, a.summary, a.builtin, a.lifecycle_status, a.updated_at,
+                   rc.code_source, rc.input_schema_json
+            FROM agents a
+            JOIN agent_runtime_configs rc
+              ON rc.agent_id = a.id AND rc.version = a.active_runtime_version
+            WHERE a.id = ? AND a.kind = 'function' AND a.lifecycle_status != 'archived'
+            """,
+            (helper_id,),
+        ) as cur:
+            row = await cur.fetchone()
+    return _row_to_helper_dict(row) if row is not None else None
+
+
+async def delete_helper(helper_id: str, settings: Settings | None = None) -> bool:
+    """Archive a custom JS helper; raises PermissionError for built-in helpers."""
+    cfg = settings or get_settings()
+    async with open_sqlite(cfg.control_db_path("registry")) as conn:
+        await conn.execute("BEGIN IMMEDIATE;")
+        try:
+            async with conn.execute(
+                "SELECT builtin FROM agents WHERE id = ? AND kind = 'function' "
+                "AND lifecycle_status != 'archived'",
+                (helper_id,),
+            ) as cur:
+                row = await cur.fetchone()
+            if row is None:
+                await conn.execute("ROLLBACK;")
+                return False
+            if int(row["builtin"]) == 1:
+                await conn.execute("ROLLBACK;")
+                raise PermissionError(f"Built-in helper '{helper_id}' cannot be deleted.")
+            await conn.execute(
+                """
+                UPDATE agents
+                SET lifecycle_status = 'archived',
+                    updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                WHERE id = ?
+                """,
+                (helper_id,),
+            )
+            await conn.execute("COMMIT;")
+            return True
+        except Exception:
+            if conn.in_transaction:
+                await conn.execute("ROLLBACK;")
+            raise

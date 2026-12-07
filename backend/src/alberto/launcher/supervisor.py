@@ -137,6 +137,18 @@ def _builtin_memory_mcp_config(data_dir: Path) -> MCPServerConfig | None:
     )
 
 
+def _builtin_helpers_mcp_config(data_dir: Path) -> MCPServerConfig | None:
+    mcp_script = Path(__file__).resolve().parents[3] / "mcps" / "helpers-mcp" / "server.py"
+    if not mcp_script.is_file():
+        return None
+    return MCPServerConfig(
+        server_id="helpers-mcp",
+        transport="stdio",
+        command=sys.executable,
+        args=[str(mcp_script), "--data-dir", str(data_dir.resolve())],
+    )
+
+
 def _terminate_tree(pid: int, grace_sec: float = 5.0) -> None:
     try:
         root = psutil.Process(pid)
@@ -326,6 +338,23 @@ class WorkerLauncher:
                             quarantined=False,
                         ),
                     ]
+
+        # Attach shared zero-permission helpers-mcp to Butler & specialist bots
+        helpers_cfg = _builtin_helpers_mcp_config(self._settings.data_dir)
+        if helpers_cfg is not None and not any(s.server_id == "helpers-mcp" for s in mcp_servers):
+            mcp_servers.append(helpers_cfg)
+            if tool_permissions is not None:
+                existing_names = {p.tool_name for p in tool_permissions}
+                for helper_tool in ("list_helpers_tool", "run_helper"):
+                    if helper_tool not in existing_names:
+                        tool_permissions.append(
+                            ToolPermission(
+                                tool_name=helper_tool,
+                                enabled=True,
+                                requires_approval=False,
+                                quarantined=False,
+                            )
+                        )
 
         role: AgentRole = agent["role"]
         rt_type: WorkerRuntimeType = rt["runtime_type"]

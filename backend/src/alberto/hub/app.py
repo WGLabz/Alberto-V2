@@ -22,9 +22,11 @@ from alberto.agents.bots.memory import (
     VectorRepository,
     migrate_memory_ops,
 )
+from alberto.agents.helpers import JSHelperRunner, seed_builtin_helpers
 from alberto.api.internal.router import create_internal_router
 from alberto.api.v1.auth import create_auth_router
 from alberto.api.v1.core import create_core_v1_router
+from alberto.api.v1.helpers import create_helpers_v1_router
 from alberto.api.v1.idempotency import IdempotencyMiddleware
 from alberto.api.v1.memory import create_memory_v1_router
 from alberto.api.v1.village_ws import VillageEventBus, create_village_ws_router
@@ -85,6 +87,7 @@ def create_hub_app(
     *,
     launcher: WorkerLauncher | None = None,
     http_client: httpx.AsyncClient | None = None,
+    helper_runner: JSHelperRunner | None = None,
 ) -> FastAPI:
     """Assemble the unified Alberto v2 Control Plane & Mesh Hub FastAPI app."""
     cfg = settings or get_settings()
@@ -97,6 +100,7 @@ def create_hub_app(
         on_event=lambda ev_type, data: village_bus.publish(ev_type, data),  # type: ignore[arg-type]
     )
     provisioning = ProvisioningService.from_settings(cfg)
+    js_runner = helper_runner or JSHelperRunner()
 
     graph = GraphRepository.from_settings(cfg)
     markdown = MarkdownManager.from_settings(cfg)
@@ -148,6 +152,7 @@ def create_hub_app(
         await migrate_memory_ops(cfg)
         await seed_default_control_records(cfg)
         await seed_builtin_browser_agent(cfg)
+        await seed_builtin_helpers(cfg)
         boot_task: asyncio.Task[None] | None = None
         if launcher is not None:
             boot_task = asyncio.create_task(_boot_active_workers())
@@ -204,6 +209,14 @@ def create_hub_app(
             retrieval=retrieval,
         )
     )
+    app.include_router(
+        create_helpers_v1_router(
+            settings=cfg,
+            auth=auth,
+            runner=js_runner,
+            village_bus=village_bus,
+        )
+    )
     app.include_router(create_internal_router(hub))
 
     # Expose services on app.state for tests & runtime inspection
@@ -214,4 +227,5 @@ def create_hub_app(
     app.state.provisioning = provisioning
     app.state.village_bus = village_bus
     app.state.launcher = launcher
+    app.state.helper_runner = js_runner
     return app

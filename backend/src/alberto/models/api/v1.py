@@ -54,3 +54,33 @@ class SchedulePatchRequest(BaseModel):
     cron_expr: str | None = None
     run_at: str | None = None
     prompt_or_message: str | None = None
+
+
+class HelperCreateRequest(BaseModel):
+    id: str = Field(..., pattern=r"^[a-z][a-z0-9_-]{1,62}$")
+    name: str = Field(..., min_length=1, max_length=80)
+    summary: str = Field(default="", max_length=240)
+    code_source: str = Field(..., min_length=1, max_length=65536)
+    input_schema: dict[str, Any] = Field(
+        default_factory=lambda: {"type": "object", "properties": {}}
+    )
+
+
+class HelperUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    summary: str | None = Field(default=None, max_length=240)
+    code_source: str | None = Field(default=None, min_length=1, max_length=65536)
+    input_schema: dict[str, Any] | None = None
+
+
+class HelperRunRequest(BaseModel):
+    input: dict[str, Any] = Field(default_factory=dict)
+
+
+class HelperRunResult(BaseModel):
+    ok: bool
+    helper_id: str
+    output: Any = None
+    duration_ms: float
+    error: str | None = None
+    timed_out: bool = False
