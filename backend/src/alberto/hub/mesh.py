@@ -5,6 +5,7 @@ from __future__ import annotations
 import hmac
 import json
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -52,10 +53,12 @@ class MeshHub:
         *,
         heartbeat_ttl_sec: float = HEARTBEAT_TTL_SEC,
         http_client: httpx.AsyncClient | None = None,
+        on_event: Callable[[str, dict[str, Any]], Any] | None = None,
     ) -> None:
         self._settings = settings or get_settings()
         self._heartbeat_ttl_sec = heartbeat_ttl_sec
         self._http_client = http_client
+        self._on_event = on_event
         self._workers: dict[str, RegisteredWorker] = {}
 
     def register_worker(
@@ -264,11 +267,42 @@ class MeshHub:
             "Authorization": f"Bearer {reg.worker_bearer_token}",
         }
 
-        if self._http_client is not None:
-            resp = await self._http_client.post(f"{reg.base_url}/", json=payload, headers=headers)
-        else:
-            async with httpx.AsyncClient(timeout=self._settings.default_task_timeout_sec) as cli:
-                resp = await cli.post(f"{reg.base_url}/", json=payload, headers=headers)
+        if self._on_event is not None:
+            self._on_event(
+                "mesh.message_routed",
+                {"from": caller_agent_id, "to": target_agent_id, "active": True},
+            )
+            self._on_event(
+                "bot.status_changed",
+                {"agent_id": target_agent_id, "status": "working"},
+            )
+
+        try:
+            if self._http_client is not None:
+                resp = await self._http_client.post(
+                    f"{reg.base_url}/", json=payload, headers=headers
+                )
+            else:
+                timeout = self._settings.default_task_timeout_sec
+                async with httpx.AsyncClient(timeout=timeout) as cli:
+                    resp = await cli.post(f"{reg.base_url}/", json=payload, headers=headers)
+        except httpx.TimeoutException:
+            return {
+                "status": "timeout",
+                "a2a_state": "TASK_STATE_FAILED",
+                "agent_id": target_agent_id,
+                "reply": f"{target_agent_id} timed out before finishing the request.",
+            }
+        finally:
+            if self._on_event is not None:
+                self._on_event(
+                    "bot.status_changed",
+                    {"agent_id": target_agent_id, "status": "online"},
+                )
+                self._on_event(
+                    "mesh.message_routed",
+                    {"from": caller_agent_id, "to": target_agent_id, "active": False},
+                )
 
         resp.raise_for_status()
         body = resp.json()

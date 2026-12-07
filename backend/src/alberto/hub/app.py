@@ -90,9 +90,13 @@ def create_hub_app(
     cfg = settings or get_settings()
     vault = CredentialVault.from_settings(cfg)
     auth = AuthService(cfg)
-    hub = MeshHub(cfg, http_client=http_client)
-    provisioning = ProvisioningService.from_settings(cfg)
     village_bus = VillageEventBus()
+    hub = MeshHub(
+        cfg,
+        http_client=http_client,
+        on_event=lambda ev_type, data: village_bus.publish(ev_type, data),  # type: ignore[arg-type]
+    )
+    provisioning = ProvisioningService.from_settings(cfg)
 
     graph = GraphRepository.from_settings(cfg)
     markdown = MarkdownManager.from_settings(cfg)

@@ -54,15 +54,41 @@ class ResumeRequest(BaseModel):
     tool_args_hash: str | None = None
 
 
+def _content_to_text(content: Any, extra: dict[str, Any] | None = None) -> str:
+    if isinstance(content, str) and content.strip():
+        return content.strip()
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, str) and item.strip():
+                parts.append(item.strip())
+            elif isinstance(item, dict) and item.get("text"):
+                parts.append(str(item["text"]).strip())
+        if parts:
+            return "\n".join(parts)
+    if isinstance(extra, dict):
+        reasoning = extra.get("reasoning_content")
+        if isinstance(reasoning, str) and reasoning.strip():
+            return reasoning.strip()
+    return ""
+
+
 def _extract_reply_text(result: Any) -> str:
     if isinstance(result, dict):
         messages = result.get("messages") or []
         for msg in reversed(messages):
             if isinstance(msg, AIMessage):
-                return str(msg.content)
+                text = _content_to_text(msg.content, getattr(msg, "additional_kwargs", None))
+                if text:
+                    return text
         if messages:
-            return str(getattr(messages[-1], "content", messages[-1]))
-    return str(result)
+            last = messages[-1]
+            text = _content_to_text(
+                getattr(last, "content", last), getattr(last, "additional_kwargs", None)
+            )
+            if text:
+                return text
+    return str(result) if result else ""
 
 
 class ButlerAgentExecutor(AgentExecutor):
@@ -293,7 +319,11 @@ def create_worker_app(
                                 )
                                 resp.raise_for_status()
                                 res = resp.json().get("result", {})
-                                return str(res.get("reply") or res.get("message") or res)
+                                reply = str(res.get("reply") or res.get("message") or "").strip()
+                                if reply:
+                                    return reply
+                                state = res.get("a2a_state") or res.get("status") or "completed"
+                                return f"({target_agent_id} finished [{state}] with no text reply)"
 
                         eff_ask = _hub_ask
 

@@ -11,11 +11,13 @@ import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import httpx
 import psutil  # type: ignore[import-untyped]
 from pydantic import SecretStr
 
+from alberto.core.bot_files import read_bot_prompt_files
 from alberto.core.config import Settings, get_settings
 from alberto.core.ids import new_ulid
 from alberto.core.logging import get_logger, register_secret_for_redaction
@@ -108,6 +110,19 @@ class ManagedWorker:
     @property
     def base_url(self) -> str:
         return f"http://127.0.0.1:{self.port}"
+
+
+def _builtin_browser_mcp_config(data_dir: Path) -> MCPServerConfig | None:
+    mcp_script = Path(__file__).resolve().parents[3] / "mcps" / "browser-mcp" / "server.py"
+    if not mcp_script.is_file():
+        return None
+    profile_dir = (data_dir / "bots" / "browser-agent" / "profile").resolve()
+    return MCPServerConfig(
+        server_id="browser-mcp",
+        transport="stdio",
+        command=sys.executable,
+        args=[str(mcp_script), "--profile-dir", str(profile_dir)],
+    )
 
 
 def _terminate_tree(pid: int, grace_sec: float = 5.0) -> None:
@@ -242,13 +257,46 @@ class WorkerLauncher:
                     for r in records["tool_permissions"]
                 ]
 
+        if agent_id == "browser-agent" and not mcp_servers:
+            browser_cfg = _builtin_browser_mcp_config(self._settings.data_dir)
+            if browser_cfg is not None:
+                mcp_servers.append(browser_cfg)
+                if tool_permissions is None:
+                    tool_permissions = [
+                        ToolPermission(
+                            tool_name="navigate_and_snapshot",
+                            enabled=True,
+                            requires_approval=False,
+                            quarantined=False,
+                        ),
+                        ToolPermission(
+                            tool_name="submit_form",
+                            enabled=True,
+                            requires_approval=True,
+                            quarantined=False,
+                        ),
+                        ToolPermission(
+                            tool_name="clear_browser_session",
+                            enabled=True,
+                            requires_approval=True,
+                            quarantined=False,
+                        ),
+                    ]
+
         role: AgentRole = agent["role"]
         rt_type: WorkerRuntimeType = rt["runtime_type"]
-        system_prompt = (
+        base_prompt = (
             assemble_three_layer_prompt(layer2, layer3)
             if role == "specialist"
             else layer3 or layer2
         )
+        md_files = read_bot_prompt_files(agent_id, settings=self._settings)
+        prompt_parts = [
+            p.strip()
+            for p in (base_prompt, md_files["prompt_md"], md_files["skills_md"])
+            if p and p.strip()
+        ]
+        system_prompt = "\n\n".join(prompt_parts)
 
         bundle = WorkerBootBundle(
             agent_id=agent_id,

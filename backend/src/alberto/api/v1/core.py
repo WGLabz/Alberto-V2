@@ -16,6 +16,7 @@ from pydantic import BaseModel
 
 from alberto.api.v1.auth import make_require_owner
 from alberto.api.v1.village_ws import VillageEventBus
+from alberto.core.bot_files import read_bot_prompt_files, write_bot_prompt_files
 from alberto.core.config import Settings
 from alberto.core.fs import atomic_write_bytes
 from alberto.core.ids import new_ulid
@@ -69,6 +70,11 @@ class ApprovalDecisionRequest(BaseModel):
 class AgentRuntimePatchRequest(BaseModel):
     llm_endpoint_id: str | None = None
     model_name: str | None = None
+
+
+class BotPromptFilesRequest(BaseModel):
+    prompt_md: str | None = None
+    skills_md: str | None = None
 
 
 def _api_error(
@@ -156,6 +162,10 @@ def create_core_v1_router(
             )
 
         async def _execute_worker_turn() -> dict[str, Any]:
+            if village_bus is not None:
+                village_bus.publish(
+                    "bot.status_changed", {"agent_id": agent_id, "status": "working"}
+                )
             payload = {
                 "jsonrpc": "2.0",
                 "id": task_id,
@@ -173,13 +183,23 @@ def create_core_v1_router(
                 "A2A-Version": "1.0",
                 "Authorization": f"Bearer {reg.worker_bearer_token}",
             }
-            if http_client is not None:
-                resp = await http_client.post(f"{reg.base_url}/", json=payload, headers=headers)
-            else:
-                async with httpx.AsyncClient(timeout=settings.default_task_timeout_sec) as cli:
-                    resp = await cli.post(f"{reg.base_url}/", json=payload, headers=headers)
-            resp.raise_for_status()
-            return dict(resp.json())
+            try:
+                if http_client is not None:
+                    resp = await http_client.post(
+                        f"{reg.base_url}/", json=payload, headers=headers
+                    )
+                else:
+                    async with httpx.AsyncClient(
+                        timeout=settings.default_task_timeout_sec
+                    ) as cli:
+                        resp = await cli.post(f"{reg.base_url}/", json=payload, headers=headers)
+                resp.raise_for_status()
+                return dict(resp.json())
+            finally:
+                if village_bus is not None:
+                    village_bus.publish(
+                        "bot.status_changed", {"agent_id": agent_id, "status": "online"}
+                    )
 
         bg_task = asyncio.create_task(_execute_worker_turn())
         bg_tasks[task_id] = bg_task
@@ -577,5 +597,31 @@ def create_core_v1_router(
         if village_bus is not None:
             village_bus.publish("bot.status_changed", {"agent_id": agent_id, "status": "online"})
         return {"restarted": True, "agent_id": agent_id}
+
+    @router.get("/agents/{agent_id}/files")
+    async def get_agent_prompt_files(
+        agent_id: str,
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, str]:
+        try:
+            return read_bot_prompt_files(agent_id, settings=settings)
+        except ValueError as exc:
+            raise _api_error(422, "INVALID_AGENT_ID", str(exc)) from exc
+
+    @router.put("/agents/{agent_id}/files")
+    async def update_agent_prompt_files(
+        agent_id: str,
+        body: BotPromptFilesRequest,
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, str]:
+        try:
+            return write_bot_prompt_files(
+                agent_id,
+                prompt_md=body.prompt_md,
+                skills_md=body.skills_md,
+                settings=settings,
+            )
+        except ValueError as exc:
+            raise _api_error(422, "INVALID_AGENT_ID", str(exc)) from exc
 
     return router

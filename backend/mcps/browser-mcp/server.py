@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import argparse
+import html
 import json
 import os
+import re
 import shutil
 import time
 from pathlib import Path
 from typing import Any
 
+import httpx
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
@@ -37,6 +40,69 @@ def detect_captcha_challenge(content: str) -> bool:
     """Detect anti-bot/CAPTCHA gates so browser-agent pauses in input_required for owner."""
     lower = content.lower()
     return any(marker in lower for marker in _CAPTCHA_MARKERS)
+
+
+def _extract_html_seo_snapshot(url: str, raw_html: str) -> dict[str, Any]:
+    """Fast SSRF-safe HTML & SEO snapshot fallback when Playwright is not installed."""
+    title_m = re.search(r"<title[^>]*>(.*?)</title>", raw_html, re.IGNORECASE | re.DOTALL)
+    title = html.unescape(title_m.group(1)).strip() if title_m else ""
+
+    def _meta(attr_name: str, key: str) -> str:
+        pat = (
+            rf'<meta[^>]+{attr_name}=["\']{re.escape(key)}["\'][^>]+content=["\']([^"\']*)["\']'
+            rf'|<meta[^>]+content=["\']([^"\']*)["\'][^>]+{attr_name}=["\']{re.escape(key)}["\']'
+        )
+        m = re.search(pat, raw_html, re.IGNORECASE)
+        if not m:
+            return ""
+        return html.unescape(m.group(1) or m.group(2) or "").strip()
+
+    canon_m = re.search(
+        r'<link[^>]+rel=["\']canonical["\'][^>]+href=["\']([^"\']+)["\']',
+        raw_html,
+        re.IGNORECASE,
+    )
+    h1s = [
+        re.sub(r"<[^>]+>", "", html.unescape(x)).strip()
+        for x in re.findall(r"<h1[^>]*>(.*?)</h1>", raw_html, re.IGNORECASE | re.DOTALL)
+    ][:5]
+    h2s = [
+        re.sub(r"<[^>]+>", "", html.unescape(x)).strip()
+        for x in re.findall(r"<h2[^>]*>(.*?)</h2>", raw_html, re.IGNORECASE | re.DOTALL)
+    ][:8]
+    imgs = re.findall(r"<img\b[^>]*>", raw_html, re.IGNORECASE)
+    imgs_with_alt = sum(1 for i in imgs if re.search(r'\balt=["\'][^"\']+["\']', i, re.IGNORECASE))
+
+    cleaned = re.sub(r"<(script|style|noscript)[^>]*>.*?</\1>", " ", raw_html, flags=re.I | re.S)
+    text = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", cleaned))).strip()
+
+    if detect_captcha_challenge(text):
+        return {
+            "status": "input_required",
+            "reason": "CAPTCHA or anti-bot challenge detected; owner intervention required.",
+            "url": url,
+            "title": title,
+        }
+
+    return {
+        "status": "ok",
+        "mode": "http_html_fallback",
+        "url": url,
+        "title": title,
+        "seo": {
+            "meta_description": _meta("name", "description"),
+            "meta_robots": _meta("name", "robots"),
+            "viewport": _meta("name", "viewport"),
+            "canonical": canon_m.group(1).strip() if canon_m else "",
+            "og_title": _meta("property", "og:title"),
+            "og_description": _meta("property", "og:description"),
+            "h1": h1s,
+            "h2": h2s,
+            "images_total": len(imgs),
+            "images_with_alt": imgs_with_alt,
+        },
+        "snapshot": text[:6000],
+    }
 
 
 class BrowserSessionManager:
@@ -114,9 +180,23 @@ class BrowserSessionManager:
         ensure_secure_dir(self._profile_dir, mode=0o700)
 
     async def navigate_and_snapshot(self, url: str) -> dict[str, Any]:
-        validate_browser_url(url)
-        page = await self._ensure_page()
-        await page.goto(url, wait_until="domcontentloaded", timeout=30_000)
+        norm_url = url.strip()
+        if not norm_url.lower().startswith(("http://", "https://")):
+            norm_url = f"https://{norm_url}"
+        validate_browser_url(norm_url)
+        try:
+            page = await self._ensure_page()
+        except RuntimeError:
+            async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as cli:
+                resp = await cli.get(
+                    norm_url,
+                    headers={"User-Agent": "Alberto-BrowserAgent/1.0"},
+                )
+                validate_browser_url(str(resp.url))
+                resp.raise_for_status()
+                return _extract_html_seo_snapshot(str(resp.url), resp.text)
+
+        await page.goto(norm_url, wait_until="domcontentloaded", timeout=30_000)
         title = await page.title()
         body_text = await page.inner_text("body")
         if detect_captcha_challenge(body_text):
@@ -128,6 +208,7 @@ class BrowserSessionManager:
             }
         return {
             "status": "ok",
+            "mode": "playwright",
             "url": page.url,
             "title": title,
             "snapshot_text": body_text[:12_000],
