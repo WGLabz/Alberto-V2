@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hmac
 import json
 import time
@@ -268,9 +269,21 @@ class MeshHub:
         }
 
         if self._on_event is not None:
+            clean_label = (
+                "Learning memory…"
+                if instruction.startswith("[Conversation Observer]")
+                else instruction.replace("\n", " ").strip()
+            )
+            short_label = clean_label[:26] + ("…" if len(clean_label) > 26 else "")
             self._on_event(
                 "mesh.message_routed",
-                {"from": caller_agent_id, "to": target_agent_id, "active": True},
+                {
+                    "from": caller_agent_id,
+                    "to": target_agent_id,
+                    "active": True,
+                    "direction": "outbound",
+                    "label": short_label,
+                },
             )
             self._on_event(
                 "bot.status_changed",
@@ -293,6 +306,19 @@ class MeshHub:
                 "agent_id": target_agent_id,
                 "reply": f"{target_agent_id} timed out before finishing the request.",
             }
+        else:
+            if self._on_event is not None:
+                self._on_event(
+                    "mesh.message_routed",
+                    {
+                        "from": target_agent_id,
+                        "to": caller_agent_id,
+                        "active": True,
+                        "direction": "inbound",
+                        "label": "Reply",
+                    },
+                )
+                await asyncio.sleep(1.1)
         finally:
             if self._on_event is not None:
                 self._on_event(

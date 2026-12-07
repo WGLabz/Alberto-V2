@@ -99,6 +99,38 @@ async def seed_baseline_type_registry(settings: Settings) -> None:
             raise
 
 
+async def ensure_predicate_registered(
+    settings: Settings,
+    predicate: str,
+    *,
+    cardinality_mode: str = "multi_active",
+) -> str:
+    """Normalize and idempotently register a predicate in type_registry."""
+    clean = "".join(c if c.isalnum() or c == "_" else "_" for c in predicate.strip().lower()).strip(
+        "_"
+    )
+    if not clean:
+        clean = "remembered_fact"
+    meta_db = memory_ops_db_path(settings, "meta")
+    async with open_sqlite(meta_db, secure_file=True) as conn:
+        await conn.execute("BEGIN IMMEDIATE;")
+        try:
+            await conn.execute(
+                """
+                INSERT OR IGNORE INTO type_registry(
+                    kind, name, description, cardinality_mode, status, version
+                ) VALUES ('predicate', ?, 'Auto-registered memory predicate', ?, 'active', 1)
+                """,
+                (clean, cardinality_mode),
+            )
+            await conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                await conn.execute("ROLLBACK;")
+            raise
+    return clean
+
+
 async def get_predicate_cardinality(settings: Settings, predicate: str) -> str:
     """Return 'single_active' or 'multi_active' for a registered predicate (raises if unknown)."""
     meta_db = memory_ops_db_path(settings, "meta")

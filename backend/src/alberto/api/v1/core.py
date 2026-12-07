@@ -14,12 +14,17 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
+from alberto.agents.bots.memory import (
+    CallerScopeToken,
+    RetrievalEngine,
+)
 from alberto.api.v1.auth import make_require_owner
 from alberto.api.v1.village_ws import VillageEventBus
 from alberto.core.bot_files import read_bot_prompt_files, write_bot_prompt_files
 from alberto.core.config import Settings
 from alberto.core.fs import atomic_write_bytes
 from alberto.core.ids import new_ulid
+from alberto.core.logging import get_logger
 from alberto.core.vault import CredentialVault
 from alberto.events.scheduler import DeterministicScheduler
 from alberto.hub.approvals import ApprovalError, ApprovalService, ApprovalTamperError
@@ -58,6 +63,8 @@ from alberto.stores.registry import (
 from alberto.stores.registry import (
     upsert_llm_endpoint as repo_upsert_llm_endpoint,
 )
+
+logger = get_logger(__name__)
 
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB
 
@@ -103,6 +110,7 @@ def create_core_v1_router(
     launcher: WorkerLauncher | None = None,
     http_client: httpx.AsyncClient | None = None,
     village_bus: VillageEventBus | None = None,
+    retrieval: RetrievalEngine | None = None,
 ) -> APIRouter:
     """Create shared /api/v1 core router."""
     router = APIRouter(prefix="/api/v1", tags=["v1"])
@@ -110,6 +118,51 @@ def create_core_v1_router(
     bg_tasks: dict[str, asyncio.Task[Any]] = {}
     approvals_svc = ApprovalService.from_settings(settings)
     scheduler_svc = DeterministicScheduler.from_settings(settings)
+
+    # Single-concurrency non-blocking observer queue forwarding turns to memory-agent
+    observer_queue: asyncio.Queue[tuple[str, str, str, str]] = asyncio.Queue(maxsize=32)
+    observer_worker_ref: list[asyncio.Task[None]] = []
+
+    async def _memory_observer_loop() -> None:
+        while True:
+            sess_id, src_agent, user_msg, bot_reply = await observer_queue.get()
+            try:
+                if hub.get_registered("memory-agent") is None:
+                    continue
+                obs_prompt = (
+                    "[Conversation Observer]\n"
+                    f"Source Agent: {src_agent}\n"
+                    f"User: {user_msg}\n"
+                    f"Assistant: {bot_reply[:800]}\n\n"
+                    "Evaluate if any durable fact or preference is worth remembering. "
+                    "Use remember_fact or save_note if yes; otherwise reply NO_MEMORY."
+                )
+                await hub.ask_bot(
+                    target_agent_id="memory-agent",
+                    instruction=obs_prompt,
+                    caller_agent_id="master",
+                    caller_role="master",
+                    hop_count=0,
+                    context_id=f"obs_{sess_id}",
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("memory_observer_failed", error=type(exc).__name__)
+            finally:
+                observer_queue.task_done()
+
+    def _enqueue_memory_observation(
+        sess_id: str, src_agent: str, user_msg: str, bot_reply: str
+    ) -> None:
+        if src_agent == "memory-agent" or len(user_msg.strip()) < 15:
+            return
+        if hub.get_registered("memory-agent") is None:
+            return
+        if not observer_worker_ref or observer_worker_ref[0].done():
+            observer_worker_ref[:] = [asyncio.create_task(_memory_observer_loop())]
+        try:
+            observer_queue.put_nowait((sess_id, src_agent, user_msg, bot_reply))
+        except asyncio.QueueFull:
+            pass
 
     @router.get("/health")
     async def health() -> dict[str, Any]:
@@ -166,6 +219,32 @@ def create_core_v1_router(
                 village_bus.publish(
                     "bot.status_changed", {"agent_id": agent_id, "status": "working"}
                 )
+            outbound_text = body.message
+            # Pre-turn memory recall for Butler Master
+            if agent_id == "master" and retrieval is not None:
+                try:
+                    owner_tok = CallerScopeToken(
+                        caller_role="master",
+                        caller_agent_id="master",
+                        authorized_scope_keys=frozenset({"global:system", "user:usr_primary"}),
+                        include_restricted=False,
+                    )
+                    mem = await retrieval.retrieve(owner_tok, query=body.message, max_tokens=400)
+                    hits = mem.get("items") or mem.get("results") or []
+                    lines = [
+                        f"- {h.get('statement') or h.get('text')}"
+                        for h in hits[:4]
+                        if h.get("statement") or h.get("text")
+                    ]
+                    if lines:
+                        outbound_text = (
+                            "[Relevant Memory Context]\n"
+                            + "\n".join(lines)
+                            + f"\n\n[User Message]\n{body.message}"
+                        )
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("pre_turn_memory_recall_failed", error=type(exc).__name__)
+
             payload = {
                 "jsonrpc": "2.0",
                 "id": task_id,
@@ -175,7 +254,7 @@ def create_core_v1_router(
                         "messageId": new_ulid("msg"),
                         "contextId": session_id,
                         "role": "ROLE_USER",
-                        "parts": [{"text": body.message}],
+                        "parts": [{"text": outbound_text}],
                     }
                 },
             }
@@ -194,7 +273,16 @@ def create_core_v1_router(
                     ) as cli:
                         resp = await cli.post(f"{reg.base_url}/", json=payload, headers=headers)
                 resp.raise_for_status()
-                return dict(resp.json())
+                res_json = dict(resp.json())
+
+                # Non-blocking background handoff to memory-agent (uses its own LLM + prompt.md)
+                task_obj = res_json.get("result", {}).get("task", {})
+                parts = task_obj.get("status", {}).get("message", {}).get("parts", [])
+                reply_text = "\n".join(str(p.get("text", "")) for p in parts if p.get("text"))
+                if reply_text:
+                    _enqueue_memory_observation(session_id, agent_id, body.message, reply_text)
+
+                return res_json
             finally:
                 if village_bus is not None:
                     village_bus.publish(

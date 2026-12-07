@@ -125,6 +125,18 @@ def _builtin_browser_mcp_config(data_dir: Path) -> MCPServerConfig | None:
     )
 
 
+def _builtin_memory_mcp_config(data_dir: Path) -> MCPServerConfig | None:
+    mcp_script = Path(__file__).resolve().parents[3] / "mcps" / "memory-mcp" / "server.py"
+    if not mcp_script.is_file():
+        return None
+    return MCPServerConfig(
+        server_id="memory-mcp",
+        transport="stdio",
+        command=sys.executable,
+        args=[str(mcp_script), "--data-dir", str(data_dir.resolve())],
+    )
+
+
 def _terminate_tree(pid: int, grace_sec: float = 5.0) -> None:
     try:
         root = psutil.Process(pid)
@@ -279,6 +291,38 @@ class WorkerLauncher:
                             tool_name="clear_browser_session",
                             enabled=True,
                             requires_approval=True,
+                            quarantined=False,
+                        ),
+                    ]
+
+        if agent_id == "memory-agent" and not mcp_servers:
+            memory_cfg = _builtin_memory_mcp_config(self._settings.data_dir)
+            if memory_cfg is not None:
+                mcp_servers.append(memory_cfg)
+                if tool_permissions is None:
+                    tool_permissions = [
+                        ToolPermission(
+                            tool_name="search_memory",
+                            enabled=True,
+                            requires_approval=False,
+                            quarantined=False,
+                        ),
+                        ToolPermission(
+                            tool_name="remember_fact",
+                            enabled=True,
+                            requires_approval=False,
+                            quarantined=False,
+                        ),
+                        ToolPermission(
+                            tool_name="save_note",
+                            enabled=True,
+                            requires_approval=False,
+                            quarantined=False,
+                        ),
+                        ToolPermission(
+                            tool_name="forget_fact",
+                            enabled=True,
+                            requires_approval=False,
                             quarantined=False,
                         ),
                     ]

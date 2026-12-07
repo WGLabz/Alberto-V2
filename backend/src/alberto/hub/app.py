@@ -188,6 +188,7 @@ def create_hub_app(
             launcher=launcher,
             http_client=http_client,
             village_bus=village_bus,
+            retrieval=retrieval,
         )
     )
     app.include_router(
