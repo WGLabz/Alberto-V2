@@ -3,10 +3,10 @@ import { computed, ref, watch } from 'vue';
 import { VueFlow, useVueFlow, type Edge, type Node, type NodeDragEvent } from '@vue-flow/core';
 import { Background } from '@vue-flow/background';
 import { Controls } from '@vue-flow/controls';
-import { RotateCcw } from 'lucide-vue-next';
+import { RotateCcw, Wrench } from 'lucide-vue-next';
 import VillageEdge from './VillageEdge.vue';
 import VillageNode from './VillageNode.vue';
-import type { VillageAgent } from '@/composables/useVillageWs';
+import { useVillageWs, type VillageAgent } from '@/composables/useVillageWs';
 
 import '@vue-flow/core/dist/style.css';
 import '@vue-flow/core/dist/theme-default.css';
@@ -142,6 +142,7 @@ function onNodeDragStop(event: NodeDragEvent) {
 }
 
 const { fitView } = useVueFlow();
+const villageWs = useVillageWs();
 
 function onPaneReady() {
   void fitView({ padding: 0.38, maxZoom: 0.88 });
@@ -216,6 +217,20 @@ const statusCounts = computed(() => {
         <span>Reset</span>
       </button>
     </div>
+
+    <!-- Bottom-right Tool Shed HUD (sparks on helper.invoked) -->
+    <RouterLink
+      to="/helpers"
+      class="tool-shed-hud mono"
+      :class="{ sparking: Boolean(villageWs.lastHelperSpark.value) }"
+      title="Open Tool Shed (Sandboxed JS Helpers)"
+    >
+      <Wrench :size="13" />
+      <span v-if="villageWs.lastHelperSpark.value">
+        Tool Shed · {{ villageWs.lastHelperSpark.value.helperId }} ({{ villageWs.lastHelperSpark.value.durationMs }}ms)
+      </span>
+      <span v-else>Tool Shed</span>
+    </RouterLink>
   </div>
 </template>
 
@@ -351,5 +366,32 @@ const statusCounts = computed(() => {
 }
 .village-flow-wrap :deep(.vue-flow__controls-button:hover) {
   background: var(--bg-elevated);
+}
+.tool-shed-hud {
+  position: absolute;
+  bottom: var(--space-3);
+  right: var(--space-3);
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+  text-decoration: none;
+  box-shadow: var(--shadow-sm);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast), color var(--transition-fast);
+}
+.tool-shed-hud:hover {
+  border-color: var(--accent-primary);
+  color: var(--text-primary);
+}
+.tool-shed-hud.sparking {
+  border-color: var(--status-working);
+  color: var(--text-primary);
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.55);
 }
 </style>

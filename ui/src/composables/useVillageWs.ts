@@ -34,6 +34,13 @@ const activePacket = ref<{
   direction?: 'outbound' | 'inbound';
   ts: number;
 } | null>(null);
+const lastHelperSpark = ref<{
+  helperId: string;
+  ok: boolean;
+  durationMs: number;
+  ts: number;
+} | null>(null);
+let sparkTimer: ReturnType<typeof setTimeout> | null = null;
 let lastEventId = 0;
 let socket: WebSocket | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -88,6 +95,17 @@ export function useVillageWs() {
           } else if (msg.type === 'approval.resolved') {
             const id = String(msg.data.approval_id ?? '');
             pendingApprovals.value = pendingApprovals.value.filter((a) => a.id !== id);
+          } else if (msg.type === 'helper.invoked') {
+            lastHelperSpark.value = {
+              helperId: String(msg.data.helper_id ?? ''),
+              ok: Boolean(msg.data.ok),
+              durationMs: Number(msg.data.duration_ms ?? 0),
+              ts: Date.now(),
+            };
+            if (sparkTimer) clearTimeout(sparkTimer);
+            sparkTimer = setTimeout(() => {
+              lastHelperSpark.value = null;
+            }, 2500);
           }
           if (msg.type !== 'pong' && msg.type !== 'village.snapshot') {
             events.value = [msg, ...events.value].slice(0, 80);
@@ -131,6 +149,7 @@ export function useVillageWs() {
     pendingApprovals,
     events,
     activePacket,
+    lastHelperSpark,
     connect,
     disconnect,
   };
