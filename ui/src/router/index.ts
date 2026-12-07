@@ -25,7 +25,7 @@ const router = createRouter({
       path: '/marketplace',
       name: 'marketplace',
       component: () => import('@/views/MarketplaceView.vue'),
-      meta: { title: 'Marketplace & LLMs' },
+      meta: { title: 'Marketplace' },
     },
     {
       path: '/approvals',
@@ -38,6 +38,18 @@ const router = createRouter({
       name: 'memory',
       component: () => import('@/views/MemoryView.vue'),
       meta: { title: 'Memory & Prompts' },
+    },
+    {
+      path: '/helpers',
+      name: 'helpers',
+      component: () => import('@/views/HelpersView.vue'),
+      meta: { title: 'Tool Shed' },
+    },
+    {
+      path: '/settings',
+      name: 'settings',
+      component: () => import('@/views/SettingsView.vue'),
+      meta: { title: 'Settings' },
     },
   ],
 });

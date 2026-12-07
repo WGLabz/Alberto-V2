@@ -9,8 +9,10 @@ import {
   Menu,
   Moon,
   QrCode,
+  Settings,
   Store,
   Sun,
+  Wrench,
 } from 'lucide-vue-next';
 import BaseBadge from './base/BaseBadge.vue';
 import BaseButton from './base/BaseButton.vue';
@@ -34,7 +36,10 @@ const navItems = [
   { name: 'marketplace', path: '/marketplace', label: 'Marketplace', icon: Store },
   { name: 'approvals', path: '/approvals', label: 'Approvals', icon: CheckSquare },
   { name: 'memory', path: '/memory', label: 'Memory', icon: Brain },
+  { name: 'helpers', path: '/helpers', label: 'Tool Shed', icon: Wrench },
 ];
+
+const settingsNavItem = { name: 'settings', path: '/settings', label: 'Settings', icon: Settings };
 
 const viewTitle = computed(() => String(route.meta.title ?? 'Alberto v2'));
 
@@ -112,6 +117,16 @@ function handleLogout() {
         <component :is="item.icon" :size="20" class="nav-icon" />
         <span v-if="ui.sidebarExpanded" class="nav-label">{{ item.label }}</span>
       </RouterLink>
+
+      <RouterLink
+        :to="settingsNavItem.path"
+        class="nav-item nav-item-bottom"
+        :class="{ active: route.name === settingsNavItem.name }"
+        :title="settingsNavItem.label"
+      >
+        <component :is="settingsNavItem.icon" :size="20" class="nav-icon" />
+        <span v-if="ui.sidebarExpanded" class="nav-label">{{ settingsNavItem.label }}</span>
+      </RouterLink>
     </aside>
 
     <main class="main-content">
@@ -147,6 +162,9 @@ function handleLogout() {
 .nav-item.active {
   background: var(--bg-elevated);
   color: var(--accent-primary);
+}
+.nav-item-bottom {
+  margin-top: auto;
 }
 .nav-item.active::before {
   content: '';
