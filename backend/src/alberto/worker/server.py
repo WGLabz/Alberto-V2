@@ -1,0 +1,369 @@
+"""Loopback A2A 1.4.0 FastAPI server and ButlerAgentExecutor for reusable bot workers."""
+
+from __future__ import annotations
+
+import asyncio
+import hmac
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
+
+from a2a.server.agent_execution.agent_executor import AgentExecutor
+from a2a.server.agent_execution.context import RequestContext
+from a2a.server.events.event_queue import EventQueue
+from a2a.server.request_handlers import DefaultRequestHandler
+from a2a.server.routes.agent_card_routes import create_agent_card_routes
+from a2a.server.routes.fastapi_routes import add_a2a_routes_to_fastapi
+from a2a.server.routes.jsonrpc_routes import create_jsonrpc_routes
+from a2a.server.tasks.inmemory_task_store import InMemoryTaskStore
+from a2a.server.tasks.task_updater import TaskUpdater
+from a2a.types.a2a_pb2 import (
+    AgentCapabilities,
+    AgentCard,
+    AgentInterface,
+    AgentSkill,
+    Part,
+    Task,
+    TaskState,
+    TaskStatus,
+)
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.responses import JSONResponse
+from langchain_core.messages import AIMessage, HumanMessage
+from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+from langgraph.types import Command
+from pydantic import BaseModel
+
+from alberto.agents.butler.master_graph import AskBotFn, DiscoverAgentsFn
+from alberto.core.fs import ensure_secure_dir
+from alberto.core.logging import get_logger
+from alberto.models.domain.worker import WorkerBootBundle
+from alberto.worker.adapters import build_runtime_graph
+from alberto.worker.mcp_manager import MCPClientManager
+from alberto.worker.model_factory import ModelFactory
+from alberto.worker.sessions import SessionStore
+from alberto.worker.usage import AsyncUsageCallback, UsageLedger
+
+logger = get_logger(__name__)
+
+_PUBLIC_PATHS = frozenset({"/health", "/.well-known/agent-card.json"})
+
+
+class ResumeRequest(BaseModel):
+    approved: bool
+    tool_args_hash: str | None = None
+
+
+def _extract_reply_text(result: Any) -> str:
+    if isinstance(result, dict):
+        messages = result.get("messages") or []
+        for msg in reversed(messages):
+            if isinstance(msg, AIMessage):
+                return str(msg.content)
+        if messages:
+            return str(getattr(messages[-1], "content", messages[-1]))
+    return str(result)
+
+
+class ButlerAgentExecutor(AgentExecutor):
+    """Bridges a2a-sdk 1.4.0 JSON-RPC/SSE requests to a compiled LangGraph worker."""
+
+    def __init__(
+        self,
+        *,
+        bundle: WorkerBootBundle,
+        get_graph: Any,
+        sessions: SessionStore,
+        usage_ledger: UsageLedger,
+    ) -> None:
+        self._bundle = bundle
+        self._get_graph = get_graph
+        self._sessions = sessions
+        self._usage_ledger = usage_ledger
+        self._active_tasks: dict[str, asyncio.Task[Any]] = {}
+
+    async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
+        task_id = context.task_id or "t_unknown"
+        context_id = context.context_id or "default"
+        user_text = context.get_user_input().strip()
+        updater = TaskUpdater(event_queue, task_id=task_id, context_id=context_id)
+
+        # a2a-sdk 1.4.0 requires an initial Task event before TaskStatusUpdateEvent
+        await event_queue.enqueue_event(
+            Task(
+                id=task_id,
+                context_id=context_id,
+                status=TaskStatus(state=TaskState.TASK_STATE_SUBMITTED),
+            )
+        )
+        await updater.start_work()
+
+        await self._sessions.ensure_session(context_id, title=user_text[:60])
+        await self._sessions.set_session_status(
+            context_id, "running", last_a2a_task_id=task_id
+        )
+        await self._sessions.append_message(
+            session_id=context_id,
+            role="user",
+            content=user_text,
+            a2a_task_id=task_id,
+        )
+
+        usage_cb = AsyncUsageCallback(
+            ledger=self._usage_ledger,
+            session_id=context_id,
+            llm_endpoint_id=self._bundle.model_spec.primary.endpoint_id,
+            provider_type=self._bundle.model_spec.primary.provider_type,
+            model_name=self._bundle.model_spec.primary.model_name,
+        )
+
+        async def _run_graph() -> Any:
+            graph = await self._get_graph()
+            cfg: dict[str, Any] = {
+                "configurable": {"thread_id": context_id},
+                "callbacks": [usage_cb],
+                "recursion_limit": max(self._bundle.max_iterations * 3, 15),
+            }
+            return await graph.ainvoke(
+                {"messages": [HumanMessage(content=user_text)]},
+                config=cfg,
+            )
+
+        run_task = asyncio.create_task(_run_graph())
+        self._active_tasks[task_id] = run_task
+        try:
+            result = await asyncio.wait_for(run_task, timeout=self._bundle.task_timeout_sec)
+            graph = await self._get_graph()
+            state = (
+                await graph.aget_state({"configurable": {"thread_id": context_id}})
+                if getattr(graph, "checkpointer", None) is not None
+                else None
+            )
+
+            # Detect LangGraph HITL interrupt() pause
+            if getattr(state, "next", None):
+                interrupts = [
+                    i.value
+                    for t in getattr(state, "tasks", ())
+                    for i in getattr(t, "interrupts", ())
+                ]
+                await self._sessions.set_session_status(
+                    context_id, "input_required", last_a2a_task_id=task_id
+                )
+                msg_text = (
+                    f"Approval required: {interrupts[0]}"
+                    if interrupts
+                    else "Approval required before continuing."
+                )
+                await updater.requires_input(
+                    message=updater.new_agent_message([Part(text=msg_text)])
+                )
+                return
+
+            reply = _extract_reply_text(result)
+            await self._sessions.append_message(
+                session_id=context_id,
+                role="assistant",
+                content=reply,
+                a2a_task_id=task_id,
+            )
+            await self._sessions.set_session_status(
+                context_id, "completed", last_a2a_task_id=task_id
+            )
+            await updater.complete(message=updater.new_agent_message([Part(text=reply)]))
+
+        except asyncio.CancelledError:
+            await self._sessions.set_session_status(
+                context_id, "canceled", last_a2a_task_id=task_id
+            )
+            await updater.cancel()
+        except TimeoutError:
+            await self._sessions.set_session_status(
+                context_id, "failed", last_a2a_task_id=task_id
+            )
+            await updater.failed(
+                message=updater.new_agent_message(
+                    [Part(text=f"Task timed out after {self._bundle.task_timeout_sec}s.")]
+                )
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("worker_execute_failed", agent_id=self._bundle.agent_id)
+            await self._sessions.set_session_status(
+                context_id, "failed", last_a2a_task_id=task_id
+            )
+            await updater.failed(
+                message=updater.new_agent_message(
+                    [Part(text=f"Worker execution error ({type(exc).__name__}).")]
+                )
+            )
+        finally:
+            self._active_tasks.pop(task_id, None)
+
+    async def cancel(self, context: RequestContext, event_queue: EventQueue) -> None:
+        task_id = context.task_id or "t_unknown"
+        context_id = context.context_id or "default"
+        running = self._active_tasks.get(task_id)
+        if running is not None and not running.done():
+            running.cancel()
+        updater = TaskUpdater(event_queue, task_id=task_id, context_id=context_id)
+        await updater.cancel()
+
+
+def create_worker_app(
+    bundle: WorkerBootBundle,
+    *,
+    bearer_token: str,
+    graph_override: Any = None,
+    discover_agents: DiscoverAgentsFn | None = None,
+    ask_bot: AskBotFn | None = None,
+) -> FastAPI:
+    """Construct the FastAPI + A2A 1.4.0 loopback server for a single bot worker."""
+    sessions = SessionStore(bundle.sessions_db_path)
+    usage_ledger = UsageLedger(bundle.sessions_db_path)
+    ready_event = asyncio.Event()
+    state_box: dict[str, Any] = {"graph": graph_override, "error": None, "recovered_on_boot": 0}
+
+    async def _get_graph() -> Any:
+        await ready_event.wait()
+        if state_box["error"] is not None:
+            raise RuntimeError(f"Worker runtime failed to initialize: {state_box['error']}")
+        return state_box["graph"]
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        mcp_mgr: MCPClientManager | None = None
+        saver_cm: Any = None
+        try:
+            ensure_secure_dir(bundle.checkpoints_db_path.parent, mode=0o700)
+            state_box["recovered_on_boot"] = await sessions.initialize()
+
+            if graph_override is None:
+                if bundle.mcp_servers:
+                    mcp_mgr = MCPClientManager(
+                        bundle.mcp_servers,
+                        bundle.tool_permissions,
+                    )
+                    await mcp_mgr.connect()
+                    tools = mcp_mgr.build_langchain_tools()
+                else:
+                    tools = []
+
+                saver_cm = AsyncSqliteSaver.from_conn_string(str(bundle.checkpoints_db_path))
+                checkpointer = await saver_cm.__aenter__()
+                model = ModelFactory.build_chat_model(bundle.model_spec.primary)
+                state_box["graph"] = build_runtime_graph(
+                    bundle=bundle,
+                    model=model,
+                    tools=tools,
+                    checkpointer=checkpointer,
+                    discover_agents=discover_agents,
+                    ask_bot=ask_bot,
+                )
+            ready_event.set()
+            yield
+        except Exception as exc:
+            state_box["error"] = exc
+            ready_event.set()
+            raise
+        finally:
+            if mcp_mgr is not None:
+                await mcp_mgr.close()
+            if saver_cm is not None:
+                await saver_cm.__aexit__(None, None, None)
+
+    app = FastAPI(title=f"alberto-worker-{bundle.agent_id}", lifespan=lifespan)
+
+    @app.middleware("http")
+    async def bearer_auth_middleware(request: Request, call_next: Any) -> Response:
+        if request.url.path in _PUBLIC_PATHS:
+            res: Response = await call_next(request)
+            return res
+        auth_header = request.headers.get("authorization", "")
+        expected = f"Bearer {bearer_token}"
+        if not hmac.compare_digest(auth_header, expected):
+            return JSONResponse(
+                status_code=401,
+                content={"error": {"code": "UNAUTHORIZED", "message": "Invalid worker token"}},
+            )
+        res = await call_next(request)
+        return res
+
+    card = AgentCard(
+        name=bundle.agent_name,
+        description=bundle.summary or f"Alberto v2 {bundle.role} worker ({bundle.agent_id})",
+        version="0.1.0",
+        capabilities=AgentCapabilities(streaming=True),
+        default_input_modes=["text/plain"],
+        default_output_modes=["text/plain"],
+        skills=[
+            AgentSkill(
+                id=bundle.agent_id,
+                name=bundle.agent_name,
+                description=bundle.summary or f"{bundle.agent_name} skill",
+                tags=[bundle.role],
+            )
+        ],
+        supported_interfaces=[
+            AgentInterface(
+                url=f"http://{bundle.worker_host}:{bundle.worker_port}/",
+                protocol_binding="JSONRPC",
+                protocol_version="1.0",
+            )
+        ],
+    )
+    executor = ButlerAgentExecutor(
+        bundle=bundle,
+        get_graph=_get_graph,
+        sessions=sessions,
+        usage_ledger=usage_ledger,
+    )
+    handler = DefaultRequestHandler(
+        agent_executor=executor,
+        task_store=InMemoryTaskStore(),
+        agent_card=card,
+    )
+    add_a2a_routes_to_fastapi(
+        app,
+        agent_card_routes=create_agent_card_routes(card),
+        jsonrpc_routes=create_jsonrpc_routes(handler, rpc_url="/"),
+    )
+
+    @app.get("/health")
+    async def health() -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "agent_id": bundle.agent_id,
+            "runtime_type": bundle.runtime_type,
+            "runtime_ready": ready_event.is_set() and state_box["error"] is None,
+            "recovered_on_boot": state_box["recovered_on_boot"],
+        }
+
+    @app.post("/internal/resume/{thread_id}")
+    async def resume_checkpoint(thread_id: str, body: ResumeRequest) -> dict[str, Any]:
+        graph = await _get_graph()
+        cfg = {"configurable": {"thread_id": thread_id}}
+        state_before = await graph.aget_state(cfg)
+        if not getattr(state_before, "next", None):
+            raise HTTPException(status_code=409, detail="No paused interrupt for thread")
+        decision: dict[str, Any] = {"approved": body.approved}
+        if body.tool_args_hash is not None:
+            decision["tool_args_hash"] = body.tool_args_hash
+        resumed = await graph.ainvoke(Command(resume=decision), config=cfg)
+        reply = _extract_reply_text(resumed)
+        await sessions.append_message(session_id=thread_id, role="assistant", content=reply)
+        await sessions.set_session_status(thread_id, "completed")
+        return {"thread_id": thread_id, "reply": reply}
+
+    @app.get("/internal/sessions")
+    async def list_sessions(limit: int = 25) -> dict[str, Any]:
+        return {"items": await sessions.list_sessions(limit=limit)}
+
+    @app.get("/internal/sessions/{session_id}/messages")
+    async def list_messages(
+        session_id: str, after_id: str | None = None, limit: int = 50
+    ) -> dict[str, Any]:
+        return {
+            "items": await sessions.list_messages(session_id, after_id=after_id, limit=limit)
+        }
+
+    return app
