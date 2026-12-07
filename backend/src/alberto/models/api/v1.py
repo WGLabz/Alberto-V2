@@ -1,0 +1,56 @@
+"""Pydantic v2 DTOs for shared /api/v1 core endpoints (Web Console & Flutter Mobile)."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+from alberto.models.domain.llm import LLMProviderType
+from alberto.models.domain.mcp import MCPServerConfig
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(..., min_length=1)
+    session_id: str | None = None
+    attachment_ids: list[str] = Field(default_factory=list)
+
+
+class LLMEndpointCreate(BaseModel):
+    id: str = Field(..., min_length=1, max_length=64)
+    display_name: str = Field(..., min_length=1, max_length=120)
+    provider_type: LLMProviderType = "openai_compatible"
+    base_url: str | None = None
+    default_model: str | None = None
+    api_key: str | None = None
+    is_default_master: bool = False
+    is_default_specialist: bool = False
+    extra_config: dict[str, Any] = Field(default_factory=dict)
+
+
+class IntegrationCreateRequest(BaseModel):
+    provider_id: str = Field(default="custom_mcp", min_length=1)
+    display_label: str = Field(..., min_length=1, max_length=80)
+    server_cfg: MCPServerConfig
+    llm_endpoint_id: str | None = None
+    model_name: str | None = None
+
+
+class ScheduleCreateRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=120)
+    schedule_kind: Literal["once", "cron"]
+    run_at: str | None = None
+    cron_expr: str | None = None
+    timezone: str = "Asia/Kolkata"
+    action_mode: Literal["deterministic_notify", "dispatch_agent"] = "deterministic_notify"
+    target_agent_id: str | None = None
+    prompt_or_message: str = Field(..., min_length=1)
+    created_by: Literal["owner", "master"] = "owner"
+
+
+class SchedulePatchRequest(BaseModel):
+    title: str | None = None
+    status: Literal["active", "paused", "completed", "cancelled"] | None = None
+    cron_expr: str | None = None
+    run_at: str | None = None
+    prompt_or_message: str | None = None

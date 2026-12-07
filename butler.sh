@@ -60,7 +60,12 @@ cmd_setup() {
 }
 
 cmd_dev()     { echo "[dev]     Start backend (:8000) + ui (:5173) concurrently (pending Phase 0)"; }
-cmd_backend() { echo "[backend] Start Mesh Hub + Control Plane + Workers in ${BACKEND_DIR} (pending Phase 0)"; }
+cmd_backend() {
+  local py
+  py="$(resolve_python)"
+  echo "[backend] Starting Alberto v2 Mesh Hub & Control Plane on :${ALBERTO_PORT:-8000}..."
+  "${py}" -m alberto.hub
+}
 cmd_ui()      { echo "[ui]      Start Vite + Vue 3 Web App in ${UI_DIR} on :5173 (pending Phase 3)"; }
 cmd_mobile()  { echo "[mobile]  Run Flutter Mobile App in ${MOBILE_DIR} (pending Phase 3)"; }
 
