@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager
 import httpx
 from fastapi import FastAPI
 
+from alberto.agents.bots.browser.registration import seed_builtin_browser_agent
 from alberto.agents.bots.memory import (
     GraphRepository,
     LocalHashEmbeddingProvider,
@@ -118,6 +119,7 @@ def create_hub_app(
         await migrate_control_databases(cfg)
         await migrate_memory_ops(cfg)
         await seed_default_control_records(cfg)
+        await seed_builtin_browser_agent(cfg)
         try:
             yield
         finally:
