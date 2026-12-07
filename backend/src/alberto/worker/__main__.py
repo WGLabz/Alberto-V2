@@ -16,6 +16,7 @@ def main() -> int:
     configure_logging(level=os.environ.get("ALBERTO_LOG_LEVEL", "INFO"))
     bundle_json = os.environ.get("ALBERTO_WORKER_BUNDLE_JSON")
     bearer_token = os.environ.get("ALBERTO_WORKER_BEARER_TOKEN", "")
+    hub_token = os.environ.get("ALBERTO_HUB_TOKEN", "")
     if not bundle_json or not bearer_token:
         print(
             "Error: ALBERTO_WORKER_BUNDLE_JSON and ALBERTO_WORKER_BEARER_TOKEN are required.",
@@ -24,8 +25,10 @@ def main() -> int:
         return 2
 
     register_secret_for_redaction(bearer_token)
+    if hub_token:
+        register_secret_for_redaction(hub_token)
     bundle = WorkerBootBundle.model_validate_json(bundle_json)
-    app = create_worker_app(bundle, bearer_token=bearer_token)
+    app = create_worker_app(bundle, bearer_token=bearer_token, hub_token=hub_token)
     uvicorn.run(
         app,
         host=bundle.worker_host,

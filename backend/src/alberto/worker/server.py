@@ -213,6 +213,7 @@ def create_worker_app(
     bundle: WorkerBootBundle,
     *,
     bearer_token: str,
+    hub_token: str = "",
     graph_override: Any = None,
     discover_agents: DiscoverAgentsFn | None = None,
     ask_bot: AskBotFn | None = None,
@@ -251,16 +252,83 @@ def create_worker_app(
                 saver_cm = AsyncSqliteSaver.from_conn_string(str(bundle.checkpoints_db_path))
                 checkpointer = await saver_cm.__aenter__()
                 model = ModelFactory.build_chat_model(bundle.model_spec.primary)
+
+                eff_discover = discover_agents
+                eff_ask = ask_bot
+                if bundle.runtime_type == "master_graph":
+                    import httpx
+
+                    from alberto.models.domain.worker import CandidateAgentMeta
+
+                    hub_url = (bundle.hub_url or "http://127.0.0.1:8000").rstrip("/")
+                    hub_headers = {"Authorization": f"Bearer {hub_token}"} if hub_token else {}
+
+                    if eff_discover is None:
+                        async def _hub_discover() -> list[CandidateAgentMeta]:
+                            async with httpx.AsyncClient(timeout=15.0) as cli:
+                                resp = await cli.post(
+                                    f"{hub_url}/internal/mcp/master",
+                                    json={"tool": "discover_agents", "arguments": {}},
+                                    headers=hub_headers,
+                                )
+                                resp.raise_for_status()
+                                items = resp.json().get("agents", [])
+                                return [CandidateAgentMeta.model_validate(a) for a in items]
+
+                        eff_discover = _hub_discover
+
+                    if eff_ask is None:
+                        async def _hub_ask(target_agent_id: str, instruction: str) -> str:
+                            async with httpx.AsyncClient(timeout=120.0) as cli:
+                                resp = await cli.post(
+                                    f"{hub_url}/internal/mcp/master",
+                                    json={
+                                        "tool": "ask_bot",
+                                        "arguments": {
+                                            "agent_id": target_agent_id,
+                                            "instruction": instruction,
+                                        },
+                                    },
+                                    headers=hub_headers,
+                                )
+                                resp.raise_for_status()
+                                res = resp.json().get("result", {})
+                                return str(res.get("reply") or res.get("message") or res)
+
+                        eff_ask = _hub_ask
+
                 state_box["graph"] = build_runtime_graph(
                     bundle=bundle,
                     model=model,
                     tools=tools,
                     checkpointer=checkpointer,
-                    discover_agents=discover_agents,
-                    ask_bot=ask_bot,
+                    discover_agents=eff_discover,
+                    ask_bot=eff_ask,
                 )
             ready_event.set()
-            yield
+            hb_task: asyncio.Task[None] | None = None
+            if hub_token and bundle.hub_url:
+                import httpx
+
+                hb_url = f"{bundle.hub_url.rstrip('/')}/internal/workers/heartbeat"
+                hb_headers = {"Authorization": f"Bearer {hub_token}"}
+
+                async def _heartbeat_loop() -> None:
+                    async with httpx.AsyncClient(timeout=5.0) as cli:
+                        while True:
+                            try:
+                                await cli.post(hb_url, headers=hb_headers)
+                            except httpx.HTTPError:
+                                pass
+                            await asyncio.sleep(15.0)
+
+                hb_task = asyncio.create_task(_heartbeat_loop())
+            try:
+                yield
+            finally:
+                if hb_task is not None:
+                    hb_task.cancel()
+                    await asyncio.gather(hb_task, return_exceptions=True)
         except Exception as exc:
             state_box["error"] = exc
             ready_event.set()

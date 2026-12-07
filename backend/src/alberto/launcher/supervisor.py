@@ -319,7 +319,7 @@ class WorkerLauncher:
                         else ""
                     )
                     worker.status = "crashed"
-                    worker.last_error = err[:500]
+                    worker.last_error = err[-1000:]
                     await self._upsert_runtime_state(worker)
                     raise RuntimeError(
                         f"Worker {worker.agent_id} exited during startup "

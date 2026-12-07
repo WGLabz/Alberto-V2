@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -29,12 +30,15 @@ from alberto.api.v1.memory import create_memory_v1_router
 from alberto.api.v1.village_ws import VillageEventBus, create_village_ws_router
 from alberto.core.config import Settings, get_settings
 from alberto.core.db import migrate_control_databases
+from alberto.core.logging import get_logger
 from alberto.core.vault import CredentialVault
 from alberto.hub.auth import AuthService
 from alberto.hub.mesh import MeshHub
 from alberto.launcher.supervisor import WorkerLauncher
 from alberto.provisioning.service import ProvisioningService
-from alberto.stores.registry import register_agent, upsert_llm_endpoint
+from alberto.stores.registry import list_agents, register_agent, upsert_llm_endpoint
+
+logger = get_logger(__name__)
 
 
 async def seed_default_control_records(settings: Settings) -> None:
@@ -109,15 +113,45 @@ def create_hub_app(
     )
     retrieval = RetrievalEngine(graph=graph, vector=vector, markdown=markdown)
 
+    async def _boot_active_workers() -> None:
+        if launcher is None:
+            return
+        rows = await list_agents(cfg)
+
+        async def _boot_one(row: dict[str, object]) -> None:
+            if row.get("lifecycle_status") != "active":
+                return
+            aid = str(row["id"])
+            role = "master" if row.get("role") == "master" else "specialist"
+            try:
+                managed = await launcher.start_worker(aid, ready_timeout_sec=45.0)
+                hub.register_worker(
+                    agent_id=managed.agent_id,
+                    role=role,
+                    base_url=managed.base_url,
+                    worker_bearer_token=managed.bearer_token,
+                    hub_token=managed.hub_token,
+                )
+                village_bus.publish("bot.status_changed", {"agent_id": aid, "status": "online"})
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("boot_worker_failed", agent_id=aid, error=str(exc))
+
+        await asyncio.gather(*(_boot_one(r) for r in rows))
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         await migrate_control_databases(cfg)
         await migrate_memory_ops(cfg)
         await seed_default_control_records(cfg)
         await seed_builtin_browser_agent(cfg)
+        boot_task: asyncio.Task[None] | None = None
+        if launcher is not None:
+            boot_task = asyncio.create_task(_boot_active_workers())
         try:
             yield
         finally:
+            if boot_task is not None and not boot_task.done():
+                boot_task.cancel()
             graph.close()
             vector.close()
             if launcher is not None:

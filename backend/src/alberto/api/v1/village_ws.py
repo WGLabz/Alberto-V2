@@ -127,10 +127,13 @@ def create_village_ws_router(
                 await websocket.send_json(missed)
 
             async def _reader() -> None:
-                while True:
-                    msg = await websocket.receive_json()
-                    if isinstance(msg, dict) and msg.get("type") == "ping":
-                        await websocket.send_json({"v": 1, "type": "pong", "ts": _now_iso()})
+                try:
+                    while True:
+                        msg = await websocket.receive_json()
+                        if isinstance(msg, dict) and msg.get("type") == "ping":
+                            await websocket.send_json({"v": 1, "type": "pong", "ts": _now_iso()})
+                except WebSocketDisconnect:
+                    return
 
             async def _writer() -> None:
                 while True:
@@ -144,6 +147,7 @@ def create_village_ws_router(
             )
             for t in pending:
                 t.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
         except WebSocketDisconnect:
             pass
         finally:
