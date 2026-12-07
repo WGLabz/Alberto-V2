@@ -24,13 +24,13 @@
 
 ## 0.4 Agent Provisioning & Process Launcher (`provisioning/`, `launcher/`)
 - [x] **`P0-12` Agent Provisioning Service (MVP):** MCP `tools/list` discovery -> immutable `integration_manifests` + `integration_tools` -> Master `ProposedAgentConfig` proposal (with deterministic template fallback) -> security-floor validation -> 3-layer byte-static prompt assembly.
-- [ ] **`P0-13` Process Launcher & Supervisor:** Port pool allocation, ephemeral 256-bit `WORKER_BEARER_TOKEN` & `HUB_TOKEN`, scoped `subprocess` env injection, single-agent hot-reload, and exponential crash backoff (`runtime_state.db`).
+- [x] **`P0-13` Process Launcher & Supervisor:** Port pool allocation, ephemeral 256-bit `WORKER_BEARER_TOKEN` & `HUB_TOKEN`, scoped `subprocess` env injection, single-agent hot-reload, and exponential crash backoff (`runtime_state.db`).
 
 ## 0.5 Mesh Hub & Mobile-Ready `/api/v1` (`backend/src/alberto/hub/`)
-- [ ] **`P0-14` Internal A2A Hub & Master Registry MCP:** Worker registration, 45s heartbeat monitor, 4-state routing (`online`/`offline`/`unconfigured`/`detached`), `max_hops=1` star enforcement, and Master-only `/internal/mcp/master` (`discover_agents`, `ask_bot`).
-- [ ] **`P0-15` Single-Owner `.env` Auth & 1-Scan Flutter QR Pairing (`auth.db`):** Constant-time `.env` owner login (`POST /api/v1/auth/login`, zero user creation), token refresh, 60s QR `/api/v1/auth/pair/qr` & `claim`, revocable `client_sessions`, and 30s `ws-ticket`.
-- [ ] **`P0-16` Shared `/api/v1` Core Endpoints:** `/api/v1/bootstrap`, `Idempotency-Key` middleware, disconnect-safe `/api/v1/chat/{agent_id}` SSE proxy (continues on mobile lock-screen drop), `?after_id=` message catch-up, `/api/v1/llm-endpoints/{id}/models` live oMLX discovery, `/api/v1/files`, `/api/v1/schedules` CRUD, and `/api/v1/openapi.json`.
+- [x] **`P0-14` Internal A2A Hub & Master Registry MCP:** Worker registration, 45s heartbeat monitor, 4-state routing (`online`/`offline`/`unconfigured`/`detached`), `max_hops=1` star enforcement, and Master-only `/internal/mcp/master` (`discover_agents`, `ask_bot`).
+- [x] **`P0-15` Single-Owner `.env` Auth & 1-Scan Flutter QR Pairing (`auth.db`):** Constant-time `.env` owner login (`POST /api/v1/auth/login`, zero user creation), token refresh, 60s QR `/api/v1/auth/pair/qr` & `claim`, revocable `client_sessions`, and 30s `ws-ticket`.
+- [x] **`P0-16` Shared `/api/v1` Core Endpoints:** `/api/v1/bootstrap`, `Idempotency-Key` middleware, disconnect-safe `/api/v1/chat/{agent_id}` SSE proxy (continues on mobile lock-screen drop), `?after_id=` message catch-up, `/api/v1/llm-endpoints/{id}/models` live oMLX discovery, `/api/v1/files`, `/api/v1/schedules` CRUD, and `/api/v1/openapi.json`.
 
 ## 0.6 Phase 0 Exit Gate (`tests/backend/` & `tests/integration/`)
-- [ ] **`P0-17` E2E & Fault Acceptance Suite:** Onboarding `tasks-mcp` -> Master delegation -> direct 0-hop specialist SSE + detach resume -> offline graceful message -> disconnect cleanup -> `SIGKILL` checkpoint recovery.
-- [ ] **`P0-18` Security Smoke Suite:** Specialist `403` on `/internal/mcp/master`, `401` on sibling worker ports, invalid QR/revoked `client_sessions` rejection, and `0` secrets in logs/`registry.db`.
+- [x] **`P0-17` E2E & Fault Acceptance Suite:** Onboarding `tasks-mcp` -> Master delegation -> direct 0-hop specialist SSE + detach resume -> offline graceful message -> disconnect cleanup -> `SIGKILL` checkpoint recovery.
+- [x] **`P0-18` Security Smoke Suite:** Specialist `403` on `/internal/mcp/master`, `401` on sibling worker ports, invalid QR/revoked `client_sessions` rejection, and `0` secrets in logs/`registry.db`.
