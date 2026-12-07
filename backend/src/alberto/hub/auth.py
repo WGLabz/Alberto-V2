@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import json
 import secrets
 import time
 from dataclasses import dataclass
@@ -14,7 +13,6 @@ from typing import Any
 import jwt
 
 from alberto.core.config import Settings, get_settings
-from alberto.core.db import open_sqlite
 from alberto.core.ids import new_ulid
 from alberto.core.logging import register_secret_for_redaction
 from alberto.models.api.auth import (
@@ -23,6 +21,14 @@ from alberto.models.api.auth import (
     ClientSessionInfo,
     QrPairCreateResponse,
     WsTicketResponse,
+)
+from alberto.stores.auth import (
+    get_client_session,
+    get_or_create_jwt_signing_key,
+    insert_client_session,
+    list_active_client_sessions,
+    revoke_client_session,
+    rotate_client_session_refresh,
 )
 
 _JWT_ALGO = "HS256"
@@ -66,32 +72,7 @@ class AuthService:
         if self._signing_key is not None:
             return self._signing_key
         auth_db = self._settings.control_db_path("auth")
-        async with open_sqlite(auth_db, secure_file=True) as conn:
-            async with conn.execute(
-                "SELECT value_json FROM system_settings WHERE key = 'jwt_signing_key'"
-            ) as cur:
-                row = await cur.fetchone()
-            if row is not None:
-                key = str(json.loads(str(row["value_json"]))["secret"])
-            else:
-                key = secrets.token_urlsafe(48)
-                await conn.execute("BEGIN IMMEDIATE;")
-                try:
-                    await conn.execute(
-                        "INSERT OR IGNORE INTO system_settings(key, value_json) VALUES (?, ?)",
-                        ("jwt_signing_key", json.dumps({"secret": key})),
-                    )
-                    await conn.execute("COMMIT;")
-                except Exception:
-                    if conn.in_transaction:
-                        await conn.execute("ROLLBACK;")
-                    raise
-                async with conn.execute(
-                    "SELECT value_json FROM system_settings WHERE key = 'jwt_signing_key'"
-                ) as cur2:
-                    row2 = await cur2.fetchone()
-                    if row2 is not None:
-                        key = str(json.loads(str(row2["value_json"]))["secret"])
+        key = await get_or_create_jwt_signing_key(auth_db, secrets.token_urlsafe(48))
         register_secret_for_redaction(key)
         self._signing_key = key
         return key
@@ -129,23 +110,15 @@ class AuthService:
         exp_iso = _iso_utc(expires_at)
 
         auth_db = self._settings.control_db_path("auth")
-        async with open_sqlite(auth_db, secure_file=True) as conn:
-            await conn.execute("BEGIN IMMEDIATE;")
-            try:
-                await conn.execute(
-                    """
-                    INSERT INTO client_sessions(
-                        id, device_name, platform, refresh_token_hash,
-                        last_seen_at, expires_at, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (session_id, device_name, platform, refresh_hash, now_iso, exp_iso, now_iso),
-                )
-                await conn.execute("COMMIT;")
-            except Exception:
-                if conn.in_transaction:
-                    await conn.execute("ROLLBACK;")
-                raise
+        await insert_client_session(
+            auth_db,
+            session_id=session_id,
+            device_name=device_name,
+            platform=platform,
+            refresh_token_hash=refresh_hash,
+            now_iso=now_iso,
+            expires_at_iso=exp_iso,
+        )
 
         access_token, ttl_sec = await self._mint_access_token(session_id)
         return AuthTokenResponse(
@@ -179,37 +152,18 @@ class AuthService:
         new_exp_iso = _iso_utc(now + timedelta(days=self._settings.refresh_token_ttl_days))
 
         auth_db = self._settings.control_db_path("auth")
-        async with open_sqlite(auth_db, secure_file=True) as conn:
-            await conn.execute("BEGIN IMMEDIATE;")
-            try:
-                async with conn.execute(
-                    "SELECT * FROM client_sessions WHERE refresh_token_hash = ?",
-                    (old_hash,),
-                ) as cur:
-                    row = await cur.fetchone()
-                if row is None or row["revoked_at"] is not None:
-                    await conn.execute("ROLLBACK;")
-                    raise AuthError("INVALID_REFRESH_TOKEN", "Refresh token invalid or revoked")
-                if str(row["expires_at"]) <= now_iso:
-                    await conn.execute("ROLLBACK;")
-                    raise AuthError("REFRESH_TOKEN_EXPIRED", "Refresh token has expired")
-
-                session_id = str(row["id"])
-                await conn.execute(
-                    """
-                    UPDATE client_sessions
-                    SET refresh_token_hash = ?, last_seen_at = ?, expires_at = ?
-                    WHERE id = ?
-                    """,
-                    (new_hash, now_iso, new_exp_iso, session_id),
-                )
-                await conn.execute("COMMIT;")
-            except AuthError:
-                raise
-            except Exception:
-                if conn.in_transaction:
-                    await conn.execute("ROLLBACK;")
-                raise
+        status, row = await rotate_client_session_refresh(
+            auth_db,
+            old_hash=old_hash,
+            new_hash=new_hash,
+            now_iso=now_iso,
+            new_expires_at_iso=new_exp_iso,
+        )
+        if status == "invalid" or row is None:
+            raise AuthError("INVALID_REFRESH_TOKEN", "Refresh token invalid or revoked")
+        if status == "expired":
+            raise AuthError("REFRESH_TOKEN_EXPIRED", "Refresh token has expired")
+        session_id = str(row["id"])
 
         access_token, ttl_sec = await self._mint_access_token(session_id)
         return AuthTokenResponse(
@@ -239,11 +193,7 @@ class AuthService:
             raise AuthError("INVALID_ACCESS_TOKEN", "Access token missing session id")
 
         auth_db = self._settings.control_db_path("auth")
-        async with open_sqlite(auth_db, secure_file=True) as conn:
-            async with conn.execute(
-                "SELECT * FROM client_sessions WHERE id = ?", (session_id,)
-            ) as cur:
-                row = await cur.fetchone()
+        row = await get_client_session(auth_db, session_id)
         if row is None or row["revoked_at"] is not None:
             raise AuthError("SESSION_REVOKED", "Client session has been revoked")
 
@@ -259,38 +209,13 @@ class AuthService:
 
     async def list_sessions(self) -> list[ClientSessionInfo]:
         auth_db = self._settings.control_db_path("auth")
-        async with open_sqlite(auth_db, secure_file=True) as conn:
-            async with conn.execute(
-                """
-                SELECT id, device_name, platform, last_seen_at, expires_at, created_at, revoked_at
-                FROM client_sessions
-                WHERE revoked_at IS NULL
-                ORDER BY last_seen_at DESC
-                """
-            ) as cur:
-                rows = await cur.fetchall()
-        return [ClientSessionInfo(**dict(r)) for r in rows]
+        rows = await list_active_client_sessions(auth_db)
+        return [ClientSessionInfo(**r) for r in rows]
 
     async def revoke_session(self, session_id: str) -> bool:
         now_iso = _iso_utc(datetime.now(UTC))
         auth_db = self._settings.control_db_path("auth")
-        async with open_sqlite(auth_db, secure_file=True) as conn:
-            await conn.execute("BEGIN IMMEDIATE;")
-            try:
-                cur = await conn.execute(
-                    """
-                    UPDATE client_sessions
-                    SET revoked_at = ?
-                    WHERE id = ? AND revoked_at IS NULL
-                    """,
-                    (now_iso, session_id),
-                )
-                await conn.execute("COMMIT;")
-                return cur.rowcount > 0
-            except Exception:
-                if conn.in_transaction:
-                    await conn.execute("ROLLBACK;")
-                raise
+        return await revoke_client_session(auth_db, session_id, now_iso)
 
     def create_qr_pair(self, *, base_url: str) -> QrPairCreateResponse:
         """Mint a 60-second single-use QR pairing code for Flutter mobile onboarding."""

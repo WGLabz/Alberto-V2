@@ -10,9 +10,15 @@ from typing import Literal
 from cryptography.fernet import Fernet, MultiFernet
 
 from alberto.core.config import Settings, get_settings
-from alberto.core.db import open_sqlite
 from alberto.core.fs import atomic_write_bytes
 from alberto.core.logging import register_secret_for_redaction
+from alberto.stores.vault import (
+    delete_owner_credentials,
+    fetch_encrypted_secret,
+    fetch_owner_encrypted_secrets,
+    rotate_encrypted_credentials,
+    upsert_encrypted_secret,
+)
 
 OwnerType = Literal["integration_instance", "llm_provider"]
 
@@ -82,27 +88,15 @@ class CredentialVault:
         mf = self._build_multi_fernet(active_id, keys)
         ciphertext = mf.encrypt(plaintext.encode("utf-8"))
 
-        async with open_sqlite(self._vault_db_path, secure_file=True) as conn:
-            await conn.execute("BEGIN IMMEDIATE;")
-            try:
-                await conn.execute(
-                    """
-                    INSERT INTO integration_credentials(
-                        owner_type, owner_id, secret_key, encrypted_value, key_id, expires_at
-                    ) VALUES (?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(owner_type, owner_id, secret_key) DO UPDATE SET
-                        encrypted_value = excluded.encrypted_value,
-                        key_id = excluded.key_id,
-                        expires_at = excluded.expires_at,
-                        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                    """,
-                    (owner_type, owner_id, secret_key, ciphertext, active_id, expires_at),
-                )
-                await conn.execute("COMMIT;")
-            except Exception:
-                if conn.in_transaction:
-                    await conn.execute("ROLLBACK;")
-                raise
+        await upsert_encrypted_secret(
+            self._vault_db_path,
+            owner_type=owner_type,
+            owner_id=owner_id,
+            secret_key=secret_key,
+            ciphertext=ciphertext,
+            key_id=active_id,
+            expires_at=expires_at,
+        )
 
     async def get_secret(
         self,
@@ -111,20 +105,17 @@ class CredentialVault:
         secret_key: str,
     ) -> str | None:
         """Decrypt a single secret scoped strictly to (owner_type, owner_id, secret_key)."""
-        async with open_sqlite(self._vault_db_path, secure_file=True) as conn:
-            async with conn.execute(
-                """
-                SELECT encrypted_value FROM integration_credentials
-                WHERE owner_type = ? AND owner_id = ? AND secret_key = ?
-                """,
-                (owner_type, owner_id, secret_key),
-            ) as cur:
-                row = await cur.fetchone()
-        if row is None:
+        blob = await fetch_encrypted_secret(
+            self._vault_db_path,
+            owner_type=owner_type,
+            owner_id=owner_id,
+            secret_key=secret_key,
+        )
+        if blob is None:
             return None
         active_id, keys = self._load_or_init_keyring()
         mf = self._build_multi_fernet(active_id, keys)
-        plaintext = mf.decrypt(bytes(row["encrypted_value"])).decode("utf-8")
+        plaintext = mf.decrypt(blob).decode("utf-8")
         register_secret_for_redaction(plaintext)
         return plaintext
 
@@ -134,25 +125,18 @@ class CredentialVault:
         owner_id: str,
     ) -> dict[str, str]:
         """Return all decrypted secrets for a single (owner_type, owner_id) scope."""
-        async with open_sqlite(self._vault_db_path, secure_file=True) as conn:
-            async with conn.execute(
-                """
-                SELECT secret_key, encrypted_value FROM integration_credentials
-                WHERE owner_type = ? AND owner_id = ?
-                ORDER BY secret_key ASC
-                """,
-                (owner_type, owner_id),
-            ) as cur:
-                rows = await cur.fetchall()
+        rows = await fetch_owner_encrypted_secrets(
+            self._vault_db_path, owner_type=owner_type, owner_id=owner_id
+        )
         if not rows:
             return {}
         active_id, keys = self._load_or_init_keyring()
         mf = self._build_multi_fernet(active_id, keys)
         result: dict[str, str] = {}
-        for row in rows:
-            plaintext = mf.decrypt(bytes(row["encrypted_value"])).decode("utf-8")
+        for secret_key, blob in rows:
+            plaintext = mf.decrypt(blob).decode("utf-8")
             register_secret_for_redaction(plaintext)
-            result[str(row["secret_key"])] = plaintext
+            result[secret_key] = plaintext
         return result
 
     async def delete_owner_secrets(
@@ -161,23 +145,9 @@ class CredentialVault:
         owner_id: str,
     ) -> int:
         """Delete all secrets belonging to (owner_type, owner_id); returns deleted count."""
-        async with open_sqlite(self._vault_db_path, secure_file=True) as conn:
-            await conn.execute("BEGIN IMMEDIATE;")
-            try:
-                cur = await conn.execute(
-                    """
-                    DELETE FROM integration_credentials
-                    WHERE owner_type = ? AND owner_id = ?
-                    """,
-                    (owner_type, owner_id),
-                )
-                deleted = cur.rowcount
-                await conn.execute("COMMIT;")
-                return deleted
-            except Exception:
-                if conn.in_transaction:
-                    await conn.execute("ROLLBACK;")
-                raise
+        return await delete_owner_credentials(
+            self._vault_db_path, owner_type=owner_type, owner_id=owner_id
+        )
 
     async def rotate_master_key(self, *, prune_unused: bool = True) -> tuple[str, int]:
         """Zero-downtime MultiFernet rotation: add k(N+1), re-encrypt rows, prune unused keys."""
@@ -189,50 +159,9 @@ class CredentialVault:
         self._save_keyring({"active_key_id": new_id, "keys": updated_keys})
         mf = self._build_multi_fernet(new_id, updated_keys)
 
-        rotated = 0
-        async with open_sqlite(self._vault_db_path, secure_file=True) as conn:
-            await conn.execute("BEGIN IMMEDIATE;")
-            try:
-                async with conn.execute(
-                    """
-                    SELECT owner_type, owner_id, secret_key, encrypted_value
-                    FROM integration_credentials
-                    WHERE key_id != ?
-                    """,
-                    (new_id,),
-                ) as cur:
-                    rows = await cur.fetchall()
-
-                for row in rows:
-                    rotated_blob = mf.rotate(bytes(row["encrypted_value"]))
-                    await conn.execute(
-                        """
-                        UPDATE integration_credentials
-                        SET encrypted_value = ?,
-                            key_id = ?,
-                            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                        WHERE owner_type = ? AND owner_id = ? AND secret_key = ?
-                        """,
-                        (
-                            rotated_blob,
-                            new_id,
-                            row["owner_type"],
-                            row["owner_id"],
-                            row["secret_key"],
-                        ),
-                    )
-                    rotated += 1
-
-                async with conn.execute(
-                    "SELECT DISTINCT key_id FROM integration_credentials"
-                ) as cur:
-                    in_use = {str(r["key_id"]) for r in await cur.fetchall()}
-
-                await conn.execute("COMMIT;")
-            except Exception:
-                if conn.in_transaction:
-                    await conn.execute("ROLLBACK;")
-                raise
+        rotated, in_use = await rotate_encrypted_credentials(
+            self._vault_db_path, new_key_id=new_id, rotate_fn=mf.rotate
+        )
 
         if prune_unused:
             pruned_keys = {

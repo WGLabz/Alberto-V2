@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hmac
 import json
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
@@ -10,9 +9,15 @@ from pathlib import Path
 from typing import Any, Literal
 
 from alberto.core.config import Settings, get_settings
-from alberto.core.db import open_sqlite
 from alberto.core.ids import new_ulid
 from alberto.models.domain.mcp import canonical_args_hash
+from alberto.stores.automation import (
+    insert_approval,
+    resolve_approval_atomic,
+)
+from alberto.stores.automation import (
+    list_approvals as store_list_approvals,
+)
 
 WorkerResumeFn = Callable[[str, str, bool, str], Awaitable[dict[str, Any]]]
 
@@ -59,36 +64,20 @@ class ApprovalService:
         exp_iso = _iso_utc(now + timedelta(seconds=ttl_sec))
         args_json = json.dumps(tool_args, sort_keys=True)
 
-        async with open_sqlite(self._db) as conn:
-            await conn.execute("BEGIN IMMEDIATE;")
-            try:
-                await conn.execute(
-                    """
-                    INSERT INTO approvals(
-                        id, request_id, agent_id, thread_id, a2a_task_id,
-                        manifest_version, tool_name, tool_args_json, tool_args_hash,
-                        reason, status, expires_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?)
-                    """,
-                    (
-                        approval_id,
-                        request_id,
-                        agent_id,
-                        thread_id,
-                        a2a_task_id,
-                        manifest_version,
-                        tool_name,
-                        args_json,
-                        args_hash,
-                        reason,
-                        exp_iso,
-                    ),
-                )
-                await conn.execute("COMMIT;")
-            except Exception:
-                if conn.in_transaction:
-                    await conn.execute("ROLLBACK;")
-                raise
+        await insert_approval(
+            self._db,
+            approval_id=approval_id,
+            request_id=request_id,
+            agent_id=agent_id,
+            thread_id=thread_id,
+            a2a_task_id=a2a_task_id,
+            manifest_version=manifest_version,
+            tool_name=tool_name,
+            tool_args_json=args_json,
+            tool_args_hash=args_hash,
+            reason=reason,
+            expires_at_iso=exp_iso,
+        )
 
         return {
             "id": approval_id,
@@ -101,15 +90,7 @@ class ApprovalService:
         }
 
     async def list_approvals(self, *, status: str | None = "pending") -> list[dict[str, Any]]:
-        async with open_sqlite(self._db) as conn:
-            if status:
-                async with conn.execute(
-                    "SELECT * FROM approvals WHERE status = ? ORDER BY created_at DESC",
-                    (status,),
-                ) as cur:
-                    return [dict(r) for r in await cur.fetchall()]
-            async with conn.execute("SELECT * FROM approvals ORDER BY created_at DESC") as cur:
-                return [dict(r) for r in await cur.fetchall()]
+        return await store_list_approvals(self._db, status=status)
 
     async def decide_approval(
         self,
@@ -122,56 +103,30 @@ class ApprovalService:
     ) -> dict[str, Any]:
         """Verify expiry + anti-TOCTOU SHA-256 hash, resolve row, and resume worker checkpoint."""
         now_iso = _iso_utc(datetime.now(UTC))
-        async with open_sqlite(self._db) as conn:
-            await conn.execute("BEGIN IMMEDIATE;")
-            try:
-                async with conn.execute(
-                    "SELECT * FROM approvals WHERE id = ?", (approval_id,)
-                ) as cur:
-                    row = await cur.fetchone()
-                if row is None:
-                    await conn.execute("ROLLBACK;")
-                    raise ApprovalError(f"Approval '{approval_id}' not found")
+        outcome, row = await resolve_approval_atomic(
+            self._db,
+            approval_id=approval_id,
+            decision=decision,
+            supplied_tool_args_hash=supplied_tool_args_hash,
+            decided_by=decided_by,
+            now_iso=now_iso,
+        )
+        if outcome == "not_found" or row is None:
+            raise ApprovalError(f"Approval '{approval_id}' not found")
+        if outcome == "not_pending":
+            raise ApprovalError(
+                f"Approval '{approval_id}' is not pending (status={row['status']})"
+            )
+        if outcome == "expired":
+            raise ApprovalError(f"Approval '{approval_id}' has expired")
+        if outcome == "hash_mismatch":
+            raise ApprovalTamperError(
+                "tool_args_hash mismatch — approval payload tampered (TOCTOU blocked)"
+            )
 
-                current_status = str(row["status"])
-                if current_status != "pending":
-                    await conn.execute("ROLLBACK;")
-                    raise ApprovalError(
-                        f"Approval '{approval_id}' is not pending (status={current_status})"
-                    )
-
-                if str(row["expires_at"]) <= now_iso:
-                    await conn.execute(
-                        "UPDATE approvals SET status = 'expired', resolved_at = ? WHERE id = ?",
-                        (now_iso, approval_id),
-                    )
-                    await conn.execute("COMMIT;")
-                    raise ApprovalError(f"Approval '{approval_id}' has expired")
-
-                stored_hash = str(row["tool_args_hash"])
-                if not hmac.compare_digest(stored_hash, supplied_tool_args_hash):
-                    await conn.execute("ROLLBACK;")
-                    raise ApprovalTamperError(
-                        "tool_args_hash mismatch — approval payload tampered (TOCTOU blocked)"
-                    )
-
-                await conn.execute(
-                    """
-                    UPDATE approvals
-                    SET status = ?, decided_by = ?, resolved_at = ?
-                    WHERE id = ?
-                    """,
-                    (decision, decided_by, now_iso, approval_id),
-                )
-                await conn.execute("COMMIT;")
-                agent_id = str(row["agent_id"])
-                thread_id = str(row["thread_id"])
-            except (ApprovalError, ApprovalTamperError):
-                raise
-            except Exception:
-                if conn.in_transaction:
-                    await conn.execute("ROLLBACK;")
-                raise
+        agent_id = str(row["agent_id"])
+        thread_id = str(row["thread_id"])
+        stored_hash = str(row["tool_args_hash"])
 
         resume_result: dict[str, Any] | None = None
         if worker_resume_fn is not None:

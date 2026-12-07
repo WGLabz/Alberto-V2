@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from alberto.core.config import Settings, get_settings
-from alberto.core.db import open_sqlite
+from alberto.stores.automation import list_enabled_event_rules
 
 NotifyFn = Callable[[dict[str, Any], dict[str, Any]], Awaitable[None]]
 DispatchAgentFn = Callable[[str, str], Awaitable[str]]
@@ -67,11 +67,7 @@ class EventBridge:
         now_m = now_monotonic if now_monotonic is not None else time.monotonic()
         now_dt = now_utc or datetime.now(UTC)
 
-        async with open_sqlite(self._db) as conn:
-            async with conn.execute(
-                "SELECT * FROM event_rules WHERE source = ? AND enabled = 1", (source,)
-            ) as cur:
-                rules = [dict(r) for r in await cur.fetchall()]
+        rules = await list_enabled_event_rules(self._db, source)
 
         outcomes: list[dict[str, Any]] = []
         for rule in rules:

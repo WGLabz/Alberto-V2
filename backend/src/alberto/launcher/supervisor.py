@@ -17,7 +17,6 @@ import psutil  # type: ignore[import-untyped]
 from pydantic import SecretStr
 
 from alberto.core.config import Settings, get_settings
-from alberto.core.db import open_sqlite
 from alberto.core.ids import new_ulid
 from alberto.core.logging import get_logger, register_secret_for_redaction
 from alberto.core.vault import CredentialVault
@@ -25,6 +24,8 @@ from alberto.models.domain.llm import LLMEndpointConfig, LLMProviderType, ModelR
 from alberto.models.domain.mcp import MCPServerConfig, ToolPermission
 from alberto.models.domain.worker import AgentRole, WorkerBootBundle, WorkerRuntimeType
 from alberto.provisioning.prompts import assemble_three_layer_prompt
+from alberto.stores.control import upsert_worker_instance
+from alberto.stores.registry import fetch_agent_boot_records
 
 logger = get_logger(__name__)
 
@@ -170,112 +171,76 @@ class WorkerLauncher:
     ) -> tuple[WorkerBootBundle, int, int | None, int | None]:
         """Load agent config + scoped vault secrets and build an immutable WorkerBootBundle."""
         registry_db = self._settings.control_db_path("registry")
-        async with open_sqlite(registry_db) as conn:
-            async with conn.execute("SELECT * FROM agents WHERE id = ?", (agent_id,)) as cur:
-                agent = await cur.fetchone()
-            if agent is None:
-                raise KeyError(f"Agent not found in registry.db: {agent_id}")
+        records = await fetch_agent_boot_records(
+            registry_db, agent_id, self._settings.default_llm_endpoint_id
+        )
+        if records is None:
+            raise KeyError(f"Agent not found in registry.db: {agent_id}")
 
-            runtime_ver = int(agent["active_runtime_version"])
-            prompt_ver = (
-                int(agent["active_prompt_version"])
-                if agent["active_prompt_version"] is not None
-                else None
+        agent = records["agent"]
+        rt = records["runtime"]
+        runtime_ver: int = records["runtime_ver"]
+        prompt_ver: int | None = records["prompt_ver"]
+        prow = records["prompt"]
+        layer2 = str(prow["layer2_specialist_text"] or "") if prow is not None else ""
+        layer3 = str(prow["layer3_user_text"] or "") if prow is not None else ""
+
+        endpoint_id: str = records["endpoint_id"]
+        ep_row = records["endpoint"]
+        if ep_row is not None:
+            provider_type: LLMProviderType = ep_row["provider_type"]
+            base_url = ep_row["base_url"]
+            model_name = str(
+                rt["model_name"]
+                or ep_row["default_model"]
+                or self._settings.default_llm_model
             )
+        else:
+            provider_type = "openai_compatible"
+            base_url = self._settings.default_llm_base_url
+            model_name = str(rt["model_name"] or self._settings.default_llm_model)
 
-            async with conn.execute(
-                "SELECT * FROM agent_runtime_configs WHERE agent_id = ? AND version = ?",
-                (agent_id, runtime_ver),
-            ) as cur:
-                rt = await cur.fetchone()
-            if rt is None:
-                raise KeyError(f"Runtime config v{runtime_ver} missing for {agent_id}")
+        llm_secret = await self._vault.get_secret("llm_provider", endpoint_id, "LLM_API_KEY")
+        if llm_secret is None and endpoint_id == self._settings.default_llm_endpoint_id:
+            llm_secret = self._settings.default_llm_api_key.get_secret_value()
 
-            layer2 = ""
-            layer3 = ""
-            if prompt_ver is not None:
-                async with conn.execute(
-                    "SELECT layer2_specialist_text, layer3_user_text "
-                    "FROM agent_prompt_versions WHERE agent_id = ? AND version = ?",
-                    (agent_id, prompt_ver),
-                ) as cur:
-                    prow = await cur.fetchone()
-                if prow is not None:
-                    layer2 = str(prow["layer2_specialist_text"] or "")
-                    layer3 = str(prow["layer3_user_text"] or "")
+        model_params = json.loads(str(rt["model_params_json"] or "{}"))
+        primary_cfg = LLMEndpointConfig(
+            endpoint_id=endpoint_id,
+            provider_type=provider_type,
+            model_name=model_name,
+            base_url=base_url,
+            api_key=SecretStr(llm_secret) if llm_secret else None,
+            model_params=model_params,
+            read_timeout_sec=float(rt["task_timeout_sec"]),
+        )
 
-            # Resolve primary LLM endpoint
-            endpoint_id = str(
-                rt["llm_endpoint_id"] or self._settings.default_llm_endpoint_id
-            )
-            async with conn.execute(
-                "SELECT * FROM llm_endpoints WHERE id = ?", (endpoint_id,)
-            ) as cur:
-                ep_row = await cur.fetchone()
-
-            if ep_row is not None:
-                provider_type: LLMProviderType = ep_row["provider_type"]
-                base_url = ep_row["base_url"]
-                model_name = str(
-                    rt["model_name"]
-                    or ep_row["default_model"]
-                    or self._settings.default_llm_model
-                )
-            else:
-                provider_type = "openai_compatible"
-                base_url = self._settings.default_llm_base_url
-                model_name = str(rt["model_name"] or self._settings.default_llm_model)
-
-            llm_secret = await self._vault.get_secret("llm_provider", endpoint_id, "LLM_API_KEY")
-            if llm_secret is None and endpoint_id == self._settings.default_llm_endpoint_id:
-                llm_secret = self._settings.default_llm_api_key.get_secret_value()
-
-            model_params = json.loads(str(rt["model_params_json"] or "{}"))
-            primary_cfg = LLMEndpointConfig(
-                endpoint_id=endpoint_id,
-                provider_type=provider_type,
-                model_name=model_name,
-                base_url=base_url,
-                api_key=SecretStr(llm_secret) if llm_secret else None,
-                model_params=model_params,
-                read_timeout_sec=float(rt["task_timeout_sec"]),
-            )
-
-            # Resolve scoped MCP server & permissions for integration-backed specialists
-            mcp_servers: list[MCPServerConfig] = []
-            tool_permissions: list[ToolPermission] | None = None
-            manifest_ver: int | None = None
-            int_id = agent["integration_instance_id"]
-            if int_id is not None:
-                async with conn.execute(
-                    "SELECT * FROM integration_instances WHERE id = ?", (int_id,)
-                ) as cur:
-                    int_row = await cur.fetchone()
-                if int_row is not None:
-                    manifest_ver = int(int_row["active_manifest_version"])
-                    if int_row["integration_type"] in ("mcp_stdio", "mcp_http"):
-                        cfg_data = json.loads(str(int_row["endpoint_config_json"] or "{}"))
-                        scoped_secrets = await self._vault.get_owner_secrets(
-                            "integration_instance", str(int_id)
-                        )
-                        merged_env = {**dict(cfg_data.get("env") or {}), **scoped_secrets}
-                        cfg_data["env"] = merged_env
-                        mcp_servers.append(MCPServerConfig.model_validate(cfg_data))
-
-                async with conn.execute(
-                    "SELECT tool_name, enabled, requires_approval, quarantined "
-                    "FROM agent_tool_permissions WHERE agent_id = ? ORDER BY tool_name",
-                    (agent_id,),
-                ) as cur:
-                    tool_permissions = [
-                        ToolPermission(
-                            tool_name=str(r["tool_name"]),
-                            enabled=bool(r["enabled"]),
-                            requires_approval=bool(r["requires_approval"]),
-                            quarantined=bool(r["quarantined"]),
-                        )
-                        for r in await cur.fetchall()
-                    ]
+        mcp_servers: list[MCPServerConfig] = []
+        tool_permissions: list[ToolPermission] | None = None
+        manifest_ver: int | None = None
+        int_id = agent["integration_instance_id"]
+        int_row = records["integration"]
+        if int_id is not None:
+            if int_row is not None:
+                manifest_ver = int(int_row["active_manifest_version"])
+                if int_row["integration_type"] in ("mcp_stdio", "mcp_http"):
+                    cfg_data = json.loads(str(int_row["endpoint_config_json"] or "{}"))
+                    scoped_secrets = await self._vault.get_owner_secrets(
+                        "integration_instance", str(int_id)
+                    )
+                    merged_env = {**dict(cfg_data.get("env") or {}), **scoped_secrets}
+                    cfg_data["env"] = merged_env
+                    mcp_servers.append(MCPServerConfig.model_validate(cfg_data))
+            if records["tool_permissions"] is not None:
+                tool_permissions = [
+                    ToolPermission(
+                        tool_name=str(r["tool_name"]),
+                        enabled=bool(r["enabled"]),
+                        requires_approval=bool(r["requires_approval"]),
+                        quarantined=bool(r["quarantined"]),
+                    )
+                    for r in records["tool_permissions"]
+                ]
 
         role: AgentRole = agent["role"]
         rt_type: WorkerRuntimeType = rt["runtime_type"]
@@ -326,51 +291,19 @@ class WorkerLauncher:
         return env
 
     async def _upsert_runtime_state(self, worker: ManagedWorker) -> None:
-        rt_db = self._settings.control_db_path("runtime_state")
-        async with open_sqlite(rt_db) as conn:
-            await conn.execute("BEGIN IMMEDIATE;")
-            try:
-                await conn.execute(
-                    """
-                    INSERT INTO worker_instances(
-                        agent_id, worker_instance_id, pid, port,
-                        loaded_runtime_version, loaded_prompt_version,
-                        loaded_manifest_version, status, restart_count,
-                        last_heartbeat_at, last_error
-                    ) VALUES (
-                        ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                        strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), ?
-                    )
-                    ON CONFLICT(agent_id) DO UPDATE SET
-                        worker_instance_id = excluded.worker_instance_id,
-                        pid = excluded.pid,
-                        port = excluded.port,
-                        loaded_runtime_version = excluded.loaded_runtime_version,
-                        loaded_prompt_version = excluded.loaded_prompt_version,
-                        loaded_manifest_version = excluded.loaded_manifest_version,
-                        status = excluded.status,
-                        restart_count = excluded.restart_count,
-                        last_heartbeat_at = excluded.last_heartbeat_at,
-                        last_error = excluded.last_error
-                    """,
-                    (
-                        worker.agent_id,
-                        worker.worker_instance_id,
-                        worker.proc.pid if worker.status not in ("offline", "crashed") else None,
-                        worker.port if worker.status not in ("offline", "crashed") else None,
-                        worker.loaded_runtime_version,
-                        worker.loaded_prompt_version,
-                        worker.loaded_manifest_version,
-                        worker.status,
-                        worker.restart_count,
-                        worker.last_error,
-                    ),
-                )
-                await conn.execute("COMMIT;")
-            except Exception:
-                if conn.in_transaction:
-                    await conn.execute("ROLLBACK;")
-                raise
+        await upsert_worker_instance(
+            self._settings.control_db_path("runtime_state"),
+            agent_id=worker.agent_id,
+            worker_instance_id=worker.worker_instance_id,
+            pid=worker.proc.pid if worker.status not in ("offline", "crashed") else None,
+            port=worker.port if worker.status not in ("offline", "crashed") else None,
+            loaded_runtime_version=worker.loaded_runtime_version,
+            loaded_prompt_version=worker.loaded_prompt_version,
+            loaded_manifest_version=worker.loaded_manifest_version,
+            status=worker.status,
+            restart_count=worker.restart_count,
+            last_error=worker.last_error,
+        )
 
     async def _wait_for_worker_ready(
         self, worker: ManagedWorker, timeout_sec: float = 20.0

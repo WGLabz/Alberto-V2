@@ -11,10 +11,15 @@ from typing import Any, Literal
 import httpx
 
 from alberto.core.config import Settings, get_settings
-from alberto.core.db import open_sqlite
 from alberto.core.ids import new_ulid
 from alberto.core.logging import get_logger
 from alberto.models.domain.worker import CandidateAgentMeta
+from alberto.stores.control import (
+    append_activity_log,
+    mark_workers_offline,
+    record_worker_heartbeat,
+)
+from alberto.stores.registry import get_agent_lifecycle_status, list_specialist_agents
 
 logger = get_logger(__name__)
 
@@ -96,16 +101,7 @@ class MeshHub:
         reg.last_heartbeat_monotonic = time.monotonic()
         reg.status = "online"
         rt_db = self._settings.control_db_path("runtime_state")
-        async with open_sqlite(rt_db) as conn:
-            await conn.execute(
-                """
-                UPDATE worker_instances
-                SET status = 'online',
-                    last_heartbeat_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                WHERE agent_id = ?
-                """,
-                (agent_id,),
-            )
+        await record_worker_heartbeat(rt_db, agent_id)
         return True
 
     async def sweep_stale_heartbeats(self, *, now_monotonic: float | None = None) -> list[str]:
@@ -120,20 +116,7 @@ class MeshHub:
                 expired.append(agent_id)
 
         if expired:
-            rt_db = self._settings.control_db_path("runtime_state")
-            async with open_sqlite(rt_db) as conn:
-                await conn.execute("BEGIN IMMEDIATE;")
-                try:
-                    for agent_id in expired:
-                        await conn.execute(
-                            "UPDATE worker_instances SET status = 'offline' WHERE agent_id = ?",
-                            (agent_id,),
-                        )
-                    await conn.execute("COMMIT;")
-                except Exception:
-                    if conn.in_transaction:
-                        await conn.execute("ROLLBACK;")
-                    raise
+            await mark_workers_offline(self._settings.control_db_path("runtime_state"), expired)
         return expired
 
     def _is_worker_fresh_online(self, agent_id: str) -> bool:
@@ -144,15 +127,11 @@ class MeshHub:
 
     async def resolve_agent_state(self, agent_id: str) -> AgentRoutingState:
         """Compute live 4-state routing status: online | offline | unconfigured | detached."""
-        registry_db = self._settings.control_db_path("registry")
-        async with open_sqlite(registry_db) as conn:
-            async with conn.execute(
-                "SELECT lifecycle_status FROM agents WHERE id = ?", (agent_id,)
-            ) as cur:
-                row = await cur.fetchone()
-        if row is None:
+        lifecycle = await get_agent_lifecycle_status(
+            self._settings.control_db_path("registry"), agent_id
+        )
+        if lifecycle is None:
             return "unconfigured"
-        lifecycle = str(row["lifecycle_status"])
         if lifecycle == "detached":
             return "detached"
         if lifecycle != "active":
@@ -168,17 +147,7 @@ class MeshHub:
         include_unavailable: bool = True,
     ) -> list[CandidateAgentMeta]:
         """Return lightweight specialist metadata + live 4-state status (zero tool schemas)."""
-        registry_db = self._settings.control_db_path("registry")
-        async with open_sqlite(registry_db) as conn:
-            async with conn.execute(
-                """
-                SELECT id, name, category, tags_json, capabilities_json, summary, lifecycle_status
-                FROM agents
-                WHERE role != 'master' AND lifecycle_status != 'archived'
-                ORDER BY id ASC
-                """
-            ) as cur:
-                rows = await cur.fetchall()
+        rows = await list_specialist_agents(self._settings.control_db_path("registry"))
 
         results: list[CandidateAgentMeta] = []
         tag_filter = {t.lower() for t in (tags or [])}
@@ -230,25 +199,16 @@ class MeshHub:
         metadata: dict[str, Any] | None = None,
         duration_ms: int | None = None,
     ) -> None:
-        audit_db = self._settings.control_db_path("audit_logs")
-        async with open_sqlite(audit_db) as conn:
-            await conn.execute(
-                """
-                INSERT INTO activity_log(
-                    request_id, source, from_agent_id, to_agent_id,
-                    event_type, summary, metadata_json, duration_ms
-                ) VALUES (?, 'mesh_hub', ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    new_ulid("req"),
-                    from_agent_id,
-                    to_agent_id,
-                    event_type,
-                    summary,
-                    json.dumps(metadata or {}),
-                    duration_ms,
-                ),
-            )
+        await append_activity_log(
+            self._settings.control_db_path("audit_logs"),
+            request_id=new_ulid("req"),
+            from_agent_id=from_agent_id,
+            to_agent_id=to_agent_id,
+            event_type=event_type,
+            summary=summary,
+            metadata=metadata,
+            duration_ms=duration_ms,
+        )
 
     async def ask_bot(
         self,

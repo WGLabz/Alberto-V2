@@ -10,7 +10,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from alberto.core.config import Settings
-from alberto.core.db import open_sqlite
+from alberto.hub.approvals import ApprovalService
 from alberto.hub.auth import AuthError, AuthService
 from alberto.hub.mesh import MeshHub
 
@@ -106,14 +106,10 @@ def create_village_ws_router(
 
         await websocket.accept()
         queue = bus.subscribe()
+        approvals_svc = ApprovalService.from_settings(settings)
         try:
             agents = await hub.discover_agents(include_unavailable=True)
-            async with open_sqlite(settings.control_db_path("automation")) as conn:
-                async with conn.execute(
-                    "SELECT * FROM approvals WHERE status = 'pending' "
-                    "ORDER BY created_at DESC LIMIT 50"
-                ) as cur:
-                    approvals = [dict(r) for r in await cur.fetchall()]
+            approvals = await approvals_svc.list_approvals(status="pending")
 
             snapshot = {
                 "v": 1,
@@ -121,7 +117,7 @@ def create_village_ws_router(
                 "type": "village.snapshot",
                 "ts": _now_iso(),
                 "data": {
-                    "agents": [a.model_dump() for a in agents],
+                    "agents": [{"id": a.agent_id, **a.model_dump()} for a in agents],
                     "pending_approvals": approvals,
                 },
             }

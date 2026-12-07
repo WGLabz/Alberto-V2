@@ -11,8 +11,15 @@ from zoneinfo import ZoneInfo
 from croniter import croniter  # type: ignore[import-untyped]
 
 from alberto.core.config import Settings, get_settings
-from alberto.core.db import open_sqlite
 from alberto.core.ids import new_ulid
+from alberto.stores.automation import (
+    delete_scheduled_job,
+    insert_scheduled_job,
+    list_due_scheduled_jobs,
+    list_scheduled_jobs,
+    mark_scheduled_job_fired,
+    patch_scheduled_job,
+)
 
 ScheduleDispatchFn = Callable[[dict[str, Any]], Awaitable[None]]
 
@@ -62,43 +69,52 @@ class DeterministicScheduler:
         if schedule_kind == "cron":
             if not cron_expr:
                 raise ValueError("cron schedule requires cron_expr")
-            next_run = compute_next_cron_utc(cron_expr, timezone)
+            next_run: str | None = compute_next_cron_utc(cron_expr, timezone)
         else:
-            if not run_at:
-                raise ValueError("once schedule requires run_at")
             next_run = run_at
 
-        async with open_sqlite(self._db) as conn:
-            await conn.execute("BEGIN IMMEDIATE;")
-            try:
-                await conn.execute(
-                    """
-                    INSERT INTO scheduled_jobs(
-                        id, title, schedule_kind, run_at, cron_expr, timezone,
-                        action_mode, target_agent_id, prompt_or_message,
-                        created_by, status, next_run_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)
-                    """,
-                    (
-                        job_id,
-                        title,
-                        schedule_kind,
-                        run_at,
-                        cron_expr,
-                        timezone,
-                        action_mode,
-                        target_agent_id,
-                        prompt_or_message,
-                        created_by,
-                        next_run,
-                    ),
-                )
-                await conn.execute("COMMIT;")
-            except Exception:
-                if conn.in_transaction:
-                    await conn.execute("ROLLBACK;")
-                raise
-        return {"id": job_id, "next_run_at": next_run, "status": "active"}
+        return await insert_scheduled_job(
+            self._db,
+            job_id=job_id,
+            title=title,
+            schedule_kind=schedule_kind,
+            run_at=run_at,
+            cron_expr=cron_expr,
+            timezone=timezone,
+            action_mode=action_mode,
+            target_agent_id=target_agent_id,
+            prompt_or_message=prompt_or_message,
+            created_by=created_by,
+            next_run_at=next_run,
+        )
+
+    async def list_jobs(
+        self, *, status: str | None = None, limit: int = 100
+    ) -> list[dict[str, Any]]:
+        return await list_scheduled_jobs(self._db, status=status, limit=limit)
+
+    async def patch_job(
+        self,
+        schedule_id: str,
+        *,
+        title: str | None = None,
+        status: str | None = None,
+        cron_expr: str | None = None,
+        run_at: str | None = None,
+        prompt_or_message: str | None = None,
+    ) -> dict[str, Any] | None:
+        return await patch_scheduled_job(
+            self._db,
+            schedule_id,
+            title=title,
+            status=status,
+            cron_expr=cron_expr,
+            run_at=run_at,
+            prompt_or_message=prompt_or_message,
+        )
+
+    async def delete_job(self, schedule_id: str) -> bool:
+        return await delete_scheduled_job(self._db, schedule_id)
 
     async def tick_due_jobs(
         self,
@@ -111,41 +127,20 @@ class DeterministicScheduler:
         now_iso = _iso_utc(now)
         fired: list[str] = []
 
-        async with open_sqlite(self._db) as conn:
-            async with conn.execute(
-                """
-                SELECT * FROM scheduled_jobs
-                WHERE status = 'active' AND next_run_at IS NOT NULL AND next_run_at <= ?
-                ORDER BY next_run_at ASC
-                """,
-                (now_iso,),
-            ) as cur:
-                due_rows = [dict(r) for r in await cur.fetchall()]
-
+        due_rows = await list_due_scheduled_jobs(self._db, now_iso)
         for job in due_rows:
             await dispatch_fn(job)
-            fired.append(str(job["id"]))
-            async with open_sqlite(self._db) as conn:
-                await conn.execute("BEGIN IMMEDIATE;")
-                try:
-                    if job["schedule_kind"] == "once":
-                        await conn.execute(
-                            "UPDATE scheduled_jobs SET status = 'completed', last_run_at = ?, "
-                            "next_run_at = NULL, updated_at = ? WHERE id = ?",
-                            (now_iso, now_iso, job["id"]),
-                        )
-                    else:
-                        nxt = compute_next_cron_utc(
-                            str(job["cron_expr"]), str(job["timezone"]), base_utc=now
-                        )
-                        await conn.execute(
-                            "UPDATE scheduled_jobs SET last_run_at = ?, next_run_at = ?, "
-                            "updated_at = ? WHERE id = ?",
-                            (now_iso, nxt, now_iso, job["id"]),
-                        )
-                    await conn.execute("COMMIT;")
-                except Exception:
-                    if conn.in_transaction:
-                        await conn.execute("ROLLBACK;")
-                    raise
+            job_id = str(job["id"])
+            fired.append(job_id)
+            if job["schedule_kind"] == "once":
+                await mark_scheduled_job_fired(
+                    self._db, job_id=job_id, now_iso=now_iso, next_run_at=None, completed=True
+                )
+            else:
+                nxt = compute_next_cron_utc(
+                    str(job["cron_expr"]), str(job["timezone"]), base_utc=now
+                )
+                await mark_scheduled_job_fired(
+                    self._db, job_id=job_id, now_iso=now_iso, next_run_at=nxt, completed=False
+                )
         return fired

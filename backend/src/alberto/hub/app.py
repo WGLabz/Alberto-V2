@@ -28,60 +28,52 @@ from alberto.api.v1.idempotency import IdempotencyMiddleware
 from alberto.api.v1.memory import create_memory_v1_router
 from alberto.api.v1.village_ws import VillageEventBus, create_village_ws_router
 from alberto.core.config import Settings, get_settings
-from alberto.core.db import migrate_control_databases, open_sqlite
+from alberto.core.db import migrate_control_databases
 from alberto.core.vault import CredentialVault
 from alberto.hub.auth import AuthService
 from alberto.hub.mesh import MeshHub
 from alberto.launcher.supervisor import WorkerLauncher
 from alberto.provisioning.service import ProvisioningService
+from alberto.stores.registry import register_agent, upsert_llm_endpoint
 
 
 async def seed_default_control_records(settings: Settings) -> None:
-    """Ensure default oMLX llm_endpoints row and built-in master agent exist in registry.db."""
-    reg_db = settings.control_db_path("registry")
-    async with open_sqlite(reg_db) as conn:
-        await conn.execute("BEGIN IMMEDIATE;")
-        try:
-            await conn.execute(
-                """
-                INSERT OR IGNORE INTO llm_endpoints(
-                    id, display_name, provider_type, base_url, default_model,
-                    is_default_master, is_default_specialist
-                ) VALUES (?, 'Mac mini 16GB (oMLX)', ?, ?, ?, 1, 1)
-                """,
-                (
-                    settings.default_llm_endpoint_id,
-                    settings.default_llm_provider,
-                    settings.default_llm_base_url,
-                    settings.default_llm_model,
-                ),
-            )
-            await conn.execute(
-                """
-                INSERT OR IGNORE INTO agents(
-                    id, name, role, kind, builtin, lifecycle_status,
-                    category, summary, trust_zone, allow_shell, allow_host_fs,
-                    active_runtime_version
-                ) VALUES (
-                    'master', 'Butler Master', 'master', 'llm_agent', 1, 'active',
-                    'orchestrator', 'Master orchestrator routing user requests to specialists.',
-                    'orchestrator', 0, 0, 1
-                )
-                """
-            )
-            await conn.execute(
-                """
-                INSERT OR IGNORE INTO agent_runtime_configs(
-                    agent_id, version, runtime_type, llm_endpoint_id, model_name
-                ) VALUES ('master', 1, 'master_graph', ?, ?)
-                """,
-                (settings.default_llm_endpoint_id, settings.default_llm_model),
-            )
-            await conn.execute("COMMIT;")
-        except Exception:
-            if conn.in_transaction:
-                await conn.execute("ROLLBACK;")
-            raise
+    """Ensure default oMLX llm_endpoints row and built-in agents exist in registry.db."""
+    await upsert_llm_endpoint(
+        endpoint_id=settings.default_llm_endpoint_id,
+        display_name="Mac mini 16GB (oMLX)",
+        provider_type=settings.default_llm_provider,
+        base_url=settings.default_llm_base_url,
+        default_model=settings.default_llm_model,
+        is_default_master=True,
+        is_default_specialist=True,
+        ignore_existing=True,
+        settings=settings,
+    )
+
+    await register_agent(
+        agent_id="master",
+        name="Butler Master",
+        role="master",
+        builtin=True,
+        category="orchestrator",
+        summary="Master orchestrator routing user requests to specialists.",
+        trust_zone="orchestrator",
+        runtime_type="master_graph",
+        settings=settings,
+    )
+    await register_agent(
+        agent_id="memory-agent",
+        name="Memory Agent",
+        role="specialist",
+        builtin=True,
+        category="memory",
+        tags=["memory", "knowledge", "notes"],
+        summary="First-class bi-temporal Memory Agent (Graph + Markdown + Vector).",
+        trust_zone="trusted_local",
+        runtime_type="langgraph_agent",
+        settings=settings,
+    )
 
 
 def create_hub_app(

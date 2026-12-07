@@ -3,83 +3,17 @@
 from __future__ import annotations
 
 import time
-from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 from langchain_core.callbacks import AsyncCallbackHandler
 from langchain_core.outputs import ChatGeneration, LLMResult
 
-from alberto.core.db import open_sqlite
 from alberto.models.domain.llm import LLMProviderType, UsageRecord
+from alberto.stores.worker import UsageLedger
 from alberto.worker.model_factory import estimate_cost_usd
 
-
-class UsageLedger:
-    """Async repository writing and querying per-turn usage rows in a bot's sessions.db."""
-
-    def __init__(self, sessions_db_path: Path) -> None:
-        self._db_path = sessions_db_path
-
-    async def record(self, entry: UsageRecord) -> int:
-        """Insert a UsageRecord into usage_ledger and return its row id."""
-        async with open_sqlite(self._db_path, secure_file=True) as conn:
-            await conn.execute("BEGIN IMMEDIATE;")
-            try:
-                cur = await conn.execute(
-                    """
-                    INSERT INTO usage_ledger(
-                        session_id,
-                        message_id,
-                        llm_endpoint_id,
-                        model_name,
-                        input_tokens,
-                        output_tokens,
-                        total_tokens,
-                        ttft_ms,
-                        tokens_per_sec,
-                        duration_ms,
-                        estimated_cost_usd
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        entry.session_id,
-                        entry.message_id,
-                        entry.llm_endpoint_id,
-                        entry.model_name,
-                        entry.input_tokens,
-                        entry.output_tokens,
-                        entry.total_tokens,
-                        entry.ttft_ms,
-                        entry.tokens_per_sec,
-                        entry.duration_ms,
-                        entry.estimated_cost_usd,
-                    ),
-                )
-                row_id = int(cur.lastrowid or 0)
-                await conn.execute("COMMIT;")
-                return row_id
-            except Exception:
-                if conn.in_transaction:
-                    await conn.execute("ROLLBACK;")
-                raise
-
-    async def list_for_session(self, session_id: str) -> list[UsageRecord]:
-        """Return all usage_ledger entries for a session ordered newest-first."""
-        async with open_sqlite(self._db_path, secure_file=True) as conn:
-            async with conn.execute(
-                """
-                SELECT session_id, message_id, llm_endpoint_id, model_name,
-                       input_tokens, output_tokens, total_tokens,
-                       ttft_ms, tokens_per_sec, duration_ms, estimated_cost_usd
-                FROM usage_ledger
-                WHERE session_id = ?
-                ORDER BY id DESC
-                """,
-                (session_id,),
-            ) as cur:
-                rows = await cur.fetchall()
-        return [UsageRecord(**dict(row)) for row in rows]
+__all__ = ["AsyncUsageCallback", "UsageLedger"]
 
 
 class AsyncUsageCallback(AsyncCallbackHandler):

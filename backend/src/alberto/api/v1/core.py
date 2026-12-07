@@ -1,4 +1,4 @@
-"""Shared /api/v1 core endpoints (Web Console & Flutter Mobile)."""
+"""Shared /api/v1 core endpoints (Web Console & Flutter Mobile) — zero inline SQL."""
 
 from __future__ import annotations
 
@@ -17,10 +17,10 @@ from pydantic import BaseModel
 from alberto.api.v1.auth import make_require_owner
 from alberto.api.v1.village_ws import VillageEventBus
 from alberto.core.config import Settings
-from alberto.core.db import open_sqlite
 from alberto.core.fs import atomic_write_bytes
 from alberto.core.ids import new_ulid
 from alberto.core.vault import CredentialVault
+from alberto.events.scheduler import DeterministicScheduler
 from alberto.hub.approvals import ApprovalError, ApprovalService, ApprovalTamperError
 from alberto.hub.auth import AuthService
 from alberto.hub.mesh import MeshHub
@@ -34,8 +34,41 @@ from alberto.models.api.v1 import (
     SchedulePatchRequest,
 )
 from alberto.provisioning.service import ProvisioningService
+from alberto.stores.control import (
+    get_uploaded_file,
+    list_activity_delta,
+    record_uploaded_file,
+)
+from alberto.stores.registry import (
+    get_llm_endpoint,
+)
+from alberto.stores.registry import (
+    list_agents as repo_list_agents,
+)
+from alberto.stores.registry import (
+    list_integrations as repo_list_integrations,
+)
+from alberto.stores.registry import (
+    list_llm_endpoints as repo_list_llm_endpoints,
+)
+from alberto.stores.registry import (
+    patch_agent_runtime as repo_patch_agent_runtime,
+)
+from alberto.stores.registry import (
+    upsert_llm_endpoint as repo_upsert_llm_endpoint,
+)
 
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB
+
+
+class ApprovalDecisionRequest(BaseModel):
+    decision: str
+    tool_args_hash: str
+
+
+class AgentRuntimePatchRequest(BaseModel):
+    llm_endpoint_id: str | None = None
+    model_name: str | None = None
 
 
 def _api_error(
@@ -54,16 +87,6 @@ def _api_error(
     )
 
 
-class ApprovalDecisionRequest(BaseModel):
-    decision: str
-    tool_args_hash: str
-
-
-class AgentRuntimePatchRequest(BaseModel):
-    llm_endpoint_id: str | None = None
-    model_name: str | None = None
-
-
 def create_core_v1_router(
     *,
     settings: Settings,
@@ -79,6 +102,8 @@ def create_core_v1_router(
     router = APIRouter(prefix="/api/v1", tags=["v1"])
     require_owner = make_require_owner(auth)
     bg_tasks: dict[str, asyncio.Task[Any]] = {}
+    approvals_svc = ApprovalService.from_settings(settings)
+    scheduler_svc = DeterministicScheduler.from_settings(settings)
 
     @router.get("/health")
     async def health() -> dict[str, Any]:
@@ -90,32 +115,12 @@ def create_core_v1_router(
         _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
     ) -> dict[str, Any]:
         agents = await hub.discover_agents(include_unavailable=True)
-        auto_db = settings.control_db_path("automation")
-        audit_db = settings.control_db_path("audit_logs")
-
-        async with open_sqlite(auto_db) as conn:
-            async with conn.execute(
-                "SELECT * FROM approvals WHERE status = 'pending' ORDER BY created_at DESC LIMIT 50"
-            ) as cur:
-                approvals = [dict(r) for r in await cur.fetchall()]
-            async with conn.execute(
-                "SELECT * FROM scheduled_jobs WHERE status = 'active' "
-                "ORDER BY created_at DESC LIMIT 50"
-            ) as cur:
-                schedules = [dict(r) for r in await cur.fetchall()]
-
-        async with open_sqlite(audit_db) as conn:
-            async with conn.execute(
-                "SELECT * FROM activity_log WHERE id > ? ORDER BY id ASC LIMIT 100",
-                (since_event_id,),
-            ) as cur:
-                events = [dict(r) for r in await cur.fetchall()]
-            async with conn.execute("SELECT COALESCE(MAX(id), 0) AS latest FROM activity_log") as c:
-                row = await c.fetchone()
-                latest_event_id = int(row["latest"]) if row is not None else 0
+        approvals = await approvals_svc.list_approvals(status="pending")
+        schedules = await scheduler_svc.list_jobs(status="active", limit=50)
+        events, latest_event_id = await list_activity_delta(since_event_id, settings=settings)
 
         return {
-            "agents": [a.model_dump() for a in agents],
+            "agents": [{"id": a.agent_id, **a.model_dump()} for a in agents],
             "pending_approvals": approvals,
             "active_schedules": schedules,
             "delta_events": events,
@@ -126,13 +131,7 @@ def create_core_v1_router(
     async def list_agents(
         _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
     ) -> dict[str, Any]:
-        reg_db = settings.control_db_path("registry")
-        async with open_sqlite(reg_db) as conn:
-            async with conn.execute(
-                "SELECT id, name, role, category, summary, lifecycle_status, avatar_style "
-                "FROM agents WHERE lifecycle_status != 'archived' ORDER BY id ASC"
-            ) as cur:
-                rows = [dict(r) for r in await cur.fetchall()]
+        rows = await repo_list_agents(settings)
         for row in rows:
             row["status"] = await hub.resolve_agent_state(str(row["id"]))
         return {"items": rows}
@@ -182,7 +181,6 @@ def create_core_v1_router(
             resp.raise_for_status()
             return dict(resp.json())
 
-        # Detached task so mobile lock-screen SSE drop never aborts worker execution
         bg_task = asyncio.create_task(_execute_worker_turn())
         bg_tasks[task_id] = bg_task
 
@@ -197,7 +195,6 @@ def create_core_v1_router(
             )
             yield f"event: task_started\ndata: {started}\n\n"
             try:
-                # Shield so client disconnect detaches viewer without cancelling bg_task
                 rpc_res = await asyncio.shield(bg_task)
                 task_obj = rpc_res.get("result", {}).get("task", {})
                 status_obj = task_obj.get("status", {})
@@ -215,7 +212,6 @@ def create_core_v1_router(
                 yield f"event: message\ndata: {msg_payload}\n\n"
                 yield f"event: done\ndata: {done_payload}\n\n"
             except asyncio.CancelledError:
-                # Client dropped SSE connection — worker bg_task keeps running cleanly!
                 return
             except Exception as exc:  # noqa: BLE001
                 yield (
@@ -284,64 +280,34 @@ def create_core_v1_router(
     async def list_llm_endpoints(
         _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
     ) -> dict[str, Any]:
-        async with open_sqlite(settings.control_db_path("registry")) as conn:
-            async with conn.execute("SELECT * FROM llm_endpoints ORDER BY id ASC") as cur:
-                return {"items": [dict(r) for r in await cur.fetchall()]}
+        return {"items": await repo_list_llm_endpoints(settings)}
 
     @router.post("/llm-endpoints")
     async def upsert_llm_endpoint(
         body: LLMEndpointCreate,
         _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
     ) -> dict[str, Any]:
-        async with open_sqlite(settings.control_db_path("registry")) as conn:
-            await conn.execute("BEGIN IMMEDIATE;")
-            try:
-                await conn.execute(
-                    """
-                    INSERT INTO llm_endpoints(
-                        id, display_name, provider_type, base_url, default_model,
-                        is_default_master, is_default_specialist, extra_config_json
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(id) DO UPDATE SET
-                        display_name = excluded.display_name,
-                        provider_type = excluded.provider_type,
-                        base_url = excluded.base_url,
-                        default_model = excluded.default_model,
-                        is_default_master = excluded.is_default_master,
-                        is_default_specialist = excluded.is_default_specialist,
-                        extra_config_json = excluded.extra_config_json,
-                        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                    """,
-                    (
-                        body.id,
-                        body.display_name,
-                        body.provider_type,
-                        body.base_url,
-                        body.default_model,
-                        1 if body.is_default_master else 0,
-                        1 if body.is_default_specialist else 0,
-                        json.dumps(body.extra_config),
-                    ),
-                )
-                await conn.execute("COMMIT;")
-            except Exception:
-                if conn.in_transaction:
-                    await conn.execute("ROLLBACK;")
-                raise
+        res = await repo_upsert_llm_endpoint(
+            endpoint_id=body.id,
+            display_name=body.display_name,
+            provider_type=body.provider_type,
+            base_url=body.base_url,
+            default_model=body.default_model,
+            is_default_master=body.is_default_master,
+            is_default_specialist=body.is_default_specialist,
+            extra_config=body.extra_config,
+            settings=settings,
+        )
         if body.api_key:
             await vault.put_secret("llm_provider", body.id, "LLM_API_KEY", body.api_key)
-        return {"id": body.id, "provider_type": body.provider_type}
+        return res
 
     @router.get("/llm-endpoints/{endpoint_id}/models")
     async def discover_endpoint_models(
         endpoint_id: str,
         _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
     ) -> dict[str, Any]:
-        async with open_sqlite(settings.control_db_path("registry")) as conn:
-            async with conn.execute(
-                "SELECT * FROM llm_endpoints WHERE id = ?", (endpoint_id,)
-            ) as cur:
-                ep = await cur.fetchone()
+        ep = await get_llm_endpoint(endpoint_id, settings)
         if ep is None:
             raise _api_error(404, "ENDPOINT_NOT_FOUND", f"LLM endpoint '{endpoint_id}' not found")
         base_url = str(ep["base_url"] or "").rstrip("/")
@@ -372,6 +338,12 @@ def create_core_v1_router(
             ) from exc
 
     # --- Integrations & Provisioning ---
+    @router.get("/integrations")
+    async def list_integrations(
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        return {"items": await repo_list_integrations(settings)}
+
     @router.post("/integrations")
     async def connect_integration(
         body: IntegrationCreateRequest,
@@ -443,31 +415,16 @@ def create_core_v1_router(
         dest = settings.files_dir / rel_path
         atomic_write_bytes(dest, raw, mode=0o600)
 
-        async with open_sqlite(settings.control_db_path("automation")) as conn:
-            await conn.execute("BEGIN IMMEDIATE;")
-            try:
-                await conn.execute(
-                    """
-                    INSERT INTO uploaded_files(
-                        id, filename, mime_type, byte_size, sha256, storage_rel_path, purpose
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        file_id,
-                        safe_name,
-                        file.content_type or "application/octet-stream",
-                        len(raw),
-                        sha256,
-                        rel_path,
-                        purpose,
-                    ),
-                )
-                await conn.execute("COMMIT;")
-            except Exception:
-                if conn.in_transaction:
-                    await conn.execute("ROLLBACK;")
-                raise
-
+        await record_uploaded_file(
+            file_id=file_id,
+            filename=safe_name,
+            mime_type=file.content_type or "application/octet-stream",
+            byte_size=len(raw),
+            sha256=sha256,
+            storage_rel_path=rel_path,
+            purpose=purpose,
+            settings=settings,
+        )
         return {
             "file_id": file_id,
             "filename": safe_name,
@@ -482,12 +439,7 @@ def create_core_v1_router(
         file_id: str,
         _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
     ) -> FileResponse:
-        async with open_sqlite(settings.control_db_path("automation")) as conn:
-            async with conn.execute(
-                "SELECT filename, mime_type, storage_rel_path FROM uploaded_files WHERE id = ?",
-                (file_id,),
-            ) as cur:
-                row = await cur.fetchone()
+        row = await get_uploaded_file(file_id, settings)
         if row is None:
             raise _api_error(404, "FILE_NOT_FOUND", f"File '{file_id}' not found")
         full_path = settings.files_dir / str(row["storage_rel_path"])
@@ -504,51 +456,27 @@ def create_core_v1_router(
     async def list_schedules(
         _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
     ) -> dict[str, Any]:
-        async with open_sqlite(settings.control_db_path("automation")) as conn:
-            async with conn.execute(
-                "SELECT * FROM scheduled_jobs ORDER BY created_at DESC"
-            ) as cur:
-                return {"items": [dict(r) for r in await cur.fetchall()]}
+        return {"items": await scheduler_svc.list_jobs()}
 
     @router.post("/schedules")
     async def create_schedule(
         body: ScheduleCreateRequest,
         _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
     ) -> dict[str, Any]:
-        sch_id = new_ulid("sch")
-        async with open_sqlite(settings.control_db_path("automation")) as conn:
-            await conn.execute("BEGIN IMMEDIATE;")
-            try:
-                await conn.execute(
-                    """
-                    INSERT INTO scheduled_jobs(
-                        id, title, schedule_kind, run_at, cron_expr, timezone,
-                        action_mode, target_agent_id, prompt_or_message, created_by
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (
-                        sch_id,
-                        body.title,
-                        body.schedule_kind,
-                        body.run_at,
-                        body.cron_expr,
-                        body.timezone,
-                        body.action_mode,
-                        body.target_agent_id,
-                        body.prompt_or_message,
-                        body.created_by,
-                    ),
-                )
-                await conn.execute("COMMIT;")
-                async with conn.execute(
-                    "SELECT * FROM scheduled_jobs WHERE id = ?", (sch_id,)
-                ) as cur:
-                    row = await cur.fetchone()
-                return dict(row) if row is not None else {"id": sch_id}
-            except Exception:
-                if conn.in_transaction:
-                    await conn.execute("ROLLBACK;")
-                raise
+        try:
+            return await scheduler_svc.create_job(
+                title=body.title,
+                schedule_kind=body.schedule_kind,
+                run_at=body.run_at,
+                cron_expr=body.cron_expr,
+                timezone=body.timezone,
+                action_mode=body.action_mode,
+                target_agent_id=body.target_agent_id,
+                prompt_or_message=body.prompt_or_message,
+                created_by=body.created_by,
+            )
+        except ValueError as exc:
+            raise _api_error(422, "INVALID_SCHEDULE", str(exc)) from exc
 
     @router.patch("/schedules/{schedule_id}")
     async def patch_schedule(
@@ -556,94 +484,35 @@ def create_core_v1_router(
         body: SchedulePatchRequest,
         _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
     ) -> dict[str, Any]:
-        async with open_sqlite(settings.control_db_path("automation")) as conn:
-            await conn.execute("BEGIN IMMEDIATE;")
-            try:
-                async with conn.execute(
-                    "SELECT * FROM scheduled_jobs WHERE id = ?", (schedule_id,)
-                ) as cur:
-                    existing = await cur.fetchone()
-                if existing is None:
-                    await conn.execute("ROLLBACK;")
-                    raise _api_error(
-                        404, "SCHEDULE_NOT_FOUND", f"Schedule '{schedule_id}' not found"
-                    )
-                await conn.execute(
-                    """
-                    UPDATE scheduled_jobs
-                    SET title = ?, status = ?, cron_expr = ?, run_at = ?, prompt_or_message = ?,
-                        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-                    WHERE id = ?
-                    """,
-                    (
-                        body.title if body.title is not None else existing["title"],
-                        body.status if body.status is not None else existing["status"],
-                        body.cron_expr if body.cron_expr is not None else existing["cron_expr"],
-                        body.run_at if body.run_at is not None else existing["run_at"],
-                        (
-                            body.prompt_or_message
-                            if body.prompt_or_message is not None
-                            else existing["prompt_or_message"]
-                        ),
-                        schedule_id,
-                    ),
-                )
-                await conn.execute("COMMIT;")
-                async with conn.execute(
-                    "SELECT * FROM scheduled_jobs WHERE id = ?", (schedule_id,)
-                ) as cur:
-                    row = await cur.fetchone()
-                return dict(row) if row is not None else {"id": schedule_id}
-            except HTTPException:
-                raise
-            except Exception:
-                if conn.in_transaction:
-                    await conn.execute("ROLLBACK;")
-                raise
+        updated = await scheduler_svc.patch_job(
+            schedule_id,
+            title=body.title,
+            status=body.status,
+            cron_expr=body.cron_expr,
+            run_at=body.run_at,
+            prompt_or_message=body.prompt_or_message,
+        )
+        if updated is None:
+            raise _api_error(404, "SCHEDULE_NOT_FOUND", f"Schedule '{schedule_id}' not found")
+        return updated
 
     @router.delete("/schedules/{schedule_id}")
     async def delete_schedule(
         schedule_id: str,
         _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
     ) -> dict[str, Any]:
-        async with open_sqlite(settings.control_db_path("automation")) as conn:
-            await conn.execute("BEGIN IMMEDIATE;")
-            try:
-                cur = await conn.execute("DELETE FROM scheduled_jobs WHERE id = ?", (schedule_id,))
-                await conn.execute("COMMIT;")
-                if cur.rowcount == 0:
-                    raise _api_error(
-                        404, "SCHEDULE_NOT_FOUND", f"Schedule '{schedule_id}' not found"
-                    )
-                return {"deleted": True, "id": schedule_id}
-            except HTTPException:
-                raise
-            except Exception:
-                if conn.in_transaction:
-                    await conn.execute("ROLLBACK;")
-                raise
+        deleted = await scheduler_svc.delete_job(schedule_id)
+        if not deleted:
+            raise _api_error(404, "SCHEDULE_NOT_FOUND", f"Schedule '{schedule_id}' not found")
+        return {"deleted": True, "id": schedule_id}
 
-    # --- Approvals, Integrations List & Per-Bot Runtime Controls ---
-    approvals_svc = ApprovalService.from_settings(settings)
-
+    # --- Approvals & Per-Bot Runtime Controls ---
     @router.get("/approvals")
     async def list_approvals(
         status: str | None = None,
         _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
     ) -> dict[str, Any]:
-        async with open_sqlite(settings.control_db_path("automation")) as conn:
-            if status:
-                async with conn.execute(
-                    "SELECT * FROM approvals WHERE status = ? ORDER BY created_at DESC LIMIT 50",
-                    (status,),
-                ) as cur:
-                    rows = [dict(r) for r in await cur.fetchall()]
-            else:
-                async with conn.execute(
-                    "SELECT * FROM approvals ORDER BY created_at DESC LIMIT 50"
-                ) as cur:
-                    rows = [dict(r) for r in await cur.fetchall()]
-        return {"items": rows}
+        return {"items": await approvals_svc.list_approvals(status=status)}
 
     @router.post("/approvals/{approval_id}/resolve")
     async def resolve_approval(
@@ -674,56 +543,21 @@ def create_core_v1_router(
             )
         return res
 
-    @router.get("/integrations")
-    async def list_integrations(
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
-    ) -> dict[str, Any]:
-        async with open_sqlite(settings.control_db_path("registry")) as conn:
-            async with conn.execute(
-                "SELECT * FROM integrations ORDER BY created_at DESC"
-            ) as cur:
-                return {"items": [dict(r) for r in await cur.fetchall()]}
-
     @router.patch("/agents/{agent_id}/runtime")
     async def patch_agent_runtime(
         agent_id: str,
         body: AgentRuntimePatchRequest,
         _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
     ) -> dict[str, Any]:
-        async with open_sqlite(settings.control_db_path("registry")) as conn:
-            await conn.execute("BEGIN IMMEDIATE;")
-            try:
-                async with conn.execute(
-                    "SELECT * FROM agent_runtime_configs WHERE agent_id = ? "
-                    "ORDER BY version DESC LIMIT 1",
-                    (agent_id,),
-                ) as cur:
-                    row = await cur.fetchone()
-                if row is None:
-                    await conn.execute("ROLLBACK;")
-                    raise _api_error(404, "AGENT_NOT_FOUND", f"Agent '{agent_id}' not found")
-                new_ep = body.llm_endpoint_id or row["llm_endpoint_id"]
-                new_model = body.model_name or row["model_name"]
-                await conn.execute(
-                    """
-                    UPDATE agent_runtime_configs
-                    SET llm_endpoint_id = ?, model_name = ?
-                    WHERE agent_id = ? AND version = ?
-                    """,
-                    (new_ep, new_model, agent_id, row["version"]),
-                )
-                await conn.execute("COMMIT;")
-            except HTTPException:
-                raise
-            except Exception:
-                if conn.in_transaction:
-                    await conn.execute("ROLLBACK;")
-                raise
-        return {
-            "agent_id": agent_id,
-            "llm_endpoint_id": new_ep,
-            "model_name": new_model,
-        }
+        updated = await repo_patch_agent_runtime(
+            agent_id,
+            llm_endpoint_id=body.llm_endpoint_id,
+            model_name=body.model_name,
+            settings=settings,
+        )
+        if updated is None:
+            raise _api_error(404, "AGENT_NOT_FOUND", f"Agent '{agent_id}' not found")
+        return updated
 
     @router.post("/agents/{agent_id}/restart")
     async def restart_agent(
