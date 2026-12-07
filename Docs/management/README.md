@@ -1,6 +1,6 @@
 # Alberto v2 — Project Management & Execution Hub
 
-**Current Milestone:** `Phase 1 — Integrations & First-Class Memory Agent` (`Phase 0 — Core Spine` complete)
+**Current Milestone:** `Phase 2 — Schema Drift, HITL Approvals, Events & Telegram` (`Phase 0` & `Phase 1` complete)
 **Architecture Baseline:** Frozen (`fcdc0e1` + domain-split SQLite & `/api/v1` specs in [`../architecture/`](../architecture/))
 
 ---
@@ -10,10 +10,12 @@
 | Tracker | Scope | Status | Exit Gate |
 |---|---|---|---|
 | [phase-0-core-spine.md](./phase-0-core-spine.md) | POCs (`1,3,4`), 6 Control SQLite DBs, Vault, Provisioning, Worker, Launcher, Mesh Hub (`/api/v1`), `tasks-mcp` | **Complete (`18/18`)** | E2E `Tasks Agent` loop + Linux/Auth security smoke tests |
-| [phase-1-integrations-and-memory.md](./phase-1-integrations-and-memory.md) | Memory `M0`–`M2` (LadybugDB + Markdown + Chroma), Multi-Instance OAuth, `http-tool-proxy`, Deep Agents (`POC-2`) | **Next Up** | Dual-Gmail isolation + Chroma rebuild + `SIGKILL` saga recovery |
-| [phase-2-drift-hitl-events-telegram.md](./phase-2-drift-hitl-events-telegram.md) | 10-step Schema Drift, HITL Approvals, Telegram `/alias`, Event Bridge + Scheduler, Memory `M3` Watcher & Encrypted Backups | Planned | TOCTOU approval check + tombstone restore non-resurrection |
-| [phase-3-web-ui-and-flutter-mobile.md](./phase-3-web-ui-and-flutter-mobile.md) | `ui/` (Vite + Vue 3 2D Bot Village) & `mobile/` (Flutter iOS/Android) over shared `/api/v1` + 1-scan QR pairing | Planned | Live Village WS + mobile lock-screen SSE catch-up + Playwright/`flutter test` |
+| [phase-1-integrations-and-memory.md](./phase-1-integrations-and-memory.md) | Memory `M0`–`M2` (LadybugDB + Markdown + Chroma), Multi-Instance OAuth, `http-tool-proxy`, Deep Agents (`POC-2`) | **Complete (`15/15`)** | Dual-Gmail isolation + Chroma rebuild + `SIGKILL` saga recovery |
+| [phase-2-drift-hitl-events-telegram.md](./phase-2-drift-hitl-events-telegram.md) | 10-step Schema Drift, HITL Approvals, Telegram `/alias`, Event Bridge + Scheduler, Memory `M3` Watcher & Encrypted Backups | **Next Up** | TOCTOU approval check + tombstone restore non-resurrection |
+| [phase-3-web-ui.md](./phase-3-web-ui.md) | `ui/` Web App (Vite + Vue 3, Global CSS Variables, Compact Shell, 2D Bot Village) over `/api/v1` | Planned | Live Village WS + Vitest/Playwright smoke tests |
 | [phase-4-advanced-and-demand-driven.md](./phase-4-advanced-and-demand-driven.md) | Deno `--allow-none` JS Helpers, Remote A2A, Memory `M4` Graph Explorer/Synthesis, WhatsApp & Server Voice | Backlog / Gated | Demand-driven post-Phase 3 stability |
+| [phase-5-adhoc-buffer.md](./phase-5-adhoc-buffer.md) | Placeholder / Ad-hoc buffer for emergent features, hardening, or backlog promotions | Placeholder | Populated on demand |
+| [phase-6-flutter-mobile.md](./phase-6-flutter-mobile.md) | `mobile/` Flutter App (iOS & Android) over identical `/api/v1` + 1-scan QR pairing + lock-screen SSE resume | Planned | `flutter test` contract & reconnect suite |
 | [backlog.md](./backlog.md) | Prioritized feature backlog, technical debt queue, deferred ideas & active risk/POC register | Living | Reviewed at each phase boundary |
 
 ---
