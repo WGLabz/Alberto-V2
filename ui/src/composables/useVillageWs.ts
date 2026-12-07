@@ -1,4 +1,4 @@
-import { onUnmounted, ref } from 'vue';
+import { ref } from 'vue';
 import { useApi } from './useApi';
 import type { ApprovalItem } from '@/components/base/ApprovalCard.vue';
 
@@ -19,21 +19,23 @@ export interface VillageEvent {
   data: Record<string, unknown>;
 }
 
+const connected = ref(false);
+const reconnecting = ref(false);
+const agents = ref<VillageAgent[]>([]);
+const pendingApprovals = ref<ApprovalItem[]>([]);
+const events = ref<VillageEvent[]>([]);
+const activePacket = ref<{ from: string; to: string; ts: number } | null>(null);
+let lastEventId = 0;
+let socket: WebSocket | null = null;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let stopped = false;
+
 export function useVillageWs() {
   const { request } = useApi();
-  const connected = ref(false);
-  const reconnecting = ref(false);
-  const agents = ref<VillageAgent[]>([]);
-  const pendingApprovals = ref<ApprovalItem[]>([]);
-  const events = ref<VillageEvent[]>([]);
-  const activePacket = ref<{ from: string; to: string; ts: number } | null>(null);
-  let lastEventId = 0;
-  let socket: WebSocket | null = null;
-  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  let stopped = false;
 
   async function connect() {
-    if (stopped) return;
+    stopped = false;
+    if (socket && socket.readyState <= WebSocket.OPEN) return;
     try {
       const { ticket } = await request<{ ticket: string }>('/api/v1/auth/ws-ticket', {
         method: 'POST',
@@ -100,8 +102,6 @@ export function useVillageWs() {
     socket?.close();
     socket = null;
   }
-
-  onUnmounted(disconnect);
 
   return {
     connected,

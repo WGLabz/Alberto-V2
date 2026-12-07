@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import BaseBadge from '@/components/base/BaseBadge.vue';
 import BaseButton from '@/components/base/BaseButton.vue';
@@ -8,17 +8,29 @@ import MarkdownViewer from '@/components/base/MarkdownViewer.vue';
 import { useApi } from '@/composables/useApi';
 import { useChatStream } from '@/composables/useChatStream';
 import { useUiStore } from '@/stores/ui';
-import type { VillageAgent } from '@/composables/useVillageWs';
+import { useVillageWs, type VillageAgent } from '@/composables/useVillageWs';
 
 const route = useRoute();
 const { request } = useApi();
 const ui = useUiStore();
 const chat = useChatStream();
+const ws = useVillageWs();
 
 const agents = ref<VillageAgent[]>([]);
 const activeAgentId = ref<string>(String(route.query.agent ?? 'master'));
 const draft = ref('');
 const uploading = ref(false);
+
+watch(
+  () => ws.events.value[0],
+  (ev) => {
+    if (ev?.type === 'bot.status_changed') {
+      const id = String(ev.data.agent_id ?? '');
+      const status = String(ev.data.status ?? 'online');
+      agents.value = agents.value.map((a) => (a.id === id ? { ...a, status } : a));
+    }
+  },
+);
 
 async function loadAgents() {
   try {

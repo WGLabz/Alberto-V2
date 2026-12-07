@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import BaseBadge from '@/components/base/BaseBadge.vue';
 import BaseButton from '@/components/base/BaseButton.vue';
@@ -8,7 +8,7 @@ import BaseDrawer from '@/components/base/BaseDrawer.vue';
 import BotVillageMap from '@/village/BotVillageMap.vue';
 import { useApi } from '@/composables/useApi';
 import { useUiStore } from '@/stores/ui';
-import type { VillageAgent } from '@/composables/useVillageWs';
+import { useVillageWs, type VillageAgent } from '@/composables/useVillageWs';
 
 interface LlmEndpoint {
   id: string;
@@ -19,6 +19,7 @@ interface LlmEndpoint {
 const router = useRouter();
 const { request } = useApi();
 const ui = useUiStore();
+const ws = useVillageWs();
 
 const agents = ref<VillageAgent[]>([]);
 const pendingAgentIds = ref<Set<string>>(new Set());
@@ -33,14 +34,14 @@ const saving = ref(false);
 async function loadBootstrap() {
   loading.value = true;
   try {
-    const [boot, eps] = await Promise.all([
+    const [agentRes, boot, eps] = await Promise.all([
+      request<{ items: VillageAgent[] }>('/api/v1/agents'),
       request<{
-        agents: VillageAgent[];
         pending_approvals: Array<{ agent_id: string }>;
       }>('/api/v1/bootstrap'),
       request<{ items: LlmEndpoint[] }>('/api/v1/llm-endpoints'),
     ]);
-    agents.value = boot.agents;
+    agents.value = agentRes.items;
     pendingAgentIds.value = new Set(boot.pending_approvals.map((a) => a.agent_id));
     endpoints.value = eps.items;
     if (eps.items.length > 0 && !selectedEndpointId.value) {
@@ -53,6 +54,21 @@ async function loadBootstrap() {
     loading.value = false;
   }
 }
+
+// Live-sync bot status flips from Village WS without requiring manual Refresh
+watch(
+  () => ws.events.value[0],
+  (ev) => {
+    if (ev?.type === 'bot.status_changed') {
+      const id = String(ev.data.agent_id ?? '');
+      const status = String(ev.data.status ?? 'online');
+      agents.value = agents.value.map((a) => (a.id === id ? { ...a, status } : a));
+      if (selectedAgent.value?.id === id) {
+        selectedAgent.value = { ...selectedAgent.value, status };
+      }
+    }
+  },
+);
 
 async function discoverModels(endpointId: string) {
   if (!endpointId) return;
