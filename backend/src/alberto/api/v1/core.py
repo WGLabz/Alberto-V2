@@ -12,13 +12,16 @@ from typing import Any
 import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
+from pydantic import BaseModel
 
 from alberto.api.v1.auth import make_require_owner
+from alberto.api.v1.village_ws import VillageEventBus
 from alberto.core.config import Settings
 from alberto.core.db import open_sqlite
 from alberto.core.fs import atomic_write_bytes
 from alberto.core.ids import new_ulid
 from alberto.core.vault import CredentialVault
+from alberto.hub.approvals import ApprovalError, ApprovalService, ApprovalTamperError
 from alberto.hub.auth import AuthService
 from alberto.hub.mesh import MeshHub
 from alberto.launcher.supervisor import WorkerLauncher
@@ -51,6 +54,16 @@ def _api_error(
     )
 
 
+class ApprovalDecisionRequest(BaseModel):
+    decision: str
+    tool_args_hash: str
+
+
+class AgentRuntimePatchRequest(BaseModel):
+    llm_endpoint_id: str | None = None
+    model_name: str | None = None
+
+
 def create_core_v1_router(
     *,
     settings: Settings,
@@ -60,6 +73,7 @@ def create_core_v1_router(
     provisioning: ProvisioningService,
     launcher: WorkerLauncher | None = None,
     http_client: httpx.AsyncClient | None = None,
+    village_bus: VillageEventBus | None = None,
 ) -> APIRouter:
     """Create shared /api/v1 core router."""
     router = APIRouter(prefix="/api/v1", tags=["v1"])
@@ -608,5 +622,126 @@ def create_core_v1_router(
                 if conn.in_transaction:
                     await conn.execute("ROLLBACK;")
                 raise
+
+    # --- Approvals, Integrations List & Per-Bot Runtime Controls ---
+    approvals_svc = ApprovalService.from_settings(settings)
+
+    @router.get("/approvals")
+    async def list_approvals(
+        status: str | None = None,
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        async with open_sqlite(settings.control_db_path("automation")) as conn:
+            if status:
+                async with conn.execute(
+                    "SELECT * FROM approvals WHERE status = ? ORDER BY created_at DESC LIMIT 50",
+                    (status,),
+                ) as cur:
+                    rows = [dict(r) for r in await cur.fetchall()]
+            else:
+                async with conn.execute(
+                    "SELECT * FROM approvals ORDER BY created_at DESC LIMIT 50"
+                ) as cur:
+                    rows = [dict(r) for r in await cur.fetchall()]
+        return {"items": rows}
+
+    @router.post("/approvals/{approval_id}/resolve")
+    async def resolve_approval(
+        approval_id: str,
+        body: ApprovalDecisionRequest,
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        if body.decision not in ("approved", "denied"):
+            raise _api_error(422, "INVALID_DECISION", "decision must be 'approved' or 'denied'")
+        try:
+            res = await approvals_svc.decide_approval(
+                approval_id=approval_id,
+                decision="approved" if body.decision == "approved" else "denied",
+                supplied_tool_args_hash=body.tool_args_hash,
+                decided_by="web_owner",
+            )
+        except ApprovalTamperError as exc:
+            raise _api_error(409, "APPROVAL_HASH_MISMATCH", str(exc)) from exc
+        except ApprovalError as exc:
+            msg = str(exc)
+            status_code = 404 if "not found" in msg.lower() else 409
+            code = "APPROVAL_NOT_FOUND" if status_code == 404 else "APPROVAL_EXPIRED"
+            raise _api_error(status_code, code, msg) from exc
+        if village_bus is not None:
+            village_bus.publish(
+                "approval.resolved",
+                {"approval_id": approval_id, "decision": body.decision},
+            )
+        return res
+
+    @router.get("/integrations")
+    async def list_integrations(
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        async with open_sqlite(settings.control_db_path("registry")) as conn:
+            async with conn.execute(
+                "SELECT * FROM integrations ORDER BY created_at DESC"
+            ) as cur:
+                return {"items": [dict(r) for r in await cur.fetchall()]}
+
+    @router.patch("/agents/{agent_id}/runtime")
+    async def patch_agent_runtime(
+        agent_id: str,
+        body: AgentRuntimePatchRequest,
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        async with open_sqlite(settings.control_db_path("registry")) as conn:
+            await conn.execute("BEGIN IMMEDIATE;")
+            try:
+                async with conn.execute(
+                    "SELECT * FROM agent_runtime_configs WHERE agent_id = ? "
+                    "ORDER BY version DESC LIMIT 1",
+                    (agent_id,),
+                ) as cur:
+                    row = await cur.fetchone()
+                if row is None:
+                    await conn.execute("ROLLBACK;")
+                    raise _api_error(404, "AGENT_NOT_FOUND", f"Agent '{agent_id}' not found")
+                new_ep = body.llm_endpoint_id or row["llm_endpoint_id"]
+                new_model = body.model_name or row["model_name"]
+                await conn.execute(
+                    """
+                    UPDATE agent_runtime_configs
+                    SET llm_endpoint_id = ?, model_name = ?
+                    WHERE agent_id = ? AND version = ?
+                    """,
+                    (new_ep, new_model, agent_id, row["version"]),
+                )
+                await conn.execute("COMMIT;")
+            except HTTPException:
+                raise
+            except Exception:
+                if conn.in_transaction:
+                    await conn.execute("ROLLBACK;")
+                raise
+        return {
+            "agent_id": agent_id,
+            "llm_endpoint_id": new_ep,
+            "model_name": new_model,
+        }
+
+    @router.post("/agents/{agent_id}/restart")
+    async def restart_agent(
+        agent_id: str,
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        if launcher is not None:
+            await launcher.stop_worker(agent_id)
+            managed = await launcher.start_worker(agent_id)
+            hub.register_worker(
+                agent_id=managed.agent_id,
+                role="master" if agent_id == "master" else "specialist",
+                base_url=managed.base_url,
+                worker_bearer_token=managed.bearer_token,
+                hub_token=managed.hub_token,
+            )
+        if village_bus is not None:
+            village_bus.publish("bot.status_changed", {"agent_id": agent_id, "status": "online"})
+        return {"restarted": True, "agent_id": agent_id}
 
     return router

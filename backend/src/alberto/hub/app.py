@@ -8,6 +8,7 @@ from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from alberto.agents.bots.browser.registration import seed_builtin_browser_agent
 from alberto.agents.bots.memory import (
@@ -25,6 +26,7 @@ from alberto.api.v1.auth import create_auth_router
 from alberto.api.v1.core import create_core_v1_router
 from alberto.api.v1.idempotency import IdempotencyMiddleware
 from alberto.api.v1.memory import create_memory_v1_router
+from alberto.api.v1.village_ws import VillageEventBus, create_village_ws_router
 from alberto.core.config import Settings, get_settings
 from alberto.core.db import migrate_control_databases, open_sqlite
 from alberto.core.vault import CredentialVault
@@ -94,6 +96,7 @@ def create_hub_app(
     auth = AuthService(cfg)
     hub = MeshHub(cfg, http_client=http_client)
     provisioning = ProvisioningService.from_settings(cfg)
+    village_bus = VillageEventBus()
 
     graph = GraphRepository.from_settings(cfg)
     markdown = MarkdownManager.from_settings(cfg)
@@ -135,6 +138,13 @@ def create_hub_app(
         docs_url="/docs",
         lifespan=lifespan,
     )
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
     app.add_middleware(IdempotencyMiddleware)
 
     app.include_router(create_auth_router(auth))
@@ -147,7 +157,11 @@ def create_hub_app(
             provisioning=provisioning,
             launcher=launcher,
             http_client=http_client,
+            village_bus=village_bus,
         )
+    )
+    app.include_router(
+        create_village_ws_router(settings=cfg, auth=auth, hub=hub, bus=village_bus)
     )
     app.include_router(
         create_memory_v1_router(
@@ -167,5 +181,6 @@ def create_hub_app(
     app.state.hub = hub
     app.state.vault = vault
     app.state.provisioning = provisioning
+    app.state.village_bus = village_bus
     app.state.launcher = launcher
     return app
