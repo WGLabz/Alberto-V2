@@ -2,16 +2,28 @@
 
 from __future__ import annotations
 
+import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 import httpx
 from fastapi import FastAPI
 
+from alberto.agents.bots.memory import (
+    GraphRepository,
+    LocalHashEmbeddingProvider,
+    MarkdownManager,
+    MemoryAPI,
+    OmlxEmbeddingProvider,
+    RetrievalEngine,
+    VectorRepository,
+    migrate_memory_ops,
+)
 from alberto.api.internal.router import create_internal_router
 from alberto.api.v1.auth import create_auth_router
 from alberto.api.v1.core import create_core_v1_router
 from alberto.api.v1.idempotency import IdempotencyMiddleware
+from alberto.api.v1.memory import create_memory_v1_router
 from alberto.core.config import Settings, get_settings
 from alberto.core.db import migrate_control_databases, open_sqlite
 from alberto.core.vault import CredentialVault
@@ -82,13 +94,35 @@ def create_hub_app(
     hub = MeshHub(cfg, http_client=http_client)
     provisioning = ProvisioningService.from_settings(cfg)
 
+    graph = GraphRepository.from_settings(cfg)
+    markdown = MarkdownManager.from_settings(cfg)
+    embedder = OmlxEmbeddingProvider(
+        base_url=cfg.default_llm_base_url,
+        api_key=cfg.default_llm_api_key.get_secret_value(),
+        model=cfg.memory_embedding_model,
+        dimensions=cfg.memory_embedding_dimensions,
+        fallback=LocalHashEmbeddingProvider(),
+    )
+    vector = VectorRepository.from_settings(embedder, cfg)
+    memory_api = MemoryAPI(
+        settings=cfg,
+        graph=graph,
+        markdown=markdown,
+        hmac_secret=secrets.token_urlsafe(32),
+        vector_delete_fn=vector.delete_by_source_id,
+    )
+    retrieval = RetrievalEngine(graph=graph, vector=vector, markdown=markdown)
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         await migrate_control_databases(cfg)
+        await migrate_memory_ops(cfg)
         await seed_default_control_records(cfg)
         try:
             yield
         finally:
+            graph.close()
+            vector.close()
             if launcher is not None:
                 await launcher.stop_all()
 
@@ -111,6 +145,16 @@ def create_hub_app(
             provisioning=provisioning,
             launcher=launcher,
             http_client=http_client,
+        )
+    )
+    app.include_router(
+        create_memory_v1_router(
+            auth=auth,
+            memory_api=memory_api,
+            graph=graph,
+            markdown=markdown,
+            vector=vector,
+            retrieval=retrieval,
         )
     )
     app.include_router(create_internal_router(hub))

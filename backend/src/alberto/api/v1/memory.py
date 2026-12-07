@@ -1,0 +1,223 @@
+"""Owner /api/v1/memory/* routes proxied by Mesh Hub to the first-class Memory Agent."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, Field
+
+from alberto.agents.bots.memory import (
+    CallerScopeToken,
+    GraphRepository,
+    MarkdownManager,
+    MemoryAccessDeniedError,
+    MemoryAPI,
+    OptimisticConcurrencyError,
+    PathTraversalError,
+    QueryIntent,
+    RetrievalEngine,
+    SecretBlockedError,
+    VectorRepository,
+)
+from alberto.api.v1.auth import make_require_owner
+from alberto.core.ids import new_ulid
+from alberto.hub.auth import AuthService
+from alberto.models.api.auth import ClientSessionInfo
+
+
+class FactUpsertRequest(BaseModel):
+    subject_id: str
+    predicate: str
+    statement: str
+    scope: str = "global"
+    owner_id: str = "system"
+    object_id: str = ""
+    value_json: str = ""
+    source_tier: int = Field(default=1, ge=1, le=7)
+    confidence: float = Field(default=0.95, ge=0.0, le=1.0)
+
+
+class MarkdownPutRequest(BaseModel):
+    rel_path: str
+    title: str
+    scope: str = "global"
+    owner_id: str = "system"
+    body: str
+    tags: list[str] = Field(default_factory=list)
+    if_match_hash: str | None = None
+
+
+def create_memory_v1_router(
+    *,
+    auth: AuthService,
+    memory_api: MemoryAPI,
+    graph: GraphRepository,
+    markdown: MarkdownManager,
+    vector: VectorRepository,
+    retrieval: RetrievalEngine,
+) -> APIRouter:
+    router = APIRouter(prefix="/api/v1/memory", tags=["memory"])
+    require_owner = make_require_owner(auth)
+
+    def _owner_token(scopes: list[str] | None = None) -> CallerScopeToken:
+        auth_scopes = frozenset(scopes or ["global:system", "user:usr_primary"])
+        return CallerScopeToken(
+            caller_role="owner",
+            caller_agent_id="user:usr_primary",
+            authorized_scope_keys=auth_scopes,
+            include_restricted=True,
+        )
+
+    @router.get("/search")
+    async def search_memory(
+        q: str,
+        scope: str = "global:system",
+        intent: QueryIntent | None = None,
+        include_historical: bool = False,
+        max_tokens: int = 1800,
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        scopes = [s.strip() for s in scope.split(",") if s.strip()]
+        return await retrieval.retrieve(
+            _owner_token(scopes),
+            query=q,
+            intent=intent,
+            include_historical=include_historical,
+            max_tokens=max_tokens,
+        )
+
+    @router.get("/entities/{entity_id}")
+    async def get_entity(
+        entity_id: str,
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        detail = graph.get_entity_detail(entity_id)
+        if detail is None:
+            raise HTTPException(status_code=404, detail=f"Entity '{entity_id}' not found")
+        return detail
+
+    @router.post("/facts")
+    async def upsert_fact(
+        body: FactUpsertRequest,
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        token = _owner_token([f"{body.scope}:{body.owner_id}"])
+        try:
+            res = await memory_api.update_memory_fact(
+                token,
+                subject_id=body.subject_id,
+                predicate=body.predicate,
+                statement=body.statement,
+                scope=body.scope,
+                owner_id=body.owner_id,
+                object_id=body.object_id,
+                value_json=body.value_json,
+                source_tier=body.source_tier,
+                confidence=body.confidence,
+            )
+        except SecretBlockedError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except (MemoryAccessDeniedError, ValueError) as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        return {
+            "fact_id": res.fact_id,
+            "status": res.status,
+            "superseded_ids": list(res.superseded_ids),
+            "conflict_ids": list(res.conflict_ids),
+        }
+
+    @router.get("/documents")
+    async def list_documents(
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        docs = markdown.list_documents()
+        return {
+            "items": [
+                {
+                    "doc_id": d.doc_id,
+                    "rel_path": d.rel_path,
+                    "title": d.title,
+                    "scope": d.scope,
+                    "owner_id": d.owner_id,
+                    "content_hash": d.content_hash,
+                }
+                for d in docs
+            ]
+        }
+
+    @router.put("/documents/{doc_id}")
+    async def put_document(
+        doc_id: str,
+        body: MarkdownPutRequest,
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        try:
+            doc = markdown.write_document(
+                rel_path=body.rel_path,
+                title=body.title,
+                scope=body.scope,
+                owner_id=body.owner_id,
+                body=body.body,
+                doc_id=doc_id or new_ulid("doc"),
+                tags=body.tags,
+                if_match_hash=body.if_match_hash,
+            )
+        except PathTraversalError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except OptimisticConcurrencyError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return {
+            "doc_id": doc.doc_id,
+            "rel_path": doc.rel_path,
+            "content_hash": doc.content_hash,
+        }
+
+    @router.delete("/records/{target_id}")
+    async def delete_record(
+        target_id: str,
+        target_kind: Literal["fact", "entity", "document"] = "fact",
+        scope: str = "global",
+        owner_id: str = "system",
+        rel_path: str | None = None,
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        token = _owner_token([f"{scope}:{owner_id}"])
+        return await memory_api.delete_memory(
+            token,
+            target_id=target_id,
+            target_kind=target_kind,
+            scope=scope,
+            owner_id=owner_id,
+            rel_path=rel_path,
+        )
+
+    @router.post("/admin/rebuild-vectors")
+    async def rebuild_vectors(
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        facts = graph.query_facts(
+            authorized_scope_keys={"global:system", "user:usr_primary"},
+            include_historical=False,
+            include_restricted=True,
+            limit=500,
+        )
+        records = [
+            {
+                "vec_id": f"vec_{f['id']}",
+                "source_id": str(f["id"]),
+                "source_kind": "fact",
+                "scope_key": f"{f['scope']}:{f['owner_id']}",
+                "document_text": str(f["statement"]),
+                "status": str(f["status"]),
+                "metadata": {
+                    "source_tier": int(f["source_tier"]),
+                    "confidence": float(f["confidence"]),
+                },
+            }
+            for f in facts
+        ]
+        new_col = await vector.rebuild_blue_green(records)
+        return {"rebuilt": True, "collection_name": new_col, "vector_count": len(records)}
+
+    return router
