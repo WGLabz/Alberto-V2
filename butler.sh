@@ -59,14 +59,26 @@ cmd_setup() {
   echo "[setup] Done."
 }
 
-cmd_dev()     { echo "[dev]     Start backend (:8000) + ui (:5173) concurrently (pending Phase 0)"; }
+cmd_dev() {
+  local py
+  py="$(resolve_python)"
+  echo "[dev] Starting Alberto v2 Mesh Hub (:${ALBERTO_PORT:-8000}) + Web UI (:5173)..."
+  echo "[dev] Open http://localhost:5173  (Ctrl+C stops both)"
+  trap 'kill 0 2>/dev/null || true' INT TERM EXIT
+  "${py}" -m alberto.hub &
+  (cd "${UI_DIR}" && npm run dev) &
+  wait
+}
 cmd_backend() {
   local py
   py="$(resolve_python)"
   echo "[backend] Starting Alberto v2 Mesh Hub & Control Plane on :${ALBERTO_PORT:-8000}..."
   "${py}" -m alberto.hub
 }
-cmd_ui()      { echo "[ui]      Start Vite + Vue 3 Web App in ${UI_DIR} on :5173 (pending Phase 3)"; }
+cmd_ui() {
+  echo "[ui] Starting Vite + Vue 3 Web App in ${UI_DIR} on :5173..."
+  (cd "${UI_DIR}" && npm run dev)
+}
 cmd_mobile()  { echo "[mobile]  Run Flutter Mobile App in ${MOBILE_DIR} (pending Phase 6)"; }
 
 cmd_pocs() {
@@ -98,6 +110,10 @@ cmd_test() {
   py="$(resolve_python)"
   echo "[test] Running backend test suite..."
   (cd "${BACKEND_DIR}" && "${py}" -m pytest)
+  if [[ -d "${UI_DIR}/node_modules" ]]; then
+    echo "[test] Running Web UI unit tests..."
+    (cd "${UI_DIR}" && npm run test)
+  fi
 }
 
 cmd_lint() {
@@ -105,6 +121,10 @@ cmd_lint() {
   py="$(resolve_python)"
   echo "[lint] Running ruff & mypy on backend/..."
   (cd "${BACKEND_DIR}" && "${py}" -m ruff check src ../tests/backend ../tests/integration && "${py}" -m mypy src)
+  if [[ -d "${UI_DIR}/node_modules" ]]; then
+    echo "[lint] Running ESLint & vue-tsc on ui/..."
+    (cd "${UI_DIR}" && npm run lint && npm run typecheck)
+  fi
 }
 cmd_backup()    { echo "[backup]    Create passphrase-encrypted whole-system snapshot in ${DATA_DIR}/backups/"; }
 cmd_restore()   { echo "[restore]   Restore verified encrypted snapshot (with tombstone replay)"; }
