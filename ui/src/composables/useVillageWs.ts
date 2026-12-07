@@ -27,7 +27,13 @@ const reconnecting = ref(false);
 const agents = ref<VillageAgent[]>([]);
 const pendingApprovals = ref<ApprovalItem[]>([]);
 const events = ref<VillageEvent[]>([]);
-const activePacket = ref<{ from: string; to: string; ts: number } | null>(null);
+const activePacket = ref<{
+  from: string;
+  to: string;
+  label?: string;
+  direction?: 'outbound' | 'inbound';
+  ts: number;
+} | null>(null);
 let lastEventId = 0;
 let socket: WebSocket | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -74,6 +80,8 @@ export function useVillageWs() {
               activePacket.value = {
                 from: String(msg.data.from ?? 'master'),
                 to: String(msg.data.to ?? ''),
+                label: msg.data.label ? String(msg.data.label) : undefined,
+                direction: msg.data.direction === 'inbound' ? 'inbound' : 'outbound',
                 ts: Date.now(),
               };
             }

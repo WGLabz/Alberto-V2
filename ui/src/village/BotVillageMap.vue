@@ -17,7 +17,13 @@ const POS_STORAGE_KEY = 'alberto_village_positions_v1';
 const props = defineProps<{
   agents: VillageAgent[];
   pendingAgentIds: Set<string>;
-  activePacket?: { from: string; to: string; ts: number } | null;
+  activePacket?: {
+    from: string;
+    to: string;
+    label?: string;
+    direction?: 'outbound' | 'inbound';
+    ts: number;
+  } | null;
 }>();
 
 const emit = defineEmits<{
@@ -99,14 +105,20 @@ function syncGraph() {
       },
     });
 
-    // Strict star-topology edge: Butler <-> Specialist with traveling mail packet
+    // Strict star-topology edge: Butler <-> Specialist with live message packet
     nextEdges.push({
       id: `star-${m.id}-${sp.id}`,
       source: m.id,
       target: sp.id,
       type: 'village',
       class: 'star-road',
-      data: { isOnline, isActive },
+      data: {
+        isOnline,
+        isActive,
+        label: isActive ? props.activePacket?.label || 'Routing…' : '',
+        direction: isActive ? props.activePacket?.direction || 'outbound' : 'outbound',
+        packetTs: isActive ? props.activePacket?.ts || 0 : 0,
+      },
     });
   });
 
