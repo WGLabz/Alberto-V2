@@ -1,8 +1,8 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import ApprovalCard from '../../../ui/src/components/base/ApprovalCard.vue';
-import BotVillageMap from '../../../ui/src/village/BotVillageMap.vue';
+import VillageNode from '../../../ui/src/village/VillageNode.vue';
 import { mapApiErrorMessage } from '../../../ui/src/composables/useApi';
 import { useUiStore } from '../../../ui/src/stores/ui';
 
@@ -42,29 +42,40 @@ describe('Alberto v2 Web UI Primitives & Village', () => {
     });
   });
 
-  it('BotVillageMap renders star roads, HITL badge, and emits select', async () => {
-    const wrapper = mount(BotVillageMap, {
+  it('VillageNode renders model chip, HITL badge, offline zzz, and fires inspect/chat', async () => {
+    const onInspect = vi.fn();
+    const onChat = vi.fn();
+    const wrapper = mount(VillageNode, {
       props: {
-        agents: [
-          { id: 'master', name: 'Butler', role: 'master', status: 'online' },
-          { id: 'tasks-agent', name: 'Tasks Bot', role: 'specialist', status: 'online' },
-          { id: 'browser-agent', name: 'Browser Bot', role: 'specialist', status: 'offline' },
-        ],
-        pendingAgentIds: new Set(['tasks-agent']),
+        data: {
+          agent: {
+            id: 'browser-agent',
+            name: 'Browser Agent',
+            role: 'specialist',
+            category: 'research',
+            status: 'offline',
+            model_name: 'gemma-4-12B-it-qat-4bit',
+          },
+          isMaster: false,
+          hasHitl: true,
+          onInspect,
+          onChat,
+        },
+      },
+      global: {
+        stubs: { Handle: true },
       },
     });
 
-    // Strictly 2 star roads (master -> 2 specialists, never bot-to-bot)
-    expect(wrapper.findAll('line.star-road')).toHaveLength(2);
-    // HITL ! badge rendered for tasks-agent
     expect(wrapper.findAll('.hitl-flag')).toHaveLength(1);
-    // Offline zzz rendered for browser-agent
     expect(wrapper.text()).toContain('zzz');
+    expect(wrapper.text()).toContain('gemma-4-12B');
 
-    const cottages = wrapper.findAll('g.cottage');
-    await cottages[0].trigger('click');
-    const selected = wrapper.emitted('select');
-    expect(selected).toBeTruthy();
+    await wrapper.find('.chat-chip').trigger('click');
+    expect(onChat).toHaveBeenCalledTimes(1);
+
+    await wrapper.find('.cottage').trigger('click');
+    expect(onInspect).toHaveBeenCalledTimes(1);
   });
 
   it('useUiStore defaults to dark theme & collapsed sidebar and toggles [data-theme]', () => {
