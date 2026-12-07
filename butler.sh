@@ -67,7 +67,7 @@ cmd_backend() {
   "${py}" -m alberto.hub
 }
 cmd_ui()      { echo "[ui]      Start Vite + Vue 3 Web App in ${UI_DIR} on :5173 (pending Phase 3)"; }
-cmd_mobile()  { echo "[mobile]  Run Flutter Mobile App in ${MOBILE_DIR} (pending Phase 3)"; }
+cmd_mobile()  { echo "[mobile]  Run Flutter Mobile App in ${MOBILE_DIR} (pending Phase 6)"; }
 
 cmd_pocs() {
   local py

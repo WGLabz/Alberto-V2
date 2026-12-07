@@ -236,7 +236,7 @@ Messaging adapters and event listeners are **strictly non-LLM deterministic serv
   - Optional direct-child prefix (e.g., `/home ...`, `/ops ...`) → routed directly to authorized child via `mesh-hub` (0 Master hops).
   - Instant non-LLM ack message + `request_id` correlation, editing the ack in place on completion.
   - Inline keyboard callbacks (`approve:<id>` / `deny:<id>`) signed with HMAC to resolve HITL approvals.
-- **Web Console (`ui/`) & Flutter Mobile App (`mobile/`) (Phase 0 API / Phase 3 Clients):** Both clients consume the **exact same `/api/v1/*` REST, SSE, and WebSocket contract** over home Wi-Fi LAN or the owner's Home VPN (zero public port exposure). Authenticate via unified Bearer access token + revocable per-device refresh token (`client_sessions`). Background HITL approvals when the mobile app is closed route via Telegram initially (with optional FCM/ntfy plug-in later).
+- **Web App (`ui/` — Phase 3) & Flutter Mobile App (`mobile/` — Phase 6) over Phase 0 `/api/v1`:** Both clients consume the **exact same `/api/v1/*` REST, SSE, and WebSocket contract** over home Wi-Fi LAN or the owner's Home VPN (zero public port exposure). Authenticate via unified Bearer access token + revocable per-device refresh token (`client_sessions`). Background HITL approvals when the mobile app is closed route via Telegram initially (with optional FCM/ntfy plug-in later).
 - **Future WhatsApp Adapter (Phase 4):** Plugs into `/internal/channels/whatsapp/ingest` + outbound notification interface with zero changes to Master, Children, or `/api/v1`.
 
 ### 4.2 Event Bridge & Deterministic Scheduler (`services/event-bridge`)
@@ -277,7 +277,7 @@ All 2D Village animations and live feed updates are driven by a small, versioned
 5. **Memory & Prompt Inspector:** Inspect/browse structured facts, relationships, temporal history, sync status, and edit Markdown memories (via `mesh-hub` → `memory-agent` Memory API; never bypassing `memory-agent`) and inspect/rollback `agent_prompt_versions` (Layer 2 vs Layer 3 diff history).
 
 ### 5.3 Client Authority Invariant & Mobile-Ready `/api/v1` Contract (Enforced from Phase 0)
-Client buttons on both Web and Flutter (Approve, Restart Bot, Save Config, Direct Chat) strictly call authenticated `mesh-hub` `/api/v1/*` endpoints. To guarantee `mobile/` (Flutter) requires **zero backend refactoring** when built in Phase 3, `mesh-hub` enforces five mobile-ready `/api/v1` primitives starting in Phase 0:
+Client buttons on both Web and Flutter (Approve, Restart Bot, Save Config, Direct Chat) strictly call authenticated `mesh-hub` `/api/v1/*` endpoints. To guarantee `mobile/` (Flutter) requires **zero backend refactoring** when built in Phase 6, `mesh-hub` enforces five mobile-ready `/api/v1` primitives starting in Phase 0:
 
 1. **Unified Device-Scoped Bearer Auth (No Browser-Only Cookie Lock-In):**
    - `POST /api/v1/auth/login` & `POST /api/v1/auth/refresh` issue short-lived `Authorization: Bearer <access_token>` + revocable device refresh tokens tracked in `auth.db` (`client_sessions` with `platform IN ('web', 'ios', 'android')`). Flutter stores tokens in OS Keychain / Keystore (`flutter_secure_storage`); lost phones can be revoked individually from Web Console.

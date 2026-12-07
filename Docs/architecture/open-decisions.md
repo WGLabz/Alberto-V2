@@ -50,7 +50,7 @@
 ## Decision 7: Local OAuth 2.1 Callback & Mobile Client Strategy — **APPROVED**
 - **Decision:**
   - **Connectivity:** Home Wi-Fi LAN + owner's existing **Home VPN** (zero public port exposure required for Web or Flutter Mobile).
-  - **Mobile Client (`mobile/`):** Native **Flutter** (iOS/Android) consuming the **exact same `/api/v1` contract** as Web (`ui/`), scheduled in Phase 3 with mobile-ready `/api/v1` primitives ([api-v1-design.md](./api-v1-design.md)) built in Phase 0. Background alerts when Flutter is closed use Telegram initially (optional FCM/ntfy later).
+  - **Mobile Client (`mobile/`):** Native **Flutter** (iOS/Android) consuming the **exact same `/api/v1` contract** as Web (`ui/`), scheduled in **Phase 6** (after Phase 5 ad-hoc buffer) with mobile-ready `/api/v1` primitives ([api-v1-design.md](./api-v1-design.md)) built in Phase 0. Background alerts when Flutter is closed use Telegram initially (optional FCM/ntfy later).
   - **OAuth 2.1 Redirects:** `http://localhost:8000/api/v1/oauth/callback` for local desktop browser onboarding + optional `butler://oauth/callback` deep-link / LAN-VPN callback relay when initiating OAuth from Flutter Custom Tabs / `ASWebAuthenticationSession`.
 - **Status:** **Frozen.**
 
@@ -119,7 +119,7 @@
 | 4 | Deep Agents timing | **Approved:** Deferred (both POC-2 & adapter) to Phase 1+ | Resolved |
 | 5 | JS Helper sandbox runtime | **Approved:** Deno `--allow-none --no-remote` | Resolved |
 | 6 | Telegram direct-child UX | **Approved:** Single bot + `/<alias>` slash prefix | Resolved |
-| 7 | Network, Mobile (`Flutter`) & OAuth strategy | **Approved:** LAN + Home VPN; shared `/api/v1` ready in Phase 0, Flutter app in Phase 3 | Resolved |
+| 7 | Network, Mobile (`Flutter`) & OAuth strategy | **Approved:** LAN + Home VPN; shared `/api/v1` ready in Phase 0, Web UI in Phase 3, Flutter app in Phase 6 | Resolved |
 | 8 | Identity & mobile pairing | **Approved:** Single-owner `.env` login (zero user creation) + 1-scan QR pairing (`client_sessions`) | Resolved |
 | 9 | Reminders & recurring schedules | **Approved:** Built-in deterministic `scheduled_jobs` (`once` + `cron`) | Resolved |
 | 10 | File/image uploads & voice | **Approved:** `POST /api/v1/files` (`uploaded_files`) + phone OS dictation first | Resolved |

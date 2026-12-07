@@ -139,8 +139,8 @@ Before scaffolding the application codebase, run 3 focused Phase 0 validation ex
 
 ---
 
-### Phase 3 — Butler Web Console (`ui/`) & Flutter Mobile App (`mobile/`)
-**Goal:** Ship both the lightweight **Vite + Vue 3** web app (reusable base components + global CSS custom properties) and the cross-platform **Flutter Mobile App (iOS/Android)** over the shared `/api/v1` REST/SSE/WS contract (operating seamlessly over LAN and Home VPN).
+### Phase 3 — Butler Web App (`ui/` — Vite + Vue 3)
+**Goal:** Ship the lightweight, compact **Vite + Vue 3** web app (reusable base components, global CSS custom properties, 48px top bar, collapsed/expandable sidebar, light/dark theme, `.env` login) over `/api/v1` and `WS /api/v1/ws/village`.
 
 - **Deliverables:**
   1. `mesh-hub` WebSocket telemetry stream (`WS /api/v1/ws/village?ticket=...&since_event_id=...`).
@@ -150,12 +150,10 @@ Before scaffolding the application codebase, run 3 focused Phase 0 validation ex
      - **Chat Workspace** (Master default + instant direct specialist switcher + SSE streaming).
      - **Approvals, Drift Diffs & Activity Feed** (1-click Approve/Deny + side-by-side Layer 2 regeneration diff approval).
      - **Memory & Prompt Inspector** (`memory-agent` Graph/Timeline/Markdown browser, conflict resolver & sync status via `mesh-hub`, plus `agent_prompt_versions` rollback).
-  3. **Flutter Mobile App (`mobile/` — iOS & Android, zero separate BFF):**
-     - Consumes exact same `/api/v1/*` endpoints and `WS /api/v1/ws/village` stream using `flutter_secure_storage` (`client_sessions` Bearer/refresh), compact mobile Village/Roster view, Master + direct-specialist SSE chat with lock-screen resume (`?after_id=` catch-up), 1-tap HITL Approval Cards (complemented by Telegram when app is closed), per-bot LLM model switcher, and Memory Inspector.
 - **Phase 3 Acceptance Criteria:**
   - Connecting a second Gmail account in the Marketplace walks through discovery → Master-generated preview → user review → spawns a second Gmail cottage live in the 2D Village without restarting Master.
-  - Telegram `"How many lights are on?"` visibly animates `Telegram Gate → Master → Home Agent → Master → Telegram` in real time.
-  - Stopping `Home Agent` dims its cottage to `offline` and Master replies *"Home Agent is offline right now."*
+  - Telegram `"How many lights are on?"` visibly animates `Telegram Gate → Master → Specialist → Master → Telegram` in real time.
+  - Stopping a specialist dims its cottage to `offline` and Master replies cleanly without crashing.
 
 ---
 
@@ -163,10 +161,25 @@ Before scaffolding the application codebase, run 3 focused Phase 0 validation ex
 **Goal:** Add higher-order capabilities only once Phases 0–3 are stable in daily household use.
 
 - **Deliverables:**
-  1. **Deterministic JS Helpers (`kind=function`):** Zero-permission Deno/QuickJS sandbox + `helpers-mcp` shared with Master and Children + Tool Shed UI editor.
+  1. **Deterministic JS Helpers (`kind=function`):** Zero-permission Deno (`--allow-none --no-remote`) sandbox + `helpers-mcp` shared with Butler and Bots + Tool Shed UI editor.
   2. **Remote A2A Agents (`kind=a2a_remote`):** SSRF-guarded external A2A onboarding (`/.well-known/agent-card.json`), periodic health polling, remote untrusted zone enforcement.
   3. **`memory-agent` Phase `M4` Deep Synthesis:** Opt-in `StateBackend`-locked synthesis across large cross-project knowledge bases ([memory-agent/implementation-roadmap.md](./memory-agent/implementation-roadmap.md)).
   4. **Additional Channels & Server Voice:** WhatsApp adapter (`/internal/channels/whatsapp/ingest`) and optional server-side `/api/v1/audio` STT/TTS complementing phone OS voice dictation.
+
+---
+
+### Phase 5 — Ad-Hoc & Intermediate Enhancements (Placeholder)
+**Goal:** Reserved buffer phase for ad-hoc features, integrations, performance tuning, or hardening (`infra/` multi-UID supervisor, backlog promotions) planned prior to mobile rollout.
+
+---
+
+### Phase 6 — Flutter Mobile App (`mobile/` — iOS & Android)
+**Goal:** Ship the native cross-platform **Flutter Mobile App** consuming the exact same `/api/v1` REST, SSE, and `WS /api/v1/ws/village` contract as `ui/` over private LAN and Home VPN (zero separate mobile BFF).
+
+- **Deliverables:**
+  1. Typed Dart `dio` client (`mobile/lib/api/` via `swagger_parser` from `/api/v1/openapi.json`) + dark/light theme parity with [ui-ux-design-system.md](./ui-ux-design-system.md).
+  2. iOS `NSAllowsLocalNetworking` / Android private-subnet config, 1-scan QR pairing (`mobile_scanner` -> `flutter_secure_storage`), `Idempotency-Key` interceptor, and 1-call `/api/v1/bootstrap` on wake.
+  3. Compact 2D SVG Village / Roster, Butler + direct-bot SSE chat with lock-screen `?after_id=` catch-up, native OS dictation, Share Sheet `/api/v1/files` upload, 1-tap HITL approvals, schedules, per-bot LLM picker, and Memory Inspector.
 
 ---
 
@@ -176,6 +189,7 @@ Before scaffolding the application codebase, run 3 focused Phase 0 validation ex
 |---|---|---|---|
 | **Unit Tests** | SQLite schema/migrations, `MultiFernet` rotation, SSRF validator, hop-count/trust rules, tool allowlist/HITL wrapper, `event_rules` debounce, `memory-agent` bi-temporal/secret/tombstone engines | `pytest` (offline, mocked LLM) | Every commit |
 | **Protocol Contract Tests** | Official `a2a-sdk` Agent Card validation, `tasks/sendSubscribe` streaming, `tasks/cancel`, `mcp` tool discovery | `pytest-asyncio` against local test workers | Every commit |
-| **Security & Isolation Tests** | `403` on child calling Master MCP, `401` on cross-worker A2A, `child_report` hop-limit block, Deep Agents `StateBackend` zero-disk check, JS sandbox escape attempts | Dedicated `tests/security/` suite | Required to exit Phase 0 & Phase 2 |
+| **Security & Isolation Tests** | `403` on child calling Master MCP, `401` on cross-worker A2A, `child_report` hop-limit block, Deep Agents `StateBackend` zero-disk check, JS sandbox escape attempts | Dedicated `tests/backend/security/` suite | Required to exit Phase 0 & Phase 2 |
 | **Fault & Recovery Tests** | `SIGKILL` worker during idle / `working` / `input_required`, crash-loop circuit breaker, partial failure in parallel fan-out | Subprocess harness | Required to exit Phase 0 & Phase 2 |
-| **Client Tests** | 2D Village WS state reducer, approval modal, onboarding wizard validation (`ui/` Vitest + Playwright); Dart `/api/v1` OpenAPI contract & reconnect/catch-up widget tests (`mobile/` `flutter test`) | Vitest + Playwright + `flutter test` (Phase 3) | Required to exit Phase 3 |
+| **Web UI Tests** | 2D Village WS state reducer, approval modal, compact shell, onboarding wizard validation (`tests/ui/`) | Vitest + Playwright (Phase 3) | Required to exit Phase 3 |
+| **Mobile Client Tests** | Dart `/api/v1` OpenAPI contract, `Idempotency-Key` & lock-screen SSE catch-up widget tests (`tests/mobile/`) | `flutter test` (Phase 6) | Required to exit Phase 6 |
