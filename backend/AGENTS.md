@@ -11,6 +11,7 @@ description: Backend Python coding, reusability, SQLite, LLM, and security rules
 
 ## 2. Database & Migrations
 - **No SQLAlchemy, no Alembic.** Use `aiosqlite` + numbered `.sql` files in `backend/migrations/{control,bot,memory}/` tracked via `PRAGMA user_version`.
+- **Strict `src/alberto/stores/` SQL Boundary:** Never call `open_sqlite()` or inline SQL in `api/`, `hub/`, `events/`, `provisioning/`, `launcher/`, `worker/`, or `core/vault.py`. All Control Plane & per-bot SQLite queries live exclusively in `src/alberto/stores/{registry,provisioning,auth,vault,automation,control,worker}.py` (owning `BEGIN IMMEDIATE` transactions, `CHECK`/FK invariants, and typed I/O). Only two exceptions exist: `core/db.py` (migration runner) and the self-contained Memory Agent module (`agents/bots/memory/`). Keep `src/alberto/models/` pure Pydantic (zero DB/IO).
 - Never write cross-file SQLite `FOREIGN KEY REFERENCES` between separate `.db` files; enforce cross-DB IDs in service code.
 - Never place secrets in `registry.db`, logs, prompts, or `sessions.db`; all encrypted credentials live exclusively in `data/control/vault.db`.
 

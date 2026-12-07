@@ -30,6 +30,7 @@ Scoped coding rules auto-load from `backend/AGENTS.md`, `ui/AGENTS.md`, and `mob
   - `data/control/{registry,vault,auth,automation,runtime_state,audit_logs}.db`
   - `data/bots/<id>/{checkpoints,sessions}.db`
   - `data/memory/ops/{memory_meta,memory_queue,memory_audit}.db`
+- **Strict `stores/` SQL Boundary:** Never inline raw SQL (`open_sqlite`) in `api/`, `hub/`, `events/`, `provisioning/`, `launcher/`, `worker/`, or `core/vault.py`. All Control Plane & per-bot SQLite access lives exclusively in typed modules under `backend/src/alberto/stores/{registry,provisioning,auth,vault,automation,control,worker}.py`. Only `core/db.py` (migration runner) and the self-contained Memory Agent module (`agents/bots/memory/`) manage their own SQLite access. Keep `models/` pure Pydantic (zero DB/IO).
 - **Memory Authority:** LadybugDB (structured/bi-temporal SoT) + Markdown (narrative SoT) + Chroma `1.5+` (`anonymized_telemetry=False`, **disposable derived index only**) + `tombstones.jsonl` (anti-resurrection).
 - **Inference:** Default local inference runs on remote 16 GB Mac mini **oMLX** (`openai_compatible`) via `llm_endpoints`, with independent per-bot LLM selection (`init_chat_model`).
 

@@ -54,7 +54,19 @@ All candidate entities were evaluated against real query/FK needs to keep `data/
 
 ---
 
-## 3. SQLite Configuration & Migrations
+## 3. SQLite Configuration, Data-Access Discipline & Migrations
+
+> [!IMPORTANT]
+> **No Scattered Raw SQL (`src/alberto/stores/` Boundary):** Because Alberto v2 intentionally avoids heavy ORMs (`SQLAlchemy`), raw `aiosqlite` (`open_sqlite`) queries MUST NOT exist in FastAPI routers (`api/v1/`), app startup hooks (`hub/app.py`), or Control Plane / Worker services (`hub/`, `events/`, `provisioning/`, `launcher/`, `worker/`, `core/vault.py`). All Control Plane and per-bot SQLite access lives exclusively in dedicated, typed store modules under `backend/src/alberto/stores/`:
+> - `stores/registry.py` — `registry.db` (`agents`, `agent_runtime_configs`, `agent_prompt_versions`, `llm_endpoints`, `integration_instances`)
+> - `stores/provisioning.py` — atomic multi-table `registry.db` provisioning & manifest drift transactions
+> - `stores/auth.py` — `auth.db` (`system_settings`, `client_sessions`)
+> - `stores/vault.py` — `vault.db` (`integration_credentials`)
+> - `stores/automation.py` — `automation.db` (`approvals`, `scheduled_jobs`, `event_rules`)
+> - `stores/control.py` — `uploaded_files`, `activity_log`, and `runtime_state.db` (`worker_instances`)
+> - `stores/worker.py` — per-bot `sessions.db` (`SessionStore`, `UsageLedger`)
+>
+> **Exceptions:** `core/db.py` (the migration runner itself) and the self-contained **Memory Agent module** (`agents/bots/memory/`, which owns its own isolated `memory_{meta,queue,audit}.db` + Graph + Vector + Markdown storage). Keep `src/alberto/models/` pure Pydantic with zero DB/IO.
 
 Applied on every SQLite connection:
 
