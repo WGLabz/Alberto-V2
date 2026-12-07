@@ -18,12 +18,12 @@
 
 ## 0.3 Reusable Bot Worker & Productivity MCP (`backend/src/alberto/worker/`, `backend/mcps/tasks-mcp/`)
 - [x] **`P0-08` Self-Contained `tasks-mcp` Server:** Local `stdio` MCP server exposing `read` (`list_tasks`, `search_notes`), `write` (`create_task`, `update_task`), and `destructive` (`delete_task`) tools for Phase 0 E2E testing.
-- [ ] **`P0-09` Canonical `ModelFactory` & Usage Ledger:** Per-agent `llm_endpoints` resolution (`openai_compatible` -> `ChatOpenAI(stream_usage=True)`), retry/fallback wrapper, and TTFT/tok-s/token recording in `sessions.db`.
-- [ ] **`P0-10` `MCPClientManager` & Deterministic Tool Guard:** Connect `stdio`/HTTP MCPs, **alphabetical tool sorting** (for oMLX KV-cache prefix stability), `agent_tool_permissions` allowlist filter, and `requires_approval` `interrupt()` gate.
-- [ ] **`P0-11` Runtime Adapters (`master_graph` & `langgraph_agent`) + A2A Server:** 4-node metadata-driven `master_graph` (`RoutingPlan` `json_schema`, bounded `Send` fan-out `max_parallel_delegations=2`), `create_agent` specialist wrapper, and loopback `a2a-sdk` server (`127.0.0.1:8100-8199`).
+- [x] **`P0-09` Canonical `ModelFactory` & Usage Ledger:** Per-agent `llm_endpoints` resolution (`openai_compatible` -> `ChatOpenAI(stream_usage=True)`), retry/fallback wrapper, and TTFT/tok-s/token recording in `sessions.db`.
+- [x] **`P0-10` `MCPClientManager` & Deterministic Tool Guard:** Connect `stdio`/HTTP MCPs, **alphabetical tool sorting** (for oMLX KV-cache prefix stability), `agent_tool_permissions` allowlist filter, and `requires_approval` `interrupt()` gate.
+- [x] **`P0-11` Runtime Adapters (`master_graph` & `langgraph_agent`) + A2A Server:** 4-node metadata-driven `master_graph` (`RoutingPlan` `json_schema`, bounded `Send` fan-out `max_parallel_delegations=2`), `create_agent` specialist wrapper, and loopback `a2a-sdk` server (`127.0.0.1:8100-8199`).
 
 ## 0.4 Agent Provisioning & Process Launcher (`provisioning/`, `launcher/`)
-- [ ] **`P0-12` Agent Provisioning Service (MVP):** MCP `tools/list` discovery -> immutable `integration_manifests` + `integration_tools` -> Master `ProposedAgentConfig` proposal (with deterministic template fallback) -> security-floor validation -> 3-layer byte-static prompt assembly.
+- [x] **`P0-12` Agent Provisioning Service (MVP):** MCP `tools/list` discovery -> immutable `integration_manifests` + `integration_tools` -> Master `ProposedAgentConfig` proposal (with deterministic template fallback) -> security-floor validation -> 3-layer byte-static prompt assembly.
 - [ ] **`P0-13` Process Launcher & Supervisor:** Port pool allocation, ephemeral 256-bit `WORKER_BEARER_TOKEN` & `HUB_TOKEN`, scoped `subprocess` env injection, single-agent hot-reload, and exponential crash backoff (`runtime_state.db`).
 
 ## 0.5 Mesh Hub & Mobile-Ready `/api/v1` (`backend/src/alberto/hub/`)
