@@ -1,0 +1,105 @@
+<script setup lang="ts">
+withDefaults(
+  defineProps<{
+    variant?: 'primary' | 'secondary' | 'ghost' | 'danger';
+    size?: 'sm' | 'md' | 'lg';
+    loading?: boolean;
+    disabled?: boolean;
+    type?: 'button' | 'submit' | 'reset';
+  }>(),
+  {
+    variant: 'secondary',
+    size: 'md',
+    loading: false,
+    disabled: false,
+    type: 'button',
+  },
+);
+</script>
+
+<template>
+  <button
+    class="base-btn"
+    :class="[`v-${variant}`, `s-${size}`]"
+    :type="type"
+    :disabled="disabled || loading"
+  >
+    <span v-if="loading" class="spinner" aria-hidden="true" />
+    <slot />
+  </button>
+</template>
+
+<style scoped>
+.base-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  border-radius: var(--radius-md);
+  border: 1px solid transparent;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--transition-fast), border-color var(--transition-fast), opacity var(--transition-fast);
+  white-space: nowrap;
+}
+.base-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.s-sm {
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-xs);
+  min-height: 28px;
+}
+.s-md {
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
+  min-height: 34px;
+}
+.s-lg {
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--text-base);
+  min-height: 40px;
+}
+.v-primary {
+  background: var(--accent-primary);
+  color: #ffffff;
+}
+.v-primary:hover:not(:disabled) {
+  background: var(--accent-primary-hover);
+}
+.v-secondary {
+  background: var(--bg-elevated);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+.v-secondary:hover:not(:disabled) {
+  border-color: var(--accent-primary);
+}
+.v-ghost {
+  background: transparent;
+  color: var(--text-secondary);
+}
+.v-ghost:hover:not(:disabled) {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+.v-danger {
+  background: var(--status-danger);
+  color: #ffffff;
+}
+.v-danger:hover:not(:disabled) {
+  opacity: 0.9;
+}
+.spinner {
+  width: 12px;
+  height: 12px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: var(--radius-full);
+  animation: spin 0.65s linear infinite;
+}
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+</style>

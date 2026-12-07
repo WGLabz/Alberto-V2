@@ -1,0 +1,87 @@
+/* Alberto v2 Canonical Design Tokens (Dark Default + Light Mode Parity) */
+/* Spec: docs/architecture/ui-ux-design-system.md */
+
+:root,
+[data-theme="dark"] {
+  --bg-canvas: #0E1116;
+  --bg-surface: #161B22;
+  --bg-elevated: #1F2630;
+  --border-subtle: #2B3440;
+  --text-primary: #E6EDF3;
+  --text-secondary: #8B949E;
+  --accent-primary: #4F8CFF;
+  --accent-primary-hover: #6BA0FF;
+  --status-online: #2EA043;
+  --status-working: #38BDF8;
+  --status-approval: #F59E0B;
+  --status-offline: #6E7681;
+  --status-danger: #F85149;
+
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.45);
+  --scrim-bg: rgba(6, 9, 14, 0.68);
+}
+
+[data-theme="light"] {
+  --bg-canvas: #F6F8FA;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #F0F3F6;
+  --border-subtle: #D8DEE4;
+  --text-primary: #1F2328;
+  --text-secondary: #59636E;
+  --accent-primary: #2563EB;
+  --accent-primary-hover: #1D4ED8;
+  --status-online: #1A7F37;
+  --status-working: #0284C7;
+  --status-approval: #D97706;
+  --status-offline: #8C959F;
+  --status-danger: #CF222E;
+
+  --shadow-sm: 0 1px 2px rgba(31, 35, 40, 0.08);
+  --shadow-md: 0 8px 24px rgba(31, 35, 40, 0.14);
+  --scrim-bg: rgba(31, 35, 40, 0.42);
+}
+
+:root {
+  /* Typography */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, monospace;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 0.9375rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.375rem;
+  --text-2xl: 1.75rem;
+
+  /* 4px Spacing Scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-12: 48px;
+
+  /* Radii */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-full: 9999px;
+
+  /* Motion */
+  --transition-fast: 120ms ease;
+  --transition-base: 200ms ease;
+
+  /* Z-index layers */
+  --z-base: 1;
+  --z-sticky: 20;
+  --z-drawer: 40;
+  --z-modal: 60;
+  --z-toast: 80;
+
+  /* Compact Shell Dimensions */
+  --topbar-height: 48px;
+  --sidebar-collapsed: 56px;
+  --sidebar-expanded: 220px;
+}

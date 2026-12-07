@@ -1,0 +1,116 @@
+import { onUnmounted, ref } from 'vue';
+import { useApi } from './useApi';
+import type { ApprovalItem } from '@/components/base/ApprovalCard.vue';
+
+export interface VillageAgent {
+  id: string;
+  name: string;
+  role: string;
+  category?: string;
+  summary?: string;
+  status: string;
+}
+
+export interface VillageEvent {
+  v: number;
+  event_id: number;
+  type: string;
+  ts: string;
+  data: Record<string, unknown>;
+}
+
+export function useVillageWs() {
+  const { request } = useApi();
+  const connected = ref(false);
+  const reconnecting = ref(false);
+  const agents = ref<VillageAgent[]>([]);
+  const pendingApprovals = ref<ApprovalItem[]>([]);
+  const events = ref<VillageEvent[]>([]);
+  const activePacket = ref<{ from: string; to: string; ts: number } | null>(null);
+  let lastEventId = 0;
+  let socket: WebSocket | null = null;
+  let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let stopped = false;
+
+  async function connect() {
+    if (stopped) return;
+    try {
+      const { ticket } = await request<{ ticket: string }>('/api/v1/auth/ws-ticket', {
+        method: 'POST',
+      });
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const url = `${proto}//${window.location.host}/api/v1/ws/village?ticket=${encodeURIComponent(ticket)}&since_event_id=${lastEventId}`;
+      socket = new WebSocket(url);
+
+      socket.onopen = () => {
+        connected.value = true;
+        reconnecting.value = false;
+      };
+
+      socket.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(String(ev.data)) as VillageEvent;
+          if (typeof msg.event_id === 'number' && msg.event_id > lastEventId) {
+            lastEventId = msg.event_id;
+          }
+          if (msg.type === 'village.snapshot') {
+            agents.value = (msg.data.agents as VillageAgent[]) ?? [];
+            pendingApprovals.value = (msg.data.pending_approvals as ApprovalItem[]) ?? [];
+          } else if (msg.type === 'bot.status_changed') {
+            const id = String(msg.data.agent_id ?? '');
+            const st = String(msg.data.status ?? 'online');
+            agents.value = agents.value.map((a) => (a.id === id ? { ...a, status: st } : a));
+          } else if (msg.type === 'mesh.message_routed') {
+            activePacket.value = {
+              from: String(msg.data.from ?? 'master'),
+              to: String(msg.data.to ?? ''),
+              ts: Date.now(),
+            };
+          } else if (msg.type === 'approval.resolved') {
+            const id = String(msg.data.approval_id ?? '');
+            pendingApprovals.value = pendingApprovals.value.filter((a) => a.id !== id);
+          }
+          if (msg.type !== 'pong' && msg.type !== 'village.snapshot') {
+            events.value = [msg, ...events.value].slice(0, 80);
+          }
+        } catch {
+          // Ignore malformed frame
+        }
+      };
+
+      socket.onclose = () => {
+        connected.value = false;
+        if (!stopped) {
+          reconnecting.value = true;
+          reconnectTimer = setTimeout(() => void connect(), 2500);
+        }
+      };
+    } catch {
+      connected.value = false;
+      if (!stopped) {
+        reconnecting.value = true;
+        reconnectTimer = setTimeout(() => void connect(), 3500);
+      }
+    }
+  }
+
+  function disconnect() {
+    stopped = true;
+    if (reconnectTimer) clearTimeout(reconnectTimer);
+    socket?.close();
+    socket = null;
+  }
+
+  onUnmounted(disconnect);
+
+  return {
+    connected,
+    reconnecting,
+    agents,
+    pendingApprovals,
+    events,
+    activePacket,
+    connect,
+    disconnect,
+  };
+}
