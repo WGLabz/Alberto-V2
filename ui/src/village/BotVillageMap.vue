@@ -234,7 +234,7 @@ const statusCounts = computed(() => {
   align-items: center;
   gap: 8px;
   padding: 6px 12px;
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-sm);
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-sm);
@@ -291,7 +291,7 @@ const statusCounts = computed(() => {
   padding: 6px var(--space-3);
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-sm);
   box-shadow: var(--shadow-sm);
   font-size: var(--text-xs);
   color: var(--text-secondary);
@@ -316,7 +316,7 @@ const statusCounts = computed(() => {
   align-items: center;
   gap: 4px;
   padding: 2px 8px;
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
   color: var(--text-primary);

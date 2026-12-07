@@ -1,14 +1,31 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
+import {
+  Bot,
+  Brain,
+  Check,
+  ChevronDown,
+  Cpu,
+  Globe,
+  History,
+  MessageSquarePlus,
+  Paperclip,
+  Send,
+  Square,
+  Zap,
+} from 'lucide-vue-next';
 import BaseBadge from '@/components/base/BaseBadge.vue';
 import BaseButton from '@/components/base/BaseButton.vue';
-import BaseCard from '@/components/base/BaseCard.vue';
 import MarkdownViewer from '@/components/base/MarkdownViewer.vue';
 import { useApi } from '@/composables/useApi';
-import { useChatStream } from '@/composables/useChatStream';
+import { useChatStream, type AgentSessionRow } from '@/composables/useChatStream';
 import { useUiStore } from '@/stores/ui';
 import { useVillageWs, type VillageAgent } from '@/composables/useVillageWs';
+
+const props = defineProps<{
+  selectedAgentId?: string;
+}>();
 
 const route = useRoute();
 const { request } = useApi();
@@ -17,9 +34,204 @@ const chat = useChatStream();
 const ws = useVillageWs();
 
 const agents = ref<VillageAgent[]>([]);
-const activeAgentId = ref<string>(String(route.query.agent ?? 'master'));
+const sessions = ref<AgentSessionRow[]>([]);
+const activeAgentId = ref<string>(
+  props.selectedAgentId || String(route.query.agent ?? 'master'),
+);
+const historyOpen = ref(false);
+const agentMenuOpen = ref(false);
+const agentDropdownEl = ref<HTMLElement | null>(null);
 const draft = ref('');
 const uploading = ref(false);
+const draggingFile = ref(false);
+const attachments = ref<Array<{ file_id: string; filename: string }>>([]);
+const messagesEl = ref<HTMLElement | null>(null);
+
+watch(
+  () => props.selectedAgentId,
+  (nextId) => {
+    if (nextId && nextId !== activeAgentId.value) {
+      void selectAgent(nextId);
+    }
+  },
+);
+
+const sortedAgents = computed(() =>
+  [...agents.value].sort((a, b) => {
+    if (a.id === 'master') return -1;
+    if (b.id === 'master') return 1;
+    return a.name.localeCompare(b.name);
+  }),
+);
+
+const activeAgent = computed<VillageAgent | undefined>(() =>
+  agents.value.find((a) => a.id === activeAgentId.value),
+);
+
+const starterPrompts = computed<string[]>(() => {
+  const id = activeAgentId.value;
+  if (id === 'master') {
+    return [
+      'Which specialist bots are online right now?',
+      'Help me plan my top 3 priorities today',
+      'Summarize what you can do for me',
+    ];
+  }
+  if (id.includes('browser')) {
+    return [
+      'Explain what sites you are allowed to visit',
+      'Check example.com and summarize the page',
+    ];
+  }
+  if (id.includes('memory')) {
+    return [
+      'What do you currently remember about me?',
+      'Remember that my preferred timezone is Asia/Kolkata',
+    ];
+  }
+  return ['What tools do you have available?', 'Give me a quick status check'];
+});
+
+function agentIcon(a: VillageAgent) {
+  if (a.id === 'master') return Cpu;
+  if (a.id.includes('browser') || a.category === 'research') return Globe;
+  if (a.id.includes('memory') || a.category === 'memory') return Brain;
+  return Bot;
+}
+
+function formatTime(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function scrollToBottom() {
+  void nextTick(() => {
+    if (messagesEl.value) {
+      messagesEl.value.scrollTop = messagesEl.value.scrollHeight;
+    }
+  });
+}
+
+async function loadAgents() {
+  try {
+    const res = await request<{ items: VillageAgent[] }>('/api/v1/agents');
+    agents.value = res.items;
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  }
+}
+
+async function loadSessions(agentId: string) {
+  try {
+    const res = await request<{ items?: AgentSessionRow[]; sessions?: AgentSessionRow[] }>(
+      `/api/v1/agents/${encodeURIComponent(agentId)}/sessions?limit=25`,
+    );
+    sessions.value = res.items ?? res.sessions ?? [];
+  } catch {
+    sessions.value = [];
+  }
+}
+
+async function selectAgent(agentId: string) {
+  agentMenuOpen.value = false;
+  if (agentId === activeAgentId.value) return;
+  activeAgentId.value = agentId;
+  chat.resetSession();
+  await loadSessions(agentId);
+}
+
+function onDocClick(ev: MouseEvent) {
+  if (
+    agentMenuOpen.value &&
+    agentDropdownEl.value &&
+    !agentDropdownEl.value.contains(ev.target as Node)
+  ) {
+    agentMenuOpen.value = false;
+  }
+}
+
+function onDocKeydown(ev: KeyboardEvent) {
+  if (agentMenuOpen.value && ev.key === 'Escape') {
+    agentMenuOpen.value = false;
+  }
+}
+
+function startNewChat() {
+  chat.resetSession();
+  draft.value = '';
+  attachments.value = [];
+  historyOpen.value = false;
+}
+
+async function openSession(sessId: string) {
+  historyOpen.value = false;
+  await chat.loadSession(activeAgentId.value, sessId);
+  scrollToBottom();
+}
+
+async function sendText(override?: string) {
+  const base = (override ?? draft.value).trim();
+  if (!base && attachments.value.length === 0) return;
+
+  const attSuffix = attachments.value
+    .map((f) => `[attached: ${f.filename} (${f.file_id})]`)
+    .join(' ');
+  const fullText = [base, attSuffix].filter(Boolean).join('\n');
+
+  draft.value = '';
+  attachments.value = [];
+  scrollToBottom();
+
+  await chat.send(activeAgentId.value, fullText, () => {
+    void loadSessions(activeAgentId.value);
+  });
+  scrollToBottom();
+}
+
+function onComposerKeydown(ev: KeyboardEvent) {
+  if (ev.key === 'Enter' && !ev.shiftKey) {
+    ev.preventDefault();
+    void sendText();
+  }
+}
+
+async function uploadSingleFile(file: File) {
+  uploading.value = true;
+  try {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('purpose', 'chat_attachment');
+    const res = await request<{ file_id: string; filename: string }>('/api/v1/files', {
+      method: 'POST',
+      body: fd,
+    });
+    attachments.value.push(res);
+    ui.showToast(`Attached ${res.filename}`, 'success');
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    uploading.value = false;
+  }
+}
+
+async function onFileInput(ev: Event) {
+  const input = ev.target as HTMLInputElement;
+  const file = input.files?.[0];
+  if (file) await uploadSingleFile(file);
+  input.value = '';
+}
+
+async function onDropFile(ev: DragEvent) {
+  draggingFile.value = false;
+  const file = ev.dataTransfer?.files?.[0];
+  if (file) await uploadSingleFile(file);
+}
+
+watch(
+  () => chat.messages.value.length,
+  () => scrollToBottom(),
+);
 
 watch(
   () => ws.events.value[0],
@@ -32,191 +244,708 @@ watch(
   },
 );
 
-async function loadAgents() {
-  try {
-    const res = await request<{ items: VillageAgent[] }>('/api/v1/agents');
-    agents.value = res.items;
-  } catch (err) {
-    ui.showToast((err as Error).message, 'danger');
-  }
-}
+onMounted(async () => {
+  window.addEventListener('mousedown', onDocClick);
+  window.addEventListener('keydown', onDocKeydown);
+  await loadAgents();
+  await loadSessions(activeAgentId.value);
+});
 
-async function onSend() {
-  const text = draft.value;
-  if (!text.trim()) return;
-  draft.value = '';
-  await chat.send(activeAgentId.value, text);
-}
-
-async function onUpload(ev: Event) {
-  const input = ev.target as HTMLInputElement;
-  const file = input.files?.[0];
-  if (!file) return;
-  uploading.value = true;
-  try {
-    const fd = new FormData();
-    fd.append('file', file);
-    fd.append('purpose', 'chat_attachment');
-    const res = await request<{ file_id: string; filename: string }>('/api/v1/files', {
-      method: 'POST',
-      body: fd,
-    });
-    draft.value = `${draft.value} [attached: ${res.filename} (${res.file_id})]`.trim();
-    ui.showToast(`Uploaded ${res.filename}`, 'success');
-  } catch (err) {
-    ui.showToast((err as Error).message, 'danger');
-  } finally {
-    uploading.value = false;
-    input.value = '';
-  }
-}
-
-onMounted(() => void loadAgents());
+onUnmounted(() => {
+  window.removeEventListener('mousedown', onDocClick);
+  window.removeEventListener('keydown', onDocKeydown);
+});
 </script>
 
 <template>
-  <div class="chat-layout">
-    <BaseCard class="agent-rail stack">
-      <strong>Agents</strong>
-      <button
-        v-for="a in agents"
-        :key="a.id"
-        type="button"
-        class="agent-btn row-between"
-        :class="{ active: a.id === activeAgentId }"
-        @click="activeAgentId = a.id"
-      >
-        <span>{{ a.name }}</span>
-        <BaseBadge :tone="a.status === 'online' ? 'online' : 'offline'">{{ a.status }}</BaseBadge>
-      </button>
-    </BaseCard>
+  <div class="chat-shell" :class="{ 'history-open': historyOpen }">
+    <!-- Collapsible Left Rail: Chat History (collapsed by default) -->
+    <aside v-if="historyOpen" class="chat-rail">
+      <BaseButton variant="primary" size="sm" class="new-chat-full" @click="startNewChat">
+        <MessageSquarePlus :size="14" />
+        <span>New Chat</span>
+      </BaseButton>
 
-    <BaseCard class="chat-pane">
-      <header class="row-between chat-head">
-        <div>
-          <strong>Chatting with {{ activeAgentId }}</strong>
-          <span v-if="chat.sessionId.value" class="muted mono"> · {{ chat.sessionId.value }}</span>
+      <div class="rail-heading">CHAT HISTORY</div>
+
+      <div class="session-list">
+        <div v-if="sessions.length === 0" class="empty-sess muted">No prior chats yet.</div>
+        <button
+          v-for="s in sessions"
+          :key="s.id"
+          type="button"
+          class="sess-item"
+          :class="{ active: s.id === chat.sessionId.value }"
+          @click="openSession(s.id)"
+        >
+          <span class="sess-title">{{ s.title || s.id.slice(0, 14) }}</span>
+          <span class="sess-time mono">{{ formatTime(s.updated_at) }}</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- Main Chat Pane -->
+    <section
+      class="chat-main"
+      :class="{ 'drag-over': draggingFile }"
+      @dragover.prevent="draggingFile = true"
+      @dragleave.prevent="draggingFile = false"
+      @drop.prevent="onDropFile"
+    >
+      <!-- Compact Conversation Header with History toggle & Agent Dropdown -->
+      <header class="chat-header row-between">
+        <div class="row" style="gap: 8px">
+          <button
+            type="button"
+            class="icon-action"
+            :class="{ active: historyOpen }"
+            :title="historyOpen ? 'Hide chat history' : 'Show chat history'"
+            aria-label="Toggle chat history"
+            @click="historyOpen = !historyOpen"
+          >
+            <History :size="16" />
+          </button>
+          <button
+            type="button"
+            class="icon-action"
+            title="New chat"
+            aria-label="New chat"
+            @click="startNewChat"
+          >
+            <MessageSquarePlus :size="16" />
+          </button>
+          <div ref="agentDropdownEl" class="agent-dd">
+            <button
+              type="button"
+              class="agent-trigger"
+              :class="{ open: agentMenuOpen }"
+              aria-haspopup="listbox"
+              :aria-expanded="agentMenuOpen"
+              @click="agentMenuOpen = !agentMenuOpen"
+            >
+              <component
+                :is="activeAgent ? agentIcon(activeAgent) : Cpu"
+                :size="14"
+                class="dd-ico"
+              />
+              <span class="dd-label">{{ activeAgent?.name ?? activeAgentId }}</span>
+              <ChevronDown :size="13" class="dd-chev" :class="{ rotated: agentMenuOpen }" />
+            </button>
+
+            <div v-if="agentMenuOpen" class="agent-menu" role="listbox">
+              <button
+                v-for="a in sortedAgents"
+                :key="a.id"
+                type="button"
+                role="option"
+                :aria-selected="a.id === activeAgentId"
+                class="agent-opt"
+                :class="{ selected: a.id === activeAgentId }"
+                @click="selectAgent(a.id)"
+              >
+                <component :is="agentIcon(a)" :size="14" class="dd-ico" />
+                <span class="opt-main">
+                  <span class="opt-name">{{ a.name }}</span>
+                  <span class="opt-cat mono">{{ a.id === 'master' ? 'orchestrator' : a.category || a.role }}</span>
+                </span>
+                <span class="opt-dot" :class="`st-${a.status}`" :title="a.status" />
+                <Check v-if="a.id === activeAgentId" :size="13" class="opt-check" />
+              </button>
+            </div>
+          </div>
         </div>
-        <BaseButton v-if="chat.streaming.value" variant="danger" size="sm" @click="chat.stop()">
-          Stop
-        </BaseButton>
+
+        <div class="row" style="gap: 6px">
+          <span class="model-pill mono">
+            <Zap :size="10" style="color: var(--status-approval)" />
+            {{ activeAgent?.model_name || 'default-llm' }}
+          </span>
+          <BaseBadge
+            :tone="
+              activeAgent?.status === 'online'
+                ? 'online'
+                : activeAgent?.status === 'working'
+                  ? 'working'
+                  : 'offline'
+            "
+          >
+            {{ activeAgent?.status ?? 'offline' }}
+          </BaseBadge>
+        </div>
       </header>
 
-      <div class="messages-list">
-        <div v-if="chat.messages.value.length === 0" class="muted">
-          Send a message to start an SSE session with {{ activeAgentId }}.
+      <!-- Message Thread -->
+      <div ref="messagesEl" class="thread">
+        <div v-if="chat.loadingHistory.value" class="stack" style="max-width: 680px; margin: 0 auto">
+          <div class="skeleton" style="height: 44px; width: 60%" />
+          <div class="skeleton" style="height: 64px; width: 78%" />
         </div>
-        <div
-          v-for="m in chat.messages.value"
-          :key="m.id"
-          class="bubble"
-          :class="`role-${m.role}`"
-        >
-          <MarkdownViewer :content="m.content" />
+
+        <!-- Empty State + Starter Chips -->
+        <div v-else-if="chat.messages.value.length === 0" class="empty-state">
+          <div class="empty-icon">
+            <component :is="activeAgent ? agentIcon(activeAgent) : Cpu" :size="26" />
+          </div>
+          <h3>{{ activeAgent?.name ?? activeAgentId }}</h3>
+          <p class="muted">
+            {{ activeAgent?.summary || 'Start a direct conversation over /api/v1 SSE.' }}
+          </p>
+          <div class="starter-grid">
+            <button
+              v-for="prompt in starterPrompts"
+              :key="prompt"
+              type="button"
+              class="starter-chip"
+              :disabled="chat.streaming.value"
+              @click="sendText(prompt)"
+            >
+              {{ prompt }}
+            </button>
+          </div>
         </div>
-        <p v-if="chat.streamError.value" class="err-msg">{{ chat.streamError.value }}</p>
+
+        <!-- Messages -->
+        <div v-else class="thread-inner">
+          <div
+            v-for="m in chat.messages.value"
+            :key="m.id"
+            class="msg-row"
+            :class="`role-${m.role}`"
+          >
+            <div class="msg-meta">
+              <span>{{ m.role === 'user' ? 'You' : activeAgent?.name ?? activeAgentId }}</span>
+              <span class="mono">{{ formatTime(m.ts) }}</span>
+            </div>
+            <div class="msg-bubble">
+              <MarkdownViewer :content="m.content" />
+            </div>
+          </div>
+
+          <!-- Animated Thinking Indicator -->
+          <div v-if="chat.streaming.value" class="msg-row role-assistant">
+            <div class="msg-meta">
+              <span>{{ activeAgent?.name ?? activeAgentId }}</span>
+              <span class="mono">thinking…</span>
+            </div>
+            <div class="msg-bubble typing-bubble">
+              <span class="dot d1" />
+              <span class="dot d2" />
+              <span class="dot d3" />
+            </div>
+          </div>
+        </div>
+
+        <div v-if="chat.streamError.value" class="error-banner">
+          {{ chat.streamError.value }}
+        </div>
       </div>
 
-      <form class="composer row" @submit.prevent="onSend">
-        <label class="upload-lbl">
-          <input type="file" hidden :disabled="uploading" @change="onUpload" />
-          <span class="upload-pill">{{ uploading ? '...' : 'Attach' }}</span>
-        </label>
-        <input
-          v-model="draft"
-          class="composer-input"
-          placeholder="Ask Butler or a specialist..."
-          :disabled="chat.streaming.value"
-        />
-        <BaseButton type="submit" variant="primary" :loading="chat.streaming.value">Send</BaseButton>
+      <!-- Docked Composer -->
+      <form class="composer-wrap" @submit.prevent="sendText()">
+        <div v-if="attachments.length > 0" class="att-row">
+          <span v-for="att in attachments" :key="att.file_id" class="att-chip mono">
+            {{ att.filename }}
+            <button
+              type="button"
+              class="att-rm"
+              @click="attachments = attachments.filter((a) => a.file_id !== att.file_id)"
+            >
+              ×
+            </button>
+          </span>
+        </div>
+
+        <div class="composer-box">
+          <label class="icon-action" title="Attach file (max 25 MB)">
+            <input type="file" hidden :disabled="uploading" @change="onFileInput" />
+            <Paperclip :size="16" />
+          </label>
+
+          <textarea
+            v-model="draft"
+            rows="1"
+            class="composer-textarea"
+            :placeholder="`Message ${activeAgent?.name ?? activeAgentId}… (Enter to send, Shift+Enter for newline)`"
+            :disabled="chat.streaming.value"
+            @keydown="onComposerKeydown"
+          />
+
+          <BaseButton
+            v-if="chat.streaming.value"
+            type="button"
+            variant="danger"
+            size="sm"
+            aria-label="Stop generation"
+            title="Stop generation"
+            @click="chat.stop()"
+          >
+            <Square :size="13" />
+          </BaseButton>
+          <BaseButton
+            v-else
+            type="submit"
+            variant="primary"
+            size="sm"
+            aria-label="Send message"
+            :disabled="!draft.trim() && attachments.length === 0"
+          >
+            <Send :size="14" />
+          </BaseButton>
+        </div>
       </form>
-    </BaseCard>
+    </section>
   </div>
 </template>
 
 <style scoped>
-.chat-layout {
+.chat-shell {
   display: grid;
-  grid-template-columns: 240px 1fr;
+  grid-template-columns: 1fr;
+  gap: var(--space-2);
+  height: 100%;
+  min-height: 0;
+}
+.chat-shell.history-open {
+  grid-template-columns: 204px 1fr;
+}
+.icon-action.active {
+  background: var(--bg-elevated);
+  color: var(--accent-primary);
+}
+
+.chat-rail {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  display: flex;
+  flex-direction: column;
   gap: var(--space-3);
-  height: calc(100vh - var(--topbar-height) - 32px);
+  overflow: hidden;
 }
-.agent-rail {
-  overflow: auto;
-}
-.agent-btn {
+.new-chat-full {
   width: 100%;
-  padding: var(--space-2);
+}
+.rail-heading {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+}
+.agent-dd {
+  position: relative;
+}
+.agent-trigger {
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0 10px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
-  background: var(--bg-canvas);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), background var(--transition-fast);
+}
+.agent-trigger:hover,
+.agent-trigger.open {
+  border-color: var(--accent-primary);
+}
+.dd-ico {
+  color: var(--accent-primary);
+  flex-shrink: 0;
+}
+.dd-label {
+  white-space: nowrap;
+}
+.dd-chev {
+  color: var(--text-secondary);
+  transition: transform var(--transition-fast);
+}
+.dd-chev.rotated {
+  transform: rotate(180deg);
+}
+.agent-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 230px;
+  padding: 4px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-md);
+  z-index: var(--z-drawer);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.agent-opt {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+  text-align: left;
+  transition: background var(--transition-fast);
+}
+.agent-opt:hover {
+  background: var(--bg-elevated);
+}
+.agent-opt.selected {
+  background: var(--bg-elevated);
+  border-color: var(--border-subtle);
+}
+.opt-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.opt-name {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.opt-cat {
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+.opt-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: var(--status-offline);
+  flex-shrink: 0;
+}
+.opt-dot.st-online {
+  background: var(--status-online);
+  box-shadow: 0 0 6px var(--status-online);
+}
+.opt-dot.st-working {
+  background: var(--status-working);
+}
+.opt-check {
+  color: var(--accent-primary);
+  flex-shrink: 0;
+}
+.model-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.session-list {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.empty-sess {
+  font-size: var(--text-xs);
+  padding: 4px 2px;
+}
+.sess-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
   cursor: pointer;
   text-align: left;
 }
-.agent-btn.active {
-  border-color: var(--accent-primary);
+.sess-item:hover {
   background: var(--bg-elevated);
+  color: var(--text-primary);
 }
-.chat-pane {
+.sess-item.active {
+  background: var(--bg-elevated);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+.sess-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sess-time {
+  font-size: 10px;
+  flex-shrink: 0;
+}
+
+/* Main chat column */
+.chat-main {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
   display: flex;
   flex-direction: column;
-  height: 100%;
   overflow: hidden;
+  transition: border-color var(--transition-fast);
 }
-.chat-head {
-  padding-bottom: var(--space-2);
+.chat-main.drag-over {
+  border-color: var(--accent-primary);
+}
+
+.chat-header {
+  padding: 10px var(--space-4);
   border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
 }
-.messages-list {
+.head-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  display: grid;
+  place-items: center;
+  color: var(--accent-primary);
+}
+.head-sub {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  margin-top: 2px;
+}
+
+.thread {
   flex: 1;
-  overflow: auto;
-  padding: var(--space-3) 0;
+  overflow-y: auto;
+  padding: var(--space-4);
+}
+.thread-inner {
+  max-width: 780px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.empty-state {
+  max-width: 520px;
+  margin: 56px auto 0;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+}
+.empty-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: var(--radius-lg);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  display: grid;
+  place-items: center;
+  color: var(--accent-primary);
+  margin-bottom: var(--space-1);
+}
+.starter-grid {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+.starter-chip {
+  padding: 7px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: border-color var(--transition-fast), transform var(--transition-fast);
+}
+.starter-chip:hover {
+  border-color: var(--accent-primary);
+  transform: translateY(-1px);
+}
+
+.msg-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: 82%;
+}
+.msg-row.role-user {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+.msg-row.role-assistant {
+  align-self: flex-start;
+  align-items: flex-start;
+}
+.msg-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  padding: 0 4px;
+}
+.msg-bubble {
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  width: fit-content;
+  max-width: 100%;
+}
+.role-user .msg-bubble {
+  background: var(--bg-elevated);
+  border-color: var(--accent-primary);
+}
+
+.typing-bubble {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 12px 16px;
+}
+.dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--accent-primary);
+  animation: bounce-dot 1.2s ease-in-out infinite;
+}
+.d2 { animation-delay: 0.2s; }
+.d3 { animation-delay: 0.4s; }
+@keyframes bounce-dot {
+  0%, 80%, 100% { transform: scale(0.7); opacity: 0.4; }
+  40% { transform: scale(1.15); opacity: 1; }
+}
+
+.error-banner {
+  max-width: 780px;
+  margin: var(--space-3) auto 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--status-danger);
+  background: var(--bg-elevated);
+  color: var(--status-danger);
+  font-size: var(--text-xs);
+}
+
+/* Composer */
+.composer-wrap {
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
 }
-.bubble {
-  max-width: 80%;
-  padding: var(--space-2) var(--space-3);
+.att-row {
+  max-width: 780px;
+  width: 100%;
+  margin: 0 auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.att-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  font-size: 11px;
+}
+.att-rm {
+  background: none;
+  border: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+  padding: 0;
+}
+.composer-box {
+  max-width: 780px;
+  width: 100%;
+  margin: 0 auto;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+  padding: 6px 8px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
 }
-.role-user {
-  align-self: flex-end;
-  background: var(--bg-elevated);
+.composer-box:focus-within {
   border-color: var(--accent-primary);
 }
-.role-assistant {
-  align-self: flex-start;
-  background: var(--bg-canvas);
-}
-.composer {
-  padding-top: var(--space-2);
-  border-top: 1px solid var(--border-subtle);
-}
-.composer-input {
-  flex: 1;
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-canvas);
-}
-.upload-pill {
-  display: inline-block;
-  padding: var(--space-2);
+.icon-action {
+  width: 30px;
+  height: 30px;
+  padding: 0;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
-  font-size: var(--text-xs);
+  color: var(--text-secondary);
   cursor: pointer;
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
 }
-.err-msg {
-  color: var(--status-danger);
+.icon-action:hover {
+  border-color: var(--accent-primary);
+  color: var(--text-primary);
+}
+.icon-action.active {
+  background: var(--bg-elevated);
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+}
+.composer-textarea {
+  flex: 1;
+  border: none;
+  background: transparent;
+  resize: none;
+  outline: none;
+  padding: 6px 4px;
+  min-height: 32px;
+  max-height: 140px;
   font-size: var(--text-sm);
+  color: var(--text-primary);
 }
+
 @media (max-width: 820px) {
-  .chat-layout {
+  .chat-shell {
     grid-template-columns: 1fr;
+  }
+  .chat-rail {
+    display: none;
   }
 }
 </style>

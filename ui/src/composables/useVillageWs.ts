@@ -31,6 +31,7 @@ const activePacket = ref<{ from: string; to: string; ts: number } | null>(null);
 let lastEventId = 0;
 let socket: WebSocket | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let reconnectDelayMs = 2500;
 let stopped = false;
 
 export function useVillageWs() {
@@ -50,6 +51,7 @@ export function useVillageWs() {
       socket.onopen = () => {
         connected.value = true;
         reconnecting.value = false;
+        reconnectDelayMs = 2500;
       };
 
       socket.onmessage = (ev) => {
@@ -66,11 +68,15 @@ export function useVillageWs() {
             const st = String(msg.data.status ?? 'online');
             agents.value = agents.value.map((a) => (a.id === id ? { ...a, status: st } : a));
           } else if (msg.type === 'mesh.message_routed') {
-            activePacket.value = {
-              from: String(msg.data.from ?? 'master'),
-              to: String(msg.data.to ?? ''),
-              ts: Date.now(),
-            };
+            if (msg.data.active === false) {
+              activePacket.value = null;
+            } else {
+              activePacket.value = {
+                from: String(msg.data.from ?? 'master'),
+                to: String(msg.data.to ?? ''),
+                ts: Date.now(),
+              };
+            }
           } else if (msg.type === 'approval.resolved') {
             const id = String(msg.data.approval_id ?? '');
             pendingApprovals.value = pendingApprovals.value.filter((a) => a.id !== id);
@@ -87,14 +93,18 @@ export function useVillageWs() {
         connected.value = false;
         if (!stopped) {
           reconnecting.value = true;
-          reconnectTimer = setTimeout(() => void connect(), 2500);
+          const wait = reconnectDelayMs;
+          reconnectDelayMs = Math.min(reconnectDelayMs * 2, 30000);
+          reconnectTimer = setTimeout(() => void connect(), wait);
         }
       };
     } catch {
       connected.value = false;
       if (!stopped) {
         reconnecting.value = true;
-        reconnectTimer = setTimeout(() => void connect(), 3500);
+        const wait = reconnectDelayMs;
+        reconnectDelayMs = Math.min(reconnectDelayMs * 2, 30000);
+        reconnectTimer = setTimeout(() => void connect(), wait);
       }
     }
   }

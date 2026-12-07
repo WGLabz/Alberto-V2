@@ -7,7 +7,6 @@ import {
   LogOut,
   Map,
   Menu,
-  MessageSquare,
   Moon,
   QrCode,
   Store,
@@ -31,8 +30,7 @@ const ui = useUiStore();
 const qrOpen = ref(false);
 
 const navItems = [
-  { name: 'village', path: '/', label: 'Bot Village', icon: Map },
-  { name: 'chat', path: '/chat', label: 'Chat', icon: MessageSquare },
+  { name: 'village', path: '/', label: 'HQ & Village', icon: Map },
   { name: 'marketplace', path: '/marketplace', label: 'Marketplace', icon: Store },
   { name: 'approvals', path: '/approvals', label: 'Approvals', icon: CheckSquare },
   { name: 'memory', path: '/memory', label: 'Memory', icon: Brain },

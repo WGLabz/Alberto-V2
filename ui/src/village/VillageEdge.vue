@@ -31,28 +31,29 @@ const dur = computed(() => (isActive.value ? '1.1s' : '3.4s'));
 
 <template>
   <g class="village-edge">
-    <!-- Subtle outer glow track -->
+    <!-- Outer glow track ONLY when actively routing -->
     <path
-      v-if="isOnline || isActive"
+      v-if="isActive"
       :d="pathData"
       fill="none"
       :stroke="strokeColor"
-      :stroke-width="isActive ? 6 : 4"
-      stroke-opacity="0.16"
+      stroke-width="6"
+      stroke-opacity="0.2"
     />
 
-    <!-- Main animated dashed energy line -->
+    <!-- Static calm line when idle; animated marching dashes ONLY when active -->
     <path
       :d="pathData"
       fill="none"
       :stroke="strokeColor"
-      :stroke-width="isActive ? 2.5 : 1.8"
-      :stroke-dasharray="isOnline || isActive ? '7 5' : '4 6'"
-      :class="{ 'edge-flow': isOnline || isActive, 'edge-fast': isActive }"
+      :stroke-width="isActive ? 2.5 : 1.5"
+      :stroke-opacity="isActive ? 1 : isOnline ? 0.45 : 0.35"
+      :stroke-dasharray="isActive ? '7 5' : isOnline ? undefined : '4 6'"
+      :class="{ 'edge-flow edge-fast': isActive }"
     />
 
-    <!-- Traveling glowing Mail / Message Packet along the star-road -->
-    <g v-if="isOnline || isActive" class="mail-packet">
+    <!-- Traveling glowing Mail Packet ONLY when Master is actively talking to Bot -->
+    <g v-if="isActive" class="mail-packet">
       <animateMotion :dur="dur" repeatCount="indefinite" :path="pathData" />
       <!-- Glow halo behind envelope -->
       <circle r="11" :fill="strokeColor" opacity="0.22" />

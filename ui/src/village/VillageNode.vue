@@ -254,7 +254,7 @@ const shortModel = computed(() => {
   top: -22px;
   left: 12px;
   padding: 2px 8px;
-  border-radius: 10px 10px 10px 2px;
+  border-radius: var(--radius-sm);
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
@@ -282,7 +282,7 @@ const shortModel = computed(() => {
   align-items: center;
   gap: 3px;
   padding: 2px 8px;
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-sm);
   background: var(--status-approval);
   color: #0e1116;
   font-size: 10px;

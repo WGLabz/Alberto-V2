@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import BaseBadge from '@/components/base/BaseBadge.vue';
 import BaseButton from '@/components/base/BaseButton.vue';
 import BaseCard from '@/components/base/BaseCard.vue';
 import BaseDrawer from '@/components/base/BaseDrawer.vue';
 import BotVillageMap from '@/village/BotVillageMap.vue';
+import ChatView from '@/views/ChatView.vue';
 import { useApi } from '@/composables/useApi';
 import { useUiStore } from '@/stores/ui';
 import { useVillageWs, type VillageAgent } from '@/composables/useVillageWs';
@@ -16,7 +17,9 @@ interface LlmEndpoint {
   default_model: string;
 }
 
-const router = useRouter();
+const SPLIT_STORAGE_KEY = 'alberto_hq_split_pct_v1';
+
+const route = useRoute();
 const { request } = useApi();
 const ui = useUiStore();
 const ws = useVillageWs();
@@ -26,19 +29,56 @@ const pendingAgentIds = ref<Set<string>>(new Set());
 const endpoints = ref<LlmEndpoint[]>([]);
 const models = ref<string[]>([]);
 const selectedAgent = ref<VillageAgent | null>(null);
+const activeChatAgentId = ref<string>(String(route.query.agent ?? 'master'));
 const selectedEndpointId = ref('');
 const selectedModel = ref('');
+const promptMd = ref('');
+const skillsMd = ref('');
+const filesDir = ref('');
+const fileTab = ref<'prompt' | 'skills'>('prompt');
 const loading = ref(true);
 const saving = ref(false);
+
+// Split-pane state (draggable vertical divider; double-click resets 50/50)
+const savedSplit = Number(localStorage.getItem(SPLIT_STORAGE_KEY) || '46');
+const chatWidthPct = ref<number>(
+  Number.isFinite(savedSplit) ? Math.min(72, Math.max(26, savedSplit)) : 46,
+);
+const draggingSplit = ref(false);
+const splitContainerEl = ref<HTMLElement | null>(null);
+
+function startDragSplit() {
+  draggingSplit.value = true;
+}
+
+function resetSplit() {
+  chatWidthPct.value = 46;
+  localStorage.setItem(SPLIT_STORAGE_KEY, '46');
+}
+
+function onPointerMove(ev: MouseEvent) {
+  if (!draggingSplit.value || !splitContainerEl.value) return;
+  const rect = splitContainerEl.value.getBoundingClientRect();
+  const pct = ((ev.clientX - rect.left) / rect.width) * 100;
+  chatWidthPct.value = Math.round(Math.min(72, Math.max(26, pct)));
+}
+
+function onPointerUp() {
+  if (!draggingSplit.value) return;
+  draggingSplit.value = false;
+  localStorage.setItem(SPLIT_STORAGE_KEY, String(chatWidthPct.value));
+}
+
+function focusChatWith(agent: VillageAgent) {
+  activeChatAgentId.value = agent.id;
+}
 
 async function loadBootstrap() {
   loading.value = true;
   try {
     const [agentRes, boot, eps] = await Promise.all([
       request<{ items: VillageAgent[] }>('/api/v1/agents'),
-      request<{
-        pending_approvals: Array<{ agent_id: string }>;
-      }>('/api/v1/bootstrap'),
+      request<{ pending_approvals: Array<{ agent_id: string }> }>('/api/v1/bootstrap'),
       request<{ items: LlmEndpoint[] }>('/api/v1/llm-endpoints'),
     ]);
     agents.value = agentRes.items;
@@ -85,9 +125,43 @@ async function discoverModels(endpointId: string) {
   }
 }
 
+async function loadBotFiles(agentId: string) {
+  try {
+    const res = await request<{ prompt_md: string; skills_md: string; dir: string }>(
+      `/api/v1/agents/${encodeURIComponent(agentId)}/files`,
+    );
+    promptMd.value = res.prompt_md;
+    skillsMd.value = res.skills_md;
+    filesDir.value = res.dir;
+  } catch {
+    promptMd.value = '';
+    skillsMd.value = '';
+    filesDir.value = '';
+  }
+}
+
+async function saveBotFiles() {
+  if (!selectedAgent.value) return;
+  saving.value = true;
+  try {
+    await request(`/api/v1/agents/${encodeURIComponent(selectedAgent.value.id)}/files`, {
+      method: 'PUT',
+      body: JSON.stringify({ prompt_md: promptMd.value, skills_md: skillsMd.value }),
+    });
+    ui.showToast(`Saved ${selectedAgent.value.id} prompt.md & skills.md`, 'success');
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    saving.value = false;
+  }
+}
+
 function openDrawer(agent: VillageAgent) {
   selectedAgent.value = agent;
+  if (agent.llm_endpoint_id) selectedEndpointId.value = agent.llm_endpoint_id;
+  if (agent.model_name) selectedModel.value = agent.model_name;
   if (selectedEndpointId.value) void discoverModels(selectedEndpointId.value);
+  void loadBotFiles(agent.id);
 }
 
 async function saveRuntime() {
@@ -102,6 +176,7 @@ async function saveRuntime() {
       }),
     });
     ui.showToast(`Updated ${selectedAgent.value.name} model`, 'success');
+    await loadBootstrap();
   } catch (err) {
     ui.showToast((err as Error).message, 'danger');
   } finally {
@@ -133,19 +208,44 @@ const badgeTone = computed(() => {
   return 'offline';
 });
 
-onMounted(() => void loadBootstrap());
+onMounted(() => {
+  void loadBootstrap();
+  window.addEventListener('mousemove', onPointerMove);
+  window.addEventListener('mouseup', onPointerUp);
+});
+
+onUnmounted(() => {
+  window.removeEventListener('mousemove', onPointerMove);
+  window.removeEventListener('mouseup', onPointerUp);
+});
 </script>
 
 <template>
-  <div class="village-page">
-    <div class="row-between village-header">
-      <div class="row">
-        <span class="muted">Star topology · Butler orchestrates isolated specialist workers</span>
-      </div>
-      <BaseButton size="sm" @click="loadBootstrap">Refresh</BaseButton>
+  <div
+    ref="splitContainerEl"
+    class="hq-split"
+    :class="{ dragging: draggingSplit }"
+  >
+    <!-- Left Pane: Chat Workspace -->
+    <div
+      class="pane chat-pane"
+      :style="{ width: `${chatWidthPct}%`, flexShrink: 0 }"
+    >
+      <ChatView :selected-agent-id="activeChatAgentId" />
     </div>
 
-    <div class="village-stage">
+    <!-- Sleek Draggable Splitter (double-click to reset) -->
+    <div
+      class="splitter"
+      title="Drag to resize (double-click to reset)"
+      @mousedown.prevent="startDragSplit"
+      @dblclick="resetSplit"
+    >
+      <div class="drag-grip" />
+    </div>
+
+    <!-- Right Pane: Live Interactive Bot Village -->
+    <div class="pane village-pane">
       <div v-if="loading" class="skeleton" style="width: 100%; height: 100%" />
       <BotVillageMap
         v-else
@@ -153,10 +253,11 @@ onMounted(() => void loadBootstrap());
         :pending-agent-ids="pendingAgentIds"
         :active-packet="ws.activePacket.value"
         @select="openDrawer"
-        @chat="(a) => router.push({ name: 'chat', query: { agent: a.id } })"
+        @chat="focusChatWith"
       />
     </div>
 
+    <!-- Slide-over Villager Drawer -->
     <BaseDrawer
       :open="Boolean(selectedAgent)"
       :title="selectedAgent?.name ?? 'Villager'"
@@ -173,9 +274,12 @@ onMounted(() => void loadBootstrap());
           <BaseButton
             variant="primary"
             size="sm"
-            @click="router.push({ name: 'chat', query: { agent: selectedAgent.id } })"
+            @click="
+              focusChatWith(selectedAgent);
+              selectedAgent = null;
+            "
           >
-            Direct 0-Hop Chat
+            Open in Chat
           </BaseButton>
           <BaseButton size="sm" :loading="saving" @click="restartBot">Restart Bot</BaseButton>
         </div>
@@ -207,24 +311,95 @@ onMounted(() => void loadBootstrap());
             Save Model Binding
           </BaseButton>
         </BaseCard>
+
+        <BaseCard elevated class="stack">
+          <div class="row-between">
+            <strong>Plain-Text Prompt & Skills</strong>
+            <div class="row" style="gap: 4px">
+              <BaseButton
+                size="sm"
+                :variant="fileTab === 'prompt' ? 'primary' : 'ghost'"
+                @click="fileTab = 'prompt'"
+              >
+                prompt.md
+              </BaseButton>
+              <BaseButton
+                size="sm"
+                :variant="fileTab === 'skills' ? 'primary' : 'ghost'"
+                @click="fileTab = 'skills'"
+              >
+                skills.md
+              </BaseButton>
+            </div>
+          </div>
+          <span class="mono muted" style="font-size: 11px; word-break: break-all">
+            {{ filesDir || `data/bots/${selectedAgent.id}` }}/{{ fileTab === 'prompt' ? 'prompt.md' : 'skills.md' }}
+          </span>
+          <textarea
+            v-if="fileTab === 'prompt'"
+            v-model="promptMd"
+            rows="8"
+            class="md-area mono"
+          />
+          <textarea
+            v-else
+            v-model="skillsMd"
+            rows="8"
+            class="md-area mono"
+          />
+          <div class="row">
+            <BaseButton variant="primary" size="sm" :loading="saving" @click="saveBotFiles">
+              Save Markdown
+            </BaseButton>
+            <BaseButton size="sm" :loading="saving" @click="saveBotFiles().then(restartBot)">
+              Save &amp; Restart
+            </BaseButton>
+          </div>
+        </BaseCard>
       </div>
     </BaseDrawer>
   </div>
 </template>
 
 <style scoped>
-.village-page {
+.hq-split {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
   height: calc(100vh - var(--topbar-height) - 32px);
-}
-.village-header {
-  flex-shrink: 0;
-}
-.village-stage {
-  flex: 1;
+  width: 100%;
+  gap: 0;
   min-height: 0;
+}
+.hq-split.dragging {
+  user-select: none;
+  cursor: col-resize;
+}
+.pane {
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+}
+.village-pane {
+  flex: 1 1 0;
+}
+.splitter {
+  width: 12px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: col-resize;
+}
+.drag-grip {
+  width: 3px;
+  height: 48px;
+  border-radius: var(--radius-sm);
+  background: var(--border-subtle);
+  transition: background var(--transition-fast), height var(--transition-fast);
+}
+.splitter:hover .drag-grip,
+.hq-split.dragging .drag-grip {
+  background: var(--accent-primary);
+  height: 72px;
 }
 .select-input {
   width: 100%;
@@ -234,5 +409,28 @@ onMounted(() => void loadBootstrap());
   background: var(--bg-canvas);
   color: var(--text-primary);
   font-size: var(--text-sm);
+}
+.md-area {
+  width: 100%;
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: 12px;
+  line-height: 1.45;
+  resize: vertical;
+}
+@media (max-width: 900px) {
+  .hq-split {
+    flex-direction: column;
+  }
+  .chat-pane {
+    width: 100% !important;
+    height: 55%;
+  }
+  .splitter {
+    display: none;
+  }
 }
 </style>

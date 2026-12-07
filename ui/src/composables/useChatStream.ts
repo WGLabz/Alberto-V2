@@ -9,17 +9,61 @@ export interface ChatMessage {
   ts: string;
 }
 
+export interface AgentSessionRow {
+  id: string;
+  title: string;
+  status: string;
+  updated_at: string;
+}
+
 export function useChatStream() {
   const auth = useAuthStore();
   const { request } = useApi();
   const messages = ref<ChatMessage[]>([]);
   const streaming = ref(false);
+  const loadingHistory = ref(false);
   const currentTaskId = ref<string | null>(null);
   const sessionId = ref<string | null>(null);
   const streamError = ref<string | null>(null);
   let abortCtrl: AbortController | null = null;
 
-  async function send(agentId: string, text: string) {
+  function resetSession() {
+    abortCtrl?.abort();
+    messages.value = [];
+    sessionId.value = null;
+    streamError.value = null;
+    streaming.value = false;
+    currentTaskId.value = null;
+  }
+
+  async function loadSession(agentId: string, targetSessionId: string) {
+    abortCtrl?.abort();
+    loadingHistory.value = true;
+    streamError.value = null;
+    sessionId.value = targetSessionId;
+    try {
+      const res = await request<{
+        items?: Array<{ id: string; role: string; content: string; created_at?: string }>;
+        messages?: Array<{ id: string; role: string; content: string; created_at?: string }>;
+      }>(
+        `/api/v1/sessions/${encodeURIComponent(targetSessionId)}/messages?agent_id=${encodeURIComponent(agentId)}&limit=100`,
+      );
+      const raw = res.items ?? res.messages ?? [];
+      messages.value = raw.map((m) => ({
+        id: m.id,
+        role: m.role === 'user' ? 'user' : m.role === 'system' ? 'system' : 'assistant',
+        content: m.content,
+        ts: m.created_at ?? new Date().toISOString(),
+      }));
+    } catch (err) {
+      streamError.value = (err as Error).message;
+      messages.value = [];
+    } finally {
+      loadingHistory.value = false;
+    }
+  }
+
+  async function send(agentId: string, text: string, onDone?: () => void) {
     const trimmed = text.trim();
     if (!trimmed || streaming.value) return;
 
@@ -77,6 +121,8 @@ export function useChatStream() {
                 content: String(payload.content ?? ''),
                 ts: new Date().toISOString(),
               });
+            } else if (eventType === 'done') {
+              onDone?.();
             } else if (eventType === 'error') {
               streamError.value = String(payload.error ?? 'Stream error');
             }
@@ -104,5 +150,16 @@ export function useChatStream() {
     }
   }
 
-  return { messages, streaming, currentTaskId, sessionId, streamError, send, stop };
+  return {
+    messages,
+    streaming,
+    loadingHistory,
+    currentTaskId,
+    sessionId,
+    streamError,
+    resetSession,
+    loadSession,
+    send,
+    stop,
+  };
 }

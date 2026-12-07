@@ -22,7 +22,7 @@ withDefaults(
   align-items: center;
   gap: 5px;
   padding: 2px var(--space-2);
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-sm);
   font-size: var(--text-xs);
   font-weight: 500;
   border: 1px solid var(--border-subtle);

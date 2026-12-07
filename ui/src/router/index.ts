@@ -14,13 +14,12 @@ const router = createRouter({
       path: '/',
       name: 'village',
       component: () => import('@/views/VillageView.vue'),
-      meta: { title: 'Bot Village' },
+      meta: { title: 'Alberto HQ' },
     },
     {
       path: '/chat',
       name: 'chat',
-      component: () => import('@/views/ChatView.vue'),
-      meta: { title: 'Chat Workspace' },
+      redirect: (to) => ({ name: 'village', query: to.query }),
     },
     {
       path: '/marketplace',
