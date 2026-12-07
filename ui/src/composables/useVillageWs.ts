@@ -9,6 +9,9 @@ export interface VillageAgent {
   category?: string;
   summary?: string;
   status: string;
+  runtime_type?: string;
+  llm_endpoint_id?: string;
+  model_name?: string;
 }
 
 export interface VillageEvent {

@@ -137,38 +137,24 @@ onMounted(() => void loadBootstrap());
 </script>
 
 <template>
-  <div class="stack">
-    <div class="row-between">
-      <div>
-        <h2>Bot Village</h2>
-        <p class="muted">Star topology: Butler Town Square orchestrates isolated specialist cottages.</p>
+  <div class="village-page">
+    <div class="row-between village-header">
+      <div class="row">
+        <span class="muted">Star topology · Butler orchestrates isolated specialist workers</span>
       </div>
       <BaseButton size="sm" @click="loadBootstrap">Refresh</BaseButton>
     </div>
 
-    <div v-if="loading" class="skeleton" style="height: 360px" />
-    <BotVillageMap
-      v-else
-      :agents="agents"
-      :pending-agent-ids="pendingAgentIds"
-      @select="openDrawer"
-    />
-
-    <div class="grid-auto">
-      <BaseCard
-        v-for="a in agents"
-        :key="a.id"
-        interactive
-        @click="openDrawer(a)"
-      >
-        <div class="row-between">
-          <strong>{{ a.name }}</strong>
-          <BaseBadge :tone="a.status === 'online' ? 'online' : a.status === 'working' ? 'working' : 'offline'">
-            {{ a.status }}
-          </BaseBadge>
-        </div>
-        <p class="muted" style="margin-top: 4px">{{ a.summary || a.role }}</p>
-      </BaseCard>
+    <div class="village-stage">
+      <div v-if="loading" class="skeleton" style="width: 100%; height: 100%" />
+      <BotVillageMap
+        v-else
+        :agents="agents"
+        :pending-agent-ids="pendingAgentIds"
+        :active-packet="ws.activePacket.value"
+        @select="openDrawer"
+        @chat="(a) => router.push({ name: 'chat', query: { agent: a.id } })"
+      />
     </div>
 
     <BaseDrawer
@@ -227,6 +213,19 @@ onMounted(() => void loadBootstrap());
 </template>
 
 <style scoped>
+.village-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  height: calc(100vh - var(--topbar-height) - 32px);
+}
+.village-header {
+  flex-shrink: 0;
+}
+.village-stage {
+  flex: 1;
+  min-height: 0;
+}
 .select-input {
   width: 100%;
   padding: var(--space-2);

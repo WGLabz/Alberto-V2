@@ -1,6 +1,18 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref, watch } from 'vue';
+import { VueFlow, useVueFlow, type Edge, type Node, type NodeDragEvent } from '@vue-flow/core';
+import { Background } from '@vue-flow/background';
+import { Controls } from '@vue-flow/controls';
+import { RotateCcw } from 'lucide-vue-next';
+import VillageEdge from './VillageEdge.vue';
+import VillageNode from './VillageNode.vue';
 import type { VillageAgent } from '@/composables/useVillageWs';
+
+import '@vue-flow/core/dist/style.css';
+import '@vue-flow/core/dist/theme-default.css';
+import '@vue-flow/controls/dist/style.css';
+
+const POS_STORAGE_KEY = 'alberto_village_positions_v1';
 
 const props = defineProps<{
   agents: VillageAgent[];
@@ -8,185 +20,324 @@ const props = defineProps<{
   activePacket?: { from: string; to: string; ts: number } | null;
 }>();
 
-const emit = defineEmits<{ (e: 'select', agent: VillageAgent): void }>();
+const emit = defineEmits<{
+  (e: 'select', agent: VillageAgent): void;
+  (e: 'chat', agent: VillageAgent): void;
+}>();
 
-const CX = 360;
-const CY = 220;
-const RADIUS = 155;
+function loadSavedPositions(): Record<string, { x: number; y: number }> {
+  try {
+    return JSON.parse(localStorage.getItem(POS_STORAGE_KEY) || '{}') as Record<
+      string,
+      { x: number; y: number }
+    >;
+  } catch {
+    return {};
+  }
+}
+
+const savedPositions = ref<Record<string, { x: number; y: number }>>(loadSavedPositions());
+
+function defaultPosition(id: string, specialistIndex: number, specialistTotal: number) {
+  if (id === 'master') return { x: 320, y: 70 };
+  const spacing = 248;
+  const totalWidth = (Math.max(specialistTotal, 1) - 1) * spacing;
+  const startX = 329 - totalWidth / 2;
+  return { x: Math.round(startX + specialistIndex * spacing), y: 235 };
+}
 
 const master = computed(
   () =>
     props.agents.find((a) => a.id === 'master') ?? {
       id: 'master',
-      name: 'Butler',
+      name: 'Butler Master',
       role: 'master',
       status: 'online',
     },
 );
 
-const specialists = computed(() => {
-  const list = props.agents.filter((a) => a.id !== 'master');
-  return list.map((agent, idx) => {
-    const angle = (2 * Math.PI * idx) / Math.max(list.length, 1) - Math.PI / 2;
-    return {
-      agent,
-      x: Math.round(CX + RADIUS * Math.cos(angle)),
-      y: Math.round(CY + RADIUS * Math.sin(angle)),
-    };
-  });
-});
+const specialists = computed(() => props.agents.filter((a) => a.id !== 'master'));
 
-function toneColor(status: string): string {
-  if (status === 'online') return 'var(--status-online)';
-  if (status === 'working') return 'var(--status-working)';
-  if (status === 'input_required') return 'var(--status-approval)';
-  return 'var(--status-offline)';
+const nodes = ref<Node[]>([]);
+const edges = ref<Edge[]>([]);
+
+function syncGraph() {
+  const specs = specialists.value;
+  const nextNodes: Node[] = [];
+  const nextEdges: Edge[] = [];
+
+  const m = master.value;
+  nextNodes.push({
+    id: m.id,
+    type: 'village',
+    position: savedPositions.value[m.id] ?? defaultPosition('master', 0, specs.length),
+    data: {
+      agent: m,
+      isMaster: true,
+      hasHitl: props.pendingAgentIds.has(m.id),
+      specialistCount: specs.length,
+      onInspect: (a: VillageAgent) => emit('select', a),
+      onChat: (a: VillageAgent) => emit('chat', a),
+    },
+  });
+
+  specs.forEach((sp, idx) => {
+    const isActive =
+      props.activePacket?.to === sp.id || props.activePacket?.from === sp.id;
+    const isOnline = sp.status === 'online' || sp.status === 'working';
+
+    nextNodes.push({
+      id: sp.id,
+      type: 'village',
+      position: savedPositions.value[sp.id] ?? defaultPosition(sp.id, idx, specs.length),
+      data: {
+        agent: sp,
+        isMaster: false,
+        hasHitl: props.pendingAgentIds.has(sp.id) || sp.status === 'input_required',
+        onInspect: (a: VillageAgent) => emit('select', a),
+        onChat: (a: VillageAgent) => emit('chat', a),
+      },
+    });
+
+    // Strict star-topology edge: Butler <-> Specialist with traveling mail packet
+    nextEdges.push({
+      id: `star-${m.id}-${sp.id}`,
+      source: m.id,
+      target: sp.id,
+      type: 'village',
+      class: 'star-road',
+      data: { isOnline, isActive },
+    });
+  });
+
+  nodes.value = nextNodes;
+  edges.value = nextEdges;
 }
+
+watch(
+  () => [props.agents, props.pendingAgentIds, props.activePacket],
+  syncGraph,
+  { immediate: true, deep: true },
+);
+
+function onNodeDragStop(event: NodeDragEvent) {
+  const n = event.node;
+  savedPositions.value = {
+    ...savedPositions.value,
+    [n.id]: { x: Math.round(n.position.x), y: Math.round(n.position.y) },
+  };
+  localStorage.setItem(POS_STORAGE_KEY, JSON.stringify(savedPositions.value));
+}
+
+const { fitView } = useVueFlow();
+
+function onPaneReady() {
+  void fitView({ padding: 0.38, maxZoom: 0.88 });
+}
+
+function resetLayout() {
+  savedPositions.value = {};
+  localStorage.removeItem(POS_STORAGE_KEY);
+  syncGraph();
+  void fitView({ padding: 0.38, maxZoom: 0.88, duration: 250 });
+}
+
+const statusCounts = computed(() => {
+  let online = 0;
+  let working = 0;
+  let offline = 0;
+  for (const a of props.agents) {
+    if (a.status === 'online') online++;
+    else if (a.status === 'working') working++;
+    else offline++;
+  }
+  return { online, working, offline, hitl: props.pendingAgentIds.size };
+});
 </script>
 
 <template>
-  <svg
-    class="village-svg"
-    viewBox="0 0 720 440"
-    role="img"
-    aria-label="2D Star Topology Bot Village"
-  >
-    <!-- Star roads: strictly Butler <-> Specialist (never Bot-to-Bot) -->
-    <g v-for="s in specialists" :key="`road-${s.agent.id}`">
-      <line
-        :x1="CX"
-        :y1="CY"
-        :x2="s.x"
-        :y2="s.y"
-        class="star-road"
-        :class="{ active: activePacket?.to === s.agent.id || activePacket?.from === s.agent.id }"
-      />
-      <circle
-        v-if="activePacket?.to === s.agent.id || activePacket?.from === s.agent.id"
-        r="5"
-        class="packet-dot"
-      >
-        <animateMotion :dur="'1.2s'" repeatCount="indefinite" :path="`M${CX},${CY} L${s.x},${s.y}`" />
-      </circle>
-    </g>
-
-    <!-- Specialist Cottages -->
-    <g
-      v-for="s in specialists"
-      :key="s.agent.id"
-      class="cottage"
-      :class="{ offline: s.agent.status === 'offline' }"
-      :transform="`translate(${s.x}, ${s.y})`"
-      tabindex="0"
-      role="button"
-      @click="emit('select', s.agent)"
-      @keydown.enter="emit('select', s.agent)"
+  <div class="village-flow-wrap">
+    <VueFlow
+      v-model:nodes="nodes"
+      v-model:edges="edges"
+      :min-zoom="0.3"
+      :max-zoom="1.2"
+      :nodes-connectable="false"
+      @pane-ready="onPaneReady"
+      @node-drag-stop="onNodeDragStop"
     >
-      <circle r="34" class="cottage-ring" :stroke="toneColor(s.agent.status)" />
-      <polygon points="-18,-6 0,-22 18,-6" class="cottage-roof" />
-      <rect x="-14" y="-6" width="28" height="20" rx="3" class="cottage-body" />
-      <circle cx="0" cy="4" r="4" :fill="toneColor(s.agent.status)" />
+      <template #node-village="nodeProps">
+        <VillageNode :data="nodeProps.data" />
+      </template>
 
-      <!-- HITL Amber ! badge -->
-      <g v-if="pendingAgentIds.has(s.agent.id) || s.agent.status === 'input_required'" class="hitl-flag" transform="translate(22, -22)">
-        <circle r="11" fill="var(--status-approval)" />
-        <text x="0" y="4" text-anchor="middle" fill="#0E1116" font-size="13" font-weight="700">!</text>
-      </g>
+      <template #edge-village="edgeProps">
+        <VillageEdge v-bind="edgeProps" />
+      </template>
 
-      <!-- Offline zzz badge -->
-      <text v-if="s.agent.status === 'offline'" x="20" y="-18" class="zzz-label">zzz</text>
+      <Background pattern-color="var(--border-subtle)" :gap="24" :size="1.2" />
+      <Controls position="bottom-left" />
+    </VueFlow>
 
-      <text x="0" y="50" text-anchor="middle" class="cottage-label">{{ s.agent.name }}</text>
-    </g>
+    <!-- Floating top-left retro arcade HQ HUD badge -->
+    <div class="hud-badge mono" aria-hidden="true">
+      <span class="hud-radar" />
+      <span>ALBERTO HQ · STAR MESH</span>
+    </div>
 
-    <!-- Center Town Square: Butler (Master) -->
-    <g
-      class="cottage master-hub"
-      :transform="`translate(${CX}, ${CY})`"
-      tabindex="0"
-      role="button"
-      @click="emit('select', master)"
-      @keydown.enter="emit('select', master)"
-    >
-      <circle r="44" class="master-ring" />
-      <circle r="36" class="master-core" />
-      <text x="0" y="4" text-anchor="middle" class="master-title">Butler</text>
-      <text x="0" y="58" text-anchor="middle" class="cottage-label">Town Square (Master)</text>
-    </g>
-  </svg>
+    <!-- Ambient drifting pixel fireflies -->
+    <div class="fireflies" aria-hidden="true">
+      <span class="ff f1" />
+      <span class="ff f2" />
+      <span class="ff f3" />
+      <span class="ff f4" />
+      <span class="ff f5" />
+    </div>
+
+    <!-- Floating top-right telemetry + Reset Layout -->
+    <div class="legend-bar" aria-label="Village telemetry summary">
+      <span class="leg-item"><i class="leg-dot online" /> {{ statusCounts.online }} online</span>
+      <span v-if="statusCounts.working" class="leg-item"><i class="leg-dot working" /> {{ statusCounts.working }} working</span>
+      <span v-if="statusCounts.hitl" class="leg-item"><i class="leg-dot hitl" /> {{ statusCounts.hitl }} HITL</span>
+      <span class="leg-item"><i class="leg-dot offline" /> {{ statusCounts.offline }} offline</span>
+      <button type="button" class="reset-btn" title="Reset node positions" @click="resetLayout">
+        <RotateCcw :size="12" />
+        <span>Reset</span>
+      </button>
+    </div>
+  </div>
 </template>
 
 <style scoped>
-.village-svg {
+.village-flow-wrap {
+  position: relative;
   width: 100%;
-  max-height: 480px;
-  background: var(--bg-surface);
+  height: 100%;
+  min-height: 460px;
+  background:
+    radial-gradient(circle at 50% 22%, rgba(79, 140, 255, 0.16), transparent 48%),
+    radial-gradient(circle at 22% 78%, rgba(56, 189, 248, 0.08), transparent 42%),
+    radial-gradient(circle at 78% 78%, rgba(46, 160, 67, 0.08), transparent 42%),
+    var(--bg-canvas);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
+  overflow: hidden;
 }
-.star-road {
-  stroke: var(--border-subtle);
-  stroke-width: 2;
-  stroke-dasharray: 5 5;
+.village-flow-wrap :deep(.vue-flow__edge-path) {
+  filter: drop-shadow(0 0 6px rgba(79, 140, 255, 0.45));
 }
-.star-road.active {
-  stroke: var(--status-working);
-  stroke-width: 2.5;
-  stroke-dasharray: none;
-}
-.packet-dot {
-  fill: var(--status-working);
-}
-.cottage {
-  cursor: pointer;
-  transition: opacity var(--transition-base);
-}
-.cottage.offline {
-  opacity: 0.45;
-}
-.cottage-ring {
-  fill: var(--bg-elevated);
-  stroke-width: 2.5;
-}
-.cottage-roof {
-  fill: var(--accent-primary);
-}
-.cottage-body {
-  fill: var(--bg-canvas);
-  stroke: var(--border-subtle);
-  stroke-width: 1.5;
-}
-.master-ring {
-  fill: none;
-  stroke: var(--accent-primary);
-  stroke-width: 2;
-  stroke-dasharray: 4 4;
-}
-.master-core {
-  fill: var(--bg-elevated);
-  stroke: var(--accent-primary);
-  stroke-width: 2.5;
-}
-.master-title {
-  fill: var(--text-primary);
-  font-size: 13px;
+.hud-badge {
+  position: absolute;
+  top: var(--space-3);
+  left: var(--space-3);
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: var(--radius-full);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-sm);
+  font-size: 11px;
   font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-primary);
 }
-.cottage-label {
-  fill: var(--text-secondary);
+.hud-radar {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--status-online);
+  box-shadow: 0 0 10px var(--status-online);
+  animation: radar-blink 1.8s ease-in-out infinite;
+}
+@keyframes radar-blink {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.8); }
+}
+.fireflies {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+}
+.ff {
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  border-radius: var(--radius-full);
+  background: var(--status-working);
+  opacity: 0.35;
+  box-shadow: 0 0 8px var(--status-working);
+  animation: drift 9s ease-in-out infinite;
+}
+.f1 { top: 18%; left: 14%; animation-delay: 0s; }
+.f2 { top: 72%; left: 22%; animation-delay: 2s; background: var(--status-online); }
+.f3 { top: 28%; left: 82%; animation-delay: 3.5s; background: var(--accent-primary); }
+.f4 { top: 68%; left: 76%; animation-delay: 1.2s; }
+.f5 { top: 48%; left: 48%; animation-delay: 4.5s; background: var(--status-approval); }
+@keyframes drift {
+  0%, 100% { transform: translate(0, 0); opacity: 0.18; }
+  50% { transform: translate(14px, -18px); opacity: 0.65; }
+}
+.legend-bar {
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-3);
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 6px var(--space-3);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-full);
+  box-shadow: var(--shadow-sm);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+.leg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.leg-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  display: inline-block;
+}
+.leg-dot.online { background: var(--status-online); }
+.leg-dot.working { background: var(--status-working); }
+.leg-dot.hitl { background: var(--status-approval); }
+.leg-dot.offline { background: var(--status-offline); }
+.reset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
   font-size: 11px;
-  font-weight: 500;
+  cursor: pointer;
 }
-.zzz-label {
-  fill: var(--status-offline);
-  font-size: 11px;
-  font-weight: 600;
+.reset-btn:hover {
+  border-color: var(--accent-primary);
 }
-.hitl-flag {
-  animation: bob 1.2s ease-in-out infinite;
+.village-flow-wrap :deep(.vue-flow__controls) {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
 }
-@keyframes bob {
-  0%, 100% { transform: translate(22px, -22px); }
-  50% { transform: translate(22px, -27px); }
+.village-flow-wrap :deep(.vue-flow__controls-button) {
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-subtle);
+  fill: var(--text-primary);
+}
+.village-flow-wrap :deep(.vue-flow__controls-button:hover) {
+  background: var(--bg-elevated);
 }
 </style>
