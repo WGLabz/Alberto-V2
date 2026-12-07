@@ -1,0 +1,103 @@
+"""Per-bot plain-text prompt.md and skills.md files.
+
+OOB agents keep their prompt.md & skills.md right in their own agent folder:
+  - master        -> src/alberto/agents/butler/
+  - browser-agent -> src/alberto/agents/bots/browser/
+  - memory-agent  -> src/alberto/agents/bots/memory/
+User/integration bots keep theirs in data/bots/<agent_id>/.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from alberto.core.config import Settings, get_settings
+from alberto.core.fs import atomic_write_bytes, ensure_secure_dir
+
+_SAFE_ID_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$")
+_AGENTS_ROOT = Path(__file__).resolve().parents[1] / "agents"
+
+OOB_AGENT_DIRS: dict[str, Path] = {
+    "master": _AGENTS_ROOT / "butler",
+    "browser-agent": _AGENTS_ROOT / "bots" / "browser",
+    "memory-agent": _AGENTS_ROOT / "bots" / "memory",
+}
+
+
+def resolve_bot_files_dir(settings: Settings, agent_id: str) -> Path:
+    """Resolve the directory holding prompt.md & skills.md for agent_id."""
+    if not _SAFE_ID_RE.match(agent_id):
+        raise ValueError(f"Invalid agent_id for bot files: {agent_id!r}")
+    if agent_id in OOB_AGENT_DIRS:
+        return OOB_AGENT_DIRS[agent_id].resolve()
+    root = (settings.data_dir / "bots").resolve()
+    target = (root / agent_id).resolve()
+    if root not in target.parents:
+        raise ValueError(f"Path traversal blocked for agent_id: {agent_id!r}")
+    return target
+
+
+def ensure_bot_prompt_files(
+    agent_id: str,
+    *,
+    name: str = "",
+    summary: str = "",
+    settings: Settings | None = None,
+) -> Path:
+    """Ensure prompt.md and skills.md exist (never overwrites existing files)."""
+    cfg = settings or get_settings()
+    bdir = resolve_bot_files_dir(cfg, agent_id)
+    if agent_id not in OOB_AGENT_DIRS:
+        ensure_secure_dir(bdir, mode=0o700)
+    else:
+        bdir.mkdir(parents=True, exist_ok=True)
+
+    fallback_summary = summary or "Describe this bot role and tone here."
+    prompt_file = bdir / "prompt.md"
+    skills_file = bdir / "skills.md"
+    if not prompt_file.exists():
+        atomic_write_bytes(
+            prompt_file,
+            f"# {name or agent_id} Prompt\n\n{fallback_summary}\n".encode(),
+            mode=0o600 if agent_id not in OOB_AGENT_DIRS else 0o644,
+        )
+    if not skills_file.exists():
+        atomic_write_bytes(
+            skills_file,
+            f"# {name or agent_id} Skills\n\n- Add domain playbooks and tips here.\n".encode(),
+            mode=0o600 if agent_id not in OOB_AGENT_DIRS else 0o644,
+        )
+    return bdir
+
+
+def read_bot_prompt_files(
+    agent_id: str, *, settings: Settings | None = None
+) -> dict[str, str]:
+    """Read prompt.md and skills.md for agent_id."""
+    cfg = settings or get_settings()
+    bdir = ensure_bot_prompt_files(agent_id, settings=cfg)
+    return {
+        "agent_id": agent_id,
+        "prompt_md": (bdir / "prompt.md").read_text(encoding="utf-8"),
+        "skills_md": (bdir / "skills.md").read_text(encoding="utf-8"),
+        "dir": str(bdir),
+    }
+
+
+def write_bot_prompt_files(
+    agent_id: str,
+    *,
+    prompt_md: str | None = None,
+    skills_md: str | None = None,
+    settings: Settings | None = None,
+) -> dict[str, str]:
+    """Atomically update prompt.md and/or skills.md for agent_id."""
+    cfg = settings or get_settings()
+    bdir = ensure_bot_prompt_files(agent_id, settings=cfg)
+    mode = 0o644 if agent_id in OOB_AGENT_DIRS else 0o600
+    if prompt_md is not None:
+        atomic_write_bytes(bdir / "prompt.md", prompt_md.encode("utf-8"), mode=mode)
+    if skills_md is not None:
+        atomic_write_bytes(bdir / "skills.md", skills_md.encode("utf-8"), mode=mode)
+    return read_bot_prompt_files(agent_id, settings=cfg)

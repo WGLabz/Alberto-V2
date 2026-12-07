@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any, Literal
 
+from alberto.core.bot_files import ensure_bot_prompt_files
 from alberto.core.config import Settings, get_settings
 from alberto.core.db import open_sqlite
 
@@ -83,6 +84,7 @@ async def register_agent(
             if conn.in_transaction:
                 await conn.execute("ROLLBACK;")
             raise
+    ensure_bot_prompt_files(agent_id, name=name, summary=summary, settings=cfg)
     return agent_id
 
 
