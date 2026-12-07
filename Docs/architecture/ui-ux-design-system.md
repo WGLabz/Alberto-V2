@@ -41,7 +41,7 @@
   - `--font-mono`: `'JetBrains Mono', 'Fira Code', ui-monospace, monospace` (used for tool args, ULIDs, `.md` frontmatter, cron expressions)
 - **Type Scale:** `--text-xs: 0.75rem (12px)` · `--text-sm: 0.875rem (14px)` · `--text-base: 0.9375rem (15px)` · `--text-lg: 1.125rem (18px)` · `--text-xl: 1.375rem (22px)` · `--text-2xl: 1.75rem (28px)`
 - **Spacing Scale (`4px` grid):** `--space-1: 4px`, `--space-2: 8px`, `--space-3: 12px`, `--space-4: 16px`, `--space-6: 24px`, `--space-8: 32px`, `--space-12: 48px`
-- **Radii:** `--radius-sm: 6px` (badges/inputs) · `--radius-md: 10px` (cards/buttons) · `--radius-lg: 16px` (modals/drawers) · `--radius-full: 9999px` (pills/avatars)
+- **Radii:** `--radius-sm: 6px` (badges, chips, inputs, floating HUD bars) · `--radius-md: 8px` (cards/buttons) · `--radius-lg: 12px` (modals/drawers) · `--radius-full: 9999px` (**strictly for circular dots/avatars/spinners only — never use full-rounded pill borders on badges, buttons, chips, or banners**).
 - **Motion:** `--transition-fast: 120ms ease` · `--transition-base: 200ms ease` · Honor `@media (prefers-reduced-motion: reduce)` (disables Village packet/glow animations cleanly).
 - **Z-Index Layers:** `--z-base: 1` · `--z-sticky: 20` · `--z-drawer: 40` · `--z-modal: 60` · `--z-toast: 80`
 
@@ -78,21 +78,20 @@
 
 ---
 
-## 5. Five-View Web & Mobile Parity Matrix
+## 5. Unified HQ & Four-View Web / Mobile Parity Matrix
 
 | View | Web (`ui/` — Desktop `>=1024px`) | Flutter Mobile (`mobile/` — Phone) |
 |---|---|---|
-| **1. Bot Village (Home)** | Full-bleed interactive **2D SVG + CSS** star map (Butler Town Square center, specialist cottages in orbit, Tool Shed, animated packets) + slide-over Villager Drawer | Compact pinch-zoomable 2D SVG header + scrollable live Agent Status Cards + bottom sheet for 0-hop chat, LLM picker & restart |
-| **2. Chat Workspace** | Left session/agent rail (`Butler` default + direct specialist switch) + live SSE markdown stream + file dropzone | Single-column SSE stream + top agent chip switcher + native OS mic dictation button + camera/Share Sheet attachment button (`/api/v1/files`) |
-| **3. Marketplace, LLM Endpoints & Provisioning** | Tabbed `LLM Endpoints` (Mac mini oMLX + Cloud) & `Integrations` grid + 3-step Provisioning Review modal (Tools -> Prompts -> Activate) | Stacked list + stepper wizard; per-bot model dropdown populated from `GET /api/v1/llm-endpoints/{id}/models` |
-| **4. Approvals, Schedules & Activity** | Split pane: pending HITL Approval Cards + conversational `scheduled_jobs` list + live `activity_log` ticker | Segmented tabs (`Approvals` with badge count, `Schedules`, `Activity`); pull-to-refresh + live WS updates |
-| **5. Memory & Prompt Inspector** | Search bar + intent filter + fact cards (`score_breakdown` popover, temporal lineage, conflict resolver) + split Markdown editor | Search + filter chips + expandable provenance/history sheet + clean Markdown viewer/editor |
+| **1. Alberto HQ (Landing — Chat + Bot Village Split Pane)** | Unified side-by-side workspace with `12px` drag-to-resize splitter (`localStorage` persisted): **Left:** Chat Workspace (collapsed-by-default Chat History, custom themed Agent dropdown, right-aligned model/status, composer-integrated Send/Stop + `/api/v1/files` dropzone). **Right:** Interactive **`@vue-flow/core`** 2D Bot Village (draggable RPG-styled animated bot nodes, zero MiniMap, calm idle star-roads, glowing cyan mail-envelope packets strictly during live `mesh.message_routed` delegation) + slide-over Villager Drawer (`prompt.md`/`skills.md` editor, per-bot oMLX model switcher, Restart). | Compact 2D SVG header + live Agent Status Cards + single-column SSE Chat with native mic dictation & Share Sheet attachment + bottom sheet for 0-hop chat, LLM picker & restart |
+| **2. Marketplace, LLM Endpoints & Provisioning** | Tabbed `LLM Endpoints` (Mac mini oMLX + Cloud) & `Integrations` grid + Provisioning Wizard (Tools -> Prompts -> Activate) | Stacked list + stepper wizard; per-bot model dropdown populated from `GET /api/v1/llm-endpoints/{id}/models` |
+| **3. Approvals, Schedules & Activity** | Split pane: pending HITL Approval Cards + conversational `scheduled_jobs` list + live `activity_log` ticker | Segmented tabs (`Approvals` with badge count, `Schedules`, `Activity`); pull-to-refresh + live WS updates |
+| **4. Memory & Prompt Inspector** | Search bar + intent filter + fact cards (`score_breakdown` popover, temporal lineage, conflict resolver) + split Markdown editor | Search + filter chips + expandable provenance/history sheet + clean Markdown viewer/editor |
 
-### 2D Bot Village Visual Language (Consistent Across Web SVG & Mobile SVG)
-- **Online:** Steady subtle green lantern glow (`--status-online`).
-- **Working:** Soft cyan pulse (`--status-working`) + glowing dot traveling along the `Butler <-> Bot` star road (never Bot-to-Bot!).
-- **Input Required (HITL):** Bouncing amber `!` flag (`--status-approval`) above the cottage roof; clicking opens the Approval Card immediately.
-- **Offline / Unconfigured:** Dimmed cottage (`opacity: 0.45`, `--status-offline`) with `zzz` badge (offline) or dashed outline (dormant blueprint).
+### 2D Bot Village Visual Language (Consistent Across Web & Mobile)
+- **Online:** Steady green beacon (`--status-online`), animated idle sprite, calm static star-road edge (no idle packet noise).
+- **Working / Routing:** Cyan overdrive glow (`--status-working`) + marching dashed edge + glowing **mail-envelope packet** gliding along the `Butler <-> Bot` star road ONLY while `mesh.message_routed` is active (never Bot-to-Bot!).
+- **Input Required (HITL):** Bouncing amber `! QUEST` badge (`--status-approval`) on the bot card; clicking opens the Approval/Drawer immediately.
+- **Offline / Unconfigured:** Dimmed node (`opacity: 0.66`, `--status-offline`) with sleeping eyes + floating `z z z` bubbles and dashed static edge.
 
 ---
 

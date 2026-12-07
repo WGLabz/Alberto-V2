@@ -18,8 +18,8 @@ Scoped coding rules auto-load from `backend/AGENTS.md`, `ui/AGENTS.md`, and `mob
 - Root holds only `./butler.sh`, shared `.env` / `.env.example`, `.gitignore`, `.gitattributes`, `.dockerignore`, `AGENTS.md`, and `README.md`.
 
 ## 2. Three Agent Types & Strict Star Topology
-1. **Butler (`agents/butler/`):** OOB Master Agent (`master_graph` LangGraph `StateGraph`). Zero external credentials.
-2. **Bot (`agents/bots/` + `data/bots/`):** Integration-specific & user-defined specialists (`1` connected integration instance = `1` dedicated Bot). OOB Bots: `memory` (first-class bi-temporal Memory Bot) and `browser` (OOB Playwright, Phase 2). User/config bot `.md` prompts live in `data/bots/<bot_id>/`.
+1. **Butler (`agents/butler/`):** OOB Master Agent (`master_graph` LangGraph `StateGraph`). Zero external credentials. Editable `prompt.md` + `skills.md` live directly in `agents/butler/`.
+2. **Bot (`agents/bots/` + `data/bots/`):** Integration-specific & user-defined specialists (`1` connected integration instance = `1` dedicated Bot). OOB Bots: `memory` (`agents/bots/memory/{prompt.md,skills.md}`) and `browser` (`agents/bots/browser/{prompt.md,skills.md}` + `mcps/browser-mcp/`). User/integration bot `prompt.md` + `skills.md` live in `data/bots/<bot_id>/`.
 3. **Helper (`agents/helpers/` + `data/helpers/`):** Non-LLM deterministic JS functions in Deno (`--allow-none --no-remote`), exposed to Butler & Bots via `helpers-mcp`.
 
 - **Topology:** Strict `Butler <-> Mesh Hub <-> Bot`. **Zero** Bot-to-Bot calls, **zero** direct specialist-to-Memory calls (`Bot -> Butler -> Mesh Hub -> memory-agent`), `max_hops=1` on `child_report`.
