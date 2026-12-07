@@ -89,7 +89,7 @@
 
 ### 2D Bot Village Visual Language (Consistent Across Web & Mobile)
 - **Online:** Steady green beacon (`--status-online`), animated idle sprite, calm static star-road edge (no idle packet noise).
-- **Working / Routing:** Cyan overdrive glow (`--status-working`) + marching dashed edge + glowing **mail-envelope packet** gliding along the `Butler <-> Bot` star road ONLY while `mesh.message_routed` is active (never Bot-to-Bot!).
+- **Working / Routing:** Cyan overdrive glow (`--status-working`) + directional marching dashed edge + single-pass CSS `offset-path` message chip (`outbound` `Butler -> Bot` with task label on send, `inbound` `Bot -> Butler` `Reply` on return) ONLY while `mesh.message_routed` is active (never Bot-to-Bot!).
 - **Input Required (HITL):** Bouncing amber `! QUEST` badge (`--status-approval`) on the bot card; clicking opens the Approval/Drawer immediately.
 - **Offline / Unconfigured:** Dimmed node (`opacity: 0.66`, `--status-offline`) with sleeping eyes + floating `z z z` bubbles and dashed static edge.
 
