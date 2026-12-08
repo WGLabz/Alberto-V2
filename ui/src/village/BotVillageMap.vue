@@ -25,6 +25,8 @@ const emit = defineEmits<{
   (e: 'chat', agent: VillageAgent): void;
 }>();
 
+const villageWs = useVillageWs();
+
 function loadSavedPositions(): Record<string, { x: number; y: number }> {
   try {
     return JSON.parse(localStorage.getItem(POS_STORAGE_KEY) || '{}') as Record<
@@ -190,7 +192,6 @@ function onNodeDragStop(event: NodeDragEvent) {
 }
 
 const { fitView } = useVueFlow();
-const villageWs = useVillageWs();
 
 function onPaneReady() {
   void fitView({ padding: 0.38, maxZoom: 0.88 });
