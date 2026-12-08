@@ -216,14 +216,21 @@ def create_hub_app(
                 "If new durable info is worth storing in the Knowledge Graph, call "
                 "extract_to_graph(text). Use save_note only for substantial new notes."
             )
-            await hub.ask_bot(
-                target_agent_id="memory-agent",
-                instruction=obs_prompt,
-                caller_agent_id="master",
-                caller_role="master",
-                hop_count=0,
-                context_id=f"obs_{sess_id}",
-            )
+            try:
+                await hub.ask_bot(
+                    target_agent_id="memory-agent",
+                    instruction=obs_prompt,
+                    caller_agent_id="master",
+                    caller_role="master",
+                    hop_count=0,
+                    context_id=f"obs_{sess_id}",
+                )
+            except httpx.ConnectError:
+                # Stale/crashed worker socket: mark offline so event_bus retry re-wakes cleanly
+                stale = hub.get_registered("memory-agent")
+                if stale is not None:
+                    stale.status = "offline"
+                raise
         else:
             event_bus.publish(
                 "memory.graph_requested",
@@ -282,8 +289,9 @@ def create_hub_app(
         "chat.turn_completed",
         subscriber_id="memory-agent",
         handler=_on_chat_turn_completed,
-        timeout_sec=45.0,
+        timeout_sec=120.0,
         max_retries=1,
+        backoff_base_sec=2.0,
     )
     event_bus.subscribe(
         "memory.graph_requested",
