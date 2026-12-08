@@ -61,11 +61,13 @@ export interface VillageEngineCallbacks {
   onFollowChange?: (agentId: string | null) => void;
 }
 
-// Default & Reset vantage frames the East Outskirts Office Campus HQ + gate + Boulevard
-const DEFAULT_CAM_POS = new THREE.Vector3(OFFICE_CENTER.x + 8.5, 9.5, OFFICE_CENTER.z + 13.5);
-const DEFAULT_CAM_TARGET = new THREE.Vector3(OFFICE_CENTER.x, 1.0, OFFICE_CENTER.z);
-const CITY_OVERVIEW_POS = new THREE.Vector3(4.0, 18.5, 25.5);
-const CITY_OVERVIEW_TARGET = new THREE.Vector3(4.0, 0.8, -2.2);
+// Default & Reset: elevated panoramic vantage framing Office Campus HQ + Pool + East/Central Town & Mountains
+const DEFAULT_CAM_POS = new THREE.Vector3(OFFICE_CENTER.x - 3.5, 18.5, OFFICE_CENTER.z + 26.0);
+const DEFAULT_CAM_TARGET = new THREE.Vector3(OFFICE_CENTER.x - 7.0, 0.8, OFFICE_CENTER.z + 1.5);
+const OFFICE_CLOSE_POS = new THREE.Vector3(OFFICE_CENTER.x + 7.5, 8.8, OFFICE_CENTER.z + 12.5);
+const OFFICE_CLOSE_TARGET = new THREE.Vector3(OFFICE_CENTER.x, 1.0, OFFICE_CENTER.z);
+const CITY_OVERVIEW_POS = new THREE.Vector3(2.0, 22.0, 31.0);
+const CITY_OVERVIEW_TARGET = new THREE.Vector3(2.0, 0.8, -2.0);
 
 interface CameraTransition {
   startPos: THREE.Vector3;
@@ -447,7 +449,7 @@ export class VillageEngine {
   }
 
   focusOffice() {
-    this.flyTo(DEFAULT_CAM_POS, DEFAULT_CAM_TARGET);
+    this.flyTo(OFFICE_CLOSE_POS, OFFICE_CLOSE_TARGET);
   }
 
   focusMaster() {

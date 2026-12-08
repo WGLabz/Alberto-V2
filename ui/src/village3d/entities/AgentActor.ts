@@ -20,11 +20,12 @@ import { createCharacterMesh, type CharacterMeshRig } from './CharacterFactory';
 import type { ParkingZone, VehicleManager } from './VehicleManager';
 import type { BuildingSlot, TimeOfDayPhase, Vec3Tuple } from '../types';
 
-export type VenueKind = 'bistro' | 'playground' | 'bakery' | 'bookshop' | 'pool' | 'cinema';
+export type VenueKind = 'bistro' | 'playground' | 'bakery' | 'bookshop' | 'pool' | 'cinema' | 'home';
 
 export type ActorMode =
   | 'sleeping_inside'
   | 'going_to_sleep'
+  | 'at_home_inside'
   | 'roaming'
   | 'heading_to_venue'
   | 'at_venue'
@@ -68,6 +69,10 @@ function seedFromId(id: string): number {
   let h = 0;
   for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
   return Math.abs(h);
+}
+
+function randRange(min: number, max: number): number {
+  return min + Math.random() * (max - min);
 }
 
 function mealLabelForPhase(phase: TimeOfDayPhase, returning: boolean): string {
@@ -131,8 +136,8 @@ export class AgentActor {
     this.lastLabel = label;
     this.lastTheme = initialTheme;
     this.seed = seedFromId(slot.id);
-    this.roamPauseSec = 1.2 + (this.seed % 4);
-    this.idleThresholdSec = 12 + (this.seed % 7);
+    this.roamPauseSec = randRange(1.0, 4.5);
+    this.idleThresholdSec = randRange(9, 20);
     this.mesh = createCharacterMesh(slot.id, slot.kind, label, initialTheme);
     this.pos = new THREE.Vector3(slot.porchPos.x, 0, slot.porchPos.z);
     this.mesh.group.position.copy(this.pos);
@@ -294,6 +299,10 @@ export class AgentActor {
     // Pure walking trip along roads & footpaths
     this.pendingPostPark = stage;
     this.setRoadWaypoints(stage.finalTarget);
+    if (this.waypoints.length === 0) {
+      this.pendingPostPark = null;
+      this.completeStageArrival(stage);
+    }
   }
 
   private parkActiveVehicle(zone: Exclude<ParkingZone, 'in_use'>, fallbackPos: Vec3Tuple, keepOwner: boolean) {
@@ -335,6 +344,19 @@ export class AgentActor {
     if (venue === 'cinema') {
       const idx = (this.seed + this.venueStep) % CINEMA_SPOTS.length;
       return { spot: CINEMA_SPOTS[idx], seatIndex: idx };
+    }
+    if (venue === 'home') {
+      return {
+        spot: {
+          x: this.slot.porchPos.x,
+          y: 0,
+          z: this.slot.porchPos.z,
+          facingAngle: this.slot.facingAngle,
+          sit: false,
+          indoor: true,
+        },
+        seatIndex: -1,
+      };
     }
     const idx = (this.seed + this.venueStep) % BOOKSHOP_SPOTS.length;
     return { spot: BOOKSHOP_SPOTS[idx], seatIndex: idx };
@@ -423,6 +445,12 @@ export class AgentActor {
     if (working) {
       this.idleSec = 0;
       if (this.mode !== 'commuting_to_office' && this.mode !== 'working_office') {
+        // Step out front door if currently relaxing inside home
+        if (this.mode === 'at_home_inside') {
+          this.pos.set(this.slot.porchPos.x, 0, this.slot.porchPos.z);
+          this.mesh.group.position.copy(this.pos);
+          this.mesh.group.visible = true;
+        }
         // Save interrupted venue activity (e.g. having lunch at Bistro) so we return right after work!
         if (this.mode === 'at_venue' || this.mode === 'heading_to_venue') {
           this.interruptedActivity = {
@@ -498,6 +526,9 @@ export class AgentActor {
     if (this.activeVenue === 'cinema') {
       return this.returningToVenue ? 'BACK TO CINEMA' : 'AT CINEMA · MOVIE';
     }
+    if (this.activeVenue === 'home') {
+      return 'RELAXING · AT HOME';
+    }
     return mealLabelForPhase(phase, this.returningToVenue);
   }
 
@@ -520,8 +551,8 @@ export class AgentActor {
       {
         finalTarget: { x: spot.x, y: spot.y, z: spot.z },
         parkZone: venue,
-        keepVehicleOwner: true, // Keep bike parked right outside the café/shop while inside!
-        onArriveMode: 'at_venue',
+        keepVehicleOwner: venue !== 'home', // Keep bike parked outside cafés/shops; release at home curb
+        onArriveMode: venue === 'home' ? 'at_home_inside' : 'at_venue',
         onArriveFacing: spot.facingAngle,
         onArriveStaySec: staySec,
       },
@@ -532,31 +563,46 @@ export class AgentActor {
 
   private headToCommunityVenue() {
     this.venueStep++;
-    const venues: VenueKind[] =
+    // Time-of-day weighted random venue pool (never repeats exact same venue twice in a row)
+    const isEvening = this.lastPhase === 'dusk' || this.lastPhase === 'night';
+    const basePool: VenueKind[] =
       this.slot.kind === 'minion'
-        ? ['playground', 'bakery', 'cinema', 'pool', 'bistro']
+        ? isEvening
+          ? ['home', 'cinema', 'bistro', 'bakery', 'playground']
+          : ['playground', 'playground', 'bakery', 'pool', 'bistro', 'home', 'cinema']
         : this.slot.kind === 'master'
-          ? ['bistro', 'cinema', 'bookshop', 'pool', 'bakery', 'playground']
-          : ['bistro', 'cinema', 'playground', 'pool', 'bookshop', 'bakery'];
-    const nextVenue = venues[(this.seed + this.venueStep) % venues.length];
-    this.dispatchToVenue(nextVenue, 16 + (this.seed % 8), undefined, false);
+          ? isEvening
+            ? ['bistro', 'cinema', 'home', 'home', 'bookshop']
+            : ['bistro', 'bookshop', 'pool', 'bakery', 'home', 'cinema', 'playground']
+          : isEvening
+            ? ['bistro', 'cinema', 'cinema', 'home', 'bookshop', 'bakery']
+            : ['bistro', 'pool', 'bookshop', 'bakery', 'playground', 'home', 'cinema'];
+    const filtered = basePool.filter((v) => v !== this.activeVenue);
+    const choices = filtered.length > 0 ? filtered : basePool;
+    const nextVenue = choices[Math.floor(Math.random() * choices.length)];
+    this.dispatchToVenue(nextVenue, randRange(12, 26), undefined, false);
   }
 
   private pickNextRoamWaypoint() {
     this.roamStep++;
-    const n = (this.seed + this.roamStep * 17) % 6;
 
-    // Strictly paved roads, walkways, and porches — zero off-road grass-cutting!
+    // Strictly paved roads, walkways, and porches — randomized so agents don't loop mechanically
+    const pickSpot = (spots: Array<[number, number]>): [number, number] => {
+      const candidates = spots.filter(([x, z]) => Math.hypot(x - this.pos.x, z - this.pos.z) > 1.2);
+      const pool = candidates.length > 0 ? candidates : spots;
+      return pool[Math.floor(Math.random() * pool.length)];
+    };
+
     if (this.slot.kind === 'master') {
       const spots: Array<[number, number]> = [
-        [0, -7.8],
-        [-2.2, NORTH_PROMENADE_Z],
-        [2.2, NORTH_PROMENADE_Z],
+        [this.slot.porchPos.x, this.slot.porchPos.z],
+        [4.0, NORTH_PROMENADE_Z - 2.0],
+        [-4.0, NORTH_PROMENADE_Z - 2.0],
         [OFFICE_WEST_WALK_X, BOULEVARD_Z],
         [OFFICE_EAST_WALK_X, BOULEVARD_Z],
         [0, BOULEVARD_Z - 0.35],
       ];
-      const [x, z] = spots[n];
+      const [x, z] = pickSpot(spots);
       this.pendingPostPark = null;
       this.setRoadWaypoints({ x, y: 0, z });
       return;
@@ -567,11 +613,11 @@ export class AgentActor {
         [this.slot.porchPos.x, this.slot.porchPos.z],
         [this.slot.porchPos.x + 1.4, BOULEVARD_Z + 0.5],
         [-2.5, BOULEVARD_Z + 0.5],
-        [-4.2, BOULEVARD_Z + 0.5],
-        [1.2, BOULEVARD_Z + 0.5],
+        [-8.0, BOULEVARD_Z + 0.5],
+        [3.2, BOULEVARD_Z + 0.5],
         [this.slot.porchPos.x - 1.2, BOULEVARD_Z + 0.5],
       ];
-      const [x, z] = spots[n];
+      const [x, z] = pickSpot(spots);
       this.pendingPostPark = null;
       this.setRoadWaypoints({ x, y: 0, z });
       return;
@@ -582,10 +628,10 @@ export class AgentActor {
       [this.slot.porchPos.x, BOULEVARD_Z - 0.35],
       [3.8, BOULEVARD_Z - 0.35],
       [-3.8, BOULEVARD_Z - 0.35],
-      [0.8, BOULEVARD_Z + 0.35],
-      [this.slot.porchPos.x * 0.55, BOULEVARD_Z - 0.35],
+      [9.4, BOULEVARD_Z + 0.35],
+      [-11.0, BOULEVARD_Z - 0.35],
     ];
-    const [x, z] = spots[n];
+    const [x, z] = pickSpot(spots);
     this.pendingPostPark = null;
     this.setRoadWaypoints({ x, y: 0, z });
   }
@@ -602,12 +648,22 @@ export class AgentActor {
       this.mesh.group.position.copy(this.pos);
       this.mesh.group.visible = false;
       this.refreshPlate(undefined);
+    } else if (stage.onArriveMode === 'at_home_inside') {
+      // Stepped through front door to relax inside awake home (house stays lit & chimney smokes!)
+      this.parkActiveVehicle('home', this.slot.porchPos, false);
+      this.returningToVenue = false;
+      this.venueStaySec = stage.onArriveStaySec ?? randRange(12, 24);
+      this.pos.set(this.slot.homePos.x, 0, this.slot.homePos.z);
+      this.mesh.group.position.copy(this.pos);
+      this.mesh.group.visible = false;
+      this.refreshPlate('RELAXING · AT HOME');
     } else if (stage.onArriveMode === 'at_venue') {
       this.returningToVenue = false;
-      this.venueStaySec = stage.onArriveStaySec ?? 16 + (this.seed % 8);
+      this.venueStaySec = stage.onArriveStaySec ?? randRange(12, 25);
       this.refreshPlate(this.venueBadge(this.lastPhase));
     } else if (stage.onArriveMode === 'roaming') {
-      this.roamPauseSec = 2.5 + ((this.seed + this.roamStep) % 3);
+      this.roamPauseSec = randRange(1.5, 5.0);
+      this.idleThresholdSec = randRange(9, 22);
       this.refreshPlate(undefined);
     }
   }
@@ -640,6 +696,23 @@ export class AgentActor {
   }
 
   update(dt: number, elapsed: number) {
+    // Awake agent relaxing inside their own home: count down home stay, then step back out onto porch!
+    if (this.mode === 'at_home_inside') {
+      this.venueStaySec -= dt;
+      if (this.venueStaySec <= 0) {
+        this.mode = 'roaming';
+        this.idleSec = 0;
+        this.idleThresholdSec = randRange(9, 22);
+        this.pos.set(this.slot.porchPos.x, 0, this.slot.porchPos.z);
+        this.mesh.group.position.copy(this.pos);
+        this.mesh.group.rotation.y = this.slot.facingAngle;
+        this.mesh.group.visible = true;
+        this.refreshPlate(undefined);
+        this.pickNextRoamWaypoint();
+      }
+      return;
+    }
+
     if (!this.mesh.group.visible) return;
 
     if (this.mode === 'roaming') {
@@ -659,6 +732,7 @@ export class AgentActor {
         this.activeSpot = null;
         this.mode = 'roaming';
         this.idleSec = 0;
+        this.idleThresholdSec = randRange(9, 22);
         this.refreshPlate(undefined);
         // If we parked a vehicle outside the venue, release soft ownership when strolling away
         this.vehicles?.releaseAgent(this.id, 'dock', this.slot.porchPos);
@@ -732,7 +806,7 @@ export class AgentActor {
             this.pendingPostPark = null;
             this.completeStageArrival(stage);
           } else if (this.mode === 'roaming') {
-            this.roamPauseSec = 2.8 + ((this.seed + this.roamStep * 3) % 4);
+            this.roamPauseSec = randRange(1.6, 5.4);
           }
         }
       } else {
@@ -820,6 +894,12 @@ export class AgentActor {
     if (saved.mode === 'sleeping_inside') {
       this.mode = 'sleeping_inside';
       this.mesh.group.visible = false;
+    } else if (saved.mode === 'at_home_inside') {
+      this.mode = 'at_home_inside';
+      this.pos.set(this.slot.homePos.x, 0, this.slot.homePos.z);
+      this.mesh.group.position.copy(this.pos);
+      this.mesh.group.visible = false;
+      this.venueStaySec = Math.max(4, saved.venueStaySec || 12);
     } else if (saved.mode === 'at_venue') {
       this.mode = 'at_venue';
       const { spot, seatIndex } = this.resolveVenueSpot(

@@ -1174,16 +1174,16 @@ export class CommunityProp implements VillageProp {
       }
 
       if (p.officeVisitor && p.zPos !== undefined && p.zDir !== undefined) {
-        // Walk cleanly in & out of the Office Campus front gate (z = -0.9 <-> -4.2)
+        // Walk cleanly in & out of the Office Campus front gate with randomized dwell times
         p.zPos += p.zDir * p.speed * dt;
         if (p.zPos <= OFFICE_CENTER.z + 0.2) {
           p.zPos = OFFICE_CENTER.z + 0.2;
           p.zDir = 1;
-          p.pauseSec = 2.6 + (p.phase % 2);
+          p.pauseSec = 2.0 + Math.random() * 5.0;
         } else if (p.zPos >= -0.95) {
           p.zPos = -0.95;
           p.zDir = -1;
-          p.pauseSec = 2.0 + (p.phase % 2);
+          p.pauseSec = 1.5 + Math.random() * 4.0;
         }
         p.group.position.set(p.x, 0.05 + Math.abs(Math.sin(elapsed * 9.5 + p.phase)) * 0.05, p.zPos);
         p.group.rotation.y = p.zDir > 0 ? 0 : Math.PI;
@@ -1192,11 +1192,14 @@ export class CommunityProp implements VillageProp {
         if (p.x >= p.maxX) {
           p.x = p.maxX;
           p.dir = -1;
-          p.pauseSec = 1.8 + (p.phase % 2);
+          p.pauseSec = 1.2 + Math.random() * 3.8;
         } else if (p.x <= p.minX) {
           p.x = p.minX;
           p.dir = 1;
-          p.pauseSec = 1.8 + (p.phase % 2);
+          p.pauseSec = 1.2 + Math.random() * 3.8;
+        } else if (Math.random() < dt * 0.05) {
+          // Occasional organic mid-stroll pause to look around or window-shop
+          p.pauseSec = 1.0 + Math.random() * 2.5;
         }
         p.group.position.set(p.x, 0.05 + Math.abs(Math.sin(elapsed * 9.5 + p.phase)) * 0.05, p.laneZ);
         p.group.rotation.y = p.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
