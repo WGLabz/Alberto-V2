@@ -1,6 +1,6 @@
 # Alberto v2 — Consistent UI & UX Design System (Web `ui/` & Flutter `mobile/`)
 
-**Authoritative Scope:** Shared visual tokens, global CSS custom properties (`ui/src/styles/`), Flutter theme parity (`mobile/lib/shared/`), reusable base component contracts, 5-view responsive layouts, 2D Bot Village visual language, and deterministic interaction/error UX rules.
+**Authoritative Scope:** Shared visual tokens, global CSS custom properties (`ui/src/styles/`), Flutter theme parity (`mobile/lib/shared/`), reusable base component contracts, 6-view responsive layouts, 3D Web / 2D Mobile Bot Village visual language, and deterministic interaction/error UX rules.
 **Related Documents:** [system-architecture.md](./system-architecture.md), [api-v1-design.md](./api-v1-design.md), [../../ui/AGENTS.md](../../ui/AGENTS.md), [../../mobile/AGENTS.md](../../mobile/AGENTS.md)
 
 ---
@@ -67,7 +67,7 @@
 ### 4.1 Compact Web App Shell (`ui/`)
 - **Top App Bar (`48px` fixed height, `--z-sticky`):** Left: sidebar collapse/expand toggle + current view title. Right: live Mesh Hub / Mac mini oMLX status dot, pending HITL approval counter pill, **Light / Dark theme toggle** (`[data-theme]`, persisted in `localStorage`), **Pair Mobile (QR)** button, and Logout button.
 - **Left Sidebar (Collapsed by Default, Expandable):**
-  - **Collapsed (`56px` icon rail — default):** Crisp `20px` Lucide icons + tooltips + active indicator bar (`HQ & Village`, `Marketplace`, `Approvals`, `Memory`, `Tool Shed`, and **bottom-pinned `Settings`**). Maximizes canvas space for the 2D Bot Village and Chat.
+  - **Collapsed (`56px` icon rail — default):** Crisp `20px` Lucide icons + tooltips + active indicator bar (`HQ & Village`, `Marketplace`, `Approvals`, `Memory`, `Tool Shed`, and **bottom-pinned `Settings`**). Maximizes canvas space for the 3D Agents Village and Chat.
   - **Expanded (`220px`):** Smooth `var(--transition-base)` transition showing icons + labels; state persisted in `localStorage`.
 - **Compact Density:** Default card padding `12px` (`--space-3`), table row height `36px`, tight `8px`–`12px` gaps — zero wasted whitespace.
 
@@ -82,19 +82,24 @@
 
 | View | Web (`ui/` — Desktop `>=1024px`) | Flutter Mobile (`mobile/` — Phone) |
 |---|---|---|
-| **1. Alberto HQ (`/`, Chat + Bot Village Split Pane)** | Unified side-by-side workspace with `12px` drag-to-resize splitter (`localStorage` persisted): **Left:** Chat Workspace (collapsed-by-default Chat History, custom themed Agent dropdown excluding Minions, composer-integrated Send/Stop + `/api/v1/files`). **Right:** Interactive **`@vue-flow/core`** 2D Bot Village (draggable RPG-styled bot nodes, **Minion nodes** with `MINION` badge and ephemeral on-the-fly edges, bottom-right **Tool Shed** spark HUD, glowing cyan packets strictly during live `mesh.message_routed`) + slide-over Villager Drawer (`prompt.md`/`skills.md` editor, per-bot/minion model switcher, Restart). | Compact 2D SVG header + live Agent Status Cards + single-column SSE Chat with native mic dictation & Share Sheet attachment + bottom sheet for 0-hop chat, LLM picker & restart |
+| **1. Alberto HQ (`/`, Chat + Bot Village Split Pane)** | Unified side-by-side workspace with `12px` drag-to-resize splitter (`localStorage` persisted): **Left:** Chat Workspace (collapsed-by-default Chat History, custom themed Agent dropdown excluding Minions, composer-integrated Send/Stop + `/api/v1/files`). **Right:** Interactive lazy-loaded **Three.js 3D Agents Village** (`Village3DMap.vue`, multi-avenue valley city grid with East Outskirts Office Campus, tiered homes, Tool Shed Workshop with live pegboard, Bistro/Bakery/Bookshop/Cinema/Playground/Pool, shared `VehicleManager` bike/scooter fleet, real-time clock sky cycle, follow-cam, `localStorage` story persistence, and **Hide 3D / Eco Mode** 0% GPU roster) + slide-over Villager Drawer (`prompt.md`/`skills.md` editor, per-bot/minion model switcher, Restart). | Compact 2D SVG header + live Agent Status Cards + single-column SSE Chat with native mic dictation & Share Sheet attachment + bottom sheet for 0-hop chat, LLM picker & restart |
 | **2. Marketplace (`/marketplace`)** | Dedicated MCP integration onboarding & Provisioning Wizard (Discover Tools -> Provision -> Activate / Disconnect) | Stacked integration list + stepper wizard |
 | **3. Approvals & Schedules (`/approvals`)** | Split pane: pending HITL Approval Cards + conversational `scheduled_jobs` list + live `activity_log` ticker | Segmented tabs (`Approvals` with badge count, `Schedules`, `Activity`); pull-to-refresh + live WS updates |
 | **4. Memory Vault & Graph (`/memory`)** | Obsidian-style 3-pane workspace: **Left:** live hybrid search + Notes tree + Entities tree. **Center:** `Graph` (custom colored entity nodes, type filter chips, floating bottom bi-temporal timeline scrubber) \| `Note` (optimistic-locked Markdown editor) \| `Facts` (ledger + Remember Fact + Forget/Tombstone) \| `Vectors` (embedding model/dims, fallback flag, clickable source links). **Right:** Entity timeline inspector / Vault overview & Rebuild Vector Index. | Search + filter chips + entity timeline & bi-temporal scrubber + clean Markdown viewer/editor |
 | **5. Tool Shed (`/helpers`)** | Registered JS helpers list (`OOB` + custom) + JS source/JSON Schema editor + live Deno sandbox test runner | Read-only helper runner / quick invoke |
 | **6. Settings (`/settings`, sidebar bottom)** | LLM Endpoints registry (Mac mini oMLX + Cloud keys in Vault) + live `/v1/models` probe + **Memory Embeddings** config (`base_url`, model, dims, Save & Rebuild) | Model endpoint inspector & per-bot model dropdown |
 
-### 2D Bot Village Visual Language (Consistent Across Web & Mobile)
-- **Online:** Steady green beacon (`--status-online`), animated idle sprite, calm static star-road edge (no idle packet noise).
-- **Working / Routing:** Cyan overdrive glow (`--status-working`) + directional marching dashed edge + single-pass CSS `offset-path` message chip (`outbound` `Butler -> Bot` with task label on send, `inbound` `Bot -> Butler` `Reply` on return) ONLY while `mesh.message_routed` is active (never direct Bot-to-Bot!).
-- **Minion (Background LLM Worker):** Dashed cyan card (`--status-working`), `MINION` badge, no Chat chip (Inspect & Model Switcher only), **zero static road when idle** — draws an ephemeral animated edge from `caller -> minion` on the fly while executing, then fades.
-- **Input Required (HITL):** Bouncing amber `! QUEST` badge (`--status-approval`) on the bot card; clicking opens the Approval/Drawer immediately.
-- **Sleeping / Offline / Unconfigured:** Dimmed node (`opacity: 0.66`, `--status-offline`) with sleeping eyes + floating `z z z` bubbles and dashed static edge. Specialists & minions start `sleeping` on cold boot and after 5 min idle, waking transparently on demand.
+### 3D Agents Village (Web `ui/src/village3d/`) & Mobile 2D Parity Language
+- **Performance & On-Demand Eco Mode:** Lazy-loaded procedural Three.js chunk (zero external 3D asset fetches, instanced foliage/lamps/stones, 2 scene lights total with emissive windows + additive glow decals). Auto-pauses when hidden/backgrounded, adapts between `60fps` (orbit/follow/commute/packets) and eco `~24fps`, and offers a **Hide 3D / Show 3D** toggle (`0%` GPU compact clickable roster).
+- **Real-Time Sky & Multi-Avenue Valley World:** Follows real local clock (`Dawn` / `Day` / `Dusk` / `Night`) with manual sky-cycle preview, sun/moon arc, stars, clouds, 16-peak sculpted alpine mountains, valley highway tunnels, road traffic, and wildlife.
+- **Spatial Hierarchy & Shared Mobility:** Tiered homes (Master Manor -> Bot Cottages -> Minion Pods) + **East Outskirts Office Campus** + **Tool Shed Workshop** (live pegboard + pop-out wrench-bot on `helper.invoked`) + community venues (Bistro, Bakery, Bookshop, Grand Cinema, West Outskirts Playground, East Lakeside Pool, Clocktower). Road-following pathfinder with hard water/fence collision guards and a shared `VehicleManager` bike/e-scooter fleet with parking zones, idle rebalancing, and `localStorage` story persistence across reloads.
+- **Live Agent Visual States (Consistent Across 3D Web & 2D Mobile):**
+  - **Online (Awake & Idle):** Home window lights ON; humanoid agents (matured Master, adult Bots, kid Minions) roam the boulevard, take breaks at home/venues (meal labels adapt to time of day), or ride bikes/scooters.
+  - **Working / Routing:** Agent immediately drops idle activities, commutes along roads into Central Office HQ desks, radar/hologram revs up, and glowing 3D parabolic packet orbs fly strictly while `mesh.message_routed` is active (never direct Bot-to-Bot!).
+  - **Minion (Background LLM Worker):** Small kid silhouette with backpack/cap, `MINION` badge, no direct Chat (Inspect & Model Switcher only); wakes on demand and commutes when invoked.
+  - **Input Required (HITL):** Pulsing amber diamond beacon (`--status-approval`) above the agent; clicking opens the Villager/Approval Drawer immediately.
+  - **Sleeping / Offline:** Home window lights OFF with floating `zZZ` over the roof; character tucks inside. Specialists & minions start `sleeping` on cold boot and after 5 min idle, waking transparently on demand.
+- **Camera & Navigation Controls:** Smooth cubic-eased `City`, `Office`, `Master`, and `Follow <Agent>` camera presets + `Auto Sky` cycle + `Pause`/`Reset`/`Hide 3D`.
 
 ---
 
