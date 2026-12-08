@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import {
+  OFFICE_CENTER,
   OFFICE_DOOR_POS,
   WATER_OBSTACLES,
   buildRoadRoute,
@@ -16,7 +17,7 @@ import {
 import { resolveTimeOfDay } from '../../../ui/src/village3d/engine/LightingTheme';
 import { VehicleManager } from '../../../ui/src/village3d/entities/VehicleManager';
 import { AgentActor } from '../../../ui/src/village3d/entities/AgentActor';
-import { BISTRO_DOOR_POS, BISTRO_SEATS } from '../../../ui/src/village3d/props/CommunityProp';
+import { BISTRO_DOOR_POS, BISTRO_SEATS, PLAYGROUND_POS, PLAYGROUND_SPOTS } from '../../../ui/src/village3d/props/CommunityProp';
 import Village3DMap from '../../../ui/src/village3d/Village3DMap.vue';
 
 vi.mock('vue-router', () => ({
@@ -114,14 +115,15 @@ describe('3D Agents Village (Linear Boulevard + Real-Time Sky + Eco Mode)', () =
     expect(wrapper.emitted('chat')?.[0]?.[0]).toMatchObject({ id: 'browser-agent' });
   });
 
-  it('buildRoadRoute obeys office boundaries, doorways, and perimeter walkways', () => {
-    // Master walking from Manor (north of office) to Office Desk must walk AROUND via perimeter walkway + front door
-    const route = buildRoadRoute({ x: 0, y: 0, z: -8.3 }, { x: 0, y: 0.28, z: -4.15 });
-    const hasPerimeterWalk = route.some((p) => Math.abs(p.x) >= 3.5);
+  it('buildRoadRoute obeys office boundaries, doorways, and multi-road city grid', () => {
+    // Master lives on Uptown Avenue (not behind office!) and routes via Cross Street + Office Gate to East Outskirts Office
+    const masterPorch = { x: 10.2, y: 0, z: -9.8 };
+    const officeDesk = { x: OFFICE_CENTER.x, y: 0.28, z: OFFICE_CENTER.z - 0.75 };
+    const route = buildRoadRoute(masterPorch, officeDesk);
     const usesOfficeDoor = route.some(
       (p) => Math.abs(p.x - OFFICE_DOOR_POS.x) < 0.2 && Math.abs(p.z - OFFICE_DOOR_POS.z) < 0.2,
     );
-    expect(hasPerimeterWalk).toBe(true);
+    expect(OFFICE_CENTER.x).toBeGreaterThan(20); // Office sits on East outskirts of city
     expect(usesOfficeDoor).toBe(true);
 
     // Entering Bistro indoor chair must pass through Bistro front doorway
@@ -150,7 +152,7 @@ describe('3D Agents Village (Linear Boulevard + Real-Time Sky + Eco Mode)', () =
     // 1. Agent goes to Bistro for lunch -> picks up bike from dock, rides, parks at Bistro, sits inside on chair
     actor.dispatchToVenue('bistro', 18, 0, false);
     let sawRiding = false;
-    for (let i = 0; i < 400; i++) {
+    for (let i = 0; i < 600; i++) {
       actor.update(0.1, i * 0.1);
       if (actor.currentRidingVehicleId) sawRiding = true;
       if (actor.currentMode === 'at_venue') break;
@@ -175,14 +177,14 @@ describe('3D Agents Village (Linear Boulevard + Real-Time Sky + Eco Mode)', () =
     });
     expect(actor.currentInterruptedActivity?.venue).toBe('bistro');
 
-    for (let i = 0; i < 400; i++) {
+    for (let i = 0; i < 600; i++) {
       actor.update(0.1, i * 0.1);
       if (actor.currentMode === 'working_office') break;
     }
     expect(actor.currentMode).toBe('working_office');
     expect(actor.isSeated).toBe(true);
     expect(isInsideOffice(actor.currentPosition)).toBe(true);
-    // The same bicycle is now physically parked outside Central Office HQ!
+    // The same bicycle is now physically parked outside Office Campus HQ!
     const ownedAtOffice = vehicles.getOwnedVehicle('browser-agent');
     expect(ownedAtOffice?.id).toBe(ownedAtCafe!.id);
     expect(ownedAtOffice?.zone).toBe('office');
@@ -198,7 +200,7 @@ describe('3D Agents Village (Linear Boulevard + Real-Time Sky + Eco Mode)', () =
     });
     expect(actor.currentMode).toBe('heading_to_venue');
 
-    for (let i = 0; i < 400; i++) {
+    for (let i = 0; i < 600; i++) {
       actor.update(0.1, i * 0.1);
       if (actor.currentMode === 'at_venue') break;
     }
@@ -226,16 +228,18 @@ describe('3D Agents Village (Linear Boulevard + Real-Time Sky + Eco Mode)', () =
     restoredVehicles.dispose();
   });
 
-  it('physics & clearance: routes never cross water, pool has roadside setback, and clampOutOfWater guards water basins', () => {
+  it('physics & clearance: pool sits outside city East, playground sits West, routes never cross water', () => {
     const pool = WATER_OBSTACLES.find((o) => o.id === 'duck-pool')!;
     expect(pool.minZ).toBeGreaterThanOrEqual(3.5); // Generous setback from South Boulevard curb (z=1.62)
+    expect(pool.minX).toBeGreaterThan(17); // Pool sits outside city core in East outskirts
+    expect(PLAYGROUND_POS.x).toBeLessThan(-17); // Playground sits on opposite West side of city
 
     const testTrips: Array<[{ x: number; y: number; z: number }, { x: number; y: number; z: number }]> = [
-      [{ x: 0, y: 0, z: -8.3 }, { x: -1.2, y: 0.07, z: 6.9 }], // Master -> Playground
-      [{ x: -8.6, y: 0, z: -1.65 }, { x: -0.3, y: 0.07, z: 7.5 }], // West Bot -> Playground
-      [{ x: 8.6, y: 0, z: -1.65 }, { x: -2.0, y: 0.07, z: 7.5 }], // East Bot -> Playground
+      [{ x: 10.2, y: 0, z: -9.8 }, PLAYGROUND_SPOTS[0]], // Master -> West Playground
+      [{ x: -8.6, y: 0, z: -1.65 }, PLAYGROUND_SPOTS[1]], // West Bot -> West Playground
+      [{ x: 8.6, y: 0, z: -1.65 }, PLAYGROUND_SPOTS[2]], // East Bot -> West Playground
       [{ x: -4.0, y: 0, z: 2.95 }, BISTRO_SEATS[0]], // Minion -> Bistro indoor chair
-      [BISTRO_SEATS[0], { x: -1.55, y: 0.28, z: -4.0 }], // Bistro -> Office Desk
+      [BISTRO_SEATS[0], { x: OFFICE_CENTER.x - 1.55, y: 0.28, z: OFFICE_CENTER.z - 0.6 }], // Bistro -> Office Desk
     ];
 
     for (const [start, end] of testTrips) {
@@ -248,10 +252,70 @@ describe('3D Agents Village (Linear Boulevard + Real-Time Sky + Eco Mode)', () =
       }
     }
 
-    // Hard physics guard pushes points inside Duck Pool or Fountain cleanly outside
-    const clampedPool = clampOutOfWater({ x: 1.9, y: 0, z: 5.1 });
+    // Hard physics guard pushes points inside East Duck Pool or Plaza Fountain cleanly outside
+    const clampedPool = clampOutOfWater({ x: 21.2, y: 0, z: 5.2 });
     expect(isInWaterObstacle(clampedPool)).toBe(false);
     const clampedFountain = clampOutOfWater({ x: -5.6, y: 0, z: -3.4 });
     expect(isInWaterObstacle(clampedFountain)).toBe(false);
+  });
+
+  it('continuity: agent visits East Pool, walks home before sleeping (no teleport), and sits on playground swing', () => {
+    const { agentSlots } = computeVillageLayout([
+      { id: 'master', name: 'Butler Master', role: 'master', status: 'online' },
+      { id: 'memory-agent', name: 'Memory Agent', role: 'specialist', category: 'memory', status: 'online' },
+    ]);
+    const slot = agentSlots.get('memory-agent')!;
+    const vehicles = new VehicleManager();
+    const actor = new AgentActor(slot, 'Memory Agent', 'dark', vehicles);
+
+    // Initial sync as online
+    actor.syncState({
+      status: 'online',
+      isPacketActive: false,
+      hasHitl: false,
+      label: 'Memory Agent',
+      theme: 'dark',
+      phase: 'day',
+    });
+
+    // 1. Visit East Outskirts Pool viewing apron (outside wire fence!)
+    actor.dispatchToVenue('pool', 14, 0, false);
+    for (let i = 0; i < 600; i++) {
+      actor.update(0.1, i * 0.1);
+      if (actor.currentMode === 'at_venue') break;
+    }
+    expect(actor.currentMode).toBe('at_venue');
+    expect(isInWaterObstacle(actor.currentPosition)).toBe(false);
+    expect(actor.currentPosition.x).toBeGreaterThan(18.5);
+
+    // 2. Sleep triggers -> agent does NOT teleport; walks/rides home first (going_to_sleep), then enters home!
+    actor.syncState({
+      status: 'sleeping',
+      isPacketActive: false,
+      hasHitl: false,
+      label: 'Memory Agent',
+      theme: 'dark',
+      phase: 'night',
+    });
+    expect(actor.currentMode).toBe('going_to_sleep');
+    expect(actor.isActuallySleepingInside).toBe(false);
+    expect(actor.mesh.group.visible).toBe(true);
+
+    for (let i = 0; i < 600; i++) {
+      actor.update(0.1, i * 0.1);
+      if (actor.isActuallySleepingInside) break;
+    }
+    expect(actor.isActuallySleepingInside).toBe(true);
+    expect(actor.mesh.group.visible).toBe(false);
+
+    // 3. Long-idle unowned bikes left at home auto-rebalance back to open Mobility Dock bays
+    const bike = vehicles.getVehicle('bike-1')!;
+    vehicles.park(bike.id, 'home', slot.porchPos, false);
+    expect(bike.zone).toBe('home');
+    vehicles.rebalanceIdleVehicles(50, 45);
+    expect(bike.zone).toBe('dock');
+
+    actor.dispose();
+    vehicles.dispose();
   });
 });
