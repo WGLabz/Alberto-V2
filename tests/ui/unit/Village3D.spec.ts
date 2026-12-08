@@ -22,6 +22,7 @@ import {
   BISTRO_SEATS,
   PLAYGROUND_POS,
   PLAYGROUND_SPOTS,
+  ROADSIDE_BENCHES,
   computeAnalogClockAngles,
 } from '../../../ui/src/village3d/props/CommunityProp';
 import Village3DMap from '../../../ui/src/village3d/Village3DMap.vue';
@@ -489,6 +490,19 @@ describe('3D Agents Village (Linear Boulevard + Real-Time Sky + Eco Mode)', () =
     expect(bike1.zone).toBe('office'); // Stays at last parked location
     expect(bike2.ownerAgentId).toBe('browser-agent');
     expect(bike2.zone).toBe('bistro');
+
+    // 6. Agent can sit and relax on roadside benches
+    restoredActor.dispatchToVenue('bench', 10, 1, false);
+    for (let i = 0; i < 600; i++) {
+      restoredActor.update(0.1, i * 0.1);
+      if (restoredActor.currentMode === 'at_venue') break;
+    }
+    expect(restoredActor.currentMode).toBe('at_venue');
+    expect(restoredActor.isSeated).toBe(true);
+    expect(Math.hypot(
+      restoredActor.currentPosition.x - ROADSIDE_BENCHES[1].x,
+      restoredActor.currentPosition.z - ROADSIDE_BENCHES[1].z,
+    )).toBeLessThan(0.2);
 
     actor.dispose();
     restoredActor.dispose();
