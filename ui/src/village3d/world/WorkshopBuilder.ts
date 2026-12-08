@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   ENVIRONMENT_PALETTES,
   getRadialGlowTexture,
+  getSurfaceTexture,
 } from '../engine/LightingTheme';
 import { createCharacterMesh, type CharacterMeshRig } from '../entities/CharacterFactory';
 import type {
@@ -181,15 +182,21 @@ export function createToolShedWorkshop(
 
   // Concrete foundation slab
   const baseGeo = new THREE.BoxGeometry(3.5, 0.2, 2.7);
-  const baseMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+  const baseMat = new THREE.MeshLambertMaterial({
+    color: 0x334155,
+    map: getSurfaceTexture('stone'),
+  });
   const base = new THREE.Mesh(baseGeo, baseMat);
   base.position.y = 0.1;
   base.userData.hit = hit;
   group.add(base);
   disposables.push(baseGeo, baseMat);
 
-  // Main workshop walls (open front garage bay)
-  const wallMat = new THREE.MeshLambertMaterial({ color: 0x3f4a5a });
+  // Main workshop walls (open front garage bay with timber wood siding)
+  const wallMat = new THREE.MeshLambertMaterial({
+    color: 0x574c44,
+    map: getSurfaceTexture('wood'),
+  });
   const backGeo = new THREE.BoxGeometry(3.2, 1.85, 0.22);
   const backWall = new THREE.Mesh(backGeo, wallMat);
   backWall.position.set(0, 1.12, -1.05);

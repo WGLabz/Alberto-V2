@@ -23,9 +23,10 @@ import {
 import { PacketTrailSystem } from '../entities/PacketTrail';
 import { PropRegistry } from '../props/PropRegistry';
 import { BillboardProp } from '../props/BillboardProp';
-import { BISTRO_SEATS, CommunityProp } from '../props/CommunityProp';
+import { BISTRO_SEATS, CommunityProp, MINION_TOWNSHIP_POS } from '../props/CommunityProp';
 import { NatureProp } from '../props/NatureProp';
 import { AmbienceProp } from '../props/AmbienceProp';
+import { VillageAudio } from './VillageAudio';
 import type { BuildingSlot, RaycastHit, TimeOfDayPhase, VillageWorldSnapshot } from '../types';
 
 const STORY_STORAGE_KEY = 'alberto_village_story_v1';
@@ -54,11 +55,25 @@ function savePersistedStory(story: PersistedVillageStory) {
   }
 }
 
+export interface MinimapState {
+  cameraTarget: { x: number; z: number };
+  cameraYaw: number;
+  agents: Array<{
+    id: string;
+    name: string;
+    x: number;
+    z: number;
+    status: string;
+    kind: string;
+  }>;
+}
+
 export interface VillageEngineCallbacks {
   onSelect: (hit: RaycastHit) => void;
   onDoubleClick: (hit: RaycastHit) => void;
   onHover: (hit: RaycastHit | null, screenX: number, screenY: number) => void;
   onFollowChange?: (agentId: string | null) => void;
+  onMinimapUpdate?: (state: MinimapState) => void;
 }
 
 // Default & Reset: elevated panoramic vantage framing Office Campus HQ + Pool + East/Central Town & Mountains
@@ -68,6 +83,16 @@ const OFFICE_CLOSE_POS = new THREE.Vector3(OFFICE_CENTER.x + 7.5, 8.8, OFFICE_CE
 const OFFICE_CLOSE_TARGET = new THREE.Vector3(OFFICE_CENTER.x, 1.0, OFFICE_CENTER.z);
 const CITY_OVERVIEW_POS = new THREE.Vector3(2.0, 22.0, 31.0);
 const CITY_OVERVIEW_TARGET = new THREE.Vector3(2.0, 0.8, -2.0);
+const MINION_TOWNSHIP_CAM_POS = new THREE.Vector3(
+  MINION_TOWNSHIP_POS.x - 5.5,
+  16.5,
+  MINION_TOWNSHIP_POS.z + 19.5,
+);
+const MINION_TOWNSHIP_CAM_TARGET = new THREE.Vector3(
+  MINION_TOWNSHIP_POS.x,
+  0.8,
+  MINION_TOWNSHIP_POS.z,
+);
 
 interface CameraTransition {
   startPos: THREE.Vector3;
@@ -113,6 +138,8 @@ export class VillageEngine {
   private communityProp = new CommunityProp();
   private packetTrails = new PacketTrailSystem();
   private propRegistry = new PropRegistry();
+  private audio = new VillageAudio();
+  private lastMinimapTs = 0;
 
   private seatByAgent = new Map<string, number>();
   private seatRegistry: BistroSeatRegistry = {
@@ -150,6 +177,22 @@ export class VillageEngine {
   private hoverRing: THREE.Mesh;
   private hoverRingGeo: THREE.RingGeometry;
   private hoverRingMat: THREE.MeshBasicMaterial;
+  private dustGroup = new THREE.Group();
+  private dustGeo: THREE.IcosahedronGeometry;
+  private dustPuffs: Array<{
+    mesh: THREE.Mesh;
+    mat: THREE.MeshBasicMaterial;
+    age: number;
+    life: number;
+    vx: number;
+    vy: number;
+    vz: number;
+  }> = [];
+  private dustSpawnCooldown = 0;
+  private pressedKeys = new Set<string>();
+  private readonly keyPanForward = new THREE.Vector3();
+  private readonly keyPanRight = new THREE.Vector3();
+  private readonly keyPanDelta = new THREE.Vector3();
 
   private homes = new Map<string, HomeRig>();
   private actors = new Map<string, AgentActor>();
@@ -221,15 +264,18 @@ export class VillageEngine {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
 
-    // 4. OrbitControls (pan along linear boulevard + orbit + zoom)
+    // 4. OrbitControls (full interactive ground-plane pan, orbit, zoom anywhere in town!)
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.target.copy(DEFAULT_CAM_TARGET);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
-    this.controls.maxPolarAngle = Math.PI * 0.44;
-    this.controls.minPolarAngle = 0.25;
-    this.controls.minDistance = 7;
-    this.controls.maxDistance = 64;
+    this.controls.screenSpacePanning = false;
+    this.controls.panSpeed = 1.2;
+    this.controls.zoomSpeed = 1.15;
+    this.controls.maxPolarAngle = Math.PI * 0.46;
+    this.controls.minPolarAngle = 0.2;
+    this.controls.minDistance = 4.5;
+    this.controls.maxDistance = 75;
     this.controls.addEventListener('start', this.onOrbitStart);
     this.controls.addEventListener('change', this.onOrbitChange);
     this.controls.update();
@@ -269,6 +315,21 @@ export class VillageEngine {
     this.hoverRing.position.y = 0.09;
     this.hoverRing.visible = false;
 
+    // 6b. Pooled lightweight dust puffs for sprinting commuters & riding bikes/scooters
+    this.dustGeo = new THREE.IcosahedronGeometry(0.14, 0);
+    for (let i = 0; i < 16; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xe2e8f0,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(this.dustGeo, mat);
+      mesh.visible = false;
+      this.dustGroup.add(mesh);
+      this.dustPuffs.push({ mesh, mat, age: 1, life: 0.48, vx: 0, vy: 0, vz: 0 });
+    }
+
     // 7. Scene groups
     this.worldRoot.add(
       this.homesRoot,
@@ -276,6 +337,7 @@ export class VillageEngine {
       this.vehicleManager.group,
       this.propsRoot,
       this.packetTrails.group,
+      this.dustGroup,
       this.hoverRing,
     );
     this.scene.add(this.worldRoot);
@@ -311,7 +373,9 @@ export class VillageEngine {
     applyShadowFlags(this.propsRoot, true, true);
 
     // 10. Initial snapshot sync
+    this.audio.setPhase(this.currentPhase);
     this.syncSnapshot(initialSnapshot);
+    this.emitMinimapState();
 
     // 11. Real-time clock refresh every 60s (0% per-frame overhead)
     this.clockTimer = setInterval(() => {
@@ -340,6 +404,9 @@ export class VillageEngine {
 
     document.addEventListener('visibilitychange', this.onVisibilityChange);
     window.addEventListener('beforeunload', this.onBeforeUnload);
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onWindowBlur);
     const dom = this.renderer.domElement;
     dom.addEventListener('pointerdown', this.onPointerDown);
     dom.addEventListener('pointerup', this.onPointerUp);
@@ -404,6 +471,26 @@ export class VillageEngine {
     this.evaluateLoopState();
   }
 
+  setSoundEnabled(enabled: boolean) {
+    this.audio.setEnabled(enabled);
+  }
+
+  flyToWorldPoint(x: number, z: number) {
+    const target = new THREE.Vector3(
+      Math.max(-48, Math.min(48, x)),
+      0.8,
+      Math.max(-32, Math.min(30, z)),
+    );
+    const offset = this.camera.position.clone().sub(this.controls.target);
+    const desiredDist = Math.min(Math.max(offset.length(), 10.0), 18.0);
+    if (offset.lengthSq() > 0.1) {
+      offset.setLength(desiredDist);
+    } else {
+      offset.set(0, 11.0, 14.0);
+    }
+    this.flyTo(target.clone().add(offset), target, 0.45);
+  }
+
   flyTo(endPos: THREE.Vector3, endTarget: THREE.Vector3, duration = 0.45) {
     this.setFollowing(null);
     this.camTransition = {
@@ -452,6 +539,10 @@ export class VillageEngine {
     this.flyTo(OFFICE_CLOSE_POS, OFFICE_CLOSE_TARGET);
   }
 
+  focusMinions() {
+    this.flyTo(MINION_TOWNSHIP_CAM_POS, MINION_TOWNSHIP_CAM_TARGET);
+  }
+
   focusMaster() {
     if (this.actors.has('master')) {
       this.followAgent('master');
@@ -485,6 +576,7 @@ export class VillageEngine {
     this.office.setEnvironment(phase);
     this.workshop?.setEnvironment(phase);
     this.propRegistry.notifyEnvironment(phase, hour);
+    this.audio.setPhase(phase);
 
     // Refresh home window & glow spill intensities for the new sky phase
     for (const agent of this.snapshot.agents) {
@@ -613,6 +705,7 @@ export class VillageEngine {
   private isHighActivity(now: number): boolean {
     if (this.camTransition !== null) return true;
     if (this.followingAgentId !== null) return true;
+    if (this.pressedKeys.size > 0) return true;
     if (now - this.lastOrbitTs < 700) return true;
     if (this.packetTrails.hasActivePackets) return true;
     if (this.snapshot.lastHelperSpark) return true;
@@ -669,6 +762,37 @@ export class VillageEngine {
       }
     }
 
+    if (this.pressedKeys.size > 0) {
+      this.camTransition = null;
+      this.setFollowing(null);
+      this.camera.getWorldDirection(this.keyPanForward);
+      this.keyPanForward.y = 0;
+      if (this.keyPanForward.lengthSq() > 1e-4) this.keyPanForward.normalize();
+      this.keyPanRight.crossVectors(this.keyPanForward, THREE.Object3D.DEFAULT_UP).normalize();
+      this.keyPanDelta.set(0, 0, 0);
+      const panDist = dt * 16.0;
+      if (this.pressedKeys.has('w') || this.pressedKeys.has('arrowup')) {
+        this.keyPanDelta.addScaledVector(this.keyPanForward, panDist);
+      }
+      if (this.pressedKeys.has('s') || this.pressedKeys.has('arrowdown')) {
+        this.keyPanDelta.addScaledVector(this.keyPanForward, -panDist);
+      }
+      if (this.pressedKeys.has('d') || this.pressedKeys.has('arrowright')) {
+        this.keyPanDelta.addScaledVector(this.keyPanRight, panDist);
+      }
+      if (this.pressedKeys.has('a') || this.pressedKeys.has('arrowleft')) {
+        this.keyPanDelta.addScaledVector(this.keyPanRight, -panDist);
+      }
+      this.controls.target.add(this.keyPanDelta);
+      this.camera.position.add(this.keyPanDelta);
+      this.lastOrbitTs = now;
+    }
+
+    // Keep camera target cleanly inside valley bounds & above ground
+    this.controls.target.x = Math.max(-52, Math.min(52, this.controls.target.x));
+    this.controls.target.z = Math.max(-36, Math.min(34, this.controls.target.z));
+    this.controls.target.y = Math.max(0.2, Math.min(6.0, this.controls.target.y));
+
     this.controls.update();
 
     let workingCount = 0;
@@ -681,10 +805,21 @@ export class VillageEngine {
     }
 
     let anyPlayingAtPlayground = false;
+    this.dustSpawnCooldown = Math.max(0, this.dustSpawnCooldown - dt);
     for (const actor of this.actors.values()) {
       actor.update(dt, this.elapsed);
       if (actor.isPlayingAtPlayground) anyPlayingAtPlayground = true;
+      if (
+        this.dustSpawnCooldown <= 0 &&
+        actor.mesh.group.visible &&
+        actor.isMoving &&
+        (actor.isCommuting || actor.currentRidingVehicleId !== null)
+      ) {
+        this.spawnDustPuff(actor.currentPosition);
+        this.dustSpawnCooldown = 0.085;
+      }
     }
+    this.updateDustPuffs(dt);
     for (const actor of this.actors.values()) {
       actor.applySeparation(this.actors.values(), dt);
       const home = this.homes.get(actor.id);
@@ -713,8 +848,37 @@ export class VillageEngine {
       this.persistStoryNow();
     }
 
+    if (now - this.lastMinimapTs > 250) {
+      this.lastMinimapTs = now;
+      this.emitMinimapState();
+    }
+
     this.renderer.render(this.scene, this.camera);
   };
+
+  private emitMinimapState() {
+    if (!this.callbacks.onMinimapUpdate) return;
+    const statusById = new Map(this.snapshot.agents.map((a) => [a.id, a]));
+    const agents: MinimapState['agents'] = [];
+    for (const [id, actor] of this.actors.entries()) {
+      const meta = statusById.get(id);
+      agents.push({
+        id,
+        name: meta?.name ?? id,
+        x: actor.currentPosition.x,
+        z: actor.currentPosition.z,
+        status: meta?.status ?? 'online',
+        kind: actor.slot.kind,
+      });
+    }
+    const dx = this.controls.target.x - this.camera.position.x;
+    const dz = this.controls.target.z - this.camera.position.z;
+    this.callbacks.onMinimapUpdate({
+      cameraTarget: { x: this.controls.target.x, z: this.controls.target.z },
+      cameraYaw: Math.atan2(dx, -dz),
+      agents,
+    });
+  }
 
   private renderSingleFrame() {
     if (this.disposed) return;
@@ -809,9 +973,100 @@ export class VillageEngine {
     if (hit) this.callbacks.onSelect(hit);
   };
 
+  private spawnDustPuff(pos: THREE.Vector3) {
+    for (const p of this.dustPuffs) {
+      if (p.age >= p.life) {
+        p.age = 0;
+        p.life = 0.42 + Math.random() * 0.16;
+        p.mesh.position.set(
+          pos.x + (Math.random() - 0.5) * 0.22,
+          pos.y + 0.12,
+          pos.z + (Math.random() - 0.5) * 0.22,
+        );
+        p.mesh.scale.setScalar(0.55);
+        p.vx = (Math.random() - 0.5) * 0.35;
+        p.vy = 0.55 + Math.random() * 0.25;
+        p.vz = (Math.random() - 0.5) * 0.35;
+        p.mat.opacity = 0.42;
+        p.mesh.visible = true;
+        return;
+      }
+    }
+  }
+
+  private updateDustPuffs(dt: number) {
+    for (const p of this.dustPuffs) {
+      if (!p.mesh.visible) continue;
+      p.age += dt;
+      if (p.age >= p.life) {
+        p.mesh.visible = false;
+        p.mat.opacity = 0;
+        continue;
+      }
+      const t = p.age / p.life;
+      p.mesh.position.x += p.vx * dt;
+      p.mesh.position.y += p.vy * dt;
+      p.mesh.position.z += p.vz * dt;
+      p.mesh.scale.setScalar(0.55 + t * 1.15);
+      p.mat.opacity = (1 - t) * 0.42;
+    }
+  }
+
+  private onKeyDown = (ev: KeyboardEvent) => {
+    const tag = (ev.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || (ev.target as HTMLElement | null)?.isContentEditable) {
+      return;
+    }
+    const key = ev.key.toLowerCase();
+    if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
+      this.pressedKeys.add(key);
+    }
+  };
+
+  private onKeyUp = (ev: KeyboardEvent) => {
+    this.pressedKeys.delete(ev.key.toLowerCase());
+  };
+
+  private onWindowBlur = () => {
+    this.pressedKeys.clear();
+  };
+
+  private pickGroundPoint(ev: MouseEvent): THREE.Vector3 | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    this.pointerNdc.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointerNdc.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(this.pointerNdc, this.camera);
+    const hits = this.raycaster.intersectObjects(
+      [this.terrain.group, this.propsRoot, this.office.group, this.homesRoot],
+      true,
+    );
+    return hits.length > 0 ? hits[0].point.clone() : null;
+  }
+
   private onDoubleClick = (ev: MouseEvent) => {
     const hit = this.pickAtEvent(ev);
-    if (hit) this.callbacks.onDoubleClick(hit);
+    if (hit && (hit.type === 'agent' || hit.type === 'helper')) {
+      this.callbacks.onDoubleClick(hit);
+      return;
+    }
+    // Double-clicking anywhere on the ground, roads, or landmarks smoothly flies the camera right there!
+    const pt = this.pickGroundPoint(ev);
+    if (pt) {
+      const target = new THREE.Vector3(
+        Math.max(-48, Math.min(48, pt.x)),
+        Math.max(0.6, Math.min(2.5, pt.y + 0.6)),
+        Math.max(-32, Math.min(30, pt.z)),
+      );
+      const offset = this.camera.position.clone().sub(this.controls.target);
+      const desiredDist = Math.min(Math.max(offset.length(), 8.5), 14.5);
+      if (offset.lengthSq() > 0.1) {
+        offset.setLength(desiredDist);
+      } else {
+        offset.set(0, 8.5, 11.5);
+      }
+      this.flyTo(target.clone().add(offset), target, 0.5);
+    }
   };
 
   private onPointerMove = (ev: PointerEvent) => {
@@ -850,6 +1105,9 @@ export class VillageEngine {
     this.intersectionObserver?.disconnect();
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
     window.removeEventListener('beforeunload', this.onBeforeUnload);
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('blur', this.onWindowBlur);
 
     const dom = this.renderer.domElement;
     dom.removeEventListener('pointerdown', this.onPointerDown);
@@ -864,6 +1122,8 @@ export class VillageEngine {
 
     this.hoverRingGeo.dispose();
     this.hoverRingMat.dispose();
+    this.dustGeo.dispose();
+    for (const p of this.dustPuffs) p.mat.dispose();
     for (const h of this.homes.values()) h.dispose();
     for (const a of this.actors.values()) a.dispose();
     this.vehicleManager.dispose();
@@ -872,6 +1132,7 @@ export class VillageEngine {
     this.office.dispose();
     this.packetTrails.dispose();
     this.propRegistry.dispose();
+    this.audio.dispose();
     disposeSharedTextures();
 
     this.renderer.dispose();

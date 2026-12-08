@@ -100,6 +100,10 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   bakeryWalk.position.set(16.4, 0.02, 2.45);
   const bookshopWalk = new THREE.Mesh(shortWalkGeo, roadMat);
   bookshopWalk.position.set(-11.0, 0.02, 2.45);
+  // Paved Minion Township entrance road connecting South Park Lane (z = 8.6) -> Township Gateway (z = 10.0)
+  const minionGateWalk = new THREE.Mesh(shortWalkGeo, roadMat);
+  minionGateWalk.position.set(-2.0, 0.02, 9.45);
+  minionGateWalk.scale.x = 1.9;
   // Paved Pool Access Road + Viewing Apron in East Outskirts (x = 21.2)
   const poolWalkGeo = new THREE.BoxGeometry(1.3, 0.07, 2.25);
   const poolWalk = new THREE.Mesh(poolWalkGeo, roadMat);
@@ -111,7 +115,7 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   const pgWalkGeo = new THREE.BoxGeometry(1.25, 0.07, 2.65);
   const pgWalk = new THREE.Mesh(pgWalkGeo, roadMat);
   pgWalk.position.set(-20.2, 0.02, 2.88);
-  group.add(bistroWalk, bakeryWalk, bookshopWalk, poolWalk, poolApron, pgWalk);
+  group.add(bistroWalk, bakeryWalk, bookshopWalk, minionGateWalk, poolWalk, poolApron, pgWalk);
 
   // Subtle center lane stripe along Main Boulevard & Uptown Avenue
   const laneGeo = new THREE.BoxGeometry(1, 0.02, 0.08);
@@ -207,7 +211,7 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
 
     let idx = 0;
     for (const slot of slots) {
-      if (slot.kind === 'master' || idx >= MAX_DRIVES) continue;
+      if (slot.kind === 'master' || slot.kind === 'minion' || idx >= MAX_DRIVES) continue;
       const startZ = slot.porchPos.z;
       const endZ =
         startZ < -6.8
@@ -217,7 +221,7 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
             : BOULEVARD_Z + 1.55;
       const midZ = (startZ + endZ) * 0.5;
       const len = Math.max(0.8, Math.abs(endZ - startZ) + 0.45);
-      const width = slot.id === 'workshop' ? 1.45 : slot.kind === 'minion' ? 0.92 : 1.15;
+      const width = slot.id === 'workshop' ? 1.45 : 1.15;
       dummy.position.set(slot.porchPos.x, 0.02, midZ);
       dummy.rotation.set(0, 0, 0);
       dummy.scale.set(width, 1, len);

@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { Box, Eye, EyeOff, Pause, Play, RotateCcw, Sun, Wrench } from 'lucide-vue-next';
+import { Box, Eye, EyeOff, Pause, Play, RotateCcw, Sun, Volume2, VolumeX, Wrench } from 'lucide-vue-next';
 import { useUiStore } from '@/stores/ui';
 import { useVillageWs, type ActivePacket, type VillageAgent } from '@/composables/useVillageWs';
 import type { HelperSummary, RaycastHit, SkyMode, VillageWorldSnapshot } from './types';
-import type { VillageEngine } from './engine/VillageEngine';
+import type { MinimapState, VillageEngine } from './engine/VillageEngine';
 
 const VISIBILITY_STORAGE_KEY = 'alberto_village_3d_visible_v1';
 const SKY_MODE_CYCLE: SkyMode[] = ['auto', 'day', 'dusk', 'night', 'dawn'];
@@ -41,6 +41,38 @@ const loading3D = ref(false);
 const hoverTooltip = ref<{ hit: RaycastHit; x: number; y: number } | null>(null);
 const followingAgentId = ref<string | null>(null);
 const lastClickedAgentId = ref<string | null>(null);
+const soundEnabled = ref(false);
+const minimap = ref<MinimapState | null>(null);
+
+const MINIMAP_MIN_X = -42;
+const MINIMAP_MAX_X = 42;
+const MINIMAP_MIN_Z = -24;
+const MINIMAP_MAX_Z = 28;
+
+function mapX(x: number): number {
+  return ((x - MINIMAP_MIN_X) / (MINIMAP_MAX_X - MINIMAP_MIN_X)) * 160;
+}
+
+function mapZ(z: number): number {
+  return ((z - MINIMAP_MIN_Z) / (MINIMAP_MAX_Z - MINIMAP_MIN_Z)) * 100;
+}
+
+function onMinimapClick(ev: MouseEvent) {
+  const el = ev.currentTarget as SVGSVGElement | null;
+  if (!el || !engine) return;
+  const rect = el.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return;
+  const u = (ev.clientX - rect.left) / rect.width;
+  const v = (ev.clientY - rect.top) / rect.height;
+  const wx = MINIMAP_MIN_X + u * (MINIMAP_MAX_X - MINIMAP_MIN_X);
+  const wz = MINIMAP_MIN_Z + v * (MINIMAP_MAX_Z - MINIMAP_MIN_Z);
+  engine.flyToWorldPoint(wx, wz);
+}
+
+function toggleSound() {
+  soundEnabled.value = !soundEnabled.value;
+  engine?.setSoundEnabled(soundEnabled.value);
+}
 
 let engine: VillageEngine | null = null;
 let mountToken = 0;
@@ -136,8 +168,12 @@ async function mountEngine() {
       onFollowChange: (id) => {
         followingAgentId.value = id;
       },
+      onMinimapUpdate: (state) => {
+        minimap.value = state;
+      },
     });
     engine.setPaused(paused.value);
+    engine.setSoundEnabled(soundEnabled.value);
   } catch (err) {
     webglError.value = (err as Error).message || 'Failed to initialize 3D Village';
   } finally {
@@ -179,6 +215,10 @@ function focusOverview() {
 
 function focusOffice() {
   engine?.focusOffice();
+}
+
+function focusMinions() {
+  engine?.focusMinions();
 }
 
 function focusMaster() {
@@ -316,6 +356,18 @@ onUnmounted(() => {
         v-if="show3D && !webglError"
         type="button"
         class="hud-btn"
+        :class="{ primary: soundEnabled }"
+        :title="soundEnabled ? 'Mute ambient village soundscape' : 'Enable ambient birds, crickets & clocktower chime'"
+        @click="toggleSound"
+      >
+        <Volume2 v-if="soundEnabled" :size="12" />
+        <VolumeX v-else :size="12" />
+      </button>
+
+      <button
+        v-if="show3D && !webglError"
+        type="button"
+        class="hud-btn"
         :title="paused ? 'Resume 3D animation' : 'Pause 3D animation'"
         @click="togglePause"
       >
@@ -354,6 +406,9 @@ onUnmounted(() => {
       <button type="button" class="hud-btn" title="Focus Office Campus HQ (default)" @click="focusOffice">
         Office
       </button>
+      <button type="button" class="hud-btn" title="Focus Minion Township quarter" @click="focusMinions">
+        Minions
+      </button>
       <button
         type="button"
         class="hud-btn"
@@ -388,6 +443,58 @@ onUnmounted(() => {
         <Sun :size="12" />
         <span>{{ skyMode === 'auto' ? 'Auto Sky' : skyMode.toUpperCase() }}</span>
       </button>
+    </div>
+
+    <!-- Interactive Mini-Map / Compass (click anywhere to teleport camera) -->
+    <div
+      v-if="show3D && !webglError && minimap"
+      class="minimap-card"
+      title="Click anywhere on radar to fly camera there"
+    >
+      <div class="minimap-head mono">
+        <span>TOWN RADAR</span>
+        <span
+          class="compass-n"
+          :style="{ transform: `rotate(${(-minimap.cameraYaw * 180) / Math.PI}deg)` }"
+          title="North compass"
+        >
+          N↑
+        </span>
+      </div>
+      <svg
+        class="minimap-svg"
+        viewBox="0 0 160 100"
+        role="img"
+        aria-label="Interactive village mini-map"
+        @click="onMinimapClick"
+      >
+        <!-- Main roads -->
+        <line :x1="mapX(-40)" :y1="mapZ(0)" :x2="mapX(40)" :y2="mapZ(0)" class="mm-road" stroke-width="3.5" />
+        <line :x1="mapX(-26)" :y1="mapZ(-8.2)" :x2="mapX(26)" :y2="mapZ(-8.2)" class="mm-road" stroke-width="2" />
+        <line :x1="mapX(-14.2)" :y1="mapZ(-8.2)" :x2="mapX(-14.2)" :y2="mapZ(8.6)" class="mm-road" stroke-width="2" />
+        <line :x1="mapX(13.2)" :y1="mapZ(-8.2)" :x2="mapX(13.2)" :y2="mapZ(8.6)" class="mm-road" stroke-width="2" />
+        <line :x1="mapX(-14.2)" :y1="mapZ(8.6)" :x2="mapX(13.2)" :y2="mapZ(8.6)" class="mm-road" stroke-width="2" />
+        <!-- Key zones -->
+        <rect :x="mapX(21.0)" :y="mapZ(-6.8)" :width="mapX(28.0) - mapX(21.0)" :height="mapZ(-2.0) - mapZ(-6.8)" class="mm-office" rx="1.5" />
+        <rect :x="mapX(-16.0)" :y="mapZ(10.0)" :width="mapX(12.0) - mapX(-16.0)" :height="mapZ(25.0) - mapZ(10.0)" class="mm-minions" rx="2" />
+        <circle :cx="mapX(9.4)" :cy="mapZ(4.4)" r="2.2" class="mm-venue" />
+        <circle :cx="mapX(-20.2)" :cy="mapZ(5.6)" r="2.2" class="mm-venue" />
+        <circle :cx="mapX(21.2)" :cy="mapZ(5.2)" r="2.2" class="mm-pool" />
+        <!-- Live agent dots -->
+        <circle
+          v-for="a in minimap.agents"
+          :key="a.id"
+          :cx="mapX(a.x)"
+          :cy="mapZ(a.z)"
+          :r="a.kind === 'master' ? 3.2 : 2.3"
+          class="mm-agent"
+          :class="a.status"
+        >
+          <title>{{ a.name }} ({{ a.status }})</title>
+        </circle>
+        <!-- Current camera focus reticle -->
+        <circle :cx="mapX(minimap.cameraTarget.x)" :cy="mapZ(minimap.cameraTarget.z)" r="4.5" class="mm-cam" />
+      </svg>
     </div>
 
     <!-- Bottom-Right Tool Shed HUD (sparks on helper.invoked) -->
@@ -675,5 +782,69 @@ onUnmounted(() => {
   border-color: var(--status-working);
   color: var(--text-primary);
   box-shadow: 0 0 14px rgba(56, 189, 248, 0.55);
+}
+.minimap-card {
+  position: absolute;
+  bottom: 48px;
+  right: var(--space-3);
+  z-index: 10;
+  width: 168px;
+  padding: 5px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+}
+.minimap-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 9px;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+  margin-bottom: 4px;
+  padding: 0 2px;
+}
+.compass-n {
+  display: inline-block;
+  color: var(--accent-primary);
+  font-weight: 700;
+  transition: transform 150ms linear;
+}
+.minimap-svg {
+  display: block;
+  width: 100%;
+  height: 98px;
+  border-radius: 4px;
+  background: var(--bg-canvas);
+  cursor: crosshair;
+}
+.mm-road {
+  stroke: var(--border-default);
+  stroke-linecap: round;
+}
+.mm-office {
+  fill: rgba(56, 189, 248, 0.28);
+  stroke: var(--status-working);
+  stroke-width: 1;
+}
+.mm-minions {
+  fill: rgba(168, 85, 247, 0.22);
+  stroke: #a855f7;
+  stroke-width: 1;
+}
+.mm-venue { fill: #f59e0b; }
+.mm-pool { fill: #38bdf8; }
+.mm-agent { stroke: var(--bg-canvas); stroke-width: 0.8; }
+.mm-agent.online { fill: var(--status-online); }
+.mm-agent.working { fill: var(--status-working); }
+.mm-agent.input_required { fill: var(--status-approval); }
+.mm-agent.sleeping,
+.mm-agent.offline { fill: var(--status-offline); }
+.mm-cam {
+  fill: none;
+  stroke: var(--accent-primary);
+  stroke-width: 1.3;
+  stroke-dasharray: 2 2;
 }
 </style>

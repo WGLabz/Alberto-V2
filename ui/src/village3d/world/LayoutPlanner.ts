@@ -105,6 +105,9 @@ export function isInsideBistro(p: Pick<Vec3Tuple, 'x' | 'z'>): boolean {
   return p.x >= 7.55 && p.x <= 11.25 && p.z >= 3.1 && p.z <= 5.75;
 }
 
+export const MINION_GATE_X = -2.0;
+export const MINION_AVE_Z = 14.5;
+
 export function isInsidePlayground(p: Pick<Vec3Tuple, 'x' | 'z'>): boolean {
   return p.x >= -22.7 && p.x <= -17.7 && p.z >= 4.05 && p.z <= 7.4;
 }
@@ -163,8 +166,31 @@ export function buildRoadRoute(
 
   const fromNorth = cur.z <= -6.8;
   const toNorth = to.z <= -6.8;
+  const fromSouthTownship = cur.z >= 9.6;
+  const toSouthTownship = to.z >= 9.6;
 
-  // 2. Both on Uptown Avenue -> stay on Uptown Avenue
+  // 2. Both inside South Minion Township -> travel along internal Minion Avenue
+  if (fromSouthTownship && toSouthTownship) {
+    if (Math.abs(cur.x - to.x) > 0.4) {
+      push(cur.x, 0, MINION_AVE_Z);
+      push(to.x, 0, MINION_AVE_Z);
+    }
+    push(to.x, to.y, to.z);
+    return raw;
+  }
+
+  // 2b. Leaving South Minion Township -> exit via Minion Avenue -> Township Gate -> South Park Lane -> Cross Street -> Boulevard
+  if (fromSouthTownship) {
+    push(cur.x, 0, MINION_AVE_Z);
+    push(MINION_GATE_X, 0, MINION_AVE_Z);
+    push(MINION_GATE_X, 0, SOUTH_PARK_LANE_Z);
+    const crossX = to.x >= 0 ? EAST_CROSS_ST_X : WEST_CROSS_ST_X;
+    push(crossX, 0, SOUTH_PARK_LANE_Z);
+    push(crossX, 0, laneZ);
+    cur = { x: crossX, y: 0, z: laneZ };
+  }
+
+  // 2c. Both on Uptown Avenue -> stay on Uptown Avenue
   if (fromNorth && toNorth) {
     if (Math.abs(cur.x - to.x) > 0.4) {
       push(cur.x, 0, UPTOWN_AVE_Z);
@@ -223,6 +249,18 @@ export function buildRoadRoute(
     return raw;
   }
 
+  // 5b. Heading into South Minion Township -> Cross Street -> South Park Lane -> Township Gate -> Minion Avenue
+  if (toSouthTownship) {
+    const crossX = cur.x >= 0 ? EAST_CROSS_ST_X : WEST_CROSS_ST_X;
+    push(crossX, 0, laneZ);
+    push(crossX, 0, SOUTH_PARK_LANE_Z);
+    push(MINION_GATE_X, 0, SOUTH_PARK_LANE_Z);
+    push(MINION_GATE_X, 0, MINION_AVE_Z);
+    push(to.x, 0, MINION_AVE_Z);
+    push(to.x, to.y, to.z);
+    return raw;
+  }
+
   // 6. Travel East-West along Main Boulevard to destination's paved footpath
   if (Math.abs(cur.x - destAccessX) > 0.35) {
     push(destAccessX, 0, laneZ);
@@ -247,7 +285,7 @@ export function buildRoadRoute(
 
 export function classifyAgentKind(agent: Pick<VillageAgent, 'id' | 'role' | 'category'>): AgentKind {
   if (agent.id === 'master' || agent.role === 'master') return 'master';
-  if (agent.category === 'minion') return 'minion';
+  if (agent.category === 'minion' || agent.role === 'minion' || agent.id.includes('minion')) return 'minion';
   if (agent.id.includes('browser') || agent.category === 'browser') return 'browser';
   if (agent.id.includes('memory') || agent.category === 'memory') return 'memory';
   return 'bot';
@@ -280,10 +318,12 @@ export function computeVillageLayout(
 
   const master =
     agents.find((a) => a.id === 'master' || a.role === 'master') ?? null;
+  const isMinionAgent = (a: VillageAgent) =>
+    a.category === 'minion' || a.role === 'minion' || a.id.includes('minion');
   const bots = agents.filter(
-    (a) => a.id !== 'master' && a.role !== 'master' && a.category !== 'minion',
+    (a) => a.id !== 'master' && a.role !== 'master' && !isMinionAgent(a),
   );
-  const minions = agents.filter((a) => a.category === 'minion');
+  const minions = agents.filter(isMinionAgent);
 
   let maxAbsX = 12;
 
@@ -300,7 +340,8 @@ export function computeVillageLayout(
     });
   }
 
-  // 2. Bots — First pair on Main Boulevard North Row (x = ±8.6), additional bots along Uptown Avenue!
+  // 2. Bots — First pair on Main Boulevard North Row (x = ±8.6), next 5 along Uptown Ave,
+  // additional bots expand cleanly outward East/West along Uptown Ave (zero collisions with civic buildings!)
   const uptownBotXs = [-9.5, -5.5, 4.5, -13.5, 16.5];
   bots.forEach((bot, idx) => {
     let x: number;
@@ -310,9 +351,15 @@ export function computeVillageLayout(
       x = idx === 0 ? -8.6 : 8.6;
       homeZ = -3.6;
       porchZ = -1.65;
+    } else if (idx - 2 < uptownBotXs.length) {
+      x = uptownBotXs[idx - 2];
+      homeZ = -11.6;
+      porchZ = -9.6;
     } else {
-      const ui = idx - 2;
-      x = uptownBotXs[ui % uptownBotXs.length] + Math.floor(ui / uptownBotXs.length) * 3.5;
+      const extra = idx - 2 - uptownBotXs.length;
+      const side = extra % 2 === 0 ? 1 : -1;
+      const step = Math.floor(extra / 2);
+      x = side * (25.6 + step * 3.2);
       homeZ = -11.6;
       porchZ = -9.6;
     }
@@ -328,17 +375,32 @@ export function computeVillageLayout(
     });
   });
 
-  // 3. Minions — Linear South-West Row expanding cleanly West along Boulevard
+  // 3. Minions — Expanded 28x15 Minion Township District South of South Park Lane (x ∈ [-16.0, +12.0], z ∈ [10.0, 25.0])
+  // 4 clean rows across 2 parallel avenues (z = 14.5 & z = 21.0), 6 columns per row = 24 plots before expanding further South!
+  const minionColXs = [-5.4, 1.4, -8.8, 4.8, -12.2, 8.2];
+  const minionRows: ReadonlyArray<{ homeZ: number; porchZ: number; facing: number }> = [
+    { homeZ: 11.8, porchZ: 13.2, facing: 0 },
+    { homeZ: 17.2, porchZ: 15.8, facing: Math.PI },
+    { homeZ: 18.8, porchZ: 20.1, facing: 0 },
+    { homeZ: 23.4, porchZ: 22.0, facing: Math.PI },
+  ];
   minions.forEach((mn, idx) => {
-    const x = -4.0 - idx * 2.65;
+    const perBlock = minionColXs.length * minionRows.length;
+    const block = Math.floor(idx / perBlock);
+    const inBlock = idx % perBlock;
+    const rowIdx = inBlock % minionRows.length;
+    const colIdx = Math.floor(inBlock / minionRows.length);
+    const x = minionColXs[colIdx];
+    const row = minionRows[rowIdx];
+    const extraZ = block * 13.5;
     maxAbsX = Math.max(maxAbsX, Math.abs(x));
-    const homePos: Vec3Tuple = { x, y: 0, z: 4.3 };
+    const homePos: Vec3Tuple = { x, y: 0, z: row.homeZ + extraZ };
     agentSlots.set(mn.id, {
       id: mn.id,
       kind: 'minion',
       homePos,
-      porchPos: { x, y: 0, z: 2.95 },
-      facingAngle: Math.PI, // Facing North onto Boulevard
+      porchPos: { x, y: 0, z: row.porchZ + extraZ },
+      facingAngle: row.facing,
       officeDeskPos: OFFICE_DESK_SLOTS[1 + ((bots.length + idx) % (OFFICE_DESK_SLOTS.length - 1))],
     });
   });

@@ -133,6 +133,17 @@ export class AmbienceProp implements VillageProp {
       [29.2, 1.82, Math.PI],
       [-1.72, -7.2, Math.PI / 2],   // Royal Ave West -> overhangs East (+X)
       [1.72, -7.2, -Math.PI / 2],   // Royal Ave East -> overhangs West (-X)
+      // Minion Township Gateway & dual Minion Avenues streetlamps
+      [-4.2, 9.6, 0],
+      [0.2, 9.6, 0],
+      [-11.5, 13.4, 0],
+      [7.5, 13.4, 0],
+      [-6.5, 15.6, Math.PI],
+      [2.5, 15.6, Math.PI],
+      [-11.5, 19.9, 0],
+      [7.5, 19.9, 0],
+      [-6.5, 22.1, Math.PI],
+      [2.5, 22.1, Math.PI],
     ];
 
     const ironMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });

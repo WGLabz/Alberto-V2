@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   ENVIRONMENT_PALETTES,
   getRadialGlowTexture,
+  getSurfaceTexture,
 } from '../engine/LightingTheme';
 import { OFFICE_CENTER } from './LayoutPlanner';
 import type { RaycastHit, TimeOfDayPhase } from '../types';
@@ -51,7 +52,10 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
   const disposables: Array<{ dispose(): void }> = [];
 
   const baseGeo = new THREE.BoxGeometry(5.2, 0.28, 3.8);
-  const baseMat = new THREE.MeshLambertMaterial({ color: 0x2c384a });
+  const baseMat = new THREE.MeshLambertMaterial({
+    color: 0x2c384a,
+    map: getSurfaceTexture('stone'),
+  });
   const base = new THREE.Mesh(baseGeo, baseMat);
   base.position.y = 0.14;
   base.userData.hit = hit;
@@ -78,7 +82,10 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
   disposables.push(glowGeo, glowMat);
 
   const pillarGeo = new THREE.BoxGeometry(0.26, 2.25, 0.26);
-  const pillarMat = new THREE.MeshLambertMaterial({ color: 0x43536b });
+  const pillarMat = new THREE.MeshLambertMaterial({
+    color: 0x43536b,
+    map: getSurfaceTexture('metal_panel'),
+  });
   const pillarCoords: Array<[number, number]> = [
     [-2.4, -1.7],
     [2.4, -1.7],
@@ -165,7 +172,10 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
   );
 
   // Office Campus Perimeter Boundary Wall & Fence (open front gate at z = +2.45, x ∈ [-1.2, +1.2])
-  const boundCurbMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
+  const boundCurbMat = new THREE.MeshLambertMaterial({
+    color: 0x475569,
+    map: getSurfaceTexture('stone'),
+  });
   const boundRailMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
   const gateGlowMat = new THREE.MeshLambertMaterial({
     color: 0x38bdf8,
@@ -273,7 +283,10 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
   disposables.push(holoGeo, holoMat);
 
   const roofGeo = new THREE.BoxGeometry(5.55, 0.3, 4.15);
-  const roofMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+  const roofMat = new THREE.MeshLambertMaterial({
+    color: 0x1e293b,
+    map: getSurfaceTexture('metal_panel'),
+  });
   const roof = new THREE.Mesh(roofGeo, roofMat);
   roof.position.y = 2.6;
   roof.userData.hit = hit;

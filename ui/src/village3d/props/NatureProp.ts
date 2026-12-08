@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ENVIRONMENT_PALETTES } from '../engine/LightingTheme';
+import { ENVIRONMENT_PALETTES, getSurfaceTexture } from '../engine/LightingTheme';
 import type { PropMountContext, TimeOfDayPhase, VillageProp } from '../types';
 
 /**
@@ -116,7 +116,7 @@ export class NatureProp implements VillageProp {
   private critters: Array<{
     group: THREE.Group;
     tail?: THREE.Mesh;
-    kind: 'dog' | 'bunny' | 'sheep';
+    kind: 'dog' | 'bunny' | 'sheep' | 'chicken';
     cx: number;
     cz: number;
     radius: number;
@@ -225,14 +225,13 @@ export class NatureProp implements VillageProp {
       [25.8, 2.6, 1.15],
       [24.5, 8.6, 1.25],
       [17.2, 10.4, 1.16],
-      // South park & woodland belt
-      [-10.8, 9.4, 1.1],
-      [-3.5, 10.8, 1.15],
-      [4.2, 10.6, 1.12],
-      [10.8, 9.6, 1.08],
-      [0.4, 13.5, 1.26],
-      [-9.2, 13.8, 1.2],
-      [9.6, 13.6, 1.22],
+      // South park & woodland belt (clear of expanded Minion Township x ∈ [-16.5, +12.5], z ∈ [9.5, 25.5])
+      [14.8, 12.6, 1.15],
+      [14.2, 18.2, 1.22],
+      [-18.2, 13.8, 1.18],
+      [-18.0, 20.2, 1.22],
+      [-2.0, 27.4, 1.24],
+      [7.5, 27.2, 1.2],
     ];
 
     // Procedurally extend deep oak woodland ring out to r = 52 (same single InstancedMesh draw call!)
@@ -244,6 +243,7 @@ export class NatureProp implements VillageProp {
       if (oz < -20.5) continue; // Keep clear of mountain cliffs
       if (Math.abs(oz) < 3.0) continue; // Keep extended forest highway corridor clear!
       if (Math.abs(oz + 8.2) < 2.2 && Math.abs(ox) < 27.0) continue; // Keep Uptown Ave clear
+      if (ox > -17.5 && ox < 13.5 && oz > 9.2 && oz < 26.5) continue; // Keep Expanded Minion Township clear
       if (ox > 19.5 && ox < 29.5 && oz > -8.2 && oz < -0.5) continue; // Keep East Outskirts Office Campus clear
       if (ox > 18.2 && ox < 24.2 && oz > 1.5 && oz < 7.8) continue; // Keep East Pool clear
       if (ox > -23.7 && ox < -17.0 && oz > 1.5 && oz < 8.0) continue; // Keep West Playground clear
@@ -323,13 +323,13 @@ export class NatureProp implements VillageProp {
       [25.2, 5.4, 1.28],
       [22.6, 11.2, 1.24],
       [19.2, 12.0, 1.2],
-      // South woodland perimeter
-      [-14.6, 10.2, 1.15],
-      [-6.8, 12.4, 1.12],
-      [6.4, 12.2, 1.14],
-      [14.6, 10.4, 1.12],
-      [-13.5, 14.5, 1.28],
-      [13.5, 14.5, 1.26],
+      // South woodland perimeter (clear of expanded Minion Township x ∈ [-16.5, +12.5], z ∈ [9.5, 25.5])
+      [-18.2, 11.4, 1.15],
+      [15.6, 11.4, 1.12],
+      [-18.5, 17.8, 1.28],
+      [15.4, 17.6, 1.26],
+      [-9.5, 27.6, 1.24],
+      [5.5, 27.8, 1.22],
     ];
 
     // Procedurally extend deep alpine pine forest across foothills & 360° outskirts (zero extra draw calls!)
@@ -341,6 +341,7 @@ export class NatureProp implements VillageProp {
       if (pz < -24.5) continue;
       if (Math.abs(pz) < 3.0) continue; // Keep extended forest highway corridor clear!
       if (Math.abs(pz + 8.2) < 2.2 && Math.abs(px) < 27.0) continue; // Keep Uptown Ave clear
+      if (px > -17.5 && px < 13.5 && pz > 9.2 && pz < 26.5) continue; // Keep Expanded Minion Township clear
       if (px > 19.5 && px < 29.5 && pz > -8.2 && pz < -0.5) continue; // Keep Office Campus clear
       if (px > 18.2 && px < 24.2 && pz > 1.5 && pz < 7.8) continue;
       if (px > -23.7 && px < -17.0 && pz > 1.5 && pz < 8.0) continue;
@@ -805,13 +806,15 @@ export class NatureProp implements VillageProp {
       this.critters.push({ group: sg, kind: 'sheep', cx: sx, cz: sz, radius: 0.9, speed: 0.22, phase: ph });
     }
 
-    // 2 Hopping Park Bunnies near Playground & South Meadow
+    // Hopping Park Bunnies near Playground, South Meadow & Minion Township Playground!
     const bunnyGeo = new THREE.BoxGeometry(0.18, 0.16, 0.24);
     const bunnyEarGeo = new THREE.BoxGeometry(0.05, 0.14, 0.05);
     const bunnyMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0 });
     const bunnyPlots: Array<[number, number, number]> = [
       [-16.8, 3.2, 0.7],
       [6.2, 8.4, 3.1],
+      [-5.1, 16.4, 1.4],
+      [-2.8, 17.6, 4.2],
     ];
     for (const [bx, bz, ph] of bunnyPlots) {
       const bg = new THREE.Group();
@@ -823,8 +826,50 @@ export class NatureProp implements VillageProp {
       eR.position.set(0.05, 0.22, 0.06);
       bg.add(bb, eL, eR);
       this.group.add(bg);
-      this.critters.push({ group: bg, kind: 'bunny', cx: bx, cz: bz, radius: 0.85, speed: 0.45, phase: ph });
+      this.critters.push({ group: bg, kind: 'bunny', cx: bx, cz: bz, radius: 0.75, speed: 0.45, phase: ph });
     }
+
+    // 3 Strutting Chickens pecking around Minion Township & Mini-Playground!
+    const chickBodyGeo = new THREE.BoxGeometry(0.16, 0.14, 0.2);
+    const chickHeadGeo = new THREE.BoxGeometry(0.1, 0.1, 0.1);
+    const chickBeakGeo = new THREE.ConeGeometry(0.03, 0.07, 4);
+    chickBeakGeo.rotateX(Math.PI / 2);
+    const chickCombGeo = new THREE.BoxGeometry(0.03, 0.05, 0.07);
+    const chickWhiteMat = new THREE.MeshLambertMaterial({ color: 0xfefce8 });
+    const chickAmberMat = new THREE.MeshLambertMaterial({ color: 0xd97706 });
+    const chickCombMat = new THREE.MeshLambertMaterial({ color: 0xef4444 });
+    const chickBeakMat = new THREE.MeshLambertMaterial({ color: 0xf59e0b });
+    const chickenPlots: Array<[number, number, number, boolean]> = [
+      [-4.2, 16.1, 0.4, true],
+      [-3.1, 15.6, 2.3, false],
+      [-5.6, 15.5, 4.5, true],
+    ];
+    for (const [cx, cz, ph, isWhite] of chickenPlots) {
+      const cg = new THREE.Group();
+      const featherMat = isWhite ? chickWhiteMat : chickAmberMat;
+      const cb = new THREE.Mesh(chickBodyGeo, featherMat);
+      cb.position.y = 0.13;
+      const ch = new THREE.Mesh(chickHeadGeo, featherMat);
+      ch.position.set(0, 0.23, 0.11);
+      const beak = new THREE.Mesh(chickBeakGeo, chickBeakMat);
+      beak.position.set(0, 0.22, 0.18);
+      const comb = new THREE.Mesh(chickCombGeo, chickCombMat);
+      comb.position.set(0, 0.3, 0.11);
+      cg.add(cb, ch, beak, comb);
+      this.group.add(cg);
+      this.critters.push({ group: cg, kind: 'chicken', cx, cz, radius: 0.65, speed: 0.58, phase: ph });
+    }
+
+    this.disposables.push(
+      chickBodyGeo,
+      chickHeadGeo,
+      chickBeakGeo,
+      chickCombGeo,
+      chickWhiteMat,
+      chickAmberMat,
+      chickCombMat,
+      chickBeakMat,
+    );
 
     this.disposables.push(
       dogMat,
@@ -848,8 +893,14 @@ export class NatureProp implements VillageProp {
   private mountHighwayTunnels(palette: (typeof ENVIRONMENT_PALETTES)[TimeOfDayPhase]) {
     // Twin stone-arched hillside highway tunnels at West (-36) & East (+36) ends of Main Boulevard (z = 0).
     // Cars & motorbikes enter the dark arched bore and emerge cleanly from the opposite valley pass!
-    const stoneMat = new THREE.MeshLambertMaterial({ color: 0x64748b });
-    const trimStoneMat = new THREE.MeshLambertMaterial({ color: 0x94a3b8 });
+    const stoneMat = new THREE.MeshLambertMaterial({
+      color: 0x64748b,
+      map: getSurfaceTexture('stone'),
+    });
+    const trimStoneMat = new THREE.MeshLambertMaterial({
+      color: 0x94a3b8,
+      map: getSurfaceTexture('stone'),
+    });
     const interiorMat = new THREE.MeshLambertMaterial({
       color: 0x0f172a,
       side: THREE.DoubleSide,
@@ -1068,9 +1119,19 @@ export class NatureProp implements VillageProp {
       const z = c.cz + Math.sin(a) * c.radius;
       const dx = -Math.sin(a) * c.radius;
       const dz = Math.cos(a) * c.radius;
-      const hop = c.kind === 'bunny' ? Math.abs(Math.sin(elapsed * 4.5 + c.phase)) * 0.18 : c.kind === 'dog' ? Math.abs(Math.sin(elapsed * 7.0)) * 0.05 : 0;
-      c.group.position.set(x, hop, z);
+      const hop =
+        c.kind === 'bunny'
+          ? Math.abs(Math.sin(elapsed * 4.5 + c.phase)) * 0.18
+          : c.kind === 'chicken'
+            ? Math.abs(Math.sin(elapsed * 8.0 + c.phase)) * 0.05
+            : c.kind === 'dog'
+              ? Math.abs(Math.sin(elapsed * 7.0)) * 0.05
+              : 0;
+      c.group.position.set(x, c.kind === 'chicken' || (c.kind === 'bunny' && c.cz > 12) ? 0.08 + hop : hop, z);
       c.group.rotation.y = Math.atan2(dx, dz);
+      if (c.kind === 'chicken') {
+        c.group.rotation.x = Math.max(0, Math.sin(elapsed * 3.2 + c.phase * 2)) * 0.28;
+      }
       if (c.tail) {
         c.tail.rotation.z = Math.sin(elapsed * 12.0) * 0.45;
       }

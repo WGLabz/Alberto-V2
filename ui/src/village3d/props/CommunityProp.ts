@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import {
   ENVIRONMENT_PALETTES,
   getRadialGlowTexture,
+  getSurfaceTexture,
+  type SurfaceTextureKind,
 } from '../engine/LightingTheme';
 import { OFFICE_CENTER, OFFICE_DOOR_POS } from '../world/LayoutPlanner';
 import type { PropMountContext, RaycastHit, TimeOfDayPhase, VillageProp } from '../types';
@@ -88,6 +90,30 @@ export const BOOKSHOP_SPOTS: ReadonlyArray<VenueSpot> = [
 ];
 
 export const MOBILITY_DOCK_POS = { x: -2.5, y: 0, z: 2.25 } as const;
+export const MINION_TOWNSHIP_POS = { x: -2.0, y: 0, z: 17.5 } as const;
+
+// Shared roadside bench spots (used both by instanced bench geometry and AgentActor sitting visits!)
+export const ROADSIDE_BENCHES: ReadonlyArray<VenueSpot> = [
+  // Main Boulevard North curb (facing South toward road, yaw = 0)
+  { x: -16.1, y: 0.02, z: -2.02, facingAngle: 0, sit: true, indoor: false },
+  { x: -1.6, y: 0.02, z: -2.02, facingAngle: 0, sit: true, indoor: false },
+  { x: 1.6, y: 0.02, z: -2.02, facingAngle: 0, sit: true, indoor: false },
+  { x: 15.2, y: 0.02, z: -2.02, facingAngle: 0, sit: true, indoor: false },
+  { x: 20.0, y: 0.02, z: -2.02, facingAngle: 0, sit: true, indoor: false },
+  // Main Boulevard South curb (facing North toward road, yaw = Math.PI)
+  { x: -16.2, y: 0.02, z: 2.02, facingAngle: Math.PI, sit: true, indoor: false },
+  { x: 1.5, y: 0.02, z: 2.02, facingAngle: Math.PI, sit: true, indoor: false },
+  { x: 3.4, y: 0.02, z: 2.02, facingAngle: Math.PI, sit: true, indoor: false },
+  { x: 25.4, y: 0.02, z: 2.02, facingAngle: Math.PI, sit: true, indoor: false },
+  // Uptown Avenue South curb (facing North toward Uptown Ave, yaw = Math.PI)
+  { x: -1.5, y: 0.02, z: -6.75, facingAngle: Math.PI, sit: true, indoor: false },
+  { x: 1.5, y: 0.02, z: -6.75, facingAngle: Math.PI, sit: true, indoor: false },
+  // Minion Township Central Plaza benches (so Master, Bots & Minions visit and relax in Minion Township!)
+  { x: -4.0, y: 0.08, z: 13.45, facingAngle: 0, sit: true, indoor: false },
+  { x: 0.0, y: 0.08, z: 13.45, facingAngle: 0, sit: true, indoor: false },
+  { x: -4.0, y: 0.08, z: 19.95, facingAngle: 0, sit: true, indoor: false },
+  { x: 0.0, y: 0.08, z: 19.95, facingAngle: 0, sit: true, indoor: false },
+];
 
 function createShopSignTexture(
   text: string,
@@ -151,6 +177,7 @@ export class CommunityProp implements VillageProp {
   private group = new THREE.Group();
   private shopWinMats: THREE.MeshLambertMaterial[] = [];
   private shopSpillMats: THREE.MeshBasicMaterial[] = [];
+  private fairyBulbMat: THREE.MeshLambertMaterial | null = null;
   private swingLeft: THREE.Group | null = null;
   private swingRight: THREE.Group | null = null;
   private seesawBeam: THREE.Mesh | null = null;
@@ -209,6 +236,7 @@ export class CommunityProp implements VillageProp {
       signText: 'BAKERY',
       pos: BAKERY_POS,
       wallColor: 0xd97757,
+      wallTex: 'stucco',
       awningA: 0x34d399,
       awningB: 0xfef3c7,
       signBg: '#1C2B26',
@@ -222,6 +250,7 @@ export class CommunityProp implements VillageProp {
       signText: 'BOOKSHOP',
       pos: BOOKSHOP_POS,
       wallColor: 0x1e4e5f,
+      wallTex: 'wood',
       awningA: 0x38bdf8,
       awningB: 0xe2e8f0,
       signBg: '#0F2230',
@@ -232,6 +261,11 @@ export class CommunityProp implements VillageProp {
     this.mountCinema(palette);
     this.mountClocktower(palette);
     this.mountMobilityDock();
+    this.mountMarketStall(palette);
+    this.mountMinionTownship(palette);
+    this.mountCityBlocks(palette);
+    this.mountFairyLights(palette);
+    this.mountRoadsideBenches();
     this.mountTownspeople();
     this.mountRoadTraffic();
 
@@ -279,13 +313,19 @@ export class CommunityProp implements VillageProp {
 
     // Open-view Café Interior Floor + Terracotta Back Wall + Corner Pillars + Glass Front/Sides
     const floorGeo = new THREE.BoxGeometry(3.5, 0.14, 2.5);
-    const floorMat = new THREE.MeshLambertMaterial({ color: 0xe7d3b3 });
+    const floorMat = new THREE.MeshLambertMaterial({
+      color: 0xe7d3b3,
+      map: getSurfaceTexture('wood'),
+    });
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.position.y = 0.07;
     floor.userData.hit = hit;
     bistro.add(floor);
 
-    const wallMat = new THREE.MeshLambertMaterial({ color: 0x9a3412 });
+    const wallMat = new THREE.MeshLambertMaterial({
+      color: 0x9a3412,
+      map: getSurfaceTexture('brick'),
+    });
     // Low terracotta wainscoting + top header on South back wall with large panoramic café glass
     // so the default South-facing camera clearly sees diners seated inside on the indoor chairs.
     const backBaseGeo = new THREE.BoxGeometry(3.5, 0.56, 0.16);
@@ -477,6 +517,7 @@ export class CommunityProp implements VillageProp {
       signText: string;
       pos: { x: number; y: number; z: number };
       wallColor: number;
+      wallTex: SurfaceTextureKind;
       awningA: number;
       awningB: number;
       signBg: string;
@@ -529,7 +570,10 @@ export class CommunityProp implements VillageProp {
     floor.userData.hit = hit;
     shop.add(floor);
 
-    const wallMat = new THREE.MeshLambertMaterial({ color: cfg.wallColor });
+    const wallMat = new THREE.MeshLambertMaterial({
+      color: cfg.wallColor,
+      map: getSurfaceTexture(cfg.wallTex),
+    });
     const backWallGeo = new THREE.BoxGeometry(2.9, 1.9, 0.16);
     const backWall = new THREE.Mesh(backWallGeo, wallMat);
     backWall.position.set(0, 1.01, -1.02);
@@ -595,7 +639,10 @@ export class CommunityProp implements VillageProp {
     }
 
     const roofGeo = new THREE.BoxGeometry(3.1, 0.24, 2.4);
-    const roofMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+    const roofMat = new THREE.MeshLambertMaterial({
+      color: 0x334155,
+      map: getSurfaceTexture('shingles'),
+    });
     const roof = new THREE.Mesh(roofGeo, roofMat);
     roof.position.y = 2.08;
     roof.userData.hit = hit;
@@ -825,6 +872,596 @@ export class CommunityProp implements VillageProp {
     this.disposables.push(padGeo, padMat, railGeo, railMat, bayGeo, bayMat);
   }
 
+  private mountMarketStall(palette: (typeof ENVIRONMENT_PALETTES)[TimeOfDayPhase]) {
+    // Cozy Town Square Farmer's Market & Ice-Cream Stall (x = 0.2, z = 4.35, facing North onto Boulevard)
+    const stall = new THREE.Group();
+    stall.position.set(0.2, 0, 4.35);
+    stall.rotation.y = Math.PI;
+
+    const hit: RaycastHit = {
+      type: 'billboard',
+      id: 'village-market',
+      label: "Village Farmer's Market",
+      subtitle: 'Fresh Fruit · Ice Cream · Coffee',
+    };
+
+    const woodMat = new THREE.MeshLambertMaterial({
+      color: 0x92400e,
+      map: getSurfaceTexture('wood'),
+    });
+    const postMat = new THREE.MeshLambertMaterial({ color: 0x78350f });
+    const stripeAMat = new THREE.MeshLambertMaterial({ color: 0x10b981 });
+    const stripeBMat = new THREE.MeshLambertMaterial({ color: 0xfef3c7 });
+
+    // Wooden counter base + 4 corner canopy posts
+    const counterGeo = new THREE.BoxGeometry(2.3, 0.78, 1.05);
+    const counter = new THREE.Mesh(counterGeo, woodMat);
+    counter.position.y = 0.39;
+    counter.userData.hit = hit;
+    stall.add(counter);
+
+    const postGeo = new THREE.CylinderGeometry(0.04, 0.045, 1.95, 6);
+    for (const [px, pz] of [
+      [-1.06, -0.44],
+      [1.06, -0.44],
+      [-1.06, 0.44],
+      [1.06, 0.44],
+    ]) {
+      const p = new THREE.Mesh(postGeo, postMat);
+      p.position.set(px, 0.98, pz);
+      stall.add(p);
+    }
+
+    // Striped emerald & cream market awning canopy
+    const stripeGeo = new THREE.BoxGeometry(0.42, 0.08, 1.55);
+    for (let i = 0; i < 6; i++) {
+      const s = new THREE.Mesh(stripeGeo, i % 2 === 0 ? stripeAMat : stripeBMat);
+      s.position.set(-1.05 + i * 0.42, 1.96, 0.06);
+      s.rotation.x = 0.16;
+      s.userData.hit = hit;
+      stall.add(s);
+    }
+
+    // Colorful produce crates on counter (apples, oranges, melons, lemons)
+    const crateGeo = new THREE.BoxGeometry(0.42, 0.16, 0.38);
+    const fruitGeo = new THREE.SphereGeometry(0.075, 6, 6);
+    const fruitColors = [0xef4444, 0xf97316, 0x22c55e, 0xfacc15];
+    const fruitMats = fruitColors.map((c) => new THREE.MeshLambertMaterial({ color: c }));
+    fruitColors.forEach((_, idx) => {
+      const cx = -0.78 + idx * 0.52;
+      const crate = new THREE.Mesh(crateGeo, postMat);
+      crate.position.set(cx, 0.86, 0.14);
+      stall.add(crate);
+      for (let f = 0; f < 3; f++) {
+        const fruit = new THREE.Mesh(fruitGeo, fruitMats[idx]);
+        fruit.position.set(cx - 0.1 + f * 0.1, 0.97, 0.14 + (f % 2 === 0 ? 0.04 : -0.04));
+        stall.add(fruit);
+      }
+    });
+
+    // Hanging "MARKET" sign + soft warm lantern spill
+    const signTex = createShopSignTexture('MARKET', '#102A22', '#10B981', '#ECFDF5');
+    const signGeo = new THREE.PlaneGeometry(1.5, 0.38);
+    const signMat = new THREE.MeshBasicMaterial({ map: signTex });
+    const sign = new THREE.Mesh(signGeo, signMat);
+    sign.position.set(0, 2.28, 0.65);
+    sign.userData.hit = hit;
+    stall.add(sign);
+
+    const spillGeo = new THREE.PlaneGeometry(3.8, 3.2);
+    const spillMat = new THREE.MeshBasicMaterial({
+      map: getRadialGlowTexture('rgba(255, 214, 102, 0.52)'),
+      transparent: true,
+      opacity: palette.isDarkSky ? 0.52 : 0.14,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.shopSpillMats.push(spillMat);
+    const spill = new THREE.Mesh(spillGeo, spillMat);
+    spill.rotation.x = -Math.PI / 2;
+    spill.position.set(0, 0.04, 0.4);
+    stall.add(spill);
+
+    this.group.add(stall);
+    this.disposables.push(
+      woodMat,
+      postMat,
+      stripeAMat,
+      stripeBMat,
+      counterGeo,
+      postGeo,
+      stripeGeo,
+      crateGeo,
+      fruitGeo,
+      ...fruitMats,
+      signTex,
+      signGeo,
+      signMat,
+      spillGeo,
+      spillMat,
+    );
+  }
+
+  private mountFairyLights(palette: (typeof ENVIRONMENT_PALETTES)[TimeOfDayPhase]) {
+    // Warm string fairy lights draped across Bistro patio, Market stall & Minion Township gateway/plaza
+    // Single InstancedMesh for all bulbs — automatically brighten at Dusk/Night!
+    const strands: ReadonlyArray<{ a: [number, number, number]; b: [number, number, number]; sag: number; count: number }> = [
+      // Bistro patio warm garland
+      { a: [7.8, 1.85, 2.95], b: [11.0, 1.85, 2.95], sag: 0.24, count: 9 },
+      // Market stall canopy garland
+      { a: [-0.95, 1.88, 3.7], b: [1.35, 1.88, 3.7], sag: 0.16, count: 7 },
+      // Minion Township North gateway & central plaza garlands
+      { a: [-13.4, 0.85, 10.0], b: [-5.6, 2.25, 10.0], sag: 0.28, count: 9 },
+      { a: [-2.4, 2.25, 10.0], b: [5.4, 0.85, 10.0], sag: 0.28, count: 9 },
+      { a: [-10.5, 2.25, 13.4], b: [-4.0, 1.95, 14.5], sag: 0.3, count: 8 },
+      { a: [-4.0, 1.95, 14.5], b: [2.5, 2.25, 13.4], sag: 0.3, count: 8 },
+    ];
+
+    const totalBulbs = strands.reduce((sum, s) => sum + s.count, 0);
+    const bulbGeo = new THREE.SphereGeometry(0.065, 6, 6);
+    this.fairyBulbMat = new THREE.MeshLambertMaterial({
+      color: 0xffedd5,
+      emissive: 0xfbbf24,
+      emissiveIntensity: palette.isDarkSky ? 1.8 : 0.35,
+    });
+    const bulbs = new THREE.InstancedMesh(bulbGeo, this.fairyBulbMat, totalBulbs);
+    const dummy = new THREE.Object3D();
+    let idx = 0;
+
+    for (const s of strands) {
+      for (let i = 0; i < s.count; i++) {
+        const t = (i + 0.5) / s.count;
+        const x = s.a[0] + (s.b[0] - s.a[0]) * t;
+        const z = s.a[2] + (s.b[2] - s.a[2]) * t;
+        const droop = Math.sin(t * Math.PI) * s.sag;
+        const y = s.a[1] + (s.b[1] - s.a[1]) * t - droop;
+        dummy.position.set(x, y, z);
+        dummy.updateMatrix();
+        bulbs.setMatrixAt(idx++, dummy.matrix);
+      }
+    }
+    bulbs.instanceMatrix.needsUpdate = true;
+    this.group.add(bulbs);
+    this.disposables.push(bulbGeo, this.fairyBulbMat);
+  }
+
+  private mountCityBlocks(palette: (typeof ENVIRONMENT_PALETTES)[TimeOfDayPhase]) {
+    // Expanded city skyline: 6 distinct civic & residential buildings along Uptown Ave & outer Boulevard
+    const buildings: ReadonlyArray<{
+      id: string;
+      label: string;
+      subtitle: string;
+      x: number;
+      z: number;
+      w: number;
+      h: number;
+      d: number;
+      yaw: number;
+      wallColor: number;
+      wallTex: SurfaceTextureKind;
+      roofColor: number;
+      pitched: boolean;
+    }> = [
+      {
+        id: 'city-library',
+        label: 'Westside Library',
+        subtitle: 'Archives · Reading Hall',
+        x: -22.5,
+        z: -11.6,
+        w: 3.4,
+        h: 2.3,
+        d: 2.5,
+        yaw: 0,
+        wallColor: 0x64748b,
+        wallTex: 'stone',
+        roofColor: 0x1e3a5f,
+        pitched: true,
+      },
+      {
+        id: 'city-post',
+        label: 'Village Post Office',
+        subtitle: 'Mail · Parcels · Express',
+        x: -17.8,
+        z: -11.6,
+        w: 2.8,
+        h: 2.0,
+        d: 2.3,
+        yaw: 0,
+        wallColor: 0x8c3b2b,
+        wallTex: 'brick',
+        roofColor: 0x334155,
+        pitched: true,
+      },
+      {
+        id: 'city-gallery',
+        label: 'Civic Art Gallery',
+        subtitle: 'Exhibits · Sculptures',
+        x: -1.2,
+        z: -11.6,
+        w: 3.5,
+        h: 2.2,
+        d: 2.4,
+        yaw: 0,
+        wallColor: 0xd6cfc2,
+        wallTex: 'stucco',
+        roofColor: 0x475569,
+        pitched: false,
+      },
+      {
+        id: 'city-pharmacy',
+        label: 'Eastside Pharmacy',
+        subtitle: 'Care · Remedies',
+        x: 21.8,
+        z: -11.6,
+        w: 2.8,
+        h: 2.1,
+        d: 2.3,
+        yaw: 0,
+        wallColor: 0xcbd5e1,
+        wallTex: 'stucco',
+        roofColor: 0x0f766e,
+        pitched: true,
+      },
+      {
+        id: 'city-apartments',
+        label: 'West Terrace Lofts',
+        subtitle: '2-Story Residential Block',
+        x: -26.2,
+        z: -4.4,
+        w: 3.6,
+        h: 3.1,
+        d: 2.7,
+        yaw: 0,
+        wallColor: 0x7c3f2c,
+        wallTex: 'brick',
+        roofColor: 0x1e293b,
+        pitched: false,
+      },
+      {
+        id: 'city-inn',
+        label: 'Lakeside Inn',
+        subtitle: 'Cozy Timber Lodge',
+        x: 29.8,
+        z: 4.8,
+        w: 3.4,
+        h: 2.7,
+        d: 2.6,
+        yaw: Math.PI,
+        wallColor: 0x6b4f3a,
+        wallTex: 'wood',
+        roofColor: 0x1e3a5f,
+        pitched: true,
+      },
+    ];
+
+    const winMat = new THREE.MeshLambertMaterial({
+      color: palette.windowOnEmissive,
+      emissive: palette.windowOnEmissive,
+      emissiveIntensity: palette.windowOnIntensity,
+    });
+    this.shopWinMats.push(winMat);
+    const winGeo = new THREE.BoxGeometry(0.42, 0.44, 0.08);
+    const doorMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+    const doorGeo = new THREE.BoxGeometry(0.58, 0.92, 0.08);
+    this.disposables.push(winMat, winGeo, doorMat, doorGeo);
+
+    for (const b of buildings) {
+      const g = new THREE.Group();
+      g.position.set(b.x, 0, b.z);
+      g.rotation.y = b.yaw;
+
+      const hit: RaycastHit = {
+        type: 'billboard',
+        id: b.id,
+        label: b.label,
+        subtitle: b.subtitle,
+      };
+
+      const wallGeo = new THREE.BoxGeometry(b.w, b.h, b.d);
+      const wallMat = new THREE.MeshLambertMaterial({
+        color: b.wallColor,
+        map: getSurfaceTexture(b.wallTex),
+      });
+      const walls = new THREE.Mesh(wallGeo, wallMat);
+      walls.position.y = b.h * 0.5;
+      walls.userData.hit = hit;
+      g.add(walls);
+
+      const roofMat = new THREE.MeshLambertMaterial({
+        color: b.roofColor,
+        map: getSurfaceTexture('shingles'),
+      });
+      let roofGeo: THREE.BufferGeometry;
+      if (b.pitched) {
+        roofGeo = new THREE.ConeGeometry(Math.max(b.w, b.d) * 0.74, 1.05, 4);
+        const roof = new THREE.Mesh(roofGeo, roofMat);
+        roof.position.y = b.h + 0.52;
+        roof.rotation.y = Math.PI / 4;
+        roof.userData.hit = hit;
+        g.add(roof);
+      } else {
+        roofGeo = new THREE.BoxGeometry(b.w + 0.2, 0.22, b.d + 0.2);
+        const roof = new THREE.Mesh(roofGeo, roofMat);
+        roof.position.y = b.h + 0.11;
+        roof.userData.hit = hit;
+        g.add(roof);
+      }
+
+      const frontZ = b.d * 0.5 + 0.02;
+      const door = new THREE.Mesh(doorGeo, doorMat);
+      door.position.set(0, 0.46, frontZ);
+      g.add(door);
+
+      const floors = b.h >= 2.6 ? 2 : 1;
+      for (let f = 0; f < floors; f++) {
+        const wy = f === 0 ? 1.15 : 2.25;
+        for (const wx of [-b.w * 0.3, b.w * 0.3]) {
+          const wMesh = new THREE.Mesh(winGeo, winMat);
+          wMesh.position.set(wx, wy, frontZ);
+          g.add(wMesh);
+        }
+      }
+
+      this.group.add(g);
+      this.disposables.push(wallGeo, wallMat, roofGeo, roofMat);
+    }
+  }
+
+  private mountMinionTownship(palette: (typeof ENVIRONMENT_PALETTES)[TimeOfDayPhase]) {
+    // Expansive Minion Township district South of South Park Lane (x ∈ [-16.0, +12.0], z ∈ [10.0, 25.0])
+    // 28x15 suburban district with 2 parallel East-West avenues (z = 14.5 & z = 21.0), central N-S spine,
+    // 24+ minion pod plots, central crystal plaza, and an internal mini-playground!
+    const mt = new THREE.Group();
+    mt.position.set(MINION_TOWNSHIP_POS.x, MINION_TOWNSHIP_POS.y, MINION_TOWNSHIP_POS.z);
+
+    const hit: RaycastHit = {
+      type: 'billboard',
+      id: 'minion-township',
+      label: 'Minion Township',
+      subtitle: 'Expanded Background LLM Workers District',
+    };
+
+    const tw = 28.0;
+    const td = 15.0;
+    const hw = tw / 2;
+    const hd = td / 2;
+
+    // Large lavender-slate township district pad with cut-stone paving texture + warm evening glow pools
+    const padGeo = new THREE.BoxGeometry(tw, 0.08, td);
+    const padMat = new THREE.MeshLambertMaterial({
+      color: 0x322b4d,
+      map: getSurfaceTexture('stone'),
+    });
+    const pad = new THREE.Mesh(padGeo, padMat);
+    pad.position.y = 0.04;
+    pad.userData.hit = hit;
+    mt.add(pad);
+
+    const plazaGlowGeo = new THREE.PlaneGeometry(16.0, 10.5);
+    const plazaGlowMat = new THREE.MeshBasicMaterial({
+      map: getRadialGlowTexture('rgba(192, 132, 252, 0.52)'),
+      transparent: true,
+      opacity: palette.isDarkSky ? 0.56 : 0.16,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.shopSpillMats.push(plazaGlowMat);
+    const plazaGlow = new THREE.Mesh(plazaGlowGeo, plazaGlowMat);
+    plazaGlow.rotation.x = -Math.PI / 2;
+    plazaGlow.position.set(0, 0.1, -0.5);
+    mt.add(plazaGlow);
+
+    // 2 parallel East-West Minion Avenues (local z = -3.0 -> world 14.5, local z = +3.5 -> world 21.0) + central N-S spine
+    const aveMat = new THREE.MeshLambertMaterial({ color: 0x3b3355 });
+    const aveGeo = new THREE.BoxGeometry(tw - 1.4, 0.04, 1.85);
+    const aveNorth = new THREE.Mesh(aveGeo, aveMat);
+    aveNorth.position.set(0, 0.085, -3.0);
+    const aveSouth = new THREE.Mesh(aveGeo, aveMat);
+    aveSouth.position.set(0, 0.085, 3.5);
+    const entryGeo = new THREE.BoxGeometry(2.3, 0.04, td - 1.2);
+    const entry = new THREE.Mesh(entryGeo, aveMat);
+    entry.position.set(0, 0.085, -0.6);
+    mt.add(aveNorth, aveSouth, entry);
+
+    const trimMat = new THREE.MeshLambertMaterial({
+      color: 0xa855f7,
+      emissive: 0xa855f7,
+      emissiveIntensity: palette.isDarkSky ? 0.95 : 0.45,
+    });
+    const postMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
+
+    // Low glowing purple perimeter fence (North flanking wide entrance gate, East/West/South borders)
+    const sideLenN = hw - 1.8;
+    const railNWGeo = new THREE.BoxGeometry(sideLenN, 0.07, 0.07);
+    const railSGeo = new THREE.BoxGeometry(tw, 0.07, 0.07);
+    const railVGeo = new THREE.BoxGeometry(0.07, 0.07, td);
+    const postGeo = new THREE.BoxGeometry(0.16, 0.72, 0.16);
+    const lampGeo = new THREE.SphereGeometry(0.12, 7, 7);
+
+    const rNW = new THREE.Mesh(railNWGeo, trimMat);
+    rNW.position.set(-(1.8 + sideLenN / 2), 0.48, -hd);
+    const rNE = new THREE.Mesh(railNWGeo, trimMat);
+    rNE.position.set(1.8 + sideLenN / 2, 0.48, -hd);
+    const rW = new THREE.Mesh(railVGeo, trimMat);
+    rW.position.set(-hw, 0.48, 0);
+    const rE = new THREE.Mesh(railVGeo, trimMat);
+    rE.position.set(hw, 0.48, 0);
+    const rS = new THREE.Mesh(railSGeo, trimMat);
+    rS.position.set(0, 0.48, hd);
+    mt.add(rNW, rNE, rW, rE, rS);
+
+    // 8 glowing purple perimeter lantern posts
+    for (const [px, pz] of [
+      [-hw, -hd],
+      [hw, -hd],
+      [-hw, hd],
+      [hw, hd],
+      [-hw, -2.5],
+      [hw, -2.5],
+      [-hw, 3.5],
+      [hw, 3.5],
+    ]) {
+      const p = new THREE.Mesh(postGeo, postMat);
+      p.position.set(px, 0.36, pz);
+      const orb = new THREE.Mesh(lampGeo, trimMat);
+      orb.position.set(px, 0.8, pz);
+      mt.add(p, orb);
+    }
+
+    // Grand arched "MINION TOWNSHIP" entrance gateway facing North onto South Park Lane
+    const gatePillarGeo = new THREE.BoxGeometry(0.26, 2.55, 0.26);
+    const gL = new THREE.Mesh(gatePillarGeo, postMat);
+    gL.position.set(-1.85, 1.28, -hd);
+    const gR = new THREE.Mesh(gatePillarGeo, postMat);
+    gR.position.set(1.85, 1.28, -hd);
+    const gateBeamGeo = new THREE.BoxGeometry(4.1, 0.2, 0.3);
+    const gTop = new THREE.Mesh(gateBeamGeo, trimMat);
+    gTop.position.set(0, 2.55, -hd);
+
+    const signTex = createShopSignTexture('MINION TOWNSHIP', '#1E1035', '#A855F7', '#F3E8FF');
+    const signGeo = new THREE.PlaneGeometry(3.1, 0.62);
+    const signMat = new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide });
+    const sign = new THREE.Mesh(signGeo, signMat);
+    sign.position.set(0, 2.98, -hd);
+    sign.userData.hit = hit;
+    mt.add(gL, gR, gTop, sign);
+
+    // Central Minion Plaza roundabout planter & glowing purple spire at Avenue 1 intersection (world -2.0, 14.5)
+    const planterGeo = new THREE.CylinderGeometry(0.95, 1.08, 0.3, 12);
+    const planter = new THREE.Mesh(planterGeo, postMat);
+    planter.position.set(0, 0.22, -3.0);
+    const crystalGeo = new THREE.OctahedronGeometry(0.45, 0);
+    const crystal = new THREE.Mesh(crystalGeo, trimMat);
+    crystal.position.set(0, 0.94, -3.0);
+    mt.add(planter, crystal);
+
+    // Minion Township Mini-Playground (Central Park between Avenue 1 & Avenue 2, world x = -2.0, z = 17.5)
+    const sandGeo = new THREE.BoxGeometry(3.4, 0.08, 2.4);
+    const sandMat = new THREE.MeshLambertMaterial({ color: 0xd6b888 });
+    const sand = new THREE.Mesh(sandGeo, sandMat);
+    sand.position.set(0, 0.09, 0.25);
+    const slideMat = new THREE.MeshLambertMaterial({ color: 0xfacc15 });
+    const frameMat = new THREE.MeshLambertMaterial({ color: 0x38bdf8 });
+    const miniPostGeo = new THREE.CylinderGeometry(0.035, 0.035, 0.95, 6);
+    const mp1 = new THREE.Mesh(miniPostGeo, frameMat);
+    mp1.position.set(-1.1, 0.56, -0.15);
+    const mp2 = new THREE.Mesh(miniPostGeo, frameMat);
+    mp2.position.set(-0.75, 0.56, -0.15);
+    const miniPlatGeo = new THREE.BoxGeometry(0.42, 0.06, 0.38);
+    const mPlat = new THREE.Mesh(miniPlatGeo, trimMat);
+    mPlat.position.set(-0.92, 1.02, -0.15);
+    const miniChuteGeo = new THREE.BoxGeometry(0.34, 0.05, 1.15);
+    const mChute = new THREE.Mesh(miniChuteGeo, slideMat);
+    mChute.position.set(-0.92, 0.58, 0.45);
+    mChute.rotation.x = 0.72;
+    const mFulcrumGeo = new THREE.ConeGeometry(0.14, 0.26, 4);
+    const mFulcrum = new THREE.Mesh(mFulcrumGeo, frameMat);
+    mFulcrum.position.set(0.75, 0.22, 0.45);
+    const mBeamGeo = new THREE.BoxGeometry(1.15, 0.06, 0.18);
+    const mBeam = new THREE.Mesh(mBeamGeo, slideMat);
+    mBeam.position.set(0.75, 0.36, 0.45);
+    mBeam.rotation.z = 0.16;
+    const mSwingBarGeo = new THREE.CylinderGeometry(0.035, 0.035, 1.1, 6);
+    const mSwingBar = new THREE.Mesh(mSwingBarGeo, trimMat);
+    mSwingBar.rotation.z = Math.PI / 2;
+    mSwingBar.position.set(0.75, 1.24, -0.35);
+    const mSwingLegGeo = new THREE.CylinderGeometry(0.03, 0.035, 1.22, 6);
+    const ml1 = new THREE.Mesh(mSwingLegGeo, trimMat);
+    ml1.position.set(0.25, 0.65, -0.35);
+    const ml2 = new THREE.Mesh(mSwingLegGeo, trimMat);
+    ml2.position.set(1.25, 0.65, -0.35);
+    mt.add(sand, mp1, mp2, mPlat, mChute, mFulcrum, mBeam, mSwingBar, ml1, ml2);
+
+    this.group.add(mt);
+    this.disposables.push(
+      padGeo,
+      padMat,
+      plazaGlowGeo,
+      plazaGlowMat,
+      aveMat,
+      aveGeo,
+      entryGeo,
+      trimMat,
+      postMat,
+      railNWGeo,
+      railSGeo,
+      railVGeo,
+      postGeo,
+      lampGeo,
+      gatePillarGeo,
+      gateBeamGeo,
+      signTex,
+      signGeo,
+      signMat,
+      planterGeo,
+      crystalGeo,
+      sandGeo,
+      sandMat,
+      slideMat,
+      frameMat,
+      miniPostGeo,
+      miniPlatGeo,
+      miniChuteGeo,
+      mFulcrumGeo,
+      mBeamGeo,
+      mSwingBarGeo,
+      mSwingLegGeo,
+    );
+  }
+
+  private mountRoadsideBenches() {
+    // Instanced wooden-slat & wrought-iron village benches along Boulevard & Uptown curbs
+    // Placed strictly clear of crosswalks, driveways, bike racks, and streetlamps.
+    const woodMat = new THREE.MeshLambertMaterial({
+      color: 0x92400e,
+      map: getSurfaceTexture('wood'),
+    });
+    const ironMat = new THREE.MeshLambertMaterial({
+      color: 0x1e293b,
+      map: getSurfaceTexture('metal_panel'),
+    });
+    const seatGeo = new THREE.BoxGeometry(1.1, 0.07, 0.36);
+    const backGeo = new THREE.BoxGeometry(1.1, 0.28, 0.06);
+    const legGeo = new THREE.BoxGeometry(0.08, 0.34, 0.34);
+
+    const n = ROADSIDE_BENCHES.length;
+    const seats = new THREE.InstancedMesh(seatGeo, woodMat, n);
+    const backs = new THREE.InstancedMesh(backGeo, woodMat, n);
+    const legs = new THREE.InstancedMesh(legGeo, ironMat, n * 2);
+    const dummy = new THREE.Object3D();
+
+    ROADSIDE_BENCHES.forEach(({ x, z, facingAngle: yaw }, i) => {
+      const cos = Math.cos(yaw);
+      const sin = Math.sin(yaw);
+      // Local (lx, ly, lz) -> world: wx = x + lx*cos + lz*sin, wz = z - lx*sin + lz*cos
+      dummy.position.set(x, 0.32, z);
+      dummy.rotation.set(0, yaw, 0);
+      dummy.updateMatrix();
+      seats.setMatrixAt(i, dummy.matrix);
+
+      // Backrest sits on the back edge (local lz = -0.16)
+      dummy.position.set(x - 0.16 * sin, 0.5, z - 0.16 * cos);
+      dummy.rotation.set(-0.14 * cos, yaw, 0);
+      dummy.updateMatrix();
+      backs.setMatrixAt(i, dummy.matrix);
+
+      // Left & right iron end legs (local lx = ±0.44)
+      for (let s = 0; s < 2; s++) {
+        const lx = s === 0 ? -0.44 : 0.44;
+        dummy.position.set(x + lx * cos, 0.17, z - lx * sin);
+        dummy.rotation.set(0, yaw, 0);
+        dummy.updateMatrix();
+        legs.setMatrixAt(i * 2 + s, dummy.matrix);
+      }
+    });
+
+    for (const m of [seats, backs, legs]) {
+      m.instanceMatrix.needsUpdate = true;
+      this.group.add(m);
+    }
+    this.disposables.push(woodMat, ironMat, seatGeo, backGeo, legGeo);
+  }
+
   private mountCinema(palette: (typeof ENVIRONMENT_PALETTES)[TimeOfDayPhase]) {
     // Art-Deco Village Movie Theater on North-West Boulevard (facing South toward Boulevard)
     const cinema = new THREE.Group();
@@ -838,7 +1475,10 @@ export class CommunityProp implements VillageProp {
     };
 
     const wallGeo = new THREE.BoxGeometry(4.2, 2.8, 3.0);
-    const wallMat = new THREE.MeshLambertMaterial({ color: 0x3b1d36 });
+    const wallMat = new THREE.MeshLambertMaterial({
+      color: 0x3b1d36,
+      map: getSurfaceTexture('stone'),
+    });
     const walls = new THREE.Mesh(wallGeo, wallMat);
     walls.position.y = 1.4;
     walls.userData.hit = hit;
@@ -938,7 +1578,10 @@ export class CommunityProp implements VillageProp {
     };
 
     const baseGeo = new THREE.BoxGeometry(3.2, 2.1, 2.4);
-    const brickMat = new THREE.MeshLambertMaterial({ color: 0x7c3f2c });
+    const brickMat = new THREE.MeshLambertMaterial({
+      color: 0x7c3f2c,
+      map: getSurfaceTexture('brick'),
+    });
     const base = new THREE.Mesh(baseGeo, brickMat);
     base.position.y = 1.05;
     base.userData.hit = hit;
@@ -951,7 +1594,10 @@ export class CommunityProp implements VillageProp {
     hall.add(tower);
 
     const spireGeo = new THREE.ConeGeometry(1.18, 1.6, 4);
-    const spireMat = new THREE.MeshLambertMaterial({ color: 0x1e3a5f });
+    const spireMat = new THREE.MeshLambertMaterial({
+      color: 0x1e3a5f,
+      map: getSurfaceTexture('shingles'),
+    });
     const spire = new THREE.Mesh(spireGeo, spireMat);
     spire.position.set(0, 5.3, 0);
     spire.rotation.y = Math.PI / 4;
@@ -1075,6 +1721,9 @@ export class CommunityProp implements VillageProp {
       { shirt: 0xd97706, hair: 0x334155, laneZ: 1.25, minX: -14, maxX: 24, startX: 14, speed: 1.55, scale: 0.94 },
       { shirt: 0x6366f1, hair: 0x451a03, laneZ: -1.25, minX: -22, maxX: 16, startX: -17, speed: 1.25, scale: 0.98 },
       { shirt: 0x16a34a, hair: 0x111827, laneZ: 1.32, minX: -21, maxX: 10, startX: -3, speed: 1.65, scale: 0.82 },
+      // 2 Minion Township residents & visitors strolling Minion Avenue & South Park Lane
+      { shirt: 0xc084fc, hair: 0x1e293b, laneZ: 14.5, minX: -12.2, maxX: 4.2, startX: -8.5, speed: 1.15, scale: 0.92 },
+      { shirt: 0x38bdf8, hair: 0x78350f, laneZ: 8.6, minX: -12.5, maxX: 9.0, startX: -3.5, speed: 1.25, scale: 0.96 },
       // 2 Office Campus visitors walking in & out of the Office Campus gate and saying Hi!
       { shirt: 0x0284c7, hair: 0x1e293b, laneZ: OFFICE_DOOR_POS.z, minX: OFFICE_CENTER.x - 0.5, maxX: OFFICE_CENTER.x - 0.5, startX: OFFICE_CENTER.x - 0.5, speed: 1.25, scale: 0.98, officeVisitor: true },
       { shirt: 0x9333ea, hair: 0x451a03, laneZ: OFFICE_DOOR_POS.z, minX: OFFICE_CENTER.x + 0.5, maxX: OFFICE_CENTER.x + 0.5, startX: OFFICE_CENTER.x + 0.5, speed: 1.15, scale: 0.96, officeVisitor: true },
@@ -1275,6 +1924,9 @@ export class CommunityProp implements VillageProp {
     }
     for (const s of this.shopSpillMats) {
       s.opacity = p.isDarkSky ? 0.54 : 0.15;
+    }
+    if (this.fairyBulbMat) {
+      this.fairyBulbMat.emissiveIntensity = p.isDarkSky ? 1.8 : 0.35;
     }
   }
 

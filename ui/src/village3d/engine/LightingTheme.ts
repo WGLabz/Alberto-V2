@@ -172,6 +172,15 @@ let zzzCache: THREE.CanvasTexture | null = null;
 let plazaSealCache: THREE.CanvasTexture | null = null;
 const roadTexCache = new Map<string, THREE.CanvasTexture>();
 const grassTexCache = new Map<string, THREE.CanvasTexture>();
+const surfaceTexCache = new Map<string, THREE.CanvasTexture>();
+
+export type SurfaceTextureKind =
+  | 'brick'
+  | 'stone'
+  | 'stucco'
+  | 'shingles'
+  | 'wood'
+  | 'metal_panel';
 
 export function getRadialGlowTexture(
   rgbaInner: string,
@@ -428,6 +437,119 @@ export function getGrassTexture(phase: TimeOfDayPhase): THREE.CanvasTexture {
   return tex;
 }
 
+export function getSurfaceTexture(kind: SurfaceTextureKind): THREE.CanvasTexture {
+  const cached = surfaceTexCache.get(kind);
+  if (cached) return cached;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+
+  if (ctx) {
+    if (kind === 'brick') {
+      // Staggered brick courses with mortar lines (grayscale so material color tints cleanly)
+      ctx.fillStyle = '#a8a8a8';
+      ctx.fillRect(0, 0, 128, 128);
+      const rows = 8;
+      const rh = 128 / rows;
+      for (let r = 0; r < rows; r++) {
+        const off = (r % 2) * 16;
+        for (let x = -16; x < 144; x += 32) {
+          const v = 212 + ((r * 19 + x * 7) & 31);
+          ctx.fillStyle = `rgb(${v},${v - 4},${v - 8})`;
+          ctx.fillRect(x + off + 2, r * rh + 2, 28, rh - 4);
+        }
+      }
+    } else if (kind === 'stone') {
+      // Cut ashlar stone blocks with recessed seams & subtle speckle
+      ctx.fillStyle = '#a4a4a4';
+      ctx.fillRect(0, 0, 128, 128);
+      const rows = 4;
+      const rh = 128 / rows;
+      for (let r = 0; r < rows; r++) {
+        const off = (r % 2) * 24;
+        for (let x = -24; x < 152; x += 48) {
+          const v = 210 + ((r * 23 + x * 11) & 31);
+          ctx.fillStyle = `rgb(${v},${v},${v})`;
+          ctx.fillRect(x + off + 2, r * rh + 2, 44, rh - 4);
+        }
+      }
+      for (let i = 0; i < 90; i++) {
+        const sx = (i * 37) % 128;
+        const sy = (i * 73) % 128;
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.16)' : 'rgba(90,90,90,0.16)';
+        ctx.fillRect(sx, sy, 3, 2);
+      }
+    } else if (kind === 'stucco') {
+      // Soft textured plaster / stucco finish
+      ctx.fillStyle = '#ececec';
+      ctx.fillRect(0, 0, 128, 128);
+      for (let i = 0; i < 240; i++) {
+        const sx = (i * 47) % 128;
+        const sy = (i * 89) % 128;
+        const rad = 2 + (i % 5);
+        ctx.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.22)' : 'rgba(155,155,155,0.18)';
+        ctx.beginPath();
+        ctx.arc(sx, sy, rad, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (kind === 'shingles') {
+      // Overlapping roof shingles / slate tiles
+      ctx.fillStyle = '#9c9c9c';
+      ctx.fillRect(0, 0, 128, 128);
+      const rows = 8;
+      const rh = 128 / rows;
+      for (let r = 0; r < rows; r++) {
+        const off = (r % 2) * 12;
+        for (let x = -12; x < 140; x += 24) {
+          const v = 205 + ((r * 29 + x * 13) & 35);
+          ctx.fillStyle = `rgb(${v},${v},${v})`;
+          ctx.fillRect(x + off + 1, r * rh + 1, 22, rh - 3);
+        }
+      }
+    } else if (kind === 'wood') {
+      // Horizontal timber siding planks with subtle woodgrain streaks
+      ctx.fillStyle = '#b4b4b4';
+      ctx.fillRect(0, 0, 128, 128);
+      const planks = 8;
+      const ph = 128 / planks;
+      for (let p = 0; p < planks; p++) {
+        const v = 216 + ((p * 17) & 27);
+        ctx.fillStyle = `rgb(${v},${v - 2},${v - 5})`;
+        ctx.fillRect(0, p * ph + 1, 128, ph - 2);
+        ctx.fillStyle = 'rgba(120,120,120,0.16)';
+        ctx.fillRect(0, p * ph + Math.floor(ph * 0.45), 128, 1);
+      }
+    } else {
+      // metal_panel: crisp tech/sci-fi ribbed cladding with subtle corner rivets
+      ctx.fillStyle = '#b8b8b8';
+      ctx.fillRect(0, 0, 128, 128);
+      for (let y = 0; y < 128; y += 32) {
+        for (let x = 0; x < 128; x += 64) {
+          const v = 224 + (((x + y) * 7) & 23);
+          ctx.fillStyle = `rgb(${v},${v},${v})`;
+          ctx.fillRect(x + 2, y + 2, 60, 28);
+          ctx.fillStyle = 'rgba(100,100,100,0.45)';
+          ctx.fillRect(x + 5, y + 5, 3, 3);
+          ctx.fillRect(x + 56, y + 5, 3, 3);
+          ctx.fillRect(x + 5, y + 24, 3, 3);
+          ctx.fillRect(x + 56, y + 24, 3, 3);
+        }
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 2);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  surfaceTexCache.set(kind, tex);
+  return tex;
+}
+
 export function disposeSharedTextures() {
   for (const tex of glowCache.values()) tex.dispose();
   glowCache.clear();
@@ -437,6 +559,8 @@ export function disposeSharedTextures() {
   roadTexCache.clear();
   for (const tex of grassTexCache.values()) tex.dispose();
   grassTexCache.clear();
+  for (const tex of surfaceTexCache.values()) tex.dispose();
+  surfaceTexCache.clear();
   zzzCache?.dispose();
   zzzCache = null;
   plazaSealCache?.dispose();

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import {
   ENVIRONMENT_PALETTES,
   getRadialGlowTexture,
+  getSurfaceTexture,
   getZzzTexture,
 } from '../engine/LightingTheme';
 import type { BuildingSlot, RaycastHit, TimeOfDayPhase } from '../types';
@@ -15,6 +16,12 @@ export interface HomeRig {
   dispose(): void;
 }
 
+function hashString(s: string): number {
+  let hash = 0;
+  for (let i = 0; i < s.length; i++) hash = (hash * 31 + s.charCodeAt(i)) | 0;
+  return Math.abs(hash);
+}
+
 function accentColorFor(slot: BuildingSlot): number {
   switch (slot.kind) {
     case 'master':
@@ -23,15 +30,16 @@ function accentColorFor(slot: BuildingSlot): number {
       return 0x38bdf8;
     case 'memory':
       return 0x2ea043;
-    case 'minion':
-      return 0xa855f7;
+    case 'minion': {
+      // Distinct per-minion accent colors across Minion Township!
+      const minionPalette = [0xa855f7, 0x06b6d4, 0xf59e0b, 0x10b981, 0xf43f5e, 0x6366f1];
+      return minionPalette[hashString(slot.id) % minionPalette.length];
+    }
     case 'helper':
       return 0xf97316;
     default: {
       const palette = [0x4f8cff, 0x14b8a6, 0xec4899, 0x8b5cf6, 0x22c55e];
-      let hash = 0;
-      for (let i = 0; i < slot.id.length; i++) hash = (hash * 31 + slot.id.charCodeAt(i)) | 0;
-      return palette[Math.abs(hash) % palette.length];
+      return palette[hashString(slot.id) % palette.length];
     }
   }
 }
@@ -113,7 +121,10 @@ export function createAgentHome(
     // === MASTER MANOR (Largest 2-story stately home with porch columns & chimney) ===
     zzzHeight = 4.9;
     const wallGeo = new THREE.BoxGeometry(3.4, 2.3, 2.8);
-    const wallMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+    const wallMat = new THREE.MeshLambertMaterial({
+      color: 0x3b495e,
+      map: getSurfaceTexture('stone'),
+    });
     const walls = new THREE.Mesh(wallGeo, wallMat);
     walls.position.y = 1.15;
     walls.userData.hit = hit;
@@ -125,18 +136,24 @@ export function createAgentHome(
     upper.userData.hit = hit;
     group.add(upper);
 
-    // Grand pitched roof
+    // Grand pitched roof with slate shingle texture
     const roofGeo = new THREE.ConeGeometry(2.6, 1.25, 4);
-    const roofMat = new THREE.MeshLambertMaterial({ color: 0x1e3a8a });
+    const roofMat = new THREE.MeshLambertMaterial({
+      color: 0x1e3a8a,
+      map: getSurfaceTexture('shingles'),
+    });
     const roof = new THREE.Mesh(roofGeo, roofMat);
     roof.position.y = 3.85;
     roof.rotation.y = Math.PI / 4;
     roof.userData.hit = hit;
     group.add(roof);
 
-    // Chimney
+    // Brick chimney
     const chimGeo = new THREE.BoxGeometry(0.38, 1.05, 0.38);
-    const chimMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
+    const chimMat = new THREE.MeshLambertMaterial({
+      color: 0x7c3f2c,
+      map: getSurfaceTexture('brick'),
+    });
     const chim = new THREE.Mesh(chimGeo, chimMat);
     chim.position.set(1.0, 3.65, -0.55);
     group.add(chim);
@@ -214,35 +231,81 @@ export function createAgentHome(
       sideWinGeo,
     );
   } else if (slot.kind === 'minion') {
-    // === MINION POD (Compact futuristic tech cabin with glowing ring) ===
-    zzzHeight = 2.35;
-    const podGeo = new THREE.CylinderGeometry(0.76, 0.88, 1.15, 12);
-    const podMat = new THREE.MeshLambertMaterial({ color: 0x3b3355 });
-    const pod = new THREE.Mesh(podGeo, podMat);
-    pod.position.y = 0.58;
-    pod.userData.hit = hit;
-    group.add(pod);
+    // === MINION PODS: 3 distinct futuristic silhouettes + textured tech cladding + unique accent per minion ===
+    zzzHeight = 2.45;
+    const style = hashString(slot.id) % 3;
+    const hullColors = [0x3b3355, 0x2a3b4f, 0x3d354b];
+    const podMat = new THREE.MeshLambertMaterial({
+      color: hullColors[style],
+      map: getSurfaceTexture('metal_panel'),
+    });
+    const domeMat = new THREE.MeshLambertMaterial({
+      color: accent,
+      map: getSurfaceTexture('metal_panel'),
+    });
 
-    const domeGeo = new THREE.SphereGeometry(0.76, 12, 7, 0, Math.PI * 2, 0, Math.PI / 2);
-    const domeMat = new THREE.MeshLambertMaterial({ color: accent });
-    const dome = new THREE.Mesh(domeGeo, domeMat);
-    dome.position.y = 1.15;
-    dome.userData.hit = hit;
-    group.add(dome);
-
-    // Base energy ring
+    // Base glowing energy ring
     const ringGeo = new THREE.TorusGeometry(0.92, 0.04, 6, 18);
     const ring = new THREE.Mesh(ringGeo, beaconMat);
     ring.rotation.x = Math.PI / 2;
     ring.position.y = 0.08;
     group.add(ring);
 
-    const visorGeo = new THREE.BoxGeometry(0.85, 0.32, 0.25);
-    const visor = new THREE.Mesh(visorGeo, windowMat);
-    visor.position.set(0, 0.78, 0.7);
-    group.add(visor);
+    if (style === 0) {
+      // Style 0: Geodesic Dome Pod + side fin
+      const podGeo = new THREE.CylinderGeometry(0.76, 0.88, 1.15, 12);
+      const pod = new THREE.Mesh(podGeo, podMat);
+      pod.position.y = 0.58;
+      pod.userData.hit = hit;
+      const domeGeo = new THREE.SphereGeometry(0.76, 12, 7, 0, Math.PI * 2, 0, Math.PI / 2);
+      const dome = new THREE.Mesh(domeGeo, domeMat);
+      dome.position.y = 1.15;
+      dome.userData.hit = hit;
+      const visorGeo = new THREE.BoxGeometry(0.85, 0.32, 0.25);
+      const visor = new THREE.Mesh(visorGeo, windowMat);
+      visor.position.set(0, 0.78, 0.7);
+      group.add(pod, dome, visor);
+      disposables.push(podGeo, domeGeo, visorGeo);
+    } else if (style === 1) {
+      // Style 1: Hexagonal Tech Tower Pod + twin antennae
+      const hexGeo = new THREE.CylinderGeometry(0.78, 0.86, 1.45, 6);
+      const hex = new THREE.Mesh(hexGeo, podMat);
+      hex.position.y = 0.73;
+      hex.userData.hit = hit;
+      const capGeo = new THREE.CylinderGeometry(0.54, 0.82, 0.42, 6);
+      const cap = new THREE.Mesh(capGeo, domeMat);
+      cap.position.y = 1.66;
+      cap.userData.hit = hit;
+      const antGeo = new THREE.CylinderGeometry(0.025, 0.03, 0.45, 5);
+      const antL = new THREE.Mesh(antGeo, domeMat);
+      antL.position.set(-0.26, 2.02, 0);
+      const antR = new THREE.Mesh(antGeo, domeMat);
+      antR.position.set(0.26, 2.02, 0);
+      const visorGeo = new THREE.BoxGeometry(0.76, 0.36, 0.18);
+      const visor = new THREE.Mesh(visorGeo, windowMat);
+      visor.position.set(0, 0.86, 0.74);
+      group.add(hex, cap, antL, antR, visor);
+      disposables.push(hexGeo, capGeo, antGeo, visorGeo);
+    } else {
+      // Style 2: A-Frame Tech Cabin + porthole window + sloped solar roof
+      const bodyGeo = new THREE.BoxGeometry(1.5, 1.12, 1.35);
+      const body = new THREE.Mesh(bodyGeo, podMat);
+      body.position.y = 0.56;
+      body.userData.hit = hit;
+      const roofGeo = new THREE.ConeGeometry(1.22, 0.88, 4);
+      const roof = new THREE.Mesh(roofGeo, domeMat);
+      roof.position.y = 1.56;
+      roof.rotation.y = Math.PI / 4;
+      roof.userData.hit = hit;
+      const portGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.14, 12);
+      portGeo.rotateX(Math.PI / 2);
+      const port = new THREE.Mesh(portGeo, windowMat);
+      port.position.set(0, 0.72, 0.68);
+      group.add(body, roof, port);
+      disposables.push(bodyGeo, roofGeo, portGeo);
+    }
 
-    disposables.push(podGeo, podMat, domeGeo, domeMat, ringGeo, visorGeo);
+    disposables.push(podMat, domeMat, ringGeo);
   } else if (slot.kind === 'helper') {
     // === HELPER MICRO-SHED (Workshop kiosk with awning & spark ring) ===
     zzzHeight = 1.6;
@@ -288,17 +351,36 @@ export function createAgentHome(
 
     disposables.push(shedGeo, shedMat, roofGeo, roofMat, awnGeo, awnMat, winGeo, sparkGeo, sparkMat);
   } else {
-    // === BOT COTTAGE (Medium stylized studio home with roof antenna & doorstep) ===
+    // === BOT COTTAGE (Stylized studio home with per-bot distinct wall texture & shingled roof) ===
     zzzHeight = 3.1;
+    const botTexOrder = ['stucco', 'wood', 'brick'] as const;
+    const botTexKind =
+      slot.kind === 'memory'
+        ? 'wood'
+        : slot.kind === 'browser'
+          ? 'stucco'
+          : botTexOrder[hashString(slot.id) % botTexOrder.length];
+    const botWallColor =
+      slot.kind === 'memory'
+        ? 0x3b4f45
+        : slot.kind === 'browser'
+          ? 0x3d4d63
+          : 0x454f63;
     const wallGeo = new THREE.BoxGeometry(2.15, 1.48, 1.9);
-    const wallMat = new THREE.MeshLambertMaterial({ color: 0x3b485e });
+    const wallMat = new THREE.MeshLambertMaterial({
+      color: botWallColor,
+      map: getSurfaceTexture(botTexKind),
+    });
     const walls = new THREE.Mesh(wallGeo, wallMat);
     walls.position.y = 0.74;
     walls.userData.hit = hit;
     group.add(walls);
 
     const roofGeo = new THREE.ConeGeometry(1.78, 0.98, 4);
-    const roofMat = new THREE.MeshLambertMaterial({ color: accent });
+    const roofMat = new THREE.MeshLambertMaterial({
+      color: accent,
+      map: getSurfaceTexture('shingles'),
+    });
     const roof = new THREE.Mesh(roofGeo, roofMat);
     roof.position.y = 1.96;
     roof.rotation.y = Math.PI / 4;

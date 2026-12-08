@@ -14,13 +14,14 @@ import {
   CINEMA_SPOTS,
   PLAYGROUND_SPOTS,
   POOL_VIEW_SPOTS,
+  ROADSIDE_BENCHES,
   type VenueSpot,
 } from '../props/CommunityProp';
 import { createCharacterMesh, type CharacterMeshRig } from './CharacterFactory';
 import type { ParkingZone, VehicleManager } from './VehicleManager';
 import type { BuildingSlot, TimeOfDayPhase, Vec3Tuple } from '../types';
 
-export type VenueKind = 'bistro' | 'playground' | 'bakery' | 'bookshop' | 'pool' | 'cinema' | 'home';
+export type VenueKind = 'bistro' | 'playground' | 'bakery' | 'bookshop' | 'pool' | 'cinema' | 'bench' | 'home';
 
 export type ActorMode =
   | 'sleeping_inside'
@@ -175,6 +176,7 @@ export class AgentActor {
     if (this.mode === 'at_venue') {
       if (this.activeVenue === 'bistro') return Boolean(this.activeSpot?.sit ?? true);
       if (this.activeVenue === 'playground') return Boolean(this.activeSpot?.sit ?? true);
+      if (this.activeVenue === 'bench') return Boolean(this.activeSpot?.sit ?? true);
     }
     return false;
   }
@@ -355,6 +357,13 @@ export class AgentActor {
     if (venue === 'cinema') {
       const idx = (this.seed + this.venueStep) % CINEMA_SPOTS.length;
       return { spot: CINEMA_SPOTS[idx], seatIndex: idx };
+    }
+    if (venue === 'bench') {
+      const idx =
+        preferredSeat !== undefined && preferredSeat >= 0
+          ? preferredSeat % ROADSIDE_BENCHES.length
+          : (this.seed + this.venueStep) % ROADSIDE_BENCHES.length;
+      return { spot: ROADSIDE_BENCHES[idx], seatIndex: idx };
     }
     if (venue === 'home') {
       return {
@@ -545,6 +554,9 @@ export class AgentActor {
     if (this.activeVenue === 'cinema') {
       return this.returningToVenue ? 'BACK TO CINEMA' : 'AT CINEMA · MOVIE';
     }
+    if (this.activeVenue === 'bench') {
+      return this.returningToVenue ? 'BACK TO BENCH' : 'RELAXING · BENCH';
+    }
     if (this.activeVenue === 'home') {
       return 'RELAXING · AT HOME';
     }
@@ -574,8 +586,8 @@ export class AgentActor {
     this.planConnectedTrip(
       {
         finalTarget: { x: spot.x, y: spot.y, z: spot.z },
-        parkZone: venue,
-        keepVehicleOwner: venue !== 'home', // Keep bike parked outside cafés/shops; release at home curb
+        parkZone: venue === 'bench' ? 'home' : venue,
+        keepVehicleOwner: venue !== 'home', // Keep bike parked outside cafés/shops/benches; release at home curb
         onArriveMode: venue === 'home' ? 'at_home_inside' : 'at_venue',
         onArriveFacing: spot.facingAngle,
         onArriveStaySec: staySec,
@@ -592,15 +604,15 @@ export class AgentActor {
     const basePool: VenueKind[] =
       this.slot.kind === 'minion'
         ? isEvening
-          ? ['home', 'cinema', 'bistro', 'bakery', 'playground']
-          : ['playground', 'playground', 'bakery', 'pool', 'bistro', 'home', 'cinema']
+          ? ['home', 'bench', 'cinema', 'bistro', 'bakery', 'playground']
+          : ['playground', 'playground', 'bench', 'bakery', 'pool', 'bistro', 'home', 'cinema']
         : this.slot.kind === 'master'
           ? isEvening
-            ? ['bistro', 'cinema', 'home', 'home', 'bookshop']
-            : ['bistro', 'bookshop', 'pool', 'bakery', 'home', 'cinema', 'playground']
+            ? ['bistro', 'bench', 'cinema', 'home', 'home', 'bookshop']
+            : ['bistro', 'bench', 'bookshop', 'pool', 'bakery', 'home', 'cinema', 'playground']
           : isEvening
-            ? ['bistro', 'cinema', 'cinema', 'home', 'bookshop', 'bakery']
-            : ['bistro', 'pool', 'bookshop', 'bakery', 'playground', 'home', 'cinema'];
+            ? ['bistro', 'bench', 'cinema', 'cinema', 'home', 'bookshop', 'bakery']
+            : ['bistro', 'bench', 'pool', 'bookshop', 'bakery', 'playground', 'home', 'cinema'];
     const filtered = basePool.filter((v) => v !== this.activeVenue);
     const choices = filtered.length > 0 ? filtered : basePool;
     const nextVenue = choices[Math.floor(Math.random() * choices.length)];
@@ -635,11 +647,11 @@ export class AgentActor {
     if (this.slot.kind === 'minion') {
       const spots: Array<[number, number]> = [
         [this.slot.porchPos.x, this.slot.porchPos.z],
-        [this.slot.porchPos.x + 1.4, BOULEVARD_Z + 0.5],
+        [-4.0, 14.5],
+        [-9.2, 14.5],
+        [1.2, 14.5],
+        [-4.0, 8.6],
         [-2.5, BOULEVARD_Z + 0.5],
-        [-8.0, BOULEVARD_Z + 0.5],
-        [3.2, BOULEVARD_Z + 0.5],
-        [this.slot.porchPos.x - 1.2, BOULEVARD_Z + 0.5],
       ];
       const [x, z] = pickSpot(spots);
       this.pendingPostPark = null;
