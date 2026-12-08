@@ -59,6 +59,22 @@ export const CINEMA_SPOTS: ReadonlyArray<VenueSpot> = [
 ];
 export const CLOCKTOWER_POS = { x: 17.2, y: 0, z: -4.2 } as const;
 
+/** Computes clockwise Z-rotation angles (in radians) for analog clock hands facing +Z. */
+export function computeAnalogClockAngles(date: Date): {
+  hourZ: number;
+  minuteZ: number;
+  secondZ: number;
+} {
+  const sec = date.getSeconds() + date.getMilliseconds() / 1000;
+  const min = date.getMinutes() + sec / 60;
+  const hr = (date.getHours() % 12) + min / 60;
+  return {
+    hourZ: -(hr / 12) * Math.PI * 2,
+    minuteZ: -(min / 60) * Math.PI * 2,
+    secondZ: -(sec / 60) * Math.PI * 2,
+  };
+}
+
 export const BAKERY_POS = { x: 16.4, y: 0, z: 4.4 } as const;
 export const BAKERY_SPOTS: ReadonlyArray<VenueSpot> = [
   { x: 15.85, y: 0, z: 2.45, facingAngle: 0, sit: false, indoor: false },
@@ -138,6 +154,9 @@ export class CommunityProp implements VillageProp {
   private swingLeft: THREE.Group | null = null;
   private swingRight: THREE.Group | null = null;
   private seesawBeam: THREE.Mesh | null = null;
+  private clockHourPivot: THREE.Group | null = null;
+  private clockMinutePivot: THREE.Group | null = null;
+  private clockSecondPivot: THREE.Group | null = null;
   private playgroundOccupied = false;
   private swingEnergy = 0;
   private townspeople: Array<{
@@ -939,22 +958,92 @@ export class CommunityProp implements VillageProp {
     hall.add(spire);
 
     const faceMat = new THREE.MeshLambertMaterial({
-      color: palette.windowOnEmissive,
+      color: 0xfef9e7,
       emissive: palette.windowOnEmissive,
-      emissiveIntensity: palette.windowOnIntensity,
+      emissiveIntensity: palette.windowOnIntensity * 0.65,
     });
     this.shopWinMats.push(faceMat);
-    const faceGeo = new THREE.CylinderGeometry(0.46, 0.46, 0.08, 12);
+    const faceGeo = new THREE.CylinderGeometry(0.52, 0.52, 0.08, 20);
     faceGeo.rotateX(Math.PI / 2);
     const clockFace = new THREE.Mesh(faceGeo, faceMat);
     clockFace.position.set(0, 3.65, 0.77);
+
+    // Analog clock rim, 12/3/6/9 hour ticks, and live real-time hour/minute/second hands
+    const rimGeo = new THREE.TorusGeometry(0.53, 0.045, 6, 20);
+    const darkHandMat = new THREE.MeshLambertMaterial({ color: 0x0f172a });
+    const secondHandMat = new THREE.MeshLambertMaterial({ color: 0xdc2626 });
+    const pinMat = new THREE.MeshLambertMaterial({ color: 0xf59e0b });
+    const rim = new THREE.Mesh(rimGeo, darkHandMat);
+    rim.position.set(0, 3.65, 0.81);
+
+    const tickGeo = new THREE.BoxGeometry(0.04, 0.1, 0.02);
+    for (let t = 0; t < 4; t++) {
+      const a = (t * Math.PI) / 2;
+      const tick = new THREE.Mesh(tickGeo, darkHandMat);
+      tick.position.set(Math.sin(a) * 0.42, 3.65 + Math.cos(a) * 0.42, 0.82);
+      tick.rotation.z = -a;
+      hall.add(tick);
+    }
+
+    const hourPivot = new THREE.Group();
+    hourPivot.position.set(0, 3.65, 0.825);
+    const hourHandGeo = new THREE.BoxGeometry(0.055, 0.27, 0.02);
+    const hourHand = new THREE.Mesh(hourHandGeo, darkHandMat);
+    hourHand.position.y = 0.11;
+    hourPivot.add(hourHand);
+
+    const minutePivot = new THREE.Group();
+    minutePivot.position.set(0, 3.65, 0.835);
+    const minuteHandGeo = new THREE.BoxGeometry(0.04, 0.39, 0.02);
+    const minuteHand = new THREE.Mesh(minuteHandGeo, darkHandMat);
+    minuteHand.position.y = 0.165;
+    minutePivot.add(minuteHand);
+
+    const secondPivot = new THREE.Group();
+    secondPivot.position.set(0, 3.65, 0.845);
+    const secondHandGeo = new THREE.BoxGeometry(0.02, 0.42, 0.015);
+    const secondHand = new THREE.Mesh(secondHandGeo, secondHandMat);
+    secondHand.position.y = 0.17;
+    secondPivot.add(secondHand);
+
+    const pinGeo = new THREE.CylinderGeometry(0.04, 0.04, 0.04, 8);
+    pinGeo.rotateX(Math.PI / 2);
+    const pin = new THREE.Mesh(pinGeo, pinMat);
+    pin.position.set(0, 3.65, 0.845);
+
+    this.clockHourPivot = hourPivot;
+    this.clockMinutePivot = minutePivot;
+    this.clockSecondPivot = secondPivot;
+    const initAngles = computeAnalogClockAngles(new Date());
+    hourPivot.rotation.z = initAngles.hourZ;
+    minutePivot.rotation.z = initAngles.minuteZ;
+    secondPivot.rotation.z = initAngles.secondZ;
+
     const doorGeo = new THREE.BoxGeometry(0.75, 1.2, 0.08);
     const door = new THREE.Mesh(doorGeo, faceMat);
     door.position.set(0, 0.62, 1.22);
-    hall.add(clockFace, door);
+    hall.add(clockFace, rim, hourPivot, minutePivot, secondPivot, pin, door);
 
     this.group.add(hall);
-    this.disposables.push(baseGeo, brickMat, towerGeo, spireGeo, spireMat, faceMat, faceGeo, doorGeo);
+    this.disposables.push(
+      baseGeo,
+      brickMat,
+      towerGeo,
+      spireGeo,
+      spireMat,
+      faceMat,
+      faceGeo,
+      rimGeo,
+      darkHandMat,
+      secondHandMat,
+      pinMat,
+      tickGeo,
+      hourHandGeo,
+      minuteHandGeo,
+      secondHandGeo,
+      pinGeo,
+      doorGeo,
+    );
   }
 
   private mountTownspeople() {
@@ -1190,6 +1279,14 @@ export class CommunityProp implements VillageProp {
   }
 
   update(dt: number, elapsed: number) {
+    // Sync Watchtower analog clock hands to actual local time
+    if (this.clockHourPivot && this.clockMinutePivot && this.clockSecondPivot) {
+      const angles = computeAnalogClockAngles(new Date());
+      this.clockHourPivot.rotation.z = angles.hourZ;
+      this.clockMinutePivot.rotation.z = angles.minuteZ;
+      this.clockSecondPivot.rotation.z = angles.secondZ;
+    }
+
     // Swings & seesaw actively swing when an agent is playing at the Playground, smoothly damping to rest when empty!
     const targetEnergy = this.playgroundOccupied ? 1.0 : 0.04;
     this.swingEnergy += (targetEnergy - this.swingEnergy) * Math.min(1, dt * 2.5);
