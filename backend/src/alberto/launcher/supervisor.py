@@ -105,6 +105,7 @@ class ManagedWorker:
     status: str = "starting"
     restart_count: int = 0
     last_error: str | None = None
+    stderr_log_path: Path | None = None
     started_monotonic: float = field(default_factory=time.perf_counter)
 
     @property
@@ -174,12 +175,26 @@ def _terminate_tree(pid: int, grace_sec: float = 5.0) -> None:
     psutil.wait_procs(alive, timeout=2.0)
 
 
-def _spawn_subprocess(cmd: list[str], env: dict[str, str]) -> subprocess.Popen[bytes]:
+def _spawn_subprocess(
+    cmd: list[str],
+    env: dict[str, str],
+    stderr_log_path: Path | None = None,
+) -> subprocess.Popen[bytes]:
+    # Never use stderr=subprocess.PIPE without a continuous reader (deadlocks at 4KB on Windows).
+    if stderr_log_path is not None:
+        stderr_log_path.parent.mkdir(parents=True, exist_ok=True)
+        with stderr_log_path.open("wb") as err_fh:
+            return subprocess.Popen(  # noqa: S603
+                cmd,
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=err_fh,
+            )
     return subprocess.Popen(  # noqa: S603
         cmd,
         env=env,
         stdout=subprocess.DEVNULL,
-        stderr=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
     )
 
 
@@ -441,11 +456,11 @@ class WorkerLauncher:
         async with httpx.AsyncClient() as client:
             while time.perf_counter() < deadline:
                 if worker.proc.poll() is not None:
-                    err = (
-                        worker.proc.stderr.read().decode("utf-8", errors="replace")
-                        if worker.proc.stderr
-                        else ""
-                    )
+                    err = ""
+                    if worker.stderr_log_path and worker.stderr_log_path.is_file():
+                        err = worker.stderr_log_path.read_text(encoding="utf-8", errors="replace")
+                    elif worker.proc.stderr:
+                        err = worker.proc.stderr.read().decode("utf-8", errors="replace")
                     worker.status = "crashed"
                     worker.last_error = err[-1000:]
                     await self._upsert_runtime_state(worker)
@@ -484,7 +499,10 @@ class WorkerLauncher:
             env = self._build_scoped_env(
                 bundle, bearer_token=bearer_token, hub_token=hub_token
             )
-            proc = _spawn_subprocess([sys.executable, "-m", "alberto.worker"], env)
+            stderr_log = self._settings.bot_dir(agent_id) / "worker.log"
+            proc = _spawn_subprocess(
+                [sys.executable, "-m", "alberto.worker"], env, stderr_log_path=stderr_log
+            )
             worker = ManagedWorker(
                 agent_id=agent_id,
                 worker_instance_id=new_ulid("wrk"),
@@ -497,6 +515,7 @@ class WorkerLauncher:
                 loaded_manifest_version=mf_ver,
                 status="starting",
                 restart_count=self._restart_counts.get(agent_id, 0),
+                stderr_log_path=stderr_log,
             )
             self._workers[agent_id] = worker
             await self._upsert_runtime_state(worker)
