@@ -28,3 +28,4 @@
 - [ ] **`ICE-03` Telegram Supergroup Forum Topics Mode:** Deferred — single bot with `/<alias>` slash prefixes ships first.
 - [ ] **`ICE-04` Multi-User Household Accounts:** Deferred — Butler v2 is single-owner (`usr_primary`), though `memory-agent` `scope='user', owner_id=...` already prevents schema lock-in if ever needed.
 - [ ] **`ICE-05` Cross-Integration Secondary Tool Sharing:** Deferred — strict 1-Integration-Instance = 1-Specialist-Agent (`ADR-012`) enforced by default.
+- [ ] **`ICE-06` Remote External A2A Agents (`kind=a2a_remote`, formerly `P4-02`):** Deferred to post-Phase 8 — SSRF-guarded `/.well-known/agent-card.json` onboarding, periodic health polling, and `remote_untrusted` zone containment.
