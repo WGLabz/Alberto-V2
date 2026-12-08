@@ -316,8 +316,38 @@ class MeshHub:
 
         state = await self.resolve_agent_state(target_agent_id)
         if state == "sleeping":
+            wake_corr = new_ulid("cor")
+            wake_pkt = new_ulid("pkt")
+            if self._on_event is not None:
+                self._on_event(
+                    "mesh.message_routed",
+                    {
+                        "packet_id": wake_pkt,
+                        "correlation_id": wake_corr,
+                        "from": caller_agent_id,
+                        "to": target_agent_id,
+                        "active": True,
+                        "phase": "sent",
+                        "direction": "outbound",
+                        "label": "Waking…",
+                    },
+                )
             woken = await self.ensure_awake(target_agent_id)
             state = "online" if woken is not None else "offline"
+            if self._on_event is not None:
+                self._on_event(
+                    "mesh.message_routed",
+                    {
+                        "packet_id": new_ulid("pkt"),
+                        "correlation_id": wake_corr,
+                        "from": target_agent_id,
+                        "to": caller_agent_id,
+                        "active": state == "online",
+                        "phase": "replied" if state == "online" else "failed",
+                        "direction": "inbound",
+                        "label": "Awake" if state == "online" else "Wake failed",
+                    },
+                )
         if state != "online":
             msg = f"{target_agent_id} is {state} right now."
             await self._log_activity(

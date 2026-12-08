@@ -176,7 +176,7 @@ def create_core_v1_router(
                     "bot.status_changed", {"agent_id": agent_id, "status": "working"}
                 )
             outbound_text = body.message
-            # Pre-turn memory recall for Butler Master
+            # Pre-turn memory recall for Butler Master (silent in-Hub index read)
             if agent_id == "master" and retrieval is not None:
                 try:
                     owner_tok = default_owner_scope_token("master")
@@ -300,24 +300,47 @@ def create_core_v1_router(
         task.cancel()
         return {"canceled": True, "task_id": task_id}
 
+    async def _proxy_worker_get(
+        agent_id: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        reg = hub.get_registered(agent_id)
+        if reg is None:
+            raise _api_error(503, "AGENT_OFFLINE", f"Agent '{agent_id}' is offline", retryable=True)
+        headers = {"Authorization": f"Bearer {reg.worker_bearer_token}"}
+        url = f"{reg.base_url}{path}"
+        try:
+            if http_client is not None:
+                resp = await http_client.get(url, headers=headers, params=params)
+            else:
+                async with httpx.AsyncClient(timeout=10.0) as cli:
+                    resp = await cli.get(url, headers=headers, params=params)
+            resp.raise_for_status()
+            return dict(resp.json())
+        except httpx.TimeoutException as exc:
+            raise _api_error(
+                504,
+                "AGENT_TIMEOUT",
+                f"Agent '{agent_id}' timed out responding to {path}",
+                retryable=True,
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise _api_error(
+                503,
+                "AGENT_OFFLINE",
+                f"Agent '{agent_id}' is unreachable right now",
+                retryable=True,
+            ) from exc
+
     @router.get("/agents/{agent_id}/sessions")
     async def list_agent_sessions(
         agent_id: str,
         limit: int = 25,
         _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
     ) -> dict[str, Any]:
-        reg = hub.get_registered(agent_id)
-        if reg is None:
-            raise _api_error(503, "AGENT_OFFLINE", f"Agent '{agent_id}' is offline", retryable=True)
-        headers = {"Authorization": f"Bearer {reg.worker_bearer_token}"}
-        url = f"{reg.base_url}/internal/sessions?limit={limit}"
-        if http_client is not None:
-            resp = await http_client.get(url, headers=headers)
-        else:
-            async with httpx.AsyncClient(timeout=10.0) as cli:
-                resp = await cli.get(url, headers=headers)
-        resp.raise_for_status()
-        return dict(resp.json())
+        return await _proxy_worker_get(agent_id, "/internal/sessions", params={"limit": limit})
 
     @router.get("/sessions/{session_id}/messages")
     async def list_session_messages(
@@ -327,21 +350,12 @@ def create_core_v1_router(
         limit: int = 50,
         _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
     ) -> dict[str, Any]:
-        reg = hub.get_registered(agent_id)
-        if reg is None:
-            raise _api_error(503, "AGENT_OFFLINE", f"Agent '{agent_id}' is offline", retryable=True)
-        headers = {"Authorization": f"Bearer {reg.worker_bearer_token}"}
         params: dict[str, Any] = {"limit": limit}
         if after_id:
             params["after_id"] = after_id
-        url = f"{reg.base_url}/internal/sessions/{session_id}/messages"
-        if http_client is not None:
-            resp = await http_client.get(url, headers=headers, params=params)
-        else:
-            async with httpx.AsyncClient(timeout=10.0) as cli:
-                resp = await cli.get(url, headers=headers, params=params)
-        resp.raise_for_status()
-        return dict(resp.json())
+        return await _proxy_worker_get(
+            agent_id, f"/internal/sessions/{session_id}/messages", params=params
+        )
 
     # --- LLM Endpoints & Live oMLX /v1/models Discovery ---
     @router.get("/llm-endpoints")

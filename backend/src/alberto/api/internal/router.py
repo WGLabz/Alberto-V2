@@ -354,7 +354,7 @@ def create_internal_router(
         if markdown is None or vector is None:
             raise HTTPException(status_code=503, detail="Markdown store unavailable")
         doc = markdown.write_document(
-            body.rel_path,
+            rel_path=body.rel_path,
             title=body.title,
             scope="global",
             owner_id="system",

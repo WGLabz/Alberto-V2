@@ -201,10 +201,7 @@ def create_hub_app(
         bot_reply = str(ev.payload.get("bot_reply") or "")
         sess_id = str(ev.payload.get("session_id") or "default")
         cleaned_user = user_msg.strip()
-        trivial_noise = {"hi", "hello", "hey", "ok", "okay", "k", "thanks", "thank you", "bye"}
         if src_agent == "memory-agent" or len(cleaned_user) < 4:
-            return
-        if cleaned_user.lower().rstrip("!.?") in trivial_noise:
             return
         mem_state = await hub.resolve_agent_state("memory-agent")
         if mem_state in ("online", "sleeping"):
@@ -213,10 +210,11 @@ def create_hub_app(
                 f"Source Agent: {src_agent}\n"
                 f"User: {user_msg}\n"
                 f"Assistant: {bot_reply[:800]}\n\n"
-                "Evaluate if any durable fact, entity, or preference is worth storing. "
-                "If worth storing in the Knowledge Graph, call extract_to_graph(text) "
-                "so Graph Minion extracts typed nodes & edges. Use save_note for "
-                "narrative notes, or reply NO_MEMORY if trivial."
+                "Evaluate if the User stated any NEW durable fact, entity, or preference. "
+                "If the User only asked a question or the Assistant only recalled existing "
+                "records, reply NO_MEMORY and do NOT call any tool. "
+                "If new durable info is worth storing in the Knowledge Graph, call "
+                "extract_to_graph(text). Use save_note only for substantial new notes."
             )
             await hub.ask_bot(
                 target_agent_id="memory-agent",
