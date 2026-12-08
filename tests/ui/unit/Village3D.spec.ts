@@ -278,7 +278,23 @@ describe('3D Agents Village (Linear Boulevard + Real-Time Sky + Eco Mode)', () =
       phase: 'day',
     });
 
-    // 1. Visit East Outskirts Pool viewing apron (outside wire fence!)
+    // 1. Visit own home while awake -> enters house (at_home_inside, NOT sleeping), then steps back out onto porch!
+    actor.dispatchToVenue('home', 4, undefined, false);
+    for (let i = 0; i < 300; i++) {
+      actor.update(0.1, i * 0.1);
+      if (actor.currentMode === 'at_home_inside') break;
+    }
+    expect(actor.currentMode).toBe('at_home_inside');
+    expect(actor.isActuallySleepingInside).toBe(false);
+    expect(actor.mesh.group.visible).toBe(false);
+    // After home break timer finishes, agent steps back out onto porch to roam
+    for (let i = 0; i < 50; i++) {
+      actor.update(0.1, i * 0.1);
+    }
+    expect(actor.currentMode).toBe('roaming');
+    expect(actor.mesh.group.visible).toBe(true);
+
+    // 2. Visit East Outskirts Pool viewing apron (outside wire fence!)
     actor.dispatchToVenue('pool', 14, 0, false);
     for (let i = 0; i < 600; i++) {
       actor.update(0.1, i * 0.1);
