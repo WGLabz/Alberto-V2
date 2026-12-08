@@ -78,6 +78,31 @@ describe('Alberto v2 Web UI Primitives & Village', () => {
     expect(onInspect).toHaveBeenCalledTimes(1);
   });
 
+  it('VillageNode renders MINION badge and hides Chat chip for non-chat minions', () => {
+    const wrapper = mount(VillageNode, {
+      props: {
+        data: {
+          agent: {
+            id: 'graph-minion',
+            name: 'Graph Minion',
+            role: 'specialist',
+            category: 'minion',
+            status: 'online',
+            model_name: 'qwen3-4b',
+          },
+          isMaster: false,
+          hasHitl: false,
+          onInspect: vi.fn(),
+          onChat: vi.fn(),
+        },
+      },
+      global: { stubs: { Handle: true } },
+    });
+
+    expect(wrapper.text()).toContain('MINION');
+    expect(wrapper.find('.chat-chip').exists()).toBe(false);
+  });
+
   it('useUiStore defaults to dark theme & collapsed sidebar and toggles [data-theme]', () => {
     const ui = useUiStore();
     expect(ui.theme).toBe('dark');

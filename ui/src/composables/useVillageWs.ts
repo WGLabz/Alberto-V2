@@ -22,18 +22,21 @@ export interface VillageEvent {
   data: Record<string, unknown>;
 }
 
-const connected = ref(false);
-const reconnecting = ref(false);
-const agents = ref<VillageAgent[]>([]);
-const pendingApprovals = ref<ApprovalItem[]>([]);
-const events = ref<VillageEvent[]>([]);
-const activePacket = ref<{
+export interface ActivePacket {
   from: string;
   to: string;
   label?: string;
   direction?: 'outbound' | 'inbound';
   ts: number;
-} | null>(null);
+}
+
+const connected = ref(false);
+const reconnecting = ref(false);
+const agents = ref<VillageAgent[]>([]);
+const statusByAgentId = ref<Record<string, string>>({});
+const pendingApprovals = ref<ApprovalItem[]>([]);
+const events = ref<VillageEvent[]>([]);
+const activePackets = ref<Record<string, ActivePacket>>({});
 const lastHelperSpark = ref<{
   helperId: string;
   ok: boolean;
@@ -74,22 +77,39 @@ export function useVillageWs() {
             lastEventId = msg.event_id;
           }
           if (msg.type === 'village.snapshot') {
-            agents.value = (msg.data.agents as VillageAgent[]) ?? [];
+            const snapAgents = (msg.data.agents as VillageAgent[]) ?? [];
+            agents.value = snapAgents;
+            const nextStatus: Record<string, string> = { ...statusByAgentId.value };
+            for (const a of snapAgents) {
+              if (a.id && a.status) nextStatus[a.id] = a.status;
+            }
+            statusByAgentId.value = nextStatus;
             pendingApprovals.value = (msg.data.pending_approvals as ApprovalItem[]) ?? [];
           } else if (msg.type === 'bot.status_changed') {
             const id = String(msg.data.agent_id ?? '');
             const st = String(msg.data.status ?? 'online');
-            agents.value = agents.value.map((a) => (a.id === id ? { ...a, status: st } : a));
+            if (id) {
+              statusByAgentId.value = { ...statusByAgentId.value, [id]: st };
+              agents.value = agents.value.map((a) => (a.id === id ? { ...a, status: st } : a));
+            }
           } else if (msg.type === 'mesh.message_routed') {
+            const from = String(msg.data.from ?? 'master');
+            const to = String(msg.data.to ?? '');
+            const routeKey = [from, to].sort().join('<->');
             if (msg.data.active === false) {
-              activePacket.value = null;
-            } else {
-              activePacket.value = {
-                from: String(msg.data.from ?? 'master'),
-                to: String(msg.data.to ?? ''),
-                label: msg.data.label ? String(msg.data.label) : undefined,
-                direction: msg.data.direction === 'inbound' ? 'inbound' : 'outbound',
-                ts: Date.now(),
+              const next = { ...activePackets.value };
+              delete next[routeKey];
+              activePackets.value = next;
+            } else if (to) {
+              activePackets.value = {
+                ...activePackets.value,
+                [routeKey]: {
+                  from,
+                  to,
+                  label: msg.data.label ? String(msg.data.label) : undefined,
+                  direction: msg.data.direction === 'inbound' ? 'inbound' : 'outbound',
+                  ts: Date.now(),
+                },
               };
             }
           } else if (msg.type === 'approval.resolved') {
@@ -146,9 +166,10 @@ export function useVillageWs() {
     connected,
     reconnecting,
     agents,
+    statusByAgentId,
     pendingApprovals,
     events,
-    activePacket,
+    activePackets,
     lastHelperSpark,
     connect,
     disconnect,

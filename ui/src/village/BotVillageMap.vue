@@ -6,7 +6,7 @@ import { Controls } from '@vue-flow/controls';
 import { RotateCcw, Wrench } from 'lucide-vue-next';
 import VillageEdge from './VillageEdge.vue';
 import VillageNode from './VillageNode.vue';
-import { useVillageWs, type VillageAgent } from '@/composables/useVillageWs';
+import { useVillageWs, type ActivePacket, type VillageAgent } from '@/composables/useVillageWs';
 
 import '@vue-flow/core/dist/style.css';
 import '@vue-flow/core/dist/theme-default.css';
@@ -17,13 +17,7 @@ const POS_STORAGE_KEY = 'alberto_village_positions_v1';
 const props = defineProps<{
   agents: VillageAgent[];
   pendingAgentIds: Set<string>;
-  activePacket?: {
-    from: string;
-    to: string;
-    label?: string;
-    direction?: 'outbound' | 'inbound';
-    ts: number;
-  } | null;
+  activePackets?: Record<string, ActivePacket>;
 }>();
 
 const emit = defineEmits<{
@@ -44,12 +38,18 @@ function loadSavedPositions(): Record<string, { x: number; y: number }> {
 
 const savedPositions = ref<Record<string, { x: number; y: number }>>(loadSavedPositions());
 
-function defaultPosition(id: string, specialistIndex: number, specialistTotal: number) {
-  if (id === 'master') return { x: 320, y: 70 };
+function defaultPosition(
+  id: string,
+  index: number,
+  total: number,
+  row: 'master' | 'specialist' | 'minion' = 'specialist',
+) {
+  if (id === 'master' || row === 'master') return { x: 320, y: 70 };
   const spacing = 248;
-  const totalWidth = (Math.max(specialistTotal, 1) - 1) * spacing;
+  const totalWidth = (Math.max(total, 1) - 1) * spacing;
   const startX = 329 - totalWidth / 2;
-  return { x: Math.round(startX + specialistIndex * spacing), y: 235 };
+  const y = row === 'minion' ? 395 : 235;
+  return { x: Math.round(startX + index * spacing), y };
 }
 
 const master = computed(
@@ -62,13 +62,17 @@ const master = computed(
     },
 );
 
-const specialists = computed(() => props.agents.filter((a) => a.id !== 'master'));
+const specialists = computed(() =>
+  props.agents.filter((a) => a.id !== 'master' && a.category !== 'minion'),
+);
+const minions = computed(() => props.agents.filter((a) => a.category === 'minion'));
 
 const nodes = ref<Node[]>([]);
 const edges = ref<Edge[]>([]);
 
 function syncGraph() {
   const specs = specialists.value;
+  const mins = minions.value;
   const nextNodes: Node[] = [];
   const nextEdges: Edge[] = [];
 
@@ -76,7 +80,7 @@ function syncGraph() {
   nextNodes.push({
     id: m.id,
     type: 'village',
-    position: savedPositions.value[m.id] ?? defaultPosition('master', 0, specs.length),
+    position: savedPositions.value[m.id] ?? defaultPosition('master', 0, specs.length, 'master'),
     data: {
       agent: m,
       isMaster: true,
@@ -87,15 +91,19 @@ function syncGraph() {
     },
   });
 
+  const packetList = Object.values(props.activePackets ?? {});
+
   specs.forEach((sp, idx) => {
-    const isActive =
-      props.activePacket?.to === sp.id || props.activePacket?.from === sp.id;
+    const starPacket = packetList.find(
+      (p) => (p.from === m.id && p.to === sp.id) || (p.from === sp.id && p.to === m.id),
+    );
+    const isActive = Boolean(starPacket);
     const isOnline = sp.status === 'online' || sp.status === 'working';
 
     nextNodes.push({
       id: sp.id,
       type: 'village',
-      position: savedPositions.value[sp.id] ?? defaultPosition(sp.id, idx, specs.length),
+      position: savedPositions.value[sp.id] ?? defaultPosition(sp.id, idx, specs.length, 'specialist'),
       data: {
         agent: sp,
         isMaster: false,
@@ -115,11 +123,46 @@ function syncGraph() {
       data: {
         isOnline,
         isActive,
-        label: isActive ? props.activePacket?.label || 'Routing…' : '',
-        direction: isActive ? props.activePacket?.direction || 'outbound' : 'outbound',
-        packetTs: isActive ? props.activePacket?.ts || 0 : 0,
+        label: starPacket?.label || (isActive ? 'Routing…' : ''),
+        direction: starPacket?.direction || 'outbound',
+        packetTs: starPacket?.ts || 0,
       },
     });
+  });
+
+  // Minions: no permanent static road — render ephemeral glowing edge for each active caller
+  mins.forEach((mn, idx) => {
+    nextNodes.push({
+      id: mn.id,
+      type: 'village',
+      position: savedPositions.value[mn.id] ?? defaultPosition(mn.id, idx, mins.length, 'minion'),
+      data: {
+        agent: mn,
+        isMaster: false,
+        hasHitl: false,
+        onInspect: (a: VillageAgent) => emit('select', a),
+        onChat: (a: VillageAgent) => emit('select', a),
+      },
+    });
+
+    const minionPackets = packetList.filter((p) => p.to === mn.id || p.from === mn.id);
+    for (const pkt of minionPackets) {
+      const callerId = pkt.to === mn.id ? pkt.from : pkt.to;
+      nextEdges.push({
+        id: `minion-live-${callerId}-${mn.id}`,
+        source: callerId || m.id,
+        target: mn.id,
+        type: 'village',
+        class: 'star-road minion-road',
+        data: {
+          isOnline: true,
+          isActive: true,
+          label: pkt.label || 'Minion…',
+          direction: pkt.direction || 'outbound',
+          packetTs: pkt.ts || 0,
+        },
+      });
+    }
   });
 
   nodes.value = nextNodes;
@@ -127,7 +170,7 @@ function syncGraph() {
 }
 
 watch(
-  () => [props.agents, props.pendingAgentIds, props.activePacket],
+  () => [props.agents, props.pendingAgentIds, props.activePackets],
   syncGraph,
   { immediate: true, deep: true },
 );

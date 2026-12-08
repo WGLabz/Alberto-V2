@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import BaseBadge from '@/components/base/BaseBadge.vue';
 import BaseButton from '@/components/base/BaseButton.vue';
@@ -95,19 +95,12 @@ async function loadBootstrap() {
   }
 }
 
-// Live-sync bot status flips from Village WS without requiring manual Refresh
-watch(
-  () => ws.events.value[0],
-  (ev) => {
-    if (ev?.type === 'bot.status_changed') {
-      const id = String(ev.data.agent_id ?? '');
-      const status = String(ev.data.status ?? 'online');
-      agents.value = agents.value.map((a) => (a.id === id ? { ...a, status } : a));
-      if (selectedAgent.value?.id === id) {
-        selectedAgent.value = { ...selectedAgent.value, status };
-      }
-    }
-  },
+// Derive live agent statuses directly from WS statusByAgentId (zero dropped frames)
+const liveAgents = computed<VillageAgent[]>(() =>
+  agents.value.map((a) => ({
+    ...a,
+    status: ws.statusByAgentId.value[a.id] ?? a.status,
+  })),
 );
 
 async function discoverModels(endpointId: string) {
@@ -201,7 +194,8 @@ async function restartBot() {
 }
 
 const badgeTone = computed(() => {
-  const st = selectedAgent.value?.status;
+  const id = selectedAgent.value?.id;
+  const st = (id ? ws.statusByAgentId.value[id] : undefined) ?? selectedAgent.value?.status;
   if (st === 'online') return 'online';
   if (st === 'working') return 'working';
   if (st === 'input_required') return 'approval';
@@ -249,9 +243,9 @@ onUnmounted(() => {
       <div v-if="loading" class="skeleton" style="width: 100%; height: 100%" />
       <BotVillageMap
         v-else
-        :agents="agents"
+        :agents="liveAgents"
         :pending-agent-ids="pendingAgentIds"
-        :active-packet="ws.activePacket.value"
+        :active-packets="ws.activePackets.value"
         @select="openDrawer"
         @chat="focusChatWith"
       />
@@ -270,7 +264,10 @@ onUnmounted(() => {
         </div>
         <p class="muted">{{ selectedAgent.summary || 'Specialist agent in Alberto star topology.' }}</p>
 
-        <div class="row">
+        <div v-if="selectedAgent.category === 'minion'" class="row">
+          <BaseBadge tone="working">Background Minion · No Direct Chat</BaseBadge>
+        </div>
+        <div v-else class="row">
           <BaseButton
             variant="primary"
             size="sm"

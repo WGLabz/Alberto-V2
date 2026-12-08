@@ -116,7 +116,7 @@ function scrollToBottom() {
 async function loadAgents() {
   try {
     const res = await request<{ items: VillageAgent[] }>('/api/v1/agents');
-    agents.value = res.items;
+    agents.value = res.items.filter((a) => a.category !== 'minion');
   } catch (err) {
     ui.showToast((err as Error).message, 'danger');
   }

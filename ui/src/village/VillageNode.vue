@@ -31,13 +31,15 @@ const spriteKind = computed<'master' | 'browser' | 'memory' | 'bot'>(() => {
   return 'bot';
 });
 
+const isMinion = computed(() => props.data.agent.category === 'minion');
 const isOffline = computed(() => props.data.agent.status === 'offline');
 
 const emoteText = computed(() => {
   const st = props.data.agent.status;
   if (props.data.hasHitl || st === 'input_required') return 'Need approval!';
-  if (st === 'working') return '⚡ Casting…';
+  if (st === 'working') return isMinion.value ? '⚡ Extracting…' : '⚡ Casting…';
   if (st === 'offline') return '';
+  if (isMinion.value) return 'Minion ready';
   if (spriteKind.value === 'master') return 'Command ready';
   if (spriteKind.value === 'browser') return 'Scanning web';
   if (spriteKind.value === 'memory') return 'Recall ready';
@@ -54,23 +56,23 @@ const shortModel = computed(() => {
 <template>
   <div
     class="v-node cottage"
-    :class="[statusClass, { 'is-master': data.isMaster, 'has-hitl': data.hasHitl }]"
+    :class="[statusClass, { 'is-master': data.isMaster, 'is-minion': isMinion, 'has-hitl': data.hasHitl }]"
     role="button"
     tabindex="0"
     @click="data.onInspect(data.agent)"
     @keydown.enter="data.onInspect(data.agent)"
   >
-    <!-- Invisible star-topology connection handle -->
+    <!-- Star-topology & on-the-fly minion connection handles -->
     <Handle
-      v-if="data.isMaster"
-      type="source"
-      :position="Position.Bottom"
+      v-if="!data.isMaster"
+      type="target"
+      :position="Position.Top"
       class="v-handle"
     />
     <Handle
-      v-else
-      type="target"
-      :position="Position.Top"
+      v-if="!isMinion"
+      type="source"
+      :position="Position.Bottom"
       class="v-handle"
     />
 
@@ -192,7 +194,11 @@ const shortModel = computed(() => {
           <Zap :size="10" class="zap-ico" />
           {{ shortModel }}
         </span>
+        <span v-if="isMinion" class="minion-chip mono" title="Background Minion (no direct chat)">
+          MINION
+        </span>
         <button
+          v-else
           type="button"
           class="chat-chip"
           title="Open 0-Hop Chat"
@@ -232,6 +238,21 @@ const shortModel = computed(() => {
   width: 234px;
   border-color: var(--accent-primary);
   box-shadow: 0 5px 0 rgba(79, 140, 255, 0.5), 0 0 28px rgba(79, 140, 255, 0.28);
+}
+.v-node.is-minion {
+  width: 198px;
+  border-style: dashed;
+  border-color: var(--status-working);
+}
+.minion-chip {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  padding: 2px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--status-working);
+  color: var(--status-working);
 }
 .v-node.st-online:not(.is-master) {
   border-color: rgba(46, 160, 67, 0.65);
