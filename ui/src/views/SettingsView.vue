@@ -15,6 +15,14 @@ interface EndpointRow {
   default_model: string;
 }
 
+interface VectorConfigState {
+  active_collection: string;
+  model_name: string;
+  dimensions: number;
+  provider: string;
+  total_vectors: number;
+}
+
 const { request } = useApi();
 const ui = useUiStore();
 
@@ -28,12 +36,54 @@ const epBaseUrl = ref('http://192.168.0.8:8000/v1');
 const epModel = ref('gemma-4-12B-it-qat-4bit');
 const epKey = ref('');
 
+// Memory Embeddings config
+const vectorState = ref<VectorConfigState | null>(null);
+const embBaseUrl = ref('');
+const embModel = ref('BAAI/bge-m3');
+const embDims = ref('1024');
+const savingEmb = ref(false);
+
 async function loadEndpoints() {
   try {
-    const res = await request<{ items: EndpointRow[] }>('/api/v1/llm-endpoints');
+    const [res, vec] = await Promise.all([
+      request<{ items: EndpointRow[] }>('/api/v1/llm-endpoints'),
+      request<VectorConfigState>('/api/v1/memory/vectors?limit=1'),
+    ]);
     endpoints.value = res.items;
+    vectorState.value = vec;
+    embModel.value = vec.model_name;
+    embDims.value = String(vec.dimensions);
+    if (!embBaseUrl.value && res.items.length > 0) {
+      embBaseUrl.value = res.items[0].base_url;
+    }
   } catch (err) {
     ui.showToast((err as Error).message, 'danger');
+  }
+}
+
+async function saveEmbeddingConfig(rebuild = false) {
+  savingEmb.value = true;
+  try {
+    const updated = await request<VectorConfigState>('/api/v1/memory/embeddings/config', {
+      method: 'PUT',
+      body: JSON.stringify({
+        base_url: embBaseUrl.value.trim() || undefined,
+        model_name: embModel.value.trim(),
+        dimensions: Number(embDims.value) || 1024,
+      }),
+    });
+    vectorState.value = updated;
+    if (rebuild) {
+      await request('/api/v1/memory/admin/rebuild-vectors', { method: 'POST' });
+      ui.showToast('Saved embedding config & rebuilt vector index', 'success');
+    } else {
+      ui.showToast(`Updated embedding model to ${updated.model_name}`, 'success');
+    }
+    await loadEndpoints();
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    savingEmb.value = false;
   }
 }
 
@@ -119,11 +169,51 @@ onMounted(() => void loadEndpoints());
         <BaseButton variant="primary" :loading="busy" @click="saveEndpoint">Save Endpoint</BaseButton>
       </BaseCard>
     </div>
+
+    <BaseCard class="stack">
+      <div class="row-between">
+        <div>
+          <strong>Memory Embeddings (Vector Index)</strong>
+          <p class="muted" style="margin: 2px 0 0">
+            Configure the remote oMLX / OpenAI-compatible <code>/v1/embeddings</code> model used by Memory search.
+          </p>
+        </div>
+        <div v-if="vectorState" class="row">
+          <BaseBadge tone="online">{{ vectorState.model_name }}</BaseBadge>
+          <BaseBadge tone="neutral">{{ vectorState.dimensions }}d · {{ vectorState.total_vectors }} vectors</BaseBadge>
+        </div>
+      </div>
+
+      <div class="grid-3">
+        <BaseInput v-model="embBaseUrl" label="Embeddings Base URL" placeholder="http://192.168.1.50:8000/v1" monospace />
+        <BaseInput v-model="embModel" label="Embedding Model" placeholder="BAAI/bge-m3" monospace />
+        <BaseInput v-model="embDims" label="Dimensions" placeholder="1024" monospace />
+      </div>
+
+      <div class="row">
+        <BaseButton variant="primary" size="sm" :loading="savingEmb" @click="saveEmbeddingConfig(false)">
+          Save Embedding Config
+        </BaseButton>
+        <BaseButton variant="secondary" size="sm" :loading="savingEmb" @click="saveEmbeddingConfig(true)">
+          Save &amp; Rebuild Vectors
+        </BaseButton>
+      </div>
+    </BaseCard>
   </div>
 </template>
 
 <style scoped>
 .model-tags {
   flex-wrap: wrap;
+}
+.grid-3 {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 0.6fr;
+  gap: var(--space-3);
+}
+@media (max-width: 900px) {
+  .grid-3 {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

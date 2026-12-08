@@ -201,13 +201,15 @@ function resetLayout() {
 const statusCounts = computed(() => {
   let online = 0;
   let working = 0;
+  let sleeping = 0;
   let offline = 0;
   for (const a of props.agents) {
     if (a.status === 'online') online++;
     else if (a.status === 'working') working++;
+    else if (a.status === 'sleeping') sleeping++;
     else offline++;
   }
-  return { online, working, offline, hitl: props.pendingAgentIds.size };
+  return { online, working, sleeping, offline, hitl: props.pendingAgentIds.size };
 });
 </script>
 
@@ -254,7 +256,8 @@ const statusCounts = computed(() => {
       <span class="leg-item"><i class="leg-dot online" /> {{ statusCounts.online }} online</span>
       <span v-if="statusCounts.working" class="leg-item"><i class="leg-dot working" /> {{ statusCounts.working }} working</span>
       <span v-if="statusCounts.hitl" class="leg-item"><i class="leg-dot hitl" /> {{ statusCounts.hitl }} HITL</span>
-      <span class="leg-item"><i class="leg-dot offline" /> {{ statusCounts.offline }} offline</span>
+      <span v-if="statusCounts.sleeping" class="leg-item"><i class="leg-dot offline" /> {{ statusCounts.sleeping }} sleeping</span>
+      <span v-if="statusCounts.offline" class="leg-item"><i class="leg-dot offline" /> {{ statusCounts.offline }} offline</span>
       <button type="button" class="reset-btn" title="Reset node positions" @click="resetLayout">
         <RotateCcw :size="12" />
         <span>Reset</span>

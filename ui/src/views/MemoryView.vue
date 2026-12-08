@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import {
+  Database,
   FileText,
   Focus,
+  Link2,
   List,
   Network,
   Plus,
@@ -49,6 +51,27 @@ interface DocumentDetail extends DocumentSummary {
   tags?: string[];
 }
 
+interface VectorEntryRow {
+  vec_id: string;
+  source_id: string;
+  source_kind: string;
+  scope_key: string;
+  status: string;
+  document_text: string;
+  dims: number;
+  metadata: Record<string, unknown>;
+}
+
+interface VectorOverviewResponse {
+  active_collection: string;
+  model_name: string;
+  dimensions: number;
+  provider: string;
+  total_vectors: number;
+  by_kind: Record<string, number>;
+  entries: VectorEntryRow[];
+}
+
 const BASELINE_PREDICATES = [
   'PREFERS',
   'LOCATED_IN',
@@ -66,7 +89,7 @@ const { request } = useApi();
 const ui = useUiStore();
 
 // Center workspace mode
-const centerMode = ref<'graph' | 'note' | 'facts'>('graph');
+const centerMode = ref<'graph' | 'note' | 'facts' | 'vectors'>('graph');
 const graphRefreshTick = ref(0);
 
 // Vault data
@@ -74,6 +97,7 @@ const documents = ref<DocumentSummary[]>([]);
 const entities = ref<GraphNodeItem[]>([]);
 const edges = ref<GraphEdgeItem[]>([]);
 const facts = ref<GraphFactItem[]>([]);
+const vectorOverview = ref<VectorOverviewResponse | null>(null);
 
 // Selection & Focus
 const selectedEntityId = ref<string | null>(null);
@@ -137,6 +161,31 @@ async function loadDocuments() {
   } catch (err) {
     ui.showToast((err as Error).message, 'danger');
   }
+}
+
+async function loadVectors() {
+  try {
+    vectorOverview.value = await request<VectorOverviewResponse>('/api/v1/memory/vectors');
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  }
+}
+
+function jumpToVectorSource(entry: VectorEntryRow) {
+  if (entry.source_kind === 'markdown') {
+    const relPath = String(entry.metadata?.rel_path ?? '');
+    if (relPath) {
+      void openDocument(relPath);
+      return;
+    }
+  }
+  const subj = String(entry.metadata?.subject_id ?? '');
+  if (subj) {
+    selectedEntityId.value = subj;
+    centerMode.value = 'graph';
+    return;
+  }
+  centerMode.value = 'facts';
 }
 
 async function openDocument(relPath: string) {
@@ -321,6 +370,7 @@ async function rebuildVectors() {
   try {
     await request('/api/v1/memory/admin/rebuild-vectors', { method: 'POST' });
     ui.showToast('Vector index rebuilt from authoritative SoT', 'success');
+    await loadVectors();
   } catch (err) {
     ui.showToast((err as Error).message, 'danger');
   } finally {
@@ -330,6 +380,7 @@ async function rebuildVectors() {
 
 onMounted(() => {
   void loadDocuments();
+  void loadVectors();
 });
 </script>
 
@@ -463,6 +514,17 @@ onMounted(() => {
             <List :size="14" />
             Facts ({{ facts.length }})
           </button>
+          <button
+            type="button"
+            role="tab"
+            class="mode-tab"
+            :class="{ active: centerMode === 'vectors' }"
+            data-testid="tab-vectors"
+            @click="centerMode = 'vectors'; loadVectors()"
+          >
+            <Database :size="14" />
+            Vectors ({{ vectorOverview?.total_vectors ?? 0 }})
+          </button>
         </div>
 
         <div class="row">
@@ -517,7 +579,7 @@ onMounted(() => {
       </div>
 
       <!-- Mode 3: Facts Ledger + Remember Fact Composer -->
-      <div v-else class="center-body facts-pane">
+      <div v-else-if="centerMode === 'facts'" class="center-body facts-pane">
         <div v-if="showFactForm" class="fact-composer">
           <div class="row-between">
             <strong>Remember Durable Fact</strong>
@@ -596,6 +658,56 @@ onMounted(() => {
             <div class="mono muted fact-dates">
               rec: {{ fact.recorded_at.slice(0, 19) }}
               <span v-if="fact.superseded_at"> · sup: {{ fact.superseded_at.slice(0, 19) }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Mode 4: Embeddings & Vector Index Linking -->
+      <div v-else class="center-body facts-pane">
+        <div class="vec-meta-bar">
+          <div class="row" style="flex-wrap: wrap">
+            <BaseBadge tone="online">{{ vectorOverview?.model_name ?? 'BAAI/bge-m3' }}</BaseBadge>
+            <BaseBadge tone="neutral">{{ vectorOverview?.dimensions ?? 1024 }}d target</BaseBadge>
+            <BaseBadge tone="neutral">{{ vectorOverview?.active_collection ?? 'mem_gen_default' }}</BaseBadge>
+            <span class="mono muted pred-chip">
+              facts: {{ vectorOverview?.by_kind?.fact ?? 0 }} · notes: {{ vectorOverview?.by_kind?.markdown ?? 0 }}
+            </span>
+          </div>
+          <BaseButton size="sm" variant="secondary" :loading="rebuildingVectors" @click="rebuildVectors">
+            <RefreshCw :size="13" />
+            Rebuild
+          </BaseButton>
+        </div>
+
+        <div v-if="!vectorOverview || vectorOverview.entries.length === 0" class="muted empty-hint">
+          No derived vectors indexed yet. Click Rebuild or remember a fact to index vectors.
+        </div>
+        <div v-else class="facts-list">
+          <div v-for="entry in vectorOverview.entries" :key="entry.vec_id" class="fact-row">
+            <div class="row-between">
+              <div class="row">
+                <BaseBadge :tone="entry.source_kind === 'fact' ? 'online' : 'working'">
+                  {{ entry.source_kind }}
+                </BaseBadge>
+                <BaseBadge :tone="entry.dims === vectorOverview.dimensions ? 'neutral' : 'approval'">
+                  {{ entry.dims }}d{{ entry.dims !== vectorOverview.dimensions ? ' (fallback)' : '' }}
+                </BaseBadge>
+                <span class="mono muted pred-chip">{{ entry.vec_id }}</span>
+              </div>
+              <button
+                type="button"
+                class="link-btn"
+                title="Jump to linked Graph Entity or Markdown Note"
+                @click="jumpToVectorSource(entry)"
+              >
+                <Link2 :size="12" />
+                {{ entry.metadata?.subject_id || entry.metadata?.rel_path || entry.source_id }}
+              </button>
+            </div>
+            <p class="fact-stmt">{{ entry.document_text }}</p>
+            <div class="mono muted fact-dates">
+              scope: {{ entry.scope_key }} · source: {{ entry.source_id }}
             </div>
           </div>
         </div>
@@ -680,6 +792,14 @@ onMounted(() => {
           <div class="stat-tile">
             <span class="stat-val mono">{{ edges.length }}</span>
             <span class="stat-lbl">Links</span>
+          </div>
+          <div class="stat-tile" style="grid-column: 1 / -1">
+            <div class="row-between">
+              <span class="stat-lbl">Vectors ({{ vectorOverview?.model_name ?? 'bge-m3' }})</span>
+              <span class="stat-val mono" style="font-size: var(--text-base)">
+                {{ vectorOverview?.total_vectors ?? 0 }}
+              </span>
+            </div>
           </div>
         </div>
 
@@ -938,6 +1058,16 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
+}
+.vec-meta-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
 }
 .fact-row,
 .search-hit {

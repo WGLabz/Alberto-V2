@@ -32,13 +32,15 @@ const spriteKind = computed<'master' | 'browser' | 'memory' | 'bot'>(() => {
 });
 
 const isMinion = computed(() => props.data.agent.category === 'minion');
-const isOffline = computed(() => props.data.agent.status === 'offline');
+const isOffline = computed(
+  () => props.data.agent.status === 'offline' || props.data.agent.status === 'sleeping',
+);
 
 const emoteText = computed(() => {
   const st = props.data.agent.status;
   if (props.data.hasHitl || st === 'input_required') return 'Need approval!';
   if (st === 'working') return isMinion.value ? '⚡ Extracting…' : '⚡ Casting…';
-  if (st === 'offline') return '';
+  if (st === 'offline' || st === 'sleeping') return '';
   if (isMinion.value) return 'Minion ready';
   if (spriteKind.value === 'master') return 'Command ready';
   if (spriteKind.value === 'browser') return 'Scanning web';
