@@ -10,6 +10,7 @@ import httpx
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from alberto.agents.bots.admin.registration import seed_builtin_admin_agent
 from alberto.agents.bots.browser.registration import seed_builtin_browser_agent
 from alberto.agents.bots.memory import (
     DeepKnowledgeSynthesizer,
@@ -411,6 +412,7 @@ def create_hub_app(
         await migrate_control_databases(cfg)
         await migrate_memory_ops(cfg)
         await seed_default_control_records(cfg)
+        await seed_builtin_admin_agent(cfg)
         await seed_builtin_browser_agent(cfg)
         await seed_builtin_helpers(cfg)
         await seed_builtin_minions(cfg)
@@ -508,6 +510,9 @@ def create_hub_app(
             synthesizer=synthesizer,
             event_bus=event_bus,
             event_bridge=event_bridge,
+            minions={"graph-minion": graph_minion, "synthesis-minion": synthesizer},
+            reranker=reranker,
+            js_runner=js_runner,
         )
     )
 

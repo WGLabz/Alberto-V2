@@ -31,6 +31,15 @@ from alberto.core.config import Settings
 from alberto.events.bridge import EventBridge, verify_webhook_signature
 from alberto.hub.event_bus import AgentEventBus, TopicPermissionError
 from alberto.hub.mesh import MeshHub, RegisteredWorker, StarTopologyViolationError
+from alberto.stores.registry import (
+    list_agents as repo_list_agents,
+)
+from alberto.stores.registry import (
+    list_helpers as repo_list_helpers,
+)
+from alberto.stores.registry import (
+    list_llm_endpoints as repo_list_llm_endpoints,
+)
 
 
 class MasterToolCallRequest(BaseModel):
@@ -100,6 +109,9 @@ def create_internal_router(
     synthesizer: DeepKnowledgeSynthesizer | None = None,
     event_bus: AgentEventBus | None = None,
     event_bridge: EventBridge | None = None,
+    minions: dict[str, Any] | None = None,
+    reranker: Any = None,
+    js_runner: Any = None,
 ) -> APIRouter:
     """Build /internal router with worker heartbeat & Master-only /internal/mcp/master."""
     router = APIRouter(prefix="/internal", include_in_schema=False)
@@ -120,6 +132,16 @@ def create_internal_router(
             raise HTTPException(
                 status_code=403,
                 detail="Specialist bots are forbidden from accessing /internal/mcp/master",
+            )
+        return worker
+
+    def _require_admin(
+        worker: RegisteredWorker = Depends(_require_worker),  # noqa: B008
+    ) -> RegisteredWorker:
+        if worker.agent_id not in ("admin-agent", "master"):
+            raise HTTPException(
+                status_code=403,
+                detail="Only admin-agent or master may access /internal/admin/*",
             )
         return worker
 
@@ -423,5 +445,94 @@ def create_internal_router(
         except MemoryAccessDeniedError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         return res.to_dict()
+
+    @router.get("/admin/inventory")
+    async def internal_admin_inventory(
+        _caller: RegisteredWorker = Depends(_require_admin),  # noqa: B008
+    ) -> dict[str, Any]:
+        """Sanitized read-only system inventory for admin-agent (zero secrets)."""
+        rows = await repo_list_agents(settings)
+        await hub.resolve_all_agent_states(rows, graph_minion=graph_minion, minions=minions)
+
+        def _proj_agent(r: dict[str, Any]) -> dict[str, Any]:
+            return {
+                "id": str(r["id"]),
+                "name": str(r["name"]),
+                "role": str(r.get("role") or ""),
+                "category": str(r.get("category") or ""),
+                "summary": str(r.get("summary") or ""),
+                "status": str(r.get("status") or "offline"),
+                "lifecycle_status": str(r.get("lifecycle_status") or ""),
+                "llm_endpoint_id": r.get("llm_endpoint_id"),
+                "model_name": r.get("model_name"),
+            }
+
+        master_row = next((_proj_agent(r) for r in rows if r.get("role") == "master"), None)
+        minion_rows = [_proj_agent(r) for r in rows if r.get("category") == "minion"]
+        bot_rows = [
+            _proj_agent(r)
+            for r in rows
+            if r.get("role") == "specialist" and r.get("category") != "minion"
+        ]
+
+        helper_rows = await repo_list_helpers(settings=settings)
+        helpers = [
+            {
+                "id": str(h["id"]),
+                "name": str(h["name"]),
+                "summary": str(h.get("summary") or ""),
+                "builtin": bool(h.get("builtin")),
+            }
+            for h in helper_rows
+        ]
+
+        raw_endpoints = await repo_list_llm_endpoints(settings)
+        llm_endpoints = [
+            {
+                "id": str(ep["id"]),
+                "name": str(ep.get("name") or ep["id"]),
+                "provider_type": str(ep.get("provider_type") or ""),
+                "base_url": str(ep.get("base_url") or ""),
+                "default_model": str(ep.get("default_model") or ""),
+                "is_default": bool(ep.get("is_default")),
+                "enabled": bool(ep.get("enabled", True)),
+                "timeout_sec": ep.get("timeout_sec"),
+                "max_retries": ep.get("max_retries"),
+            }
+            for ep in raw_endpoints
+        ]
+
+        reranker_cfg = (
+            reranker.config_summary()
+            if reranker is not None
+            else {"enabled": False, "base_url": "", "model_name": "", "top_k": 20}
+        )
+        memory_cfg: dict[str, Any] = {
+            "reranker": reranker_cfg,
+            "embedding_model": settings.memory_embedding_model if settings else "",
+            "embedding_dimensions": settings.memory_embedding_dimensions if settings else 0,
+        }
+        runtime_cfg: dict[str, Any] = {
+            "lazy_boot_specialists": bool(settings.lazy_boot_specialists) if settings else True,
+            "worker_idle_reap_sec": int(settings.worker_idle_reap_sec) if settings else 0,
+            "deno_available": bool(js_runner.is_available) if js_runner is not None else False,
+        }
+
+        return {
+            "summary": {
+                "master_status": master_row["status"] if master_row else "offline",
+                "total_bots": len(bot_rows),
+                "total_minions": len(minion_rows),
+                "total_helpers": len(helpers),
+                "total_llm_endpoints": len(llm_endpoints),
+            },
+            "master": master_row,
+            "bots": bot_rows,
+            "minions": minion_rows,
+            "helpers": helpers,
+            "llm_endpoints": llm_endpoints,
+            "memory": memory_cfg,
+            "runtime": runtime_cfg,
+        }
 
     return router

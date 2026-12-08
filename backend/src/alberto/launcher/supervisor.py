@@ -143,6 +143,23 @@ def _builtin_memory_mcp_config(
     )
 
 
+def _builtin_admin_mcp_config(
+    data_dir: Path, *, hub_url: str | None = None
+) -> MCPServerConfig | None:
+    mcp_script = Path(__file__).resolve().parents[3] / "mcps" / "admin-mcp" / "server.py"
+    if not mcp_script.is_file():
+        return None
+    args = [str(mcp_script), "--data-dir", str(data_dir.resolve())]
+    if hub_url:
+        args.extend(["--hub-url", hub_url])
+    return MCPServerConfig(
+        server_id="admin-mcp",
+        transport="stdio",
+        command=sys.executable,
+        args=args,
+    )
+
+
 def _builtin_helpers_mcp_config(data_dir: Path) -> MCPServerConfig | None:
     mcp_script = Path(__file__).resolve().parents[3] / "mcps" / "helpers-mcp" / "server.py"
     if not mcp_script.is_file():
@@ -355,6 +372,34 @@ class WorkerLauncher:
                         ),
                         ToolPermission(
                             tool_name="forget_fact",
+                            enabled=True,
+                            requires_approval=False,
+                            quarantined=False,
+                        ),
+                    ]
+
+        if agent_id == "admin-agent" and not mcp_servers:
+            admin_cfg = _builtin_admin_mcp_config(
+                self._settings.data_dir, hub_url=self._hub_url
+            )
+            if admin_cfg is not None:
+                mcp_servers.append(admin_cfg)
+                if tool_permissions is None:
+                    tool_permissions = [
+                        ToolPermission(
+                            tool_name="get_memory_config",
+                            enabled=True,
+                            requires_approval=False,
+                            quarantined=False,
+                        ),
+                        ToolPermission(
+                            tool_name="get_system_inventory",
+                            enabled=True,
+                            requires_approval=False,
+                            quarantined=False,
+                        ),
+                        ToolPermission(
+                            tool_name="list_llm_endpoints",
                             enabled=True,
                             requires_approval=False,
                             quarantined=False,
