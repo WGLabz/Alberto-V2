@@ -169,6 +169,8 @@ export class CommunityProp implements VillageProp {
     speed: number;
     minX: number;
     maxX: number;
+    loopWaypoints?: ReadonlyArray<{ x: number; z: number }>;
+    loopIdx?: number;
   }> = [];
   private disposables: Array<{ dispose(): void }> = [];
 
@@ -265,11 +267,17 @@ export class CommunityProp implements VillageProp {
     bistro.add(floor);
 
     const wallMat = new THREE.MeshLambertMaterial({ color: 0x9a3412 });
-    const backWallGeo = new THREE.BoxGeometry(3.5, 2.0, 0.16);
-    const backWall = new THREE.Mesh(backWallGeo, wallMat);
-    backWall.position.set(0, 1.07, -1.17);
-    backWall.userData.hit = hit;
-    bistro.add(backWall);
+    // Low terracotta wainscoting + top header on South back wall with large panoramic café glass
+    // so the default South-facing camera clearly sees diners seated inside on the indoor chairs.
+    const backBaseGeo = new THREE.BoxGeometry(3.5, 0.56, 0.16);
+    const backBase = new THREE.Mesh(backBaseGeo, wallMat);
+    backBase.position.set(0, 0.35, -1.17);
+    backBase.userData.hit = hit;
+    const backHeaderGeo = new THREE.BoxGeometry(3.5, 0.24, 0.16);
+    const backHeader = new THREE.Mesh(backHeaderGeo, wallMat);
+    backHeader.position.set(0, 1.95, -1.17);
+    backHeader.userData.hit = hit;
+    bistro.add(backBase, backHeader);
 
     // Corner + doorway pillars
     const pillarGeo = new THREE.BoxGeometry(0.18, 2.0, 0.18);
@@ -304,7 +312,10 @@ export class CommunityProp implements VillageProp {
     sGlassL.position.set(-1.66, 1.0, 0);
     const sGlassR = new THREE.Mesh(sideGlassGeo, glassMat);
     sGlassR.position.set(1.66, 1.0, 0);
-    bistro.add(fGlassL, fGlassR, sGlassL, sGlassR);
+    const backGlassGeo = new THREE.BoxGeometry(3.16, 1.2, 0.06);
+    const bGlass = new THREE.Mesh(backGlassGeo, glassMat);
+    bGlass.position.set(0, 1.23, -1.17);
+    bistro.add(fGlassL, fGlassR, sGlassL, sGlassR, bGlass);
 
     // Back espresso counter + warm pendant bar light
     const woodMat = new THREE.MeshLambertMaterial({ color: 0x78350f });
@@ -408,11 +419,13 @@ export class CommunityProp implements VillageProp {
       floorGeo,
       floorMat,
       wallMat,
-      backWallGeo,
+      backBaseGeo,
+      backHeaderGeo,
       pillarGeo,
       glassMat,
       frontGlassGeo,
       sideGlassGeo,
+      backGlassGeo,
       woodMat,
       counterGeo,
       bistroWinMat,
@@ -1069,10 +1082,38 @@ export class CommunityProp implements VillageProp {
       lampGeo,
     );
 
-    const carConfigs: Array<{ color: number; laneZ: number; startX: number; dir: 1 | -1; speed: number; minX: number; maxX: number }> = [
-      { color: 0xef4444, laneZ: 0.65, startX: -28, dir: 1, speed: 5.8, minX: -58, maxX: 58 },
-      { color: 0x3b82f6, laneZ: -0.65, startX: 22, dir: -1, speed: 6.4, minX: -58, maxX: 58 },
-      { color: 0xf59e0b, laneZ: -8.65, startX: -18, dir: 1, speed: 4.2, minX: -24, maxX: 24 },
+    // Boulevard cars enter & emerge cleanly inside the West/East Highway Tunnels (±39.2);
+    // City Loop car cruises continuously around Uptown Ave -> East Cross St -> South Park Lane -> West Cross St!
+    const cityLoopWaypoints: ReadonlyArray<{ x: number; z: number }> = [
+      { x: 13.2, z: -8.2 },
+      { x: 13.2, z: 8.6 },
+      { x: -14.2, z: 8.6 },
+      { x: -14.2, z: -8.2 },
+    ];
+    const carConfigs: Array<{
+      color: number;
+      laneZ: number;
+      startX: number;
+      dir: 1 | -1;
+      speed: number;
+      minX: number;
+      maxX: number;
+      loopWaypoints?: ReadonlyArray<{ x: number; z: number }>;
+      loopIdx?: number;
+    }> = [
+      { color: 0xef4444, laneZ: 0.65, startX: -28, dir: 1, speed: 5.8, minX: -39.2, maxX: 39.2 },
+      { color: 0x3b82f6, laneZ: -0.65, startX: 22, dir: -1, speed: 6.4, minX: -39.2, maxX: 39.2 },
+      {
+        color: 0xf59e0b,
+        laneZ: -8.2,
+        startX: -12,
+        dir: 1,
+        speed: 4.4,
+        minX: -14.2,
+        maxX: 13.2,
+        loopWaypoints: cityLoopWaypoints,
+        loopIdx: 0,
+      },
     ];
     for (const cfg of carConfigs) {
       const car = new THREE.Group();
@@ -1109,8 +1150,8 @@ export class CommunityProp implements VillageProp {
     const helmetGeo = new THREE.SphereGeometry(0.14, 7, 7);
     this.disposables.push(motoBodyGeo, motoRiderGeo, helmetGeo);
     const motoConfigs: Array<{ color: number; laneZ: number; startX: number; dir: 1 | -1; speed: number; minX: number; maxX: number }> = [
-      { color: 0x10b981, laneZ: 0.68, startX: 12, dir: 1, speed: 7.4, minX: -58, maxX: 58 },
-      { color: 0xa855f7, laneZ: -0.68, startX: -14, dir: -1, speed: 7.1, minX: -58, maxX: 58 },
+      { color: 0x10b981, laneZ: 0.68, startX: 12, dir: 1, speed: 7.4, minX: -39.2, maxX: 39.2 },
+      { color: 0xa855f7, laneZ: -0.68, startX: -14, dir: -1, speed: 7.1, minX: -39.2, maxX: 39.2 },
     ];
     for (const mc of motoConfigs) {
       const moto = new THREE.Group();
@@ -1233,12 +1274,31 @@ export class CommunityProp implements VillageProp {
       }
     }
 
-    // Cruise city cars & motorbikes smoothly along Main Boulevard & Uptown Avenue lanes
+    // Cruise city cars & motorbikes smoothly: Boulevard traffic wraps inside the dark Highway Tunnels,
+    // and the City Loop car follows the closed 4-road loop without ever vanishing!
     for (const v of this.roadTraffic) {
-      v.x += v.dir * v.speed * dt;
-      if (v.dir > 0 && v.x > v.maxX) v.x = v.minX;
-      if (v.dir < 0 && v.x < v.minX) v.x = v.maxX;
-      v.group.position.x = v.x;
+      if (v.loopWaypoints && v.loopIdx !== undefined) {
+        const target = v.loopWaypoints[v.loopIdx];
+        const dx = target.x - v.group.position.x;
+        const dz = target.z - v.group.position.z;
+        const dist = Math.hypot(dx, dz);
+        const step = v.speed * dt;
+        if (dist <= step + 0.05) {
+          v.group.position.x = target.x;
+          v.group.position.z = target.z;
+          v.loopIdx = (v.loopIdx + 1) % v.loopWaypoints.length;
+        } else {
+          v.group.position.x += (dx / dist) * step;
+          v.group.position.z += (dz / dist) * step;
+          // Car mesh nose points along +X in local space -> yaw = atan2(-dz, dx)
+          v.group.rotation.y = Math.atan2(-dz, dx);
+        }
+      } else {
+        v.x += v.dir * v.speed * dt;
+        if (v.dir > 0 && v.x > v.maxX) v.x = v.minX;
+        if (v.dir < 0 && v.x < v.minX) v.x = v.maxX;
+        v.group.position.x = v.x;
+      }
     }
   }
 

@@ -542,6 +542,7 @@ export class VillageEngine {
       snap.agents,
       snap.helpers,
     );
+    this.vehicleManager.pruneUnknownOwners(new Set(snap.agents.map((a) => a.id)));
     const allSlots: BuildingSlot[] = [workshopSlot];
     const plateTheme = ENVIRONMENT_PALETTES[this.currentPhase].isDarkSky ? 'dark' : 'light';
 
@@ -692,7 +693,6 @@ export class VillageEngine {
       }
     }
     this.communityProp.setPlaygroundOccupied(anyPlayingAtPlayground);
-    this.vehicleManager.rebalanceIdleVehicles(dt);
     this.workshop?.update(dt, this.elapsed);
 
     if (this.hoverRing.visible) {

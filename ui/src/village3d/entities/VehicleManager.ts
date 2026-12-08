@@ -188,6 +188,14 @@ export class VehicleManager {
     return true;
   }
 
+  releaseReservation(vehicleId: string, agentId: string) {
+    const v = this.vehicles.get(vehicleId);
+    if (!v) return;
+    if (v.riderId === null && v.ownerAgentId === agentId) {
+      v.ownerAgentId = null;
+    }
+  }
+
   mount(vehicleId: string, agentId: string): boolean {
     const v = this.vehicles.get(vehicleId);
     if (!v) return false;
@@ -275,6 +283,22 @@ export class VehicleManager {
       if (v.riderId === agentId) {
         this.park(v.id, fallbackZone, fallbackPos, false);
       } else if (v.ownerAgentId === agentId) {
+        v.ownerAgentId = null;
+      }
+    }
+  }
+
+  /** Clears stale ownership/rider locks if a bot was removed from the village roster. */
+  pruneUnknownOwners(validAgentIds: ReadonlySet<string>) {
+    for (const v of this.vehicles.values()) {
+      if (v.riderId !== null && !validAgentIds.has(v.riderId)) {
+        v.riderId = null;
+        v.ownerAgentId = null;
+        if (v.zone === 'in_use') {
+          v.zone = 'home';
+          v.slotIndex = -1;
+        }
+      } else if (v.ownerAgentId !== null && !validAgentIds.has(v.ownerAgentId)) {
         v.ownerAgentId = null;
       }
     }

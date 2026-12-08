@@ -197,14 +197,13 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
 
   const dummy = new THREE.Object3D();
 
-  function updateLayout(slots: BuildingSlot[], halfWidthX: number) {
-    const fullW = halfWidthX * 2;
-    // Main Boulevard extends seamlessly through the outer forest all the way into horizon fog (never ends abruptly!)
-    const roadLen = Math.max(176, fullW + 120);
+  function updateLayout(slots: BuildingSlot[], _halfWidthX: number) {
+    // Main Boulevard terminates cleanly inside the West & East Valley Highway Tunnels (x = ±41)
+    const roadLen = 82;
     road.scale.x = roadLen;
     northCurb.scale.x = roadLen;
     southCurb.scale.x = roadLen;
-    laneLine.scale.x = roadLen - 4;
+    laneLine.scale.x = roadLen - 2;
 
     let idx = 0;
     for (const slot of slots) {

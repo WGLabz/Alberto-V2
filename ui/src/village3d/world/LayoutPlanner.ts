@@ -149,6 +149,11 @@ export function buildRoadRoute(
     push(OFFICE_DOOR_POS.x, 0, OFFICE_DOOR_POS.z);
     cur = { ...OFFICE_DOOR_POS };
   } else if (fromInBistro) {
+    // Step cleanly around indoor tables to the doorway aisle before exiting
+    if (Math.abs(from.x - 9.4) > 0.7 && from.z > 3.65) {
+      push(from.x, 0.14, 3.52);
+    }
+    push(9.4, 0.14, 3.52);
     push(9.4, 0, 2.95);
     cur = { x: 9.4, y: 0, z: 2.95 };
   } else if (fromInPlayground) {
@@ -228,6 +233,10 @@ export function buildRoadRoute(
     push(OFFICE_DOOR_POS.x, 0, OFFICE_DOOR_POS.z);
   } else if (toInBistro) {
     push(9.4, 0, 2.95);
+    push(9.4, 0.14, 3.52);
+    if (Math.abs(to.x - 9.4) > 0.7 && to.z > 3.65) {
+      push(to.x, 0.14, 3.52);
+    }
   } else if (toInPlayground) {
     push(PLAYGROUND_PATH_X, 0, PLAYGROUND_ENTRANCE_Z);
   }

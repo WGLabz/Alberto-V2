@@ -122,7 +122,7 @@ export class AmbienceProp implements VillageProp {
       [6.8, -1.82, 0],
       [12.5, -1.82, 0],
       [18.0, -1.82, 0],             // East Outskirts North curb (lights Clocktower & Pool road)
-      [25.0, -1.82, 0],             // Far East Forest Highway lamp
+      [29.2, -1.82, 0],             // East Highway lamp (clear of Office Campus driveway at x=24.5)
       [-25.0, 1.82, Math.PI],
       [-18.0, 1.82, Math.PI],       // West Outskirts South curb
       [-10.2, 1.82, Math.PI],       // South curb -> overhangs North (-Z), clear of Bookshop path
@@ -130,7 +130,7 @@ export class AmbienceProp implements VillageProp {
       [6.8, 1.82, Math.PI],
       [12.5, 1.82, Math.PI],
       [18.0, 1.82, Math.PI],        // East Outskirts South curb
-      [25.0, 1.82, Math.PI],
+      [29.2, 1.82, Math.PI],
       [-1.72, -7.2, Math.PI / 2],   // Royal Ave West -> overhangs East (+X)
       [1.72, -7.2, -Math.PI / 2],   // Royal Ave East -> overhangs West (-X)
     ];
@@ -311,7 +311,7 @@ export class AmbienceProp implements VillageProp {
     for (let i = 0; i < this.clouds.length; i++) {
       const c = this.clouds[i];
       c.position.x += dt * (0.28 + i * 0.06);
-      if (c.position.x > 26) c.position.x = -26;
+      if (c.position.x > 48) c.position.x = -48;
     }
 
     if (!this.fireflies || !this.basePositions) return;

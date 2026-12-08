@@ -97,6 +97,7 @@ export class NatureProp implements VillageProp {
   private grassTuftMat: THREE.MeshLambertMaterial | null = null;
   private mountainMat: THREE.MeshLambertMaterial | null = null;
   private hillMat: THREE.MeshLambertMaterial | null = null;
+  private tunnelLampMat: THREE.MeshLambertMaterial | null = null;
   private poolLightMat: THREE.MeshLambertMaterial | null = null;
   private poolGlowMat: THREE.MeshBasicMaterial | null = null;
   private birdsGroup: THREE.Group | null = null;
@@ -148,8 +149,8 @@ export class NatureProp implements VillageProp {
       [-4, -22, 11, 3.0, 1.2],
       [12, -21.5, 11, 2.9, 1.15],
       [26, -21, 12, 3.3, 1.25],
-      [-36, -6, 10, 2.6, 1.4],
-      [36, -6, 10, 2.7, 1.35],
+      [-36, -12.5, 9.0, 2.8, 1.3],
+      [36, -12.5, 9.0, 2.9, 1.3],
       [-32, 14, 11, 2.2, 1.2],
       [32, 14, 11, 2.3, 1.2],
     ];
@@ -178,13 +179,13 @@ export class NatureProp implements VillageProp {
       [27, -29, 11.8, 17.5, true],
       [39, -24, 11.0, 15.0, true],
       // Secondary lower shoulder ridges (adds natural overlapping silhouettes)
-      [-46, -12, 8.5, 10.2, false],
+      [-46, -16, 8.5, 10.2, false],
       [-25, -24, 8.2, 11.0, false],
       [-13, -25, 8.6, 11.8, false],
       [-1, -26, 9.0, 12.4, false],
       [11, -25, 8.4, 11.5, false],
       [23, -24, 8.2, 11.2, false],
-      [45, -11, 8.8, 10.6, false],
+      [45, -16, 8.8, 10.6, false],
       [0, -40, 15.0, 25.0, true],
     ];
     for (let i = 0; i < mountainSpecs.length; i++) {
@@ -196,6 +197,10 @@ export class NatureProp implements VillageProp {
       this.disposables.push(peakGeo);
     }
     this.disposables.push(this.mountainMat);
+
+    // 0b. Arched Stone Hillside Highway Tunnels at West & East Valley Passes (x = ±36, z = 0)
+    // Cars & motorbikes pass cleanly through the open arched bore instead of clipping through hills!
+    this.mountHighwayTunnels(palette);
 
     // 1. Broadleaf Organic Oak Trees (Curated parks + Extended 360° Deep Woodland Ring)
     const oakCoords: Array<[number, number, number]> = [
@@ -214,10 +219,10 @@ export class NatureProp implements VillageProp {
       [-24.8, 1.8, 1.18],
       [-24.2, 8.8, 1.22],
       [-16.5, 10.6, 1.14],
-      // East forest flanking East Lakeside Pool
+      // East forest flanking East Lakeside Pool & Office Campus (clear of Office at x=24.5, z=-4.4)
       [16.2, -7.2, 1.1],
-      [23.2, -6.2, 1.22],
-      [24.8, 2.2, 1.15],
+      [29.8, -6.5, 1.22],
+      [25.8, 2.6, 1.15],
       [24.5, 8.6, 1.25],
       [17.2, 10.4, 1.16],
       // South park & woodland belt
@@ -313,8 +318,8 @@ export class NatureProp implements VillageProp {
       [-25.4, 5.2, 1.3],
       [-22.5, 11.4, 1.26],
       [-18.8, 12.2, 1.2],
-      // East Pool Forest backdrop
-      [24.6, -2.5, 1.2],
+      // East Pool Forest backdrop (clear of Office Campus front steps & road)
+      [29.6, -2.6, 1.2],
       [25.2, 5.4, 1.28],
       [22.6, 11.2, 1.24],
       [19.2, 12.0, 1.2],
@@ -397,10 +402,10 @@ export class NatureProp implements VillageProp {
       [12.8, -10.9, 0.7],
       [-3.4, 5.2, 0.48],
       [4.2, 6.9, 0.52],
-      [-13.0, 7.6, 0.68],
-      [13.0, 7.6, 0.64],
-      [-8.5, 7.8, 0.56],
-      [8.5, 7.8, 0.54],
+      [-11.8, 6.9, 0.62],
+      [11.4, 6.9, 0.6],
+      [-8.5, 7.1, 0.54],
+      [8.5, 7.1, 0.52],
     ];
     const bushGeo = new THREE.DodecahedronGeometry(0.55, 0);
     this.bushMat = new THREE.MeshLambertMaterial({ color: palette.treeColor });
@@ -416,12 +421,12 @@ export class NatureProp implements VillageProp {
     this.group.add(bushes);
 
     const rockCoords: Array<[number, number, number]> = [
-      [-14.2, -8.5, 0.55],
-      [14.2, -8.6, 0.5],
+      [-16.4, -10.2, 0.55],
+      [15.4, -10.2, 0.5],
       [-3.6, 6.2, 0.4],
       [4.3, 6.2, 0.38],
-      [-12.0, 8.6, 0.48],
-      [12.2, 8.5, 0.52],
+      [-11.4, 10.3, 0.48],
+      [11.4, 10.3, 0.52],
     ];
     const rockGeo = new THREE.DodecahedronGeometry(0.45, 0);
     const rockMat = new THREE.MeshLambertMaterial({ color: 0x64748b });
@@ -840,6 +845,162 @@ export class NatureProp implements VillageProp {
     ctx.root.add(this.group);
   }
 
+  private mountHighwayTunnels(palette: (typeof ENVIRONMENT_PALETTES)[TimeOfDayPhase]) {
+    // Twin stone-arched hillside highway tunnels at West (-36) & East (+36) ends of Main Boulevard (z = 0).
+    // Cars & motorbikes enter the dark arched bore and emerge cleanly from the opposite valley pass!
+    const stoneMat = new THREE.MeshLambertMaterial({ color: 0x64748b });
+    const trimStoneMat = new THREE.MeshLambertMaterial({ color: 0x94a3b8 });
+    const interiorMat = new THREE.MeshLambertMaterial({
+      color: 0x0f172a,
+      side: THREE.DoubleSide,
+    });
+    this.tunnelLampMat = new THREE.MeshLambertMaterial({
+      color: 0xfef08a,
+      emissive: 0xf59e0b,
+      emissiveIntensity: palette.isDarkSky ? 1.6 : 0.75,
+    });
+
+    const tunnelLen = 8.4;
+    const archRadius = 2.05;
+    const archBaseY = 1.05;
+
+    // Open arched tunnel barrel along X axis
+    const barrelGeo = new THREE.CylinderGeometry(
+      archRadius,
+      archRadius,
+      tunnelLen,
+      14,
+      1,
+      true,
+      0,
+      Math.PI,
+    );
+    barrelGeo.rotateZ(Math.PI / 2);
+
+    // Outer stone shell slightly larger than dark interior barrel
+    const outerShellGeo = new THREE.CylinderGeometry(
+      archRadius + 0.24,
+      archRadius + 0.24,
+      tunnelLen + 0.1,
+      14,
+      1,
+      true,
+      0,
+      Math.PI,
+    );
+    outerShellGeo.rotateZ(Math.PI / 2);
+
+    // Stone portal arch rings framing tunnel mouth
+    const portalArchGeo = new THREE.TorusGeometry(archRadius + 0.12, 0.24, 6, 14, Math.PI);
+    portalArchGeo.rotateY(Math.PI / 2);
+
+    // Side concrete retaining walls flanking road curbs (inner face at |z| = 1.82, clear of curbs at ±1.73)
+    const sideWallGeo = new THREE.BoxGeometry(tunnelLen + 0.2, 1.25, 0.48);
+    const portalPillarGeo = new THREE.BoxGeometry(0.55, 1.55, 0.62);
+    // Dark backplate deep inside the outer end of the tunnel so traffic disappears into darkness
+    const backWallGeo = new THREE.PlaneGeometry(4.4, 3.3);
+    backWallGeo.rotateY(Math.PI / 2);
+
+    // Curved grassy turf shell wrapping OVER the outer stone arch (never intrudes into inner tunnel bore)
+    const ridgeCapGeo = new THREE.CylinderGeometry(
+      archRadius + 0.46,
+      archRadius + 0.46,
+      tunnelLen + 0.25,
+      12,
+      1,
+      false,
+      0,
+      Math.PI,
+    );
+    ridgeCapGeo.rotateZ(Math.PI / 2);
+    const flankHillGeo = new THREE.SphereGeometry(4.4, 9, 5, 0, Math.PI * 2, 0, Math.PI * 0.5);
+    flankHillGeo.scale(1.35, 0.85, 0.9);
+    const backMoundGeo = new THREE.SphereGeometry(5.6, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.5);
+    backMoundGeo.scale(0.85, 0.95, 1.15);
+
+    const lampGeo = new THREE.BoxGeometry(0.45, 0.08, 0.22);
+    const beaconGeo = new THREE.SphereGeometry(0.11, 6, 6);
+
+    const hillMat = this.hillMat ?? stoneMat;
+
+    for (const side of [-1, 1] as const) {
+      const tGroup = new THREE.Group();
+      const centerX = side * 37.5;
+      tGroup.position.set(centerX, 0, 0);
+
+      const barrel = new THREE.Mesh(barrelGeo, interiorMat);
+      barrel.position.y = archBaseY;
+      const outerShell = new THREE.Mesh(outerShellGeo, stoneMat);
+      outerShell.position.y = archBaseY;
+      tGroup.add(barrel, outerShell);
+
+      // Left & right retaining walls
+      const wallN = new THREE.Mesh(sideWallGeo, stoneMat);
+      wallN.position.set(0, 0.62, -2.06);
+      const wallS = new THREE.Mesh(sideWallGeo, stoneMat);
+      wallS.position.set(0, 0.62, 2.06);
+      tGroup.add(wallN, wallS);
+
+      // Town-facing stone portal arch + buttress pillars + glowing marker beacons
+      const mouthX = -side * (tunnelLen * 0.5);
+      const arch = new THREE.Mesh(portalArchGeo, trimStoneMat);
+      arch.position.set(mouthX, archBaseY, 0);
+      const pN = new THREE.Mesh(portalPillarGeo, trimStoneMat);
+      pN.position.set(mouthX, 0.78, -2.14);
+      const pS = new THREE.Mesh(portalPillarGeo, trimStoneMat);
+      pS.position.set(mouthX, 0.78, 2.14);
+      const bN = new THREE.Mesh(beaconGeo, this.tunnelLampMat);
+      bN.position.set(mouthX - side * 0.26, 1.62, -2.14);
+      const bS = new THREE.Mesh(beaconGeo, this.tunnelLampMat);
+      bS.position.set(mouthX - side * 0.26, 1.62, 2.14);
+      tGroup.add(arch, pN, pS, bN, bS);
+
+      // Dark back wall + mountain hillside capping the far end of the tunnel (behind farX = 4.1)
+      const farX = side * (tunnelLen * 0.5 - 0.1);
+      const backPlane = new THREE.Mesh(backWallGeo, interiorMat);
+      backPlane.position.set(farX, 1.6, 0);
+      const backMound = new THREE.Mesh(backMoundGeo, hillMat);
+      backMound.position.set(side * (tunnelLen * 0.5 + 4.9), -0.15, 0);
+      tGroup.add(backPlane, backMound);
+
+      // Grassy hillside flanking North & South + curved turf shell over tunnel arch
+      const ridgeCap = new THREE.Mesh(ridgeCapGeo, hillMat);
+      ridgeCap.position.set(side * 0.15, archBaseY, 0);
+      const flankN = new THREE.Mesh(flankHillGeo, hillMat);
+      flankN.position.set(side * 0.4, -0.15, -6.1);
+      const flankS = new THREE.Mesh(flankHillGeo, hillMat);
+      flankS.position.set(side * 0.4, -0.15, 6.1);
+      tGroup.add(ridgeCap, flankN, flankS);
+
+      // Warm ceiling lamps inside tunnel bore
+      for (const lx of [-2.2, 0, 2.2]) {
+        const lamp = new THREE.Mesh(lampGeo, this.tunnelLampMat);
+        lamp.position.set(lx, archBaseY + archRadius - 0.14, 0);
+        tGroup.add(lamp);
+      }
+
+      this.group.add(tGroup);
+    }
+
+    this.disposables.push(
+      stoneMat,
+      trimStoneMat,
+      interiorMat,
+      this.tunnelLampMat,
+      barrelGeo,
+      outerShellGeo,
+      portalArchGeo,
+      sideWallGeo,
+      portalPillarGeo,
+      backWallGeo,
+      ridgeCapGeo,
+      flankHillGeo,
+      backMoundGeo,
+      lampGeo,
+      beaconGeo,
+    );
+  }
+
   onEnvironment(phase: TimeOfDayPhase) {
     const p = ENVIRONMENT_PALETTES[phase];
     this.oakLeafMat?.color.setHex(p.treeColor);
@@ -860,6 +1021,9 @@ export class NatureProp implements VillageProp {
     }
     if (this.hillMat) {
       this.hillMat.color.setHex(p.ground);
+    }
+    if (this.tunnelLampMat) {
+      this.tunnelLampMat.emissiveIntensity = p.isDarkSky ? 1.6 : 0.75;
     }
     if (this.poolLightMat) {
       this.poolLightMat.emissiveIntensity = p.isDarkSky ? 1.5 : 0.65;

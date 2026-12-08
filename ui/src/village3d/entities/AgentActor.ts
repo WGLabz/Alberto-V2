@@ -49,6 +49,7 @@ export interface AgentStorySnapshot {
   venueStaySec: number;
   interruptedActivity: InterruptedActivity | null;
   returningToVenue: boolean;
+  ridingVehicleId?: string | null;
 }
 
 export interface BistroSeatRegistry {
@@ -242,12 +243,20 @@ export class AgentActor {
    * - Otherwise walks along roads/sidewalks straight to finalTarget.
    */
   private planConnectedTrip(stage: PendingTripStage, allowVehicle: boolean) {
+    const prevPickupId = this.pickupVehicleId;
     this.pickupVehicleId = null;
     this.pendingPostPickup = null;
     this.pendingPostPark = null;
 
+    const releaseAbandonedPickup = (chosenId: string | null) => {
+      if (prevPickupId && prevPickupId !== chosenId && this.vehicles) {
+        this.vehicles.releaseReservation(prevPickupId, this.id);
+      }
+    };
+
     // Already mounted on a vehicle -> ride to the destination's parking rack first
     if (this.ridingVehicleId && this.vehicles) {
+      releaseAbandonedPickup(this.ridingVehicleId);
       const parkPos = this.vehicles.getParkingTarget(
         stage.parkZone,
         stage.finalTarget,
@@ -271,6 +280,7 @@ export class AgentActor {
           : null;
 
       if (candidate && this.vehicles.reserve(candidate.id, this.id)) {
+        releaseAbandonedPickup(candidate.id);
         const distToBike = Math.hypot(candidate.pos.x - this.pos.x, candidate.pos.z - this.pos.z);
         if (distToBike <= 0.65) {
           // Right next to our parked vehicle -> mount immediately and ride to destination parking rack
@@ -296,6 +306,7 @@ export class AgentActor {
       }
     }
 
+    releaseAbandonedPickup(null);
     // Pure walking trip along roads & footpaths
     this.pendingPostPark = stage;
     this.setRoadWaypoints(stage.finalTarget);
@@ -392,8 +403,8 @@ export class AgentActor {
 
     if (sleeping) {
       if (this.mode === 'sleeping_inside') return;
-      // On initial page load when already sleeping, start quietly inside home
-      if (isInitial) {
+      // On initial page load when already sleeping, or already relaxing inside own home, sleep immediately
+      if (isInitial || this.mode === 'at_home_inside') {
         this.mode = 'sleeping_inside';
         this.waypoints = [];
         this.releaseBistroSeat();
@@ -402,6 +413,7 @@ export class AgentActor {
         this.pos.set(this.slot.homePos.x, 0, this.slot.homePos.z);
         this.mesh.group.position.copy(this.pos);
         this.mesh.group.visible = false;
+        this.refreshPlate(undefined);
         return;
       }
       // Connected story: walk/ride home, park bike, enter front door, THEN sleep!
@@ -425,7 +437,7 @@ export class AgentActor {
       return;
     }
 
-    if (!this.mesh.group.visible) {
+    if (!this.mesh.group.visible && this.mode !== 'at_home_inside') {
       this.mesh.group.visible = true;
       this.pos.set(this.slot.porchPos.x, 0, this.slot.porchPos.z);
       this.mesh.group.position.copy(this.pos);
@@ -433,11 +445,18 @@ export class AgentActor {
 
     // Cancel pending walk-home-to-sleep if agent wakes up mid-way
     if (this.mode === 'going_to_sleep') {
+      if (this.pickupVehicleId && this.vehicles) {
+        this.vehicles.releaseReservation(this.pickupVehicleId, this.id);
+      }
       this.mode = 'roaming';
       this.waypoints = [];
       this.pendingPostPark = null;
       this.pendingPostPickup = null;
       this.pickupVehicleId = null;
+      // If waking to roam (not immediately heading to work), park any mounted bike cleanly at curb
+      if (!working && this.ridingVehicleId) {
+        this.parkActiveVehicle('home', { x: this.pos.x, y: 0, z: this.pos.z }, false);
+      }
       this.roamPauseSec = 1.2;
       this.refreshPlate(undefined);
     }
@@ -539,6 +558,11 @@ export class AgentActor {
     preferredSeat?: number,
     isResume = false,
   ) {
+    if (this.mode === 'at_home_inside' && venue !== 'home') {
+      this.pos.set(this.slot.porchPos.x, 0, this.slot.porchPos.z);
+      this.mesh.group.position.copy(this.pos);
+      this.mesh.group.visible = true;
+    }
     this.releaseBistroSeat();
     this.activeVenue = venue;
     this.returningToVenue = isResume;
@@ -864,6 +888,7 @@ export class AgentActor {
       venueStaySec: this.venueStaySec,
       interruptedActivity: this.interruptedActivity ? { ...this.interruptedActivity } : null,
       returningToVenue: this.returningToVenue,
+      ridingVehicleId: this.ridingVehicleId,
     };
   }
 
@@ -891,6 +916,20 @@ export class AgentActor {
       : null;
     this.returningToVenue = Boolean(saved.returningToVenue);
 
+    const restoreMidRide = () => {
+      if (saved.ridingVehicleId && this.vehicles && this.vehicles.mount(saved.ridingVehicleId, this.id)) {
+        this.ridingVehicleId = saved.ridingVehicleId;
+        this.mesh.setRiding(true);
+        this.vehicles.syncMounted(
+          saved.ridingVehicleId,
+          { x: this.pos.x, y: this.pos.y, z: this.pos.z },
+          this.mesh.group.rotation.y,
+          0,
+          0,
+        );
+      }
+    };
+
     if (saved.mode === 'sleeping_inside') {
       this.mode = 'sleeping_inside';
       this.mesh.group.visible = false;
@@ -913,11 +952,42 @@ export class AgentActor {
       this.mesh.group.rotation.y = spot.facingAngle;
       this.refreshPlate(this.venueBadge(this.lastPhase));
     } else if (saved.mode === 'heading_to_venue') {
+      restoreMidRide();
       this.dispatchToVenue(
         this.activeVenue,
         Math.max(8, this.venueStaySec || 14),
         saved.seatIndex >= 0 ? saved.seatIndex : undefined,
         this.returningToVenue,
+      );
+    } else if (saved.mode === 'commuting_to_office') {
+      restoreMidRide();
+      this.mode = 'commuting_to_office';
+      this.planConnectedTrip(
+        {
+          finalTarget: {
+            x: this.slot.officeDeskPos.x,
+            y: this.slot.officeDeskPos.y,
+            z: this.slot.officeDeskPos.z,
+          },
+          parkZone: 'office',
+          keepVehicleOwner: true,
+          onArriveMode: 'working_office',
+          onArriveFacing: Math.PI,
+        },
+        true,
+      );
+    } else if (saved.mode === 'commuting_home') {
+      restoreMidRide();
+      this.mode = 'commuting_home';
+      this.planConnectedTrip(
+        {
+          finalTarget: { x: this.slot.porchPos.x, y: 0, z: this.slot.porchPos.z },
+          parkZone: 'home',
+          keepVehicleOwner: false,
+          onArriveMode: 'roaming',
+          onArriveFacing: this.slot.facingAngle,
+        },
+        true,
       );
     } else if (saved.mode === 'working_office') {
       this.mode = 'working_office';
@@ -929,7 +999,10 @@ export class AgentActor {
       this.mesh.group.position.copy(this.pos);
       this.mesh.group.rotation.y = Math.PI;
     } else {
-      // Restore roaming/commuting at exact last position
+      // Restore roaming at exact last position; release any orphaned mid-ride reservation
+      if (saved.ridingVehicleId && this.vehicles) {
+        this.vehicles.releaseReservation(saved.ridingVehicleId, this.id);
+      }
       this.mode = 'roaming';
       this.roamPauseSec = 1.5;
     }
