@@ -1,10 +1,28 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
+import {
+  FileText,
+  Focus,
+  List,
+  Network,
+  Plus,
+  RefreshCw,
+  Save,
+  Search,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-vue-next';
 import BaseBadge from '@/components/base/BaseBadge.vue';
 import BaseButton from '@/components/base/BaseButton.vue';
-import BaseCard from '@/components/base/BaseCard.vue';
 import BaseInput from '@/components/base/BaseInput.vue';
 import MarkdownViewer from '@/components/base/MarkdownViewer.vue';
+import KnowledgeGraphExplorer, {
+  type GraphEdgeItem,
+  type GraphFactItem,
+  type GraphNodeItem,
+  type GraphSnapshotResponse,
+} from '@/components/memory/KnowledgeGraphExplorer.vue';
 import { ApiError, useApi } from '@/composables/useApi';
 import { useUiStore } from '@/stores/ui';
 
@@ -14,33 +32,206 @@ interface MemoryHit {
   text?: string;
   source_tier?: number;
   score?: number;
-  score_breakdown?: Record<string, number>;
   conflict?: boolean;
 }
+
+interface DocumentSummary {
+  doc_id: string;
+  rel_path: string;
+  title: string;
+  scope: string;
+  owner_id: string;
+  content_hash: string;
+}
+
+interface DocumentDetail extends DocumentSummary {
+  body: string;
+  tags?: string[];
+}
+
+const BASELINE_PREDICATES = [
+  'PREFERS',
+  'LOCATED_IN',
+  'WORKS_ON',
+  'DECIDED',
+  'USES_TECHNOLOGY',
+  'OWNED_BY',
+  'DEPENDS_ON',
+  'REPLACED',
+  'RELATED_TO',
+  'HAS_ATTRIBUTE',
+];
 
 const { request } = useApi();
 const ui = useUiStore();
 
-const query = ref('');
-const results = ref<MemoryHit[]>([]);
-const searching = ref(false);
+// Center workspace mode
+const centerMode = ref<'graph' | 'note' | 'facts'>('graph');
+const graphRefreshTick = ref(0);
 
-// Optimistic-locked Markdown note editor
-const relPath = ref('global/profile.md');
-const docTitle = ref('Owner Profile');
-const docBody = ref('# Owner Profile\n\nWrite durable notes here...');
-const ifMatchHash = ref<string | undefined>(undefined);
+// Vault data
+const documents = ref<DocumentSummary[]>([]);
+const entities = ref<GraphNodeItem[]>([]);
+const edges = ref<GraphEdgeItem[]>([]);
+const facts = ref<GraphFactItem[]>([]);
+
+// Selection & Focus
+const selectedEntityId = ref<string | null>(null);
+const focusedEntityId = ref<string | null>(null);
+const selectedDocId = ref<string | null>(null);
+
+// Hybrid Search
+const searchQuery = ref('');
+const searchResults = ref<MemoryHit[]>([]);
+const searching = ref(false);
+const hasSearched = ref(false);
+
+// Markdown Note Editor
+const noteDocId = ref<string>('');
+const noteRelPath = ref('global/profile.md');
+const noteTitle = ref('Owner Profile');
+const noteBody = ref('# Owner Profile\n\nWrite durable notes here...');
+const noteHash = ref<string | undefined>(undefined);
 const conflictBanner = ref(false);
-const savingDoc = ref(false);
+const savingNote = ref(false);
+
+// Facts Composer & Filter
+const showFactForm = ref(false);
+const factFilter = ref<'all' | 'active' | 'historical'>('all');
+const factSubject = ref('owner');
+const factPredicate = ref('PREFERS');
+const factObject = ref('');
+const factStatement = ref('');
+const savingFact = ref(false);
+const rebuildingVectors = ref(false);
+
+const selectedEntity = computed(
+  () => entities.value.find((e) => e.id === selectedEntityId.value) ?? null,
+);
+
+const inspectorFacts = computed(() => {
+  if (!selectedEntityId.value) return facts.value.slice(0, 12);
+  return facts.value.filter(
+    (f) => f.subject_id === selectedEntityId.value || f.object_id === selectedEntityId.value,
+  );
+});
+
+const ledgerFacts = computed(() => {
+  let list = facts.value;
+  if (selectedEntityId.value) {
+    list = list.filter(
+      (f) => f.subject_id === selectedEntityId.value || f.object_id === selectedEntityId.value,
+    );
+  }
+  if (factFilter.value === 'active') return list.filter((f) => f.active_at_as_of);
+  if (factFilter.value === 'historical') return list.filter((f) => !f.active_at_as_of);
+  return list;
+});
+
+const activeFactCount = computed(() => facts.value.filter((f) => f.active_at_as_of).length);
+
+async function loadDocuments() {
+  try {
+    const res = await request<{ items: DocumentSummary[] }>('/api/v1/memory/documents');
+    documents.value = res.items;
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  }
+}
+
+async function openDocument(relPath: string) {
+  conflictBanner.value = false;
+  try {
+    const encoded = relPath.split('/').map(encodeURIComponent).join('/');
+    const doc = await request<DocumentDetail>(`/api/v1/memory/documents/${encoded}`);
+    noteDocId.value = doc.doc_id;
+    selectedDocId.value = doc.doc_id;
+    noteRelPath.value = doc.rel_path;
+    noteTitle.value = doc.title;
+    noteBody.value = doc.body;
+    noteHash.value = doc.content_hash;
+    centerMode.value = 'note';
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  }
+}
+
+function startNewNote() {
+  selectedDocId.value = null;
+  noteDocId.value = '';
+  noteRelPath.value = `global/note-${Date.now().toString(36)}.md`;
+  noteTitle.value = 'Untitled Note';
+  noteBody.value = '# Untitled Note\n\n';
+  noteHash.value = undefined;
+  conflictBanner.value = false;
+  centerMode.value = 'note';
+}
+
+async function saveNote() {
+  savingNote.value = true;
+  conflictBanner.value = false;
+  try {
+    const idParam = noteDocId.value || `doc_${Date.now().toString(36)}`;
+    const res = await request<{ doc_id: string; rel_path: string; content_hash: string }>(
+      `/api/v1/memory/documents/${encodeURIComponent(idParam)}`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          rel_path: noteRelPath.value.trim(),
+          title: noteTitle.value.trim() || 'Untitled',
+          body: noteBody.value,
+          if_match_hash: noteHash.value,
+        }),
+      },
+    );
+    noteDocId.value = res.doc_id;
+    selectedDocId.value = res.doc_id;
+    noteHash.value = res.content_hash;
+    ui.showToast(`Saved ${res.rel_path}`, 'success');
+    await loadDocuments();
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 409) {
+      conflictBanner.value = true;
+    }
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    savingNote.value = false;
+  }
+}
+
+async function forgetCurrentNote() {
+  if (!noteDocId.value) return;
+  try {
+    const qs = new URLSearchParams({
+      target_kind: 'document',
+      scope: 'global',
+      owner_id: 'system',
+      rel_path: noteRelPath.value,
+    });
+    await request(`/api/v1/memory/records/${encodeURIComponent(noteDocId.value)}?${qs.toString()}`, {
+      method: 'DELETE',
+    });
+    ui.showToast(`Tombstoned ${noteRelPath.value}`, 'info');
+    startNewNote();
+    await loadDocuments();
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  }
+}
 
 async function runSearch() {
-  if (!query.value.trim()) return;
+  const q = searchQuery.value.trim();
+  if (!q) {
+    clearSearch();
+    return;
+  }
   searching.value = true;
+  hasSearched.value = true;
   try {
     const res = await request<{ items?: MemoryHit[]; results?: MemoryHit[] }>(
-      `/api/v1/memory/search?q=${encodeURIComponent(query.value.trim())}`,
+      `/api/v1/memory/search?q=${encodeURIComponent(q)}`,
     );
-    results.value = res.items ?? res.results ?? [];
+    searchResults.value = res.items ?? res.results ?? [];
   } catch (err) {
     ui.showToast((err as Error).message, 'danger');
   } finally {
@@ -48,105 +239,803 @@ async function runSearch() {
   }
 }
 
-async function loadDocument() {
-  conflictBanner.value = false;
+function clearSearch() {
+  searchQuery.value = '';
+  searchResults.value = [];
+  hasSearched.value = false;
+}
+
+function onSnapshotLoaded(snap: GraphSnapshotResponse) {
+  entities.value = snap.nodes;
+  edges.value = snap.edges;
+  facts.value = snap.facts;
+}
+
+function selectEntity(ent: GraphNodeItem | null) {
+  selectedEntityId.value = ent?.id ?? null;
+  if (ent) {
+    factSubject.value = ent.id;
+  }
+}
+
+function focusSelectedEntity() {
+  if (!selectedEntityId.value) return;
+  focusedEntityId.value = selectedEntityId.value;
+  centerMode.value = 'graph';
+}
+
+function openFactComposer(subject?: string) {
+  if (subject) factSubject.value = subject;
+  showFactForm.value = true;
+  centerMode.value = 'facts';
+}
+
+async function saveFact() {
+  if (!factSubject.value.trim() || !factStatement.value.trim()) return;
+  savingFact.value = true;
   try {
-    const res = await request<{ title: string; body: string; content_hash?: string }>(
-      `/api/v1/memory/documents/${encodeURIComponent(relPath.value)}`,
-    );
-    docTitle.value = res.title;
-    docBody.value = res.body;
-    ifMatchHash.value = res.content_hash;
-    ui.showToast(`Loaded ${relPath.value}`, 'info');
+    await request('/api/v1/memory/facts', {
+      method: 'POST',
+      body: JSON.stringify({
+        subject_id: factSubject.value.trim(),
+        object_id: factObject.value.trim(),
+        predicate: factPredicate.value,
+        statement: factStatement.value.trim(),
+      }),
+    });
+    ui.showToast('Fact remembered in Graph', 'success');
+    factStatement.value = '';
+    factObject.value = '';
+    showFactForm.value = false;
+    graphRefreshTick.value += 1;
+    // Also refresh facts if not currently on graph tab
+    if (centerMode.value !== 'graph') {
+      const snap = await request<GraphSnapshotResponse>('/api/v1/memory/graph');
+      onSnapshotLoaded(snap);
+    }
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    savingFact.value = false;
+  }
+}
+
+async function forgetFact(factId: string) {
+  try {
+    await request(`/api/v1/memory/records/${encodeURIComponent(factId)}?target_kind=fact`, {
+      method: 'DELETE',
+    });
+    ui.showToast('Fact tombstoned (never resurrects)', 'info');
+    graphRefreshTick.value += 1;
+    if (centerMode.value !== 'graph') {
+      const snap = await request<GraphSnapshotResponse>('/api/v1/memory/graph');
+      onSnapshotLoaded(snap);
+    }
   } catch (err) {
     ui.showToast((err as Error).message, 'danger');
   }
 }
 
-async function saveDocument() {
-  savingDoc.value = true;
-  conflictBanner.value = false;
+async function rebuildVectors() {
+  rebuildingVectors.value = true;
   try {
-    const res = await request<{ content_hash?: string }>('/api/v1/memory/documents', {
-      method: 'PUT',
-      body: JSON.stringify({
-        rel_path: relPath.value,
-        title: docTitle.value,
-        body: docBody.value,
-        if_match_hash: ifMatchHash.value,
-      }),
-    });
-    ifMatchHash.value = res.content_hash;
-    ui.showToast('Saved Markdown document', 'success');
+    await request('/api/v1/memory/admin/rebuild-vectors', { method: 'POST' });
+    ui.showToast('Vector index rebuilt from authoritative SoT', 'success');
   } catch (err) {
-    if (err instanceof ApiError && err.status === 409) {
-      conflictBanner.value = true;
-    }
     ui.showToast((err as Error).message, 'danger');
   } finally {
-    savingDoc.value = false;
+    rebuildingVectors.value = false;
   }
 }
+
+onMounted(() => {
+  void loadDocuments();
+});
 </script>
 
 <template>
-  <div class="stack">
-    <div>
-      <h2>Memory & Prompt Inspector</h2>
-      <p class="muted">Bi-temporal memory search with provenance scoring and optimistic-locked Markdown editing.</p>
-    </div>
+  <div class="vault-workspace">
+    <!-- LEFT PANE: Vault Explorer (Search + Notes + Entities) -->
+    <aside class="vault-sidebar" aria-label="Memory vault explorer">
+      <form class="vault-search" @submit.prevent="runSearch">
+        <Search :size="14" class="muted" />
+        <input
+          v-model="searchQuery"
+          type="text"
+          class="vault-search-input"
+          placeholder="Search memory..."
+          data-testid="vault-search-input"
+        />
+        <button
+          v-if="searchQuery"
+          type="button"
+          class="icon-btn"
+          aria-label="Clear search"
+          @click="clearSearch"
+        >
+          <X :size="13" />
+        </button>
+      </form>
 
-    <div class="grid-2">
-      <div class="stack">
-        <BaseCard class="stack">
-          <strong>Hybrid Memory Search</strong>
-          <form class="row" @submit.prevent="runSearch">
-            <BaseInput v-model="query" placeholder="Search facts, people, preferences..." style="flex: 1" />
-            <BaseButton type="submit" variant="primary" :loading="searching">Search</BaseButton>
-          </form>
-        </BaseCard>
-
-        <BaseCard v-if="results.length === 0">
-          <p class="muted">Enter a query above to inspect Graph + Vector + Markdown memory hits.</p>
-        </BaseCard>
-
-        <BaseCard v-for="(hit, idx) in results" :key="hit.id ?? idx" class="stack">
+      <!-- Live Search Results Mode -->
+      <div v-if="hasSearched" class="vault-section vault-scroll">
+        <div class="section-head">
+          <span>Search Hits ({{ searchResults.length }})</span>
+          <button type="button" class="link-btn" @click="clearSearch">Back</button>
+        </div>
+        <div v-if="searching" class="muted empty-hint">Searching…</div>
+        <div v-else-if="searchResults.length === 0" class="muted empty-hint">No matching memories.</div>
+        <div v-for="(hit, idx) in searchResults" :key="hit.id ?? idx" class="search-hit">
           <div class="row-between">
-            <BaseBadge :tone="hit.conflict ? 'approval' : 'online'">
-              Tier {{ hit.source_tier ?? 2 }}
-            </BaseBadge>
-            <span v-if="hit.score !== undefined" class="mono muted">
-              score {{ hit.score.toFixed(3) }}
-            </span>
+            <BaseBadge :tone="hit.conflict ? 'approval' : 'online'">Tier {{ hit.source_tier ?? 2 }}</BaseBadge>
+            <span v-if="hit.score !== undefined" class="mono muted score-txt">{{ hit.score.toFixed(2) }}</span>
           </div>
-          <p>{{ hit.statement || hit.text }}</p>
-          <div v-if="hit.score_breakdown" class="mono muted" style="font-size: 11px">
-            {{ JSON.stringify(hit.score_breakdown) }}
-          </div>
-        </BaseCard>
+          <p class="hit-text">{{ hit.statement || hit.text }}</p>
+        </div>
       </div>
 
-      <BaseCard class="stack">
-        <div class="row-between">
-          <strong>Markdown Note Editor</strong>
-          <span v-if="ifMatchHash" class="mono muted">hash: {{ ifMatchHash.slice(0, 8) }}</span>
+      <!-- Vault Tree (Notes + Entities) -->
+      <div v-else class="vault-scroll">
+        <div class="vault-section">
+          <div class="section-head">
+            <span>Notes ({{ documents.length }})</span>
+            <button type="button" class="link-btn" data-testid="new-note-btn" @click="startNewNote">
+              <Plus :size="12" /> New
+            </button>
+          </div>
+          <div v-if="documents.length === 0" class="muted empty-hint">No Markdown notes yet.</div>
+          <button
+            v-for="doc in documents"
+            :key="doc.doc_id"
+            type="button"
+            class="tree-item"
+            :class="{ active: centerMode === 'note' && selectedDocId === doc.doc_id }"
+            @click="openDocument(doc.rel_path)"
+          >
+            <FileText :size="13" class="tree-icon" />
+            <div class="tree-meta">
+              <span class="tree-title">{{ doc.title }}</span>
+              <span class="mono tree-sub">{{ doc.rel_path }}</span>
+            </div>
+          </button>
         </div>
+
+        <div class="vault-section">
+          <div class="section-head">
+            <span>Entities ({{ entities.length }})</span>
+            <button type="button" class="link-btn" @click="openFactComposer()">
+              <Plus :size="12" /> Fact
+            </button>
+          </div>
+          <div v-if="entities.length === 0" class="muted empty-hint">No entities recorded yet.</div>
+          <button
+            v-for="ent in entities"
+            :key="ent.id"
+            type="button"
+            class="tree-item"
+            :class="{ active: selectedEntityId === ent.id }"
+            @click="selectEntity(ent)"
+          >
+            <Sparkles :size="13" class="tree-icon" />
+            <div class="tree-meta">
+              <span class="tree-title">{{ ent.label }}</span>
+              <span class="mono tree-sub">{{ ent.entity_type }} · {{ ent.active_fact_count }}/{{ ent.fact_count }}</span>
+            </div>
+          </button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- CENTER PANE: Mode Switcher + Graph / Note / Facts Canvas -->
+    <section class="vault-center">
+      <header class="center-bar">
+        <div class="mode-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            class="mode-tab"
+            :class="{ active: centerMode === 'graph' }"
+            data-testid="tab-graph"
+            @click="centerMode = 'graph'"
+          >
+            <Network :size="14" />
+            Graph
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="mode-tab"
+            :class="{ active: centerMode === 'note' }"
+            data-testid="tab-note"
+            @click="centerMode = 'note'"
+          >
+            <FileText :size="14" />
+            Note
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="mode-tab"
+            :class="{ active: centerMode === 'facts' }"
+            data-testid="tab-facts"
+            @click="centerMode = 'facts'"
+          >
+            <List :size="14" />
+            Facts ({{ facts.length }})
+          </button>
+        </div>
+
         <div class="row">
-          <BaseInput v-model="relPath" label="Relative Path" monospace style="flex: 1" />
-          <BaseButton size="sm" style="margin-top: 18px" @click="loadDocument">Load</BaseButton>
+          <BaseButton size="sm" variant="secondary" data-testid="add-fact-btn" @click="openFactComposer()">
+            <Plus :size="13" />
+            Remember Fact
+          </BaseButton>
         </div>
-        <BaseInput v-model="docTitle" label="Title" />
-        <MarkdownViewer
-          v-model:content="docBody"
-          editable
-          :if-match-hash="ifMatchHash"
-          :conflict-banner="conflictBanner"
-          @reload-disk="loadDocument"
+      </header>
+
+      <!-- Mode 1: Interactive Knowledge Graph -->
+      <div v-if="centerMode === 'graph'" class="center-body">
+        <KnowledgeGraphExplorer
+          :selected-entity-id="selectedEntityId"
+          :focused-entity-id="focusedEntityId"
+          :refresh-tick="graphRefreshTick"
+          @select-entity="selectEntity"
+          @clear-focus="focusedEntityId = null"
+          @snapshot-loaded="onSnapshotLoaded"
         />
-        <BaseButton variant="primary" size="sm" :loading="savingDoc" @click="saveDocument">
-          Save Markdown (Optimistic Lock)
-        </BaseButton>
-      </BaseCard>
-    </div>
+      </div>
+
+      <!-- Mode 2: Markdown Note Editor -->
+      <div v-else-if="centerMode === 'note'" class="center-body note-pane">
+        <div class="note-header">
+          <BaseInput v-model="noteTitle" label="Title" style="flex: 1" />
+          <BaseInput v-model="noteRelPath" label="Vault Path" monospace style="flex: 1" />
+        </div>
+        <MarkdownViewer
+          v-model:content="noteBody"
+          editable
+          :if-match-hash="noteHash"
+          :conflict-banner="conflictBanner"
+          @reload-disk="openDocument(noteRelPath)"
+        />
+        <div class="row-between">
+          <BaseButton
+            v-if="noteDocId"
+            variant="danger"
+            size="sm"
+            @click="forgetCurrentNote"
+          >
+            <Trash2 :size="13" />
+            Forget Note
+          </BaseButton>
+          <span v-else class="mono muted">New unsaved note</span>
+          <BaseButton variant="primary" size="sm" :loading="savingNote" @click="saveNote">
+            <Save :size="13" />
+            Save Note
+          </BaseButton>
+        </div>
+      </div>
+
+      <!-- Mode 3: Facts Ledger + Remember Fact Composer -->
+      <div v-else class="center-body facts-pane">
+        <div v-if="showFactForm" class="fact-composer">
+          <div class="row-between">
+            <strong>Remember Durable Fact</strong>
+            <button type="button" class="icon-btn" @click="showFactForm = false">
+              <X :size="14" />
+            </button>
+          </div>
+          <div class="grid-2">
+            <BaseInput v-model="factSubject" label="Subject Entity ID" placeholder="owner / ent_alice" monospace />
+            <label class="select-field">
+              <span>Predicate</span>
+              <select v-model="factPredicate" class="native-select mono">
+                <option v-for="p in BASELINE_PREDICATES" :key="p" :value="p">{{ p }}</option>
+              </select>
+            </label>
+          </div>
+          <div class="grid-2">
+            <BaseInput v-model="factObject" label="Target Entity (optional link)" placeholder="pune / alberto_v2" monospace />
+            <BaseInput v-model="factStatement" label="Statement" placeholder="Owner lives in Pune" />
+          </div>
+          <div class="row">
+            <BaseButton variant="primary" size="sm" :loading="savingFact" @click="saveFact">
+              Save Fact
+            </BaseButton>
+            <BaseButton variant="ghost" size="sm" @click="showFactForm = false">Cancel</BaseButton>
+          </div>
+        </div>
+
+        <div class="row-between">
+          <div class="row">
+            <button
+              v-for="f in (['all', 'active', 'historical'] as const)"
+              :key="f"
+              type="button"
+              class="filter-pill"
+              :class="{ active: factFilter === f }"
+              @click="factFilter = f"
+            >
+              {{ f }}
+            </button>
+          </div>
+          <span v-if="selectedEntity" class="mono muted">
+            Filtered: {{ selectedEntity.label }}
+            <button type="button" class="link-btn" @click="selectedEntityId = null">Clear</button>
+          </span>
+        </div>
+
+        <div v-if="ledgerFacts.length === 0" class="muted empty-hint">
+          No facts match this filter. Click "Remember Fact" to add one.
+        </div>
+        <div v-else class="facts-list">
+          <div
+            v-for="fact in ledgerFacts"
+            :key="fact.id"
+            class="fact-row"
+            :class="{ historical: !fact.active_at_as_of }"
+          >
+            <div class="row-between">
+              <div class="row">
+                <BaseBadge :tone="fact.active_at_as_of ? 'online' : 'offline'">
+                  {{ fact.active_at_as_of ? 'Active' : fact.status }}
+                </BaseBadge>
+                <BaseBadge tone="neutral">Tier {{ fact.source_tier }}</BaseBadge>
+                <span class="mono muted pred-chip">{{ fact.subject_id }} · {{ fact.predicate }}</span>
+              </div>
+              <button
+                type="button"
+                class="icon-btn danger-hover"
+                title="Forget (tombstone) fact"
+                @click="forgetFact(fact.id)"
+              >
+                <Trash2 :size="13" />
+              </button>
+            </div>
+            <p class="fact-stmt">{{ fact.statement }}</p>
+            <div class="mono muted fact-dates">
+              rec: {{ fact.recorded_at.slice(0, 19) }}
+              <span v-if="fact.superseded_at"> · sup: {{ fact.superseded_at.slice(0, 19) }}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- RIGHT PANE: Context Inspector -->
+    <aside class="vault-inspector" aria-label="Memory inspector">
+      <template v-if="selectedEntity">
+        <div class="inspector-head">
+          <div>
+            <strong>{{ selectedEntity.label }}</strong>
+            <div class="mono muted insp-sub">{{ selectedEntity.entity_type }} · {{ selectedEntity.id }}</div>
+          </div>
+          <button type="button" class="icon-btn" aria-label="Close entity" @click="selectedEntityId = null">
+            <X :size="14" />
+          </button>
+        </div>
+
+        <p v-if="selectedEntity.summary" class="muted insp-summary">{{ selectedEntity.summary }}</p>
+
+        <div class="row">
+          <BaseButton size="sm" variant="secondary" @click="focusSelectedEntity">
+            <Focus :size="13" />
+            1-Hop Graph
+          </BaseButton>
+          <BaseButton size="sm" variant="ghost" @click="openFactComposer(selectedEntity.id)">
+            <Plus :size="13" />
+            Add Fact
+          </BaseButton>
+        </div>
+
+        <div class="section-head">
+          <span>Entity Timeline ({{ inspectorFacts.length }})</span>
+        </div>
+        <div class="inspector-scroll">
+          <div v-if="inspectorFacts.length === 0" class="muted empty-hint">No facts for this entity.</div>
+          <div
+            v-for="fact in inspectorFacts"
+            :key="fact.id"
+            class="fact-row"
+            :class="{ historical: !fact.active_at_as_of }"
+          >
+            <div class="row-between">
+              <BaseBadge :tone="fact.active_at_as_of ? 'online' : 'offline'">
+                {{ fact.predicate }}
+              </BaseBadge>
+              <button
+                type="button"
+                class="icon-btn danger-hover"
+                title="Forget fact"
+                @click="forgetFact(fact.id)"
+              >
+                <Trash2 :size="12" />
+              </button>
+            </div>
+            <p class="fact-stmt">{{ fact.statement }}</p>
+            <div class="mono muted fact-dates">{{ fact.recorded_at.slice(0, 19) }}</div>
+          </div>
+        </div>
+      </template>
+
+      <template v-else>
+        <div class="inspector-head">
+          <strong>Vault Overview</strong>
+          <BaseBadge tone="online">SoT Live</BaseBadge>
+        </div>
+
+        <div class="stat-grid">
+          <div class="stat-tile">
+            <span class="stat-val mono">{{ documents.length }}</span>
+            <span class="stat-lbl">Notes</span>
+          </div>
+          <div class="stat-tile">
+            <span class="stat-val mono">{{ entities.length }}</span>
+            <span class="stat-lbl">Entities</span>
+          </div>
+          <div class="stat-tile">
+            <span class="stat-val mono">{{ activeFactCount }}</span>
+            <span class="stat-lbl">Active Facts</span>
+          </div>
+          <div class="stat-tile">
+            <span class="stat-val mono">{{ edges.length }}</span>
+            <span class="stat-lbl">Links</span>
+          </div>
+        </div>
+
+        <div class="section-head">
+          <span>Recent Facts</span>
+        </div>
+        <div class="inspector-scroll">
+          <div v-if="facts.length === 0" class="muted empty-hint">
+            Memory graph is empty. Chat with Butler or add a fact to begin.
+          </div>
+          <div v-for="fact in inspectorFacts" :key="fact.id" class="fact-row">
+            <div class="row-between">
+              <span class="mono muted pred-chip">{{ fact.subject_id }} · {{ fact.predicate }}</span>
+              <BaseBadge :tone="fact.active_at_as_of ? 'online' : 'offline'">
+                T{{ fact.source_tier }}
+              </BaseBadge>
+            </div>
+            <p class="fact-stmt">{{ fact.statement }}</p>
+          </div>
+        </div>
+
+        <div class="inspector-footer">
+          <BaseButton size="sm" variant="secondary" :loading="rebuildingVectors" @click="rebuildVectors">
+            <RefreshCw :size="13" />
+            Rebuild Vector Index
+          </BaseButton>
+        </div>
+      </template>
+    </aside>
   </div>
 </template>
+
+<style scoped>
+.vault-workspace {
+  display: grid;
+  grid-template-columns: 256px 1fr 308px;
+  gap: var(--space-3);
+  height: calc(100vh - var(--topbar-height) - var(--space-8));
+  min-height: 540px;
+}
+@media (max-width: 1120px) {
+  .vault-workspace {
+    grid-template-columns: 220px 1fr;
+    height: auto;
+  }
+  .vault-inspector {
+    grid-column: 1 / -1;
+  }
+}
+@media (max-width: 760px) {
+  .vault-workspace {
+    grid-template-columns: 1fr;
+  }
+}
+
+.vault-sidebar,
+.vault-center,
+.vault-inspector {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+}
+.vault-sidebar,
+.vault-inspector {
+  padding: var(--space-3);
+  gap: var(--space-3);
+}
+.vault-center {
+  padding: var(--space-3);
+  gap: var(--space-2);
+}
+
+.vault-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+}
+.vault-search-input {
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  flex: 1;
+  min-width: 0;
+}
+
+.vault-scroll,
+.inspector-scroll {
+  flex: 1;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+}
+.vault-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+}
+
+.tree-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  width: 100%;
+}
+.tree-item:hover {
+  background: var(--bg-elevated);
+}
+.tree-item.active {
+  background: var(--bg-elevated);
+  border-color: var(--accent-primary);
+}
+.tree-icon {
+  margin-top: 2px;
+  color: var(--text-secondary);
+  flex-shrink: 0;
+}
+.tree-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.tree-title {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tree-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.center-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.mode-tabs {
+  display: inline-flex;
+  gap: 4px;
+}
+.mode-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+.mode-tab.active {
+  background: var(--bg-elevated);
+  border-color: var(--accent-primary);
+  color: var(--text-primary);
+}
+
+.center-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+}
+.note-pane,
+.facts-pane {
+  gap: var(--space-3);
+}
+.note-header {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.fact-composer {
+  padding: var(--space-3);
+  border: 1px solid var(--accent-primary);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.select-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+.native-select {
+  height: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+}
+
+.filter-pill {
+  padding: 3px 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  text-transform: capitalize;
+  cursor: pointer;
+}
+.filter-pill.active {
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+  background: var(--bg-elevated);
+}
+
+.facts-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.fact-row,
+.search-hit {
+  padding: var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.fact-row.historical {
+  opacity: 0.65;
+  border-style: dashed;
+}
+.fact-stmt,
+.hit-text {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.35;
+}
+.fact-dates,
+.pred-chip,
+.score-txt {
+  font-size: 11px;
+}
+
+.inspector-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.insp-sub {
+  font-size: 11px;
+}
+.insp-summary {
+  margin: 0;
+  font-size: var(--text-xs);
+}
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: var(--space-2);
+}
+.stat-tile {
+  padding: var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  display: flex;
+  flex-direction: column;
+}
+.stat-val {
+  font-size: var(--text-lg);
+  font-weight: 700;
+}
+.stat-lbl {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.inspector-footer {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.icon-btn:hover {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+.icon-btn.danger-hover:hover {
+  color: var(--status-danger);
+}
+.link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  border: none;
+  background: transparent;
+  color: var(--accent-primary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0;
+}
+.empty-hint {
+  font-size: var(--text-xs);
+  padding: 4px 2px;
+}
+</style>
