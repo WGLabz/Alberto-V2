@@ -11,6 +11,7 @@
 | Document | Authoritative Scope |
 |---|---|
 | [README.md](./README.md) *(this file)* | System overview, principles, topology, storage authority, lifecycle & operations |
+| [runtime-flows-and-graph-minion.md](./runtime-flows-and-graph-minion.md) | **Live runtime guide:** Pre-turn recall, `AgentEventBus` observer flow, `graph-minion` E-R extraction & `/internal/memory/*` Hub proxy |
 | [data-model.md](./data-model.md) | Canonical entities, explicit `Fact` nodes, `Document` & `Episode` anchors, entity resolution & deduplication |
 | [temporal-model.md](./temporal-model.md) | Bi-temporal (`valid_from`/`valid_to` + `recorded_at`/`superseded_at`) semantics, corrections vs history & Cypher queries |
 | [graph-schema.md](./graph-schema.md) | Physical LadybugDB Cypher DDL, hybrid `Fact` + `RELATED` topology & SQLite-backed Flexible Type Registry |
