@@ -7,7 +7,7 @@ Clean-slate, local-first multi-agent AI butler built on a strict **Master–Chil
 | Folder | Purpose |
 |---|---|
 | [`backend/`](./backend/) | Python `3.12+` (`alberto` reusable shared modules in `core/`, `models/` Pydantic v2, `worker/` shell, FastAPI `/api/v1` + `/internal`, `agents/{butler,bots,helpers}`, domain-split `migrations/`, first-party `mcps/`) |
-| [`ui/`](./ui/) | Vite + **Vue 3** + TypeScript Web App with global CSS custom properties (`src/styles/`), reusable base components (`src/components/base/`), composables & 2D SVG Bot Village |
+| [`ui/`](./ui/) | Vite + **Vue 3** + TypeScript Web App with global CSS custom properties (`src/styles/`), reusable base components (`src/components/base/`), composables & lazy-loaded **Three.js 3D Agents Village** (with on-demand `0%` GPU Eco Mode) |
 | [`mobile/`](./mobile/) | Flutter iOS/Android Mobile App consuming the exact same `/api/v1` contract |
 | [`infra/`](./infra/) | Single-container multi-UID `Dockerfile`, `docker-compose.yml` & `/data` bind-mount `entrypoint.sh` |
 | [`scripts/`](./scripts/) | Operational, DB & POC helper scripts (invoked via root [`./butler.sh`](./butler.sh)) |
