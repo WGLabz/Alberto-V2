@@ -3,12 +3,17 @@ import type { AgentKind, BuildingSlot, HelperSummary, Vec3Tuple } from '../types
 
 // Linear Boulevard coordinates: Main Avenue runs East-West along z = 0
 export const BOULEVARD_Z = 0;
-export const OFFICE_CENTER: Vec3Tuple = { x: 0, y: 0, z: -3.4 };
-export const OFFICE_DOOR_POS: Vec3Tuple = { x: 0, y: 0, z: -0.9 };
+export const UPTOWN_AVE_Z = -8.2;
+export const SOUTH_PARK_LANE_Z = 8.6;
+export const WEST_CROSS_ST_X = -14.2;
+export const EAST_CROSS_ST_X = 13.2;
+export const OFFICE_CENTER: Vec3Tuple = { x: 24.5, y: 0, z: -4.4 };
+export const OFFICE_DOOR_POS: Vec3Tuple = { x: 24.5, y: 0, z: -1.65 };
 export const NORTH_PROMENADE_Z = -6.2;
 export const OFFICE_WEST_WALK_X = -3.8;
 export const OFFICE_EAST_WALK_X = 3.8;
-export const PLAYGROUND_PATH_X = -0.65;
+export const PLAYGROUND_PATH_X = -20.2;
+export const PLAYGROUND_ENTRANCE_Z = 3.95;
 
 export interface WorldObstacleBox {
   id: string;
@@ -20,7 +25,8 @@ export interface WorldObstacleBox {
 
 // Solid water basins + safety wire fence clearance zones (characters must NEVER walk over water!)
 export const WATER_OBSTACLES: ReadonlyArray<WorldObstacleBox> = [
-  { id: 'duck-pool', minX: 0.05, maxX: 3.75, minZ: 3.65, maxZ: 6.55 },
+  // Countryside Pool in East Outskirts (outside city core, past Bakery)
+  { id: 'duck-pool', minX: 19.35, maxX: 23.05, minZ: 3.75, maxZ: 6.65 },
   { id: 'plaza-fountain', minX: -6.9, maxX: -4.3, minZ: -4.7, maxZ: -2.1 },
 ];
 
@@ -88,15 +94,19 @@ export function clampOutOfWater(p: Vec3Tuple): Vec3Tuple {
 }
 
 export function isInsideOffice(p: Pick<Vec3Tuple, 'x' | 'z'>): boolean {
-  return Math.abs(p.x) <= 2.75 && p.z <= -1.4 && p.z >= -5.4;
+  return (
+    Math.abs(p.x - OFFICE_CENTER.x) <= 2.95 &&
+    p.z <= OFFICE_CENTER.z + 2.2 &&
+    p.z >= OFFICE_CENTER.z - 2.2
+  );
 }
 
 export function isInsideBistro(p: Pick<Vec3Tuple, 'x' | 'z'>): boolean {
-  return p.x >= 8.95 && p.x <= 12.65 && p.z >= 3.1 && p.z <= 5.75;
+  return p.x >= 7.55 && p.x <= 11.25 && p.z >= 3.1 && p.z <= 5.75;
 }
 
 export function isInsidePlayground(p: Pick<Vec3Tuple, 'x' | 'z'>): boolean {
-  return p.x >= -3.5 && p.x <= 1.2 && p.z >= 6.3 && p.z <= 9.6;
+  return p.x >= -22.7 && p.x <= -17.7 && p.z >= 4.05 && p.z <= 7.4;
 }
 
 /**
@@ -139,21 +149,21 @@ export function buildRoadRoute(
     push(OFFICE_DOOR_POS.x, 0, OFFICE_DOOR_POS.z);
     cur = { ...OFFICE_DOOR_POS };
   } else if (fromInBistro) {
-    push(10.8, 0, 2.95);
-    cur = { x: 10.8, y: 0, z: 2.95 };
+    push(9.4, 0, 2.95);
+    cur = { x: 9.4, y: 0, z: 2.95 };
   } else if (fromInPlayground) {
-    push(PLAYGROUND_PATH_X, 0, 6.2);
-    cur = { x: PLAYGROUND_PATH_X, y: 0, z: 6.2 };
+    push(PLAYGROUND_PATH_X, 0, PLAYGROUND_ENTRANCE_Z);
+    cur = { x: PLAYGROUND_PATH_X, y: 0, z: PLAYGROUND_ENTRANCE_Z };
   }
 
-  const fromNorth = cur.z <= -5.5;
-  const toNorth = to.z <= -5.5;
+  const fromNorth = cur.z <= -6.8;
+  const toNorth = to.z <= -6.8;
 
-  // 2. Both north of Office -> stay on North Promenade / Royal Avenue
+  // 2. Both on Uptown Avenue -> stay on Uptown Avenue
   if (fromNorth && toNorth) {
     if (Math.abs(cur.x - to.x) > 0.4) {
-      push(cur.x, 0, NORTH_PROMENADE_Z);
-      push(to.x, 0, NORTH_PROMENADE_Z);
+      push(cur.x, 0, UPTOWN_AVE_Z);
+      push(to.x, 0, UPTOWN_AVE_Z);
     }
     push(to.x, to.y, to.z);
     return raw;
@@ -163,20 +173,26 @@ export function buildRoadRoute(
   const destAccessX = toInOffice
     ? OFFICE_DOOR_POS.x
     : toInBistro
-      ? 10.8
+      ? 9.4
       : toInPlayground
         ? PLAYGROUND_PATH_X
         : to.x;
 
-  // 4. Leaving North of Office -> wrap cleanly around West or East Office Perimeter Walkway
+  // 4. Leaving Uptown Avenue -> take nearest North-South Cross Street or Office Perimeter Walkway to Boulevard
   if (fromNorth) {
-    const walkX = destAccessX < 0 ? OFFICE_WEST_WALK_X : OFFICE_EAST_WALK_X;
-    push(cur.x, 0, NORTH_PROMENADE_Z);
-    push(walkX, 0, NORTH_PROMENADE_Z);
+    const walkX =
+      cur.x >= 7.0
+        ? EAST_CROSS_ST_X
+        : cur.x <= -7.0
+          ? WEST_CROSS_ST_X
+          : destAccessX < 0
+            ? OFFICE_WEST_WALK_X
+            : OFFICE_EAST_WALK_X;
+    push(cur.x, 0, UPTOWN_AVE_Z);
+    push(walkX, 0, UPTOWN_AVE_Z);
     push(walkX, 0, laneZ);
     cur = { x: walkX, y: 0, z: laneZ };
   } else {
-    // Same-side very short move on the Boulevard or right outside the Office door
     const bothNearBoulevard = Math.abs(cur.z - laneZ) <= 1.3 && Math.abs(to.z - laneZ) <= 1.3;
     const sameFootpath = Math.abs(cur.x - destAccessX) <= 0.65 && Math.sign(cur.z) === Math.sign(to.z);
     if (!bothNearBoulevard && !sameFootpath) {
@@ -185,12 +201,19 @@ export function buildRoadRoute(
     }
   }
 
-  // 5. Heading North of Office -> wrap cleanly around West or East Office Perimeter Walkway
+  // 5. Heading to Uptown Avenue -> take nearest Cross Street or Office Perimeter Walkway
   if (toNorth) {
-    const walkX = cur.x < 0 ? OFFICE_WEST_WALK_X : OFFICE_EAST_WALK_X;
+    const walkX =
+      to.x >= 7.0
+        ? EAST_CROSS_ST_X
+        : to.x <= -7.0
+          ? WEST_CROSS_ST_X
+          : cur.x < 0
+            ? OFFICE_WEST_WALK_X
+            : OFFICE_EAST_WALK_X;
     push(walkX, 0, laneZ);
-    push(walkX, 0, NORTH_PROMENADE_Z);
-    push(to.x, 0, NORTH_PROMENADE_Z);
+    push(walkX, 0, UPTOWN_AVE_Z);
+    push(to.x, 0, UPTOWN_AVE_Z);
     push(to.x, to.y, to.z);
     return raw;
   }
@@ -204,9 +227,9 @@ export function buildRoadRoute(
   if (toInOffice) {
     push(OFFICE_DOOR_POS.x, 0, OFFICE_DOOR_POS.z);
   } else if (toInBistro) {
-    push(10.8, 0, 2.95);
+    push(9.4, 0, 2.95);
   } else if (toInPlayground) {
-    push(PLAYGROUND_PATH_X, 0, 6.2);
+    push(PLAYGROUND_PATH_X, 0, PLAYGROUND_ENTRANCE_Z);
   }
 
   push(to.x, to.y, to.z);
@@ -221,17 +244,17 @@ export function classifyAgentKind(agent: Pick<VillageAgent, 'id' | 'role' | 'cat
   return 'bot';
 }
 
-// Desk positions inside the glass Central Office HQ (relative to world coordinates)
+// Desk positions inside the glass Office Campus HQ (relative to OFFICE_CENTER)
 const OFFICE_DESK_SLOTS: Vec3Tuple[] = [
-  { x: 0, y: 0.28, z: OFFICE_CENTER.z - 0.75 },
-  { x: -1.55, y: 0.28, z: OFFICE_CENTER.z - 0.6 },
-  { x: 1.55, y: 0.28, z: OFFICE_CENTER.z - 0.6 },
-  { x: -1.55, y: 0.28, z: OFFICE_CENTER.z + 0.65 },
-  { x: 1.55, y: 0.28, z: OFFICE_CENTER.z + 0.65 },
-  { x: -0.65, y: 0.28, z: OFFICE_CENTER.z + 0.85 },
-  { x: 0.65, y: 0.28, z: OFFICE_CENTER.z + 0.85 },
-  { x: -2.2, y: 0.28, z: OFFICE_CENTER.z + 0.05 },
-  { x: 2.2, y: 0.28, z: OFFICE_CENTER.z + 0.05 },
+  { x: OFFICE_CENTER.x + 0, y: 0.28, z: OFFICE_CENTER.z - 0.75 },
+  { x: OFFICE_CENTER.x - 1.55, y: 0.28, z: OFFICE_CENTER.z - 0.6 },
+  { x: OFFICE_CENTER.x + 1.55, y: 0.28, z: OFFICE_CENTER.z - 0.6 },
+  { x: OFFICE_CENTER.x - 1.55, y: 0.28, z: OFFICE_CENTER.z + 0.65 },
+  { x: OFFICE_CENTER.x + 1.55, y: 0.28, z: OFFICE_CENTER.z + 0.65 },
+  { x: OFFICE_CENTER.x - 0.65, y: 0.28, z: OFFICE_CENTER.z + 0.85 },
+  { x: OFFICE_CENTER.x + 0.65, y: 0.28, z: OFFICE_CENTER.z + 0.85 },
+  { x: OFFICE_CENTER.x - 2.2, y: 0.28, z: OFFICE_CENTER.z + 0.05 },
+  { x: OFFICE_CENTER.x + 2.2, y: 0.28, z: OFFICE_CENTER.z + 0.05 },
 ];
 
 export interface VillageLayoutResult {
@@ -255,32 +278,43 @@ export function computeVillageLayout(
 
   let maxAbsX = 12;
 
-  // 1. Master Manor — Grand North Estate overlooking Central Office
+  // 1. Master Manor — Prestigious North-East Uptown Avenue Estate (NOT behind the Office!)
   if (master) {
-    const homePos: Vec3Tuple = { x: 0, y: 0, z: -10.8 };
+    const homePos: Vec3Tuple = { x: 10.2, y: 0, z: -12.2 };
     agentSlots.set(master.id, {
       id: master.id,
       kind: 'master',
       homePos,
-      porchPos: { x: 0, y: 0, z: -8.3 },
-      facingAngle: 0, // Facing South toward Office & Boulevard
+      porchPos: { x: 10.2, y: 0, z: -9.8 },
+      facingAngle: 0, // Facing South onto Uptown Avenue
       officeDeskPos: OFFICE_DESK_SLOTS[0],
     });
   }
 
-  // 2. Bots — Linear North Boulevard Row expanding symmetrically East & West
+  // 2. Bots — First pair on Main Boulevard North Row (x = ±8.6), additional bots along Uptown Avenue!
+  const uptownBotXs = [-9.5, -5.5, 4.5, -13.5, 16.5];
   bots.forEach((bot, idx) => {
-    const side = idx % 2 === 0 ? -1 : 1; // Alternate West / East
-    const tier = Math.floor(idx / 2);
-    const x = side * (8.6 + tier * 3.5);
+    let x: number;
+    let homeZ: number;
+    let porchZ: number;
+    if (idx < 2) {
+      x = idx === 0 ? -8.6 : 8.6;
+      homeZ = -3.6;
+      porchZ = -1.65;
+    } else {
+      const ui = idx - 2;
+      x = uptownBotXs[ui % uptownBotXs.length] + Math.floor(ui / uptownBotXs.length) * 3.5;
+      homeZ = -11.6;
+      porchZ = -9.6;
+    }
     maxAbsX = Math.max(maxAbsX, Math.abs(x));
-    const homePos: Vec3Tuple = { x, y: 0, z: -3.6 };
+    const homePos: Vec3Tuple = { x, y: 0, z: homeZ };
     agentSlots.set(bot.id, {
       id: bot.id,
       kind: classifyAgentKind(bot),
       homePos,
-      porchPos: { x, y: 0, z: -1.65 },
-      facingAngle: 0, // Facing South onto Boulevard
+      porchPos: { x, y: 0, z: porchZ },
+      facingAngle: 0, // Facing South onto Boulevard or Uptown Avenue
       officeDeskPos: OFFICE_DESK_SLOTS[1 + (idx % (OFFICE_DESK_SLOTS.length - 1))],
     });
   });
@@ -310,6 +344,6 @@ export function computeVillageLayout(
     officeDeskPos: OFFICE_DOOR_POS,
   };
 
-  const halfWidthX = Math.max(17, Math.ceil(maxAbsX + 5.5));
+  const halfWidthX = Math.max(28, Math.ceil(maxAbsX + 12));
   return { agentSlots, workshopSlot, halfWidthX };
 }

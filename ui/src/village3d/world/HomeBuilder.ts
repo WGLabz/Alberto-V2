@@ -106,6 +106,8 @@ export function createAgentHome(
 
   let sparkMat: THREE.MeshBasicMaterial | null = null;
   let zzzHeight = 2.6;
+  const smokePuffs: THREE.Mesh[] = [];
+  let smokeBase: { x: number; y: number; z: number } | null = null;
 
   if (slot.kind === 'master') {
     // === MASTER MANOR (Largest 2-story stately home with porch columns & chimney) ===
@@ -138,6 +140,7 @@ export function createAgentHome(
     const chim = new THREE.Mesh(chimGeo, chimMat);
     chim.position.set(1.0, 3.65, -0.55);
     group.add(chim);
+    smokeBase = { x: 1.0, y: 4.25, z: -0.55 };
 
     // Golden crown finial on roof
     const crownGeo = new THREE.OctahedronGeometry(0.28, 0);
@@ -302,7 +305,7 @@ export function createAgentHome(
     roof.userData.hit = hit;
     group.add(roof);
 
-    // Rooftop antenna + glowing status orb
+    // Rooftop antenna + glowing status orb + cozy chimney
     const antGeo = new THREE.CylinderGeometry(0.03, 0.04, 0.5, 6);
     const antMat = new THREE.MeshLambertMaterial({ color: 0xcbd5e1 });
     const ant = new THREE.Mesh(antGeo, antMat);
@@ -310,7 +313,13 @@ export function createAgentHome(
     const orbGeo = new THREE.SphereGeometry(0.11, 8, 8);
     const orb = new THREE.Mesh(orbGeo, beaconMat);
     orb.position.set(0, 2.94, 0);
-    group.add(ant, orb);
+    const cChimGeo = new THREE.BoxGeometry(0.24, 0.55, 0.24);
+    const cChimMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
+    const cChim = new THREE.Mesh(cChimGeo, cChimMat);
+    cChim.position.set(0.62, 1.98, -0.35);
+    smokeBase = { x: 0.62, y: 2.3, z: -0.35 };
+    group.add(ant, orb, cChim);
+    disposables.push(cChimGeo, cChimMat);
 
     // Door + stone doorstep
     const doorGeo = new THREE.BoxGeometry(0.46, 0.78, 0.1);
@@ -368,6 +377,26 @@ export function createAgentHome(
   group.add(zzzSprite);
   disposables.push(zzzMat);
 
+  // Subtle rising chimney smoke puffs (visible only when home is awake!)
+  if (smokeBase) {
+    const puffGeo = new THREE.IcosahedronGeometry(0.12, 0);
+    for (let i = 0; i < 3; i++) {
+      const puffMat = new THREE.MeshBasicMaterial({
+        color: 0xe2e8f0,
+        transparent: true,
+        opacity: 0.4,
+        depthWrite: false,
+      });
+      const puff = new THREE.Mesh(puffGeo, puffMat);
+      puff.position.set(smokeBase.x, smokeBase.y + i * 0.35, smokeBase.z);
+      puff.visible = false;
+      group.add(puff);
+      smokePuffs.push(puff);
+      disposables.push(puffMat);
+    }
+    disposables.push(puffGeo);
+  }
+
   let currentAwake = false;
 
   function setAwake(awake: boolean, phase: TimeOfDayPhase) {
@@ -408,6 +437,23 @@ export function createAgentHome(
     if (zzzSprite.visible) {
       zzzSprite.position.y = zzzHeight + Math.sin(elapsed * 1.9) * 0.16;
       zzzMat.opacity = 0.55 + Math.sin(elapsed * 1.9) * 0.25;
+    }
+    if (smokeBase && smokePuffs.length > 0) {
+      for (let i = 0; i < smokePuffs.length; i++) {
+        const puff = smokePuffs[i];
+        puff.visible = currentAwake;
+        if (!currentAwake) continue;
+        const cycle = (elapsed * 0.38 + i / smokePuffs.length) % 1;
+        puff.position.set(
+          smokeBase.x + Math.sin(elapsed * 1.1 + i * 2) * 0.12 * cycle,
+          smokeBase.y + cycle * 1.15,
+          smokeBase.z + cycle * 0.16,
+        );
+        const s = 0.65 + cycle * 1.35;
+        puff.scale.setScalar(s);
+        const mat = puff.material as THREE.MeshBasicMaterial;
+        mat.opacity = Math.sin(cycle * Math.PI) * 0.42;
+      }
     }
   }
 

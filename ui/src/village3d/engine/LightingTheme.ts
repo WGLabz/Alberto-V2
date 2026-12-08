@@ -421,7 +421,7 @@ export function getGrassTexture(phase: TimeOfDayPhase): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(8, 5);
+  tex.repeat.set(24, 24);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   grassTexCache.set(phase, tex);

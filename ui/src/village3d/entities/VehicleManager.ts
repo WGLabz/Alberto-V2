@@ -9,6 +9,8 @@ export type ParkingZone =
   | 'bakery'
   | 'bookshop'
   | 'playground'
+  | 'pool'
+  | 'cinema'
   | 'home'
   | 'in_use';
 
@@ -27,33 +29,43 @@ export const PARKING_ZONES: Record<Exclude<ParkingZone, 'in_use' | 'home'>, read
     { x: -2.15, y: 0.08, z: 2.27, rotationY: 0 },
     { x: -1.65, y: 0.08, z: 2.27, rotationY: 0 },
   ],
-  // Central Office HQ front curb bike/scooter racks flanking the entrance steps
+  // East Outskirts Office Campus front-gate bike/scooter racks (OFFICE_CENTER = (24.5, 0, -4.4))
   office: [
-    { x: -2.22, y: 0.06, z: -1.05, rotationY: Math.PI },
-    { x: -1.78, y: 0.06, z: -1.05, rotationY: Math.PI },
-    { x: 1.78, y: 0.06, z: -1.05, rotationY: Math.PI },
-    { x: 2.22, y: 0.06, z: -1.05, rotationY: Math.PI },
+    { x: 22.28, y: 0.06, z: -1.45, rotationY: Math.PI },
+    { x: 22.72, y: 0.06, z: -1.45, rotationY: Math.PI },
+    { x: 26.28, y: 0.06, z: -1.45, rotationY: Math.PI },
+    { x: 26.72, y: 0.06, z: -1.45, rotationY: Math.PI },
   ],
-  // Bistro curb parking outside the front path
+  // Bistro curb parking outside the front path (BISTRO_POS.x = 9.4)
   bistro: [
-    { x: 9.0, y: 0.02, z: 2.0, rotationY: Math.PI },
-    { x: 9.45, y: 0.02, z: 2.0, rotationY: Math.PI },
-    { x: 12.25, y: 0.02, z: 2.0, rotationY: Math.PI },
+    { x: 7.6, y: 0.02, z: 2.0, rotationY: Math.PI },
+    { x: 8.05, y: 0.02, z: 2.0, rotationY: Math.PI },
+    { x: 10.85, y: 0.02, z: 2.0, rotationY: Math.PI },
   ],
-  // Bakery curb parking
+  // Bakery curb parking (BAKERY_POS.x = 16.4)
   bakery: [
-    { x: 13.7, y: 0.02, z: 2.0, rotationY: Math.PI },
-    { x: 16.3, y: 0.02, z: 2.0, rotationY: Math.PI },
+    { x: 15.1, y: 0.02, z: 2.0, rotationY: Math.PI },
+    { x: 17.7, y: 0.02, z: 2.0, rotationY: Math.PI },
   ],
-  // Bookshop curb parking
+  // Bookshop curb parking (BOOKSHOP_POS.x = -11.0)
   bookshop: [
-    { x: -11.1, y: 0.02, z: 2.0, rotationY: Math.PI },
-    { x: -13.7, y: 0.02, z: 2.0, rotationY: Math.PI },
+    { x: -9.7, y: 0.02, z: 2.0, rotationY: Math.PI },
+    { x: -12.3, y: 0.02, z: 2.0, rotationY: Math.PI },
   ],
-  // Playground north footpath edge (cleanly west of Pool fence minX=0.18)
+  // Playground north footpath edge in West Outskirts (PLAYGROUND_POS.x = -20.2)
   playground: [
-    { x: -1.15, y: 0.02, z: 6.1, rotationY: 0 },
-    { x: -0.25, y: 0.02, z: 6.1, rotationY: 0 },
+    { x: -21.3, y: 0.02, z: 3.85, rotationY: 0 },
+    { x: -19.1, y: 0.02, z: 3.85, rotationY: 0 },
+  ],
+  // East Outskirts Lakeside Pool parking (POOL_POS.x = 21.2)
+  pool: [
+    { x: 19.9, y: 0.02, z: 2.15, rotationY: Math.PI },
+    { x: 22.5, y: 0.02, z: 2.15, rotationY: Math.PI },
+  ],
+  // North-West Cinema curb parking (CINEMA_POS.x = -18.2)
+  cinema: [
+    { x: -19.8, y: 0.02, z: -1.9, rotationY: 0 },
+    { x: -16.6, y: 0.02, z: -1.9, rotationY: 0 },
   ],
 };
 
@@ -68,6 +80,7 @@ export interface ManagedVehicle {
   rotationY: number;
   riderId: string | null;
   ownerAgentId: string | null;
+  idleSec: number;
 }
 
 export interface VehicleStorySnapshot {
@@ -110,6 +123,7 @@ export class VehicleManager {
         rotationY: dockBay.rotationY,
         riderId: null,
         ownerAgentId: null,
+        idleSec: 0,
       });
     }
   }
@@ -182,6 +196,7 @@ export class VehicleManager {
     v.ownerAgentId = agentId;
     v.zone = 'in_use';
     v.slotIndex = -1;
+    v.idleSec = 0;
     return true;
   }
 
@@ -233,6 +248,7 @@ export class VehicleManager {
     if (!v) return;
 
     v.riderId = null;
+    v.idleSec = 0;
     if (!keepOwner) {
       v.ownerAgentId = null;
     }
@@ -260,6 +276,23 @@ export class VehicleManager {
         this.park(v.id, fallbackZone, fallbackPos, false);
       } else if (v.ownerAgentId === agentId) {
         v.ownerAgentId = null;
+      }
+    }
+  }
+
+  /**
+   * Periodically returns long-idle, unowned vehicles left at homes/venues back to open Mobility Dock bays
+   * so the shared fleet never strands permanently away from the dock.
+   */
+  rebalanceIdleVehicles(dt: number, idleThresholdSec = 45) {
+    for (const v of this.vehicles.values()) {
+      if (v.zone === 'dock' || v.zone === 'in_use' || v.riderId !== null || v.ownerAgentId !== null) {
+        v.idleSec = 0;
+        continue;
+      }
+      v.idleSec += dt;
+      if (v.idleSec >= idleThresholdSec) {
+        this.park(v.id, 'dock', v.pos, false);
       }
     }
   }

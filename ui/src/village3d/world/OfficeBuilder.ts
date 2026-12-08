@@ -164,7 +164,85 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
     chairMat,
   );
 
-  // Front-curb Bike & E-Scooter Parking Racks flanking the Central HQ entrance steps
+  // Office Campus Perimeter Boundary Wall & Fence (open front gate at z = +2.45, x ∈ [-1.2, +1.2])
+  const boundCurbMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
+  const boundRailMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+  const gateGlowMat = new THREE.MeshLambertMaterial({
+    color: 0x38bdf8,
+    emissive: 0x38bdf8,
+    emissiveIntensity: 1.0,
+  });
+  const backCurbGeo = new THREE.BoxGeometry(7.2, 0.24, 0.16);
+  const sideCurbGeo = new THREE.BoxGeometry(0.16, 0.24, 5.2);
+  const frontCurbGeo = new THREE.BoxGeometry(2.3, 0.24, 0.16);
+  const backRailGeo = new THREE.BoxGeometry(7.2, 0.06, 0.06);
+  const sideRailGeo = new THREE.BoxGeometry(0.06, 0.06, 5.2);
+  const frontRailGeo = new THREE.BoxGeometry(2.3, 0.06, 0.06);
+  const gatePostGeo = new THREE.BoxGeometry(0.22, 0.95, 0.22);
+  const gateCapGeo = new THREE.BoxGeometry(0.26, 0.12, 0.26);
+
+  // Back & side perimeter walls + top security rail
+  const bCurb = new THREE.Mesh(backCurbGeo, boundCurbMat);
+  bCurb.position.set(0, 0.12, -2.55);
+  const bRail = new THREE.Mesh(backRailGeo, boundRailMat);
+  bRail.position.set(0, 0.62, -2.55);
+  const lCurb = new THREE.Mesh(sideCurbGeo, boundCurbMat);
+  lCurb.position.set(-3.55, 0.12, 0);
+  const lRail = new THREE.Mesh(sideRailGeo, boundRailMat);
+  lRail.position.set(-3.55, 0.62, 0);
+  const rCurb = new THREE.Mesh(sideCurbGeo, boundCurbMat);
+  rCurb.position.set(3.55, 0.12, 0);
+  const rRail = new THREE.Mesh(sideRailGeo, boundRailMat);
+  rRail.position.set(3.55, 0.62, 0);
+  // Front perimeter flanking open entrance gate
+  const fCurbL = new THREE.Mesh(frontCurbGeo, boundCurbMat);
+  fCurbL.position.set(-2.4, 0.12, 2.55);
+  const fRailL = new THREE.Mesh(frontRailGeo, boundRailMat);
+  fRailL.position.set(-2.4, 0.62, 2.55);
+  const fCurbR = new THREE.Mesh(frontCurbGeo, boundCurbMat);
+  fCurbR.position.set(2.4, 0.12, 2.55);
+  const fRailR = new THREE.Mesh(frontRailGeo, boundRailMat);
+  fRailR.position.set(2.4, 0.62, 2.55);
+  // Twin illuminated front entrance gate pillars
+  const gPostL = new THREE.Mesh(gatePostGeo, boundRailMat);
+  gPostL.position.set(-1.25, 0.48, 2.55);
+  const gCapL = new THREE.Mesh(gateCapGeo, gateGlowMat);
+  gCapL.position.set(-1.25, 1.0, 2.55);
+  const gPostR = new THREE.Mesh(gatePostGeo, boundRailMat);
+  gPostR.position.set(1.25, 0.48, 2.55);
+  const gCapR = new THREE.Mesh(gateCapGeo, gateGlowMat);
+  gCapR.position.set(1.25, 1.0, 2.55);
+  group.add(
+    bCurb,
+    bRail,
+    lCurb,
+    lRail,
+    rCurb,
+    rRail,
+    fCurbL,
+    fRailL,
+    fCurbR,
+    fRailR,
+    gPostL,
+    gCapL,
+    gPostR,
+    gCapR,
+  );
+  disposables.push(
+    boundCurbMat,
+    boundRailMat,
+    gateGlowMat,
+    backCurbGeo,
+    sideCurbGeo,
+    frontCurbGeo,
+    backRailGeo,
+    sideRailGeo,
+    frontRailGeo,
+    gatePostGeo,
+    gateCapGeo,
+  );
+
+  // Front-curb Bike & E-Scooter Parking Racks right outside the Office Campus front gate
   const rackPadGeo = new THREE.BoxGeometry(1.1, 0.06, 0.9);
   const rackPadMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
   const rackBarGeo = new THREE.BoxGeometry(0.95, 0.05, 0.05);
@@ -172,13 +250,13 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
   const rackPostGeo = new THREE.CylinderGeometry(0.025, 0.025, 0.3, 6);
   for (const rx of [-2.0, 2.0]) {
     const pad = new THREE.Mesh(rackPadGeo, rackPadMat);
-    pad.position.set(rx, 0.03, 2.35);
+    pad.position.set(rx, 0.03, 2.95);
     const bar = new THREE.Mesh(rackBarGeo, rackBarMat);
-    bar.position.set(rx, 0.32, 2.02);
+    bar.position.set(rx, 0.32, 2.68);
     const pL = new THREE.Mesh(rackPostGeo, rackBarMat);
-    pL.position.set(rx - 0.42, 0.17, 2.02);
+    pL.position.set(rx - 0.42, 0.17, 2.68);
     const pR = new THREE.Mesh(rackPostGeo, rackBarMat);
-    pR.position.set(rx + 0.42, 0.17, 2.02);
+    pR.position.set(rx + 0.42, 0.17, 2.68);
     group.add(pad, bar, pL, pR);
   }
   disposables.push(rackPadGeo, rackPadMat, rackBarGeo, rackBarMat, rackPostGeo);

@@ -3,6 +3,7 @@ import {
   ENVIRONMENT_PALETTES,
   getRadialGlowTexture,
 } from '../engine/LightingTheme';
+import { OFFICE_CENTER, OFFICE_DOOR_POS } from '../world/LayoutPlanner';
 import type { PropMountContext, RaycastHit, TimeOfDayPhase, VillageProp } from '../types';
 
 export interface VenueSpot {
@@ -14,44 +15,60 @@ export interface VenueSpot {
   indoor?: boolean;
 }
 
-export const BISTRO_POS = { x: 10.8, y: 0, z: 4.4 } as const;
-export const BISTRO_DOOR_POS = { x: 10.8, y: 0, z: 2.95 } as const;
+export const BISTRO_POS = { x: 9.4, y: 0, z: 4.4 } as const;
+export const BISTRO_DOOR_POS = { x: 9.4, y: 0, z: 2.95 } as const;
 
-// Bistro group sits at (10.8, 0, 4.4) with rotation.y = Math.PI -> worldX = 10.8 - lx, worldZ = 4.4 - lz.
+// Bistro group sits at (9.4, 0, 4.4) with rotation.y = Math.PI -> worldX = 9.4 - lx, worldZ = 4.4 - lz.
 // 4 proper indoor chairs at 2 indoor tables + 2 outdoor patio chairs as overflow.
 export const BISTRO_SEATS: ReadonlyArray<VenueSpot> = [
-  // Indoor Table West (world x=9.88, z=4.15): Chair facing East (+X -> +PI/2) & West (-X -> -PI/2)
-  { x: 9.48, y: 0.14, z: 4.15, facingAngle: Math.PI / 2, sit: true, indoor: true },
-  { x: 10.28, y: 0.14, z: 4.15, facingAngle: -Math.PI / 2, sit: true, indoor: true },
-  // Indoor Table East (world x=11.72, z=4.15): Chair facing East (+X -> +PI/2) & West (-X -> -PI/2)
-  { x: 11.32, y: 0.14, z: 4.15, facingAngle: Math.PI / 2, sit: true, indoor: true },
-  { x: 12.12, y: 0.14, z: 4.15, facingAngle: -Math.PI / 2, sit: true, indoor: true },
-  // Outdoor Patio overflow chairs (facing patio tables at x=9.85 & x=11.75, z=2.35)
-  { x: 9.45, y: 0.02, z: 2.35, facingAngle: Math.PI / 2, sit: true, indoor: false },
-  { x: 12.15, y: 0.02, z: 2.35, facingAngle: -Math.PI / 2, sit: true, indoor: false },
+  // Indoor Table West (world x=8.48, z=4.15)
+  { x: 8.08, y: 0.14, z: 4.15, facingAngle: Math.PI / 2, sit: true, indoor: true },
+  { x: 8.88, y: 0.14, z: 4.15, facingAngle: -Math.PI / 2, sit: true, indoor: true },
+  // Indoor Table East (world x=10.32, z=4.15)
+  { x: 9.92, y: 0.14, z: 4.15, facingAngle: Math.PI / 2, sit: true, indoor: true },
+  { x: 10.72, y: 0.14, z: 4.15, facingAngle: -Math.PI / 2, sit: true, indoor: true },
+  // Outdoor Patio overflow chairs
+  { x: 8.05, y: 0.02, z: 2.35, facingAngle: Math.PI / 2, sit: true, indoor: false },
+  { x: 10.75, y: 0.02, z: 2.35, facingAngle: -Math.PI / 2, sit: true, indoor: false },
 ];
 
 // Backward-compatible alias
 export const BISTRO_PATIO_SPOTS = BISTRO_SEATS;
 
-export const PLAYGROUND_POS = { x: -1.2, y: 0, z: 7.9 } as const;
-export const PLAYGROUND_ENTRANCE_POS = { x: -0.65, y: 0, z: 6.2 } as const;
+// West Outskirts Kids Park & Playground (opposite side of city from East Lakeside Pool!)
+export const PLAYGROUND_POS = { x: -20.2, y: 0, z: 5.6 } as const;
+export const PLAYGROUND_ENTRANCE_POS = { x: -20.2, y: 0, z: 3.95 } as const;
 export const PLAYGROUND_SPOTS: ReadonlyArray<VenueSpot> = [
-  { x: -2.0, y: 0.07, z: 7.5, facingAngle: 0, sit: false, indoor: false },
-  { x: -0.3, y: 0.07, z: 7.5, facingAngle: 0, sit: false, indoor: false },
-  { x: -1.2, y: 0.07, z: 6.9, facingAngle: 0, sit: false, indoor: false },
+  { x: -19.4, y: 0.34, z: 5.6, facingAngle: 0, sit: true, indoor: false },
+  { x: -18.8, y: 0.34, z: 5.6, facingAngle: 0, sit: true, indoor: false },
+  { x: -21.0, y: 0.14, z: 6.32, facingAngle: Math.PI / 2, sit: true, indoor: false },
 ];
 
-export const BAKERY_POS = { x: 15.0, y: 0, z: 4.4 } as const;
+// East Outskirts Lakeside Pool Viewing Apron spots (outside wire fence, facing South toward pool & duck)
+export const POOL_POS = { x: 21.2, y: 0, z: 5.2 } as const;
+export const POOL_VIEW_SPOTS: ReadonlyArray<VenueSpot> = [
+  { x: 20.35, y: 0.02, z: 3.45, facingAngle: 0, sit: false, indoor: false },
+  { x: 22.05, y: 0.02, z: 3.45, facingAngle: 0, sit: false, indoor: false },
+];
+
+// North-West Boulevard Grand Movie Theater & North-East Town Clocktower
+export const CINEMA_POS = { x: -18.2, y: 0, z: -4.2 } as const;
+export const CINEMA_SPOTS: ReadonlyArray<VenueSpot> = [
+  { x: -18.7, y: 0.02, z: -2.05, facingAngle: Math.PI, sit: false, indoor: false },
+  { x: -17.7, y: 0.02, z: -2.05, facingAngle: Math.PI, sit: false, indoor: false },
+];
+export const CLOCKTOWER_POS = { x: 17.2, y: 0, z: -4.2 } as const;
+
+export const BAKERY_POS = { x: 16.4, y: 0, z: 4.4 } as const;
 export const BAKERY_SPOTS: ReadonlyArray<VenueSpot> = [
-  { x: 14.45, y: 0, z: 2.45, facingAngle: 0, sit: false, indoor: false },
-  { x: 15.55, y: 0, z: 2.45, facingAngle: 0, sit: false, indoor: false },
+  { x: 15.85, y: 0, z: 2.45, facingAngle: 0, sit: false, indoor: false },
+  { x: 16.95, y: 0, z: 2.45, facingAngle: 0, sit: false, indoor: false },
 ];
 
-export const BOOKSHOP_POS = { x: -12.4, y: 0, z: 4.4 } as const;
+export const BOOKSHOP_POS = { x: -11.0, y: 0, z: 4.4 } as const;
 export const BOOKSHOP_SPOTS: ReadonlyArray<VenueSpot> = [
-  { x: -11.85, y: 0, z: 2.45, facingAngle: 0, sit: false, indoor: false },
-  { x: -12.95, y: 0, z: 2.45, facingAngle: 0, sit: false, indoor: false },
+  { x: -10.45, y: 0, z: 2.45, facingAngle: 0, sit: false, indoor: false },
+  { x: -11.55, y: 0, z: 2.45, facingAngle: 0, sit: false, indoor: false },
 ];
 
 export const MOBILITY_DOCK_POS = { x: -2.5, y: 0, z: 2.25 } as const;
@@ -84,8 +101,32 @@ function createShopSignTexture(
   return tex;
 }
 
+function createSpeechBubbleTexture(text: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 160;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, 160, 64);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
+    ctx.strokeStyle = '#38BDF8';
+    ctx.lineWidth = 4;
+    ctx.fillRect(10, 6, 140, 42);
+    ctx.strokeRect(10, 6, 140, 42);
+    ctx.fillStyle = '#0F172A';
+    ctx.font = 'bold 24px ui-sans-serif, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, 80, 28);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.minFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 /**
- * Community venues along the Linear Boulevard:
+ * Community venues along the City Grid:
  * - Village Bistro / Restaurant (South-East boulevard, next to Workshop)
  * - Kids Playground (South park behind Duck Pond, with slide, swaying swings & seesaw)
  */
@@ -97,7 +138,43 @@ export class CommunityProp implements VillageProp {
   private swingLeft: THREE.Group | null = null;
   private swingRight: THREE.Group | null = null;
   private seesawBeam: THREE.Mesh | null = null;
+  private playgroundOccupied = false;
+  private swingEnergy = 0;
+  private townspeople: Array<{
+    group: THREE.Group;
+    armL: THREE.Mesh;
+    armR: THREE.Mesh;
+    legL: THREE.Mesh;
+    legR: THREE.Mesh;
+    laneZ: number;
+    minX: number;
+    maxX: number;
+    x: number;
+    dir: 1 | -1;
+    speed: number;
+    pauseSec: number;
+    phase: number;
+    greetBubble: THREE.Sprite;
+    greetTimer: number;
+    greetCooldown: number;
+    officeVisitor?: boolean;
+    zPos?: number;
+    zDir?: 1 | -1;
+  }> = [];
+  private roadTraffic: Array<{
+    group: THREE.Group;
+    laneZ: number;
+    x: number;
+    dir: 1 | -1;
+    speed: number;
+    minX: number;
+    maxX: number;
+  }> = [];
   private disposables: Array<{ dispose(): void }> = [];
+
+  setPlaygroundOccupied(occupied: boolean) {
+    this.playgroundOccupied = occupied;
+  }
 
   mount(ctx: PropMountContext) {
     this.group.name = 'village-community';
@@ -131,7 +208,11 @@ export class CommunityProp implements VillageProp {
       signTextHex: '#E0F2FE',
     });
     this.mountPlayground();
+    this.mountCinema(palette);
+    this.mountClocktower(palette);
     this.mountMobilityDock();
+    this.mountTownspeople();
+    this.mountRoadTraffic();
 
     ctx.root.add(this.group);
   }
@@ -408,17 +489,83 @@ export class CommunityProp implements VillageProp {
     spill.position.set(0, 0.04, 0.6);
     shop.add(spill);
 
-    const wallGeo = new THREE.BoxGeometry(2.9, 1.9, 2.2);
+    // Open-view Glass-Fronted Shop Interior (visible counter/pastry case or colorful bookshelves!)
+    const floorGeo = new THREE.BoxGeometry(2.9, 0.12, 2.2);
+    const floorMat = new THREE.MeshLambertMaterial({ color: 0xe2d5c3 });
+    const floor = new THREE.Mesh(floorGeo, floorMat);
+    floor.position.y = 0.06;
+    floor.userData.hit = hit;
+    shop.add(floor);
+
     const wallMat = new THREE.MeshLambertMaterial({ color: cfg.wallColor });
-    const walls = new THREE.Mesh(wallGeo, wallMat);
-    walls.position.y = 0.95;
-    walls.userData.hit = hit;
-    shop.add(walls);
+    const backWallGeo = new THREE.BoxGeometry(2.9, 1.9, 0.16);
+    const backWall = new THREE.Mesh(backWallGeo, wallMat);
+    backWall.position.set(0, 1.01, -1.02);
+    backWall.userData.hit = hit;
+    shop.add(backWall);
+
+    const pillarGeo = new THREE.BoxGeometry(0.16, 1.9, 0.16);
+    const pillarCoords: Array<[number, number]> = [
+      [-1.37, -1.02],
+      [1.37, -1.02],
+      [-1.37, 1.02],
+      [1.37, 1.02],
+      [0.32, 1.02],
+    ];
+    for (const [px, pz] of pillarCoords) {
+      const p = new THREE.Mesh(pillarGeo, wallMat);
+      p.position.set(px, 1.01, pz);
+      p.userData.hit = hit;
+      shop.add(p);
+    }
+
+    // Transparent storefront display glass (front display window + side panes)
+    const glassMat = new THREE.MeshLambertMaterial({
+      color: 0xf8fafc,
+      transparent: true,
+      opacity: 0.24,
+    });
+    const frontGlassGeo = new THREE.BoxGeometry(1.56, 1.65, 0.06);
+    const fGlass = new THREE.Mesh(frontGlassGeo, glassMat);
+    fGlass.position.set(-0.52, 0.96, 1.02);
+    const sideGlassGeo = new THREE.BoxGeometry(0.06, 1.65, 1.9);
+    const sGlassL = new THREE.Mesh(sideGlassGeo, glassMat);
+    sGlassL.position.set(-1.37, 0.96, 0);
+    const sGlassR = new THREE.Mesh(sideGlassGeo, glassMat);
+    sGlassR.position.set(1.37, 0.96, 0);
+    shop.add(fGlass, sGlassL, sGlassR);
+
+    // Interior fixtures: Bakery pastry display case OR Bookshop colorful bookshelves!
+    const benchMat = new THREE.MeshLambertMaterial({ color: 0x78350f });
+    const counterGeo = new THREE.BoxGeometry(2.1, 0.56, 0.44);
+    const counter = new THREE.Mesh(counterGeo, benchMat);
+    counter.position.set(-0.15, 0.4, -0.68);
+    shop.add(counter);
+
+    const winMat = new THREE.MeshLambertMaterial({
+      color: palette.windowOnEmissive,
+      emissive: palette.windowOnEmissive,
+      emissiveIntensity: palette.windowOnIntensity,
+    });
+    this.shopWinMats.push(winMat);
+    const backGlowGeo = new THREE.BoxGeometry(1.6, 0.34, 0.06);
+    const backGlow = new THREE.Mesh(backGlowGeo, winMat);
+    backGlow.position.set(0, 1.42, -0.92);
+    shop.add(backGlow);
+
+    const propGeo = new THREE.BoxGeometry(0.24, 0.22, 0.22);
+    const propMatA = new THREE.MeshLambertMaterial({ color: cfg.awningA });
+    const propMatB = new THREE.MeshLambertMaterial({ color: 0xf59e0b });
+    for (let i = 0; i < 4; i++) {
+      const item = new THREE.Mesh(propGeo, i % 2 === 0 ? propMatA : propMatB);
+      item.position.set(-0.85 + i * 0.46, 0.8, -0.68);
+      shop.add(item);
+    }
 
     const roofGeo = new THREE.BoxGeometry(3.1, 0.24, 2.4);
     const roofMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
     const roof = new THREE.Mesh(roofGeo, roofMat);
-    roof.position.y = 2.02;
+    roof.position.y = 2.08;
     roof.userData.hit = hit;
     shop.add(roof);
 
@@ -427,28 +574,13 @@ export class CommunityProp implements VillageProp {
     const stripeGeo = new THREE.BoxGeometry(0.45, 0.08, 0.74);
     for (let i = 0; i < 6; i++) {
       const s = new THREE.Mesh(stripeGeo, i % 2 === 0 ? matA : matB);
-      s.position.set(-1.12 + i * 0.45, 1.42, 1.38);
+      s.position.set(-1.12 + i * 0.45, 1.82, 1.38);
       s.rotation.x = 0.26;
       shop.add(s);
     }
 
-    const winMat = new THREE.MeshLambertMaterial({
-      color: palette.windowOnEmissive,
-      emissive: palette.windowOnEmissive,
-      emissiveIntensity: palette.windowOnIntensity,
-    });
-    this.shopWinMats.push(winMat);
-    const winGeo = new THREE.BoxGeometry(1.1, 0.72, 0.08);
-    const win = new THREE.Mesh(winGeo, winMat);
-    win.position.set(-0.52, 0.9, 1.12);
-    const doorGeo = new THREE.BoxGeometry(0.58, 1.1, 0.08);
-    const door = new THREE.Mesh(doorGeo, winMat);
-    door.position.set(0.75, 0.55, 1.12);
-    shop.add(win, door);
-
-    // Outdoor wooden display bench / stall in front of window
+    // Outdoor wooden display bench / stall in front of display window
     const benchGeo = new THREE.BoxGeometry(1.05, 0.34, 0.38);
-    const benchMat = new THREE.MeshLambertMaterial({ color: 0x78350f });
     const bench = new THREE.Mesh(benchGeo, benchMat);
     bench.position.set(-0.52, 0.17, 1.55);
     shop.add(bench);
@@ -462,7 +594,7 @@ export class CommunityProp implements VillageProp {
     const signGeo = new THREE.PlaneGeometry(1.75, 0.44);
     const signMat = new THREE.MeshBasicMaterial({ map: signTex });
     const sign = new THREE.Mesh(signGeo, signMat);
-    sign.position.set(0, 2.4, 1.08);
+    sign.position.set(0, 2.46, 1.08);
     sign.userData.hit = hit;
     shop.add(sign);
 
@@ -472,16 +604,25 @@ export class CommunityProp implements VillageProp {
       shadowMat,
       spillGeo,
       spillMat,
-      wallGeo,
+      floorGeo,
+      floorMat,
       wallMat,
+      backWallGeo,
+      pillarGeo,
+      glassMat,
+      frontGlassGeo,
+      sideGlassGeo,
+      counterGeo,
+      backGlowGeo,
+      propGeo,
+      propMatA,
+      propMatB,
       roofGeo,
       roofMat,
       matA,
       matB,
       stripeGeo,
       winMat,
-      winGeo,
-      doorGeo,
       benchGeo,
       benchMat,
       signTex,
@@ -652,6 +793,349 @@ export class CommunityProp implements VillageProp {
     this.disposables.push(padGeo, padMat, railGeo, railMat, bayGeo, bayMat);
   }
 
+  private mountCinema(palette: (typeof ENVIRONMENT_PALETTES)[TimeOfDayPhase]) {
+    // Art-Deco Village Movie Theater on North-West Boulevard (facing South toward Boulevard)
+    const cinema = new THREE.Group();
+    cinema.position.set(CINEMA_POS.x, CINEMA_POS.y, CINEMA_POS.z);
+
+    const hit: RaycastHit = {
+      type: 'billboard',
+      id: 'village-cinema',
+      label: 'Grand Village Cinema',
+      subtitle: 'Now Showing · Evening Screenings',
+    };
+
+    const wallGeo = new THREE.BoxGeometry(4.2, 2.8, 3.0);
+    const wallMat = new THREE.MeshLambertMaterial({ color: 0x3b1d36 });
+    const walls = new THREE.Mesh(wallGeo, wallMat);
+    walls.position.y = 1.4;
+    walls.userData.hit = hit;
+    cinema.add(walls);
+
+    // Stepped art-deco crown
+    const crownGeo = new THREE.BoxGeometry(2.6, 0.75, 0.5);
+    const crownMat = new THREE.MeshLambertMaterial({ color: 0xf59e0b });
+    const crown = new THREE.Mesh(crownGeo, crownMat);
+    crown.position.set(0, 3.12, 1.32);
+    cinema.add(crown);
+
+    // Protruding marquee canopy + glowing "CINEMA" sign
+    const canopyGeo = new THREE.BoxGeometry(3.2, 0.45, 1.0);
+    const canopyMat = new THREE.MeshLambertMaterial({ color: 0x991b1b });
+    const canopy = new THREE.Mesh(canopyGeo, canopyMat);
+    canopy.position.set(0, 1.95, 1.92);
+    cinema.add(canopy);
+
+    const signTex = createShopSignTexture('CINEMA', '#1E0B1A', '#F59E0B', '#FEF08A');
+    const signGeo = new THREE.PlaneGeometry(2.4, 0.55);
+    const signMat = new THREE.MeshBasicMaterial({ map: signTex });
+    const sign = new THREE.Mesh(signGeo, signMat);
+    sign.position.set(0, 2.0, 2.44);
+    sign.userData.hit = hit;
+    cinema.add(sign);
+
+    // Glowing red carpet + ticket foyer + twin movie poster lightboxes
+    const carpetGeo = new THREE.BoxGeometry(1.3, 0.04, 1.15);
+    const carpetMat = new THREE.MeshLambertMaterial({ color: 0xdc2626 });
+    const carpet = new THREE.Mesh(carpetGeo, carpetMat);
+    carpet.position.set(0, 0.03, 1.98);
+    cinema.add(carpet);
+
+    const winMat = new THREE.MeshLambertMaterial({
+      color: palette.windowOnEmissive,
+      emissive: palette.windowOnEmissive,
+      emissiveIntensity: palette.windowOnIntensity,
+    });
+    this.shopWinMats.push(winMat);
+    const foyerGeo = new THREE.BoxGeometry(1.2, 1.4, 0.08);
+    const foyer = new THREE.Mesh(foyerGeo, winMat);
+    foyer.position.set(0, 0.72, 1.52);
+    const posterGeo = new THREE.BoxGeometry(0.68, 0.95, 0.08);
+    const pL = new THREE.Mesh(posterGeo, winMat);
+    pL.position.set(-1.35, 1.0, 1.52);
+    const pR = new THREE.Mesh(posterGeo, winMat);
+    pR.position.set(1.35, 1.0, 1.52);
+    cinema.add(foyer, pL, pR);
+
+    // Warm marquee spill decal
+    const spillGeo = new THREE.PlaneGeometry(5.6, 4.6);
+    const spillMat = new THREE.MeshBasicMaterial({
+      map: getRadialGlowTexture('rgba(255, 200, 90, 0.56)'),
+      transparent: true,
+      opacity: palette.isDarkSky ? 0.62 : 0.16,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.shopSpillMats.push(spillMat);
+    const spill = new THREE.Mesh(spillGeo, spillMat);
+    spill.rotation.x = -Math.PI / 2;
+    spill.position.set(0, 0.04, 2.0);
+    cinema.add(spill);
+
+    this.group.add(cinema);
+    this.disposables.push(
+      wallGeo,
+      wallMat,
+      crownGeo,
+      crownMat,
+      canopyGeo,
+      canopyMat,
+      signTex,
+      signGeo,
+      signMat,
+      carpetGeo,
+      carpetMat,
+      winMat,
+      foyerGeo,
+      posterGeo,
+      spillGeo,
+      spillMat,
+    );
+  }
+
+  private mountClocktower(palette: (typeof ENVIRONMENT_PALETTES)[TimeOfDayPhase]) {
+    // Charming Village Town Hall & Clocktower on North-East Boulevard
+    const hall = new THREE.Group();
+    hall.position.set(CLOCKTOWER_POS.x, CLOCKTOWER_POS.y, CLOCKTOWER_POS.z);
+
+    const hit: RaycastHit = {
+      type: 'billboard',
+      id: 'village-clocktower',
+      label: 'Town Hall & Clocktower',
+      subtitle: 'Village Square · Civic Landmark',
+    };
+
+    const baseGeo = new THREE.BoxGeometry(3.2, 2.1, 2.4);
+    const brickMat = new THREE.MeshLambertMaterial({ color: 0x7c3f2c });
+    const base = new THREE.Mesh(baseGeo, brickMat);
+    base.position.y = 1.05;
+    base.userData.hit = hit;
+    hall.add(base);
+
+    const towerGeo = new THREE.BoxGeometry(1.5, 2.7, 1.5);
+    const tower = new THREE.Mesh(towerGeo, brickMat);
+    tower.position.set(0, 3.2, 0);
+    tower.userData.hit = hit;
+    hall.add(tower);
+
+    const spireGeo = new THREE.ConeGeometry(1.18, 1.6, 4);
+    const spireMat = new THREE.MeshLambertMaterial({ color: 0x1e3a5f });
+    const spire = new THREE.Mesh(spireGeo, spireMat);
+    spire.position.set(0, 5.3, 0);
+    spire.rotation.y = Math.PI / 4;
+    hall.add(spire);
+
+    const faceMat = new THREE.MeshLambertMaterial({
+      color: palette.windowOnEmissive,
+      emissive: palette.windowOnEmissive,
+      emissiveIntensity: palette.windowOnIntensity,
+    });
+    this.shopWinMats.push(faceMat);
+    const faceGeo = new THREE.CylinderGeometry(0.46, 0.46, 0.08, 12);
+    faceGeo.rotateX(Math.PI / 2);
+    const clockFace = new THREE.Mesh(faceGeo, faceMat);
+    clockFace.position.set(0, 3.65, 0.77);
+    const doorGeo = new THREE.BoxGeometry(0.75, 1.2, 0.08);
+    const door = new THREE.Mesh(doorGeo, faceMat);
+    door.position.set(0, 0.62, 1.22);
+    hall.add(clockFace, door);
+
+    this.group.add(hall);
+    this.disposables.push(baseGeo, brickMat, towerGeo, spireGeo, spireMat, faceMat, faceGeo, doorGeo);
+  }
+
+  private mountTownspeople() {
+    // 5 Boulevard townspeople + 2 Office Campus visitors walking in/out of the Office gate & greeting ("Hi!", "Morning!")
+    const skinMat = new THREE.MeshLambertMaterial({ color: 0xf1c27d });
+    const pantsMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+    const legGeo = new THREE.BoxGeometry(0.11, 0.36, 0.11);
+    const torsoGeo = new THREE.BoxGeometry(0.34, 0.44, 0.22);
+    const armGeo = new THREE.BoxGeometry(0.1, 0.36, 0.1);
+    const headGeo = new THREE.BoxGeometry(0.28, 0.28, 0.28);
+    const hairGeo = new THREE.BoxGeometry(0.3, 0.1, 0.3);
+    const greetings = ['Hi!', 'Hey!', 'Morning!', 'Hello!', 'Coffee?'];
+    const greetTextures = greetings.map((g) => createSpeechBubbleTexture(g));
+    this.disposables.push(skinMat, pantsMat, legGeo, torsoGeo, armGeo, headGeo, hairGeo, ...greetTextures);
+
+    const specs: Array<{
+      shirt: number;
+      hair: number;
+      laneZ: number;
+      minX: number;
+      maxX: number;
+      startX: number;
+      speed: number;
+      scale: number;
+      officeVisitor?: boolean;
+    }> = [
+      { shirt: 0xe11d48, hair: 0x1e293b, laneZ: 1.28, minX: -20, maxX: 24, startX: -11, speed: 1.35, scale: 0.96 },
+      { shirt: 0x0d9488, hair: 0x78350f, laneZ: -1.28, minX: -18, maxX: 25, startX: 6, speed: 1.15, scale: 1.0 },
+      { shirt: 0xd97706, hair: 0x334155, laneZ: 1.25, minX: -14, maxX: 24, startX: 14, speed: 1.55, scale: 0.94 },
+      { shirt: 0x6366f1, hair: 0x451a03, laneZ: -1.25, minX: -22, maxX: 16, startX: -17, speed: 1.25, scale: 0.98 },
+      { shirt: 0x16a34a, hair: 0x111827, laneZ: 1.32, minX: -21, maxX: 10, startX: -3, speed: 1.65, scale: 0.82 },
+      // 2 Office Campus visitors walking in & out of the Office Campus gate and saying Hi!
+      { shirt: 0x0284c7, hair: 0x1e293b, laneZ: OFFICE_DOOR_POS.z, minX: OFFICE_CENTER.x - 0.5, maxX: OFFICE_CENTER.x - 0.5, startX: OFFICE_CENTER.x - 0.5, speed: 1.25, scale: 0.98, officeVisitor: true },
+      { shirt: 0x9333ea, hair: 0x451a03, laneZ: OFFICE_DOOR_POS.z, minX: OFFICE_CENTER.x + 0.5, maxX: OFFICE_CENTER.x + 0.5, startX: OFFICE_CENTER.x + 0.5, speed: 1.15, scale: 0.96, officeVisitor: true },
+    ];
+
+    specs.forEach((s, idx) => {
+      const g = new THREE.Group();
+      const shirtMat = new THREE.MeshLambertMaterial({ color: s.shirt });
+      const hairMat = new THREE.MeshLambertMaterial({ color: s.hair });
+      const bubbleMat = new THREE.SpriteMaterial({
+        map: greetTextures[idx % greetTextures.length],
+        transparent: true,
+        depthTest: false,
+      });
+      this.disposables.push(shirtMat, hairMat, bubbleMat);
+
+      const legL = new THREE.Mesh(legGeo, pantsMat);
+      legL.position.set(-0.08, 0.18, 0);
+      const legR = new THREE.Mesh(legGeo, pantsMat);
+      legR.position.set(0.08, 0.18, 0);
+      const torso = new THREE.Mesh(torsoGeo, shirtMat);
+      torso.position.y = 0.58;
+      const armL = new THREE.Mesh(armGeo, shirtMat);
+      armL.position.set(-0.23, 0.58, 0);
+      const armR = new THREE.Mesh(armGeo, shirtMat);
+      armR.position.set(0.23, 0.58, 0);
+      const head = new THREE.Mesh(headGeo, skinMat);
+      head.position.y = 0.95;
+      const hair = new THREE.Mesh(hairGeo, hairMat);
+      hair.position.set(0, 1.1, 0);
+
+      const greetBubble = new THREE.Sprite(bubbleMat);
+      greetBubble.position.set(0, 1.55, 0);
+      greetBubble.scale.set(1.1, 0.44, 1);
+      greetBubble.visible = false;
+
+      g.add(legL, legR, torso, armL, armR, head, hair, greetBubble);
+      g.scale.setScalar(s.scale);
+      const initZ = s.officeVisitor ? (idx % 2 === 0 ? -1.1 : -3.8) : s.laneZ;
+      g.position.set(s.startX, 0.05, initZ);
+      this.group.add(g);
+
+      this.townspeople.push({
+        group: g,
+        armL,
+        armR,
+        legL,
+        legR,
+        laneZ: s.laneZ,
+        minX: s.minX,
+        maxX: s.maxX,
+        x: s.startX,
+        dir: idx % 2 === 0 ? 1 : -1,
+        speed: s.speed,
+        pauseSec: 0,
+        phase: idx * 1.4,
+        greetBubble,
+        greetTimer: 0,
+        greetCooldown: 0,
+        officeVisitor: s.officeVisitor,
+        zPos: initZ,
+        zDir: idx % 2 === 0 ? -1 : 1,
+      });
+    });
+  }
+
+  private mountRoadTraffic() {
+    // 3 Low-Poly City Cars + 2 Zippy Motorbikes cruising the Boulevard & Uptown Avenue lanes!
+    const wheelMat = new THREE.MeshLambertMaterial({ color: 0x111827 });
+    const glassMat = new THREE.MeshLambertMaterial({ color: 0x93c5fd });
+    const headLightMat = new THREE.MeshLambertMaterial({
+      color: 0xfef08a,
+      emissive: 0xfef08a,
+      emissiveIntensity: 1.2,
+    });
+    const tailLightMat = new THREE.MeshLambertMaterial({
+      color: 0xef4444,
+      emissive: 0xef4444,
+      emissiveIntensity: 1.1,
+    });
+    const carBodyGeo = new THREE.BoxGeometry(1.55, 0.42, 0.84);
+    const carCabinGeo = new THREE.BoxGeometry(0.86, 0.34, 0.74);
+    const wheelGeo = new THREE.CylinderGeometry(0.16, 0.16, 0.12, 8);
+    wheelGeo.rotateX(Math.PI / 2);
+    const lampGeo = new THREE.BoxGeometry(0.06, 0.12, 0.18);
+    this.disposables.push(
+      wheelMat,
+      glassMat,
+      headLightMat,
+      tailLightMat,
+      carBodyGeo,
+      carCabinGeo,
+      wheelGeo,
+      lampGeo,
+    );
+
+    const carConfigs: Array<{ color: number; laneZ: number; startX: number; dir: 1 | -1; speed: number; minX: number; maxX: number }> = [
+      { color: 0xef4444, laneZ: 0.65, startX: -28, dir: 1, speed: 5.8, minX: -58, maxX: 58 },
+      { color: 0x3b82f6, laneZ: -0.65, startX: 22, dir: -1, speed: 6.4, minX: -58, maxX: 58 },
+      { color: 0xf59e0b, laneZ: -8.65, startX: -18, dir: 1, speed: 4.2, minX: -24, maxX: 24 },
+    ];
+    for (const cfg of carConfigs) {
+      const car = new THREE.Group();
+      const paintMat = new THREE.MeshLambertMaterial({ color: cfg.color });
+      this.disposables.push(paintMat);
+      const body = new THREE.Mesh(carBodyGeo, paintMat);
+      body.position.y = 0.34;
+      const cabin = new THREE.Mesh(carCabinGeo, glassMat);
+      cabin.position.set(-0.08, 0.68, 0);
+      const hl = new THREE.Mesh(lampGeo, headLightMat);
+      hl.position.set(0.78, 0.36, 0);
+      const tl = new THREE.Mesh(lampGeo, tailLightMat);
+      tl.position.set(-0.78, 0.36, 0);
+      for (const [wx, wz] of [
+        [0.48, 0.42],
+        [0.48, -0.42],
+        [-0.48, 0.42],
+        [-0.48, -0.42],
+      ]) {
+        const w = new THREE.Mesh(wheelGeo, wheelMat);
+        w.position.set(wx, 0.16, wz);
+        car.add(w);
+      }
+      car.add(body, cabin, hl, tl);
+      car.position.set(cfg.startX, 0.05, cfg.laneZ);
+      car.rotation.y = cfg.dir > 0 ? 0 : Math.PI;
+      this.group.add(car);
+      this.roadTraffic.push({ group: car, ...cfg, x: cfg.startX });
+    }
+
+    // 2 Zippy Motorbikes with rider helmets cruising Boulevard lanes
+    const motoBodyGeo = new THREE.BoxGeometry(0.95, 0.3, 0.24);
+    const motoRiderGeo = new THREE.BoxGeometry(0.28, 0.42, 0.24);
+    const helmetGeo = new THREE.SphereGeometry(0.14, 7, 7);
+    this.disposables.push(motoBodyGeo, motoRiderGeo, helmetGeo);
+    const motoConfigs: Array<{ color: number; laneZ: number; startX: number; dir: 1 | -1; speed: number; minX: number; maxX: number }> = [
+      { color: 0x10b981, laneZ: 0.68, startX: 12, dir: 1, speed: 7.4, minX: -58, maxX: 58 },
+      { color: 0xa855f7, laneZ: -0.68, startX: -14, dir: -1, speed: 7.1, minX: -58, maxX: 58 },
+    ];
+    for (const mc of motoConfigs) {
+      const moto = new THREE.Group();
+      const mMat = new THREE.MeshLambertMaterial({ color: mc.color });
+      this.disposables.push(mMat);
+      const body = new THREE.Mesh(motoBodyGeo, mMat);
+      body.position.y = 0.28;
+      const wF = new THREE.Mesh(wheelGeo, wheelMat);
+      wF.position.set(0.38, 0.16, 0);
+      const wB = new THREE.Mesh(wheelGeo, wheelMat);
+      wB.position.set(-0.38, 0.16, 0);
+      const rider = new THREE.Mesh(motoRiderGeo, wheelMat);
+      rider.position.set(-0.08, 0.56, 0);
+      const helmet = new THREE.Mesh(helmetGeo, mMat);
+      helmet.position.set(-0.04, 0.86, 0);
+      const hl = new THREE.Mesh(lampGeo, headLightMat);
+      hl.position.set(0.48, 0.38, 0);
+      moto.add(body, wF, wB, rider, helmet, hl);
+      moto.position.set(mc.startX, 0.05, mc.laneZ);
+      moto.rotation.y = mc.dir > 0 ? 0 : Math.PI;
+      this.group.add(moto);
+      this.roadTraffic.push({ group: moto, ...mc, x: mc.startX });
+    }
+  }
+
   onEnvironment(phase: TimeOfDayPhase) {
     const p = ENVIRONMENT_PALETTES[phase];
     for (const m of this.shopWinMats) {
@@ -664,10 +1148,95 @@ export class CommunityProp implements VillageProp {
     }
   }
 
-  update(_dt: number, elapsed: number) {
-    if (this.swingLeft) this.swingLeft.rotation.x = Math.sin(elapsed * 2.1) * 0.22;
-    if (this.swingRight) this.swingRight.rotation.x = Math.sin(elapsed * 2.1 + 1.4) * 0.18;
-    if (this.seesawBeam) this.seesawBeam.rotation.z = Math.sin(elapsed * 1.6) * 0.18;
+  update(dt: number, elapsed: number) {
+    // Swings & seesaw actively swing when an agent is playing at the Playground, smoothly damping to rest when empty!
+    const targetEnergy = this.playgroundOccupied ? 1.0 : 0.04;
+    this.swingEnergy += (targetEnergy - this.swingEnergy) * Math.min(1, dt * 2.5);
+    if (this.swingLeft) this.swingLeft.rotation.x = Math.sin(elapsed * 2.6) * 0.34 * this.swingEnergy;
+    if (this.swingRight) this.swingRight.rotation.x = Math.sin(elapsed * 2.6 + 1.4) * 0.28 * this.swingEnergy;
+    if (this.seesawBeam) this.seesawBeam.rotation.z = Math.sin(elapsed * 1.9) * 0.22 * this.swingEnergy;
+
+    // Animate ambient townspeople + Office Campus visitors walking in/out & waving "Hi!"
+    for (const p of this.townspeople) {
+      if (p.greetTimer > 0) {
+        p.greetTimer -= dt;
+        p.greetBubble.visible = p.greetTimer > 0;
+      }
+      if (p.greetCooldown > 0) p.greetCooldown -= dt;
+
+      if (p.pauseSec > 0) {
+        p.pauseSec -= dt;
+        p.armL.rotation.x = 0;
+        p.armR.rotation.x = p.greetTimer > 0 ? -2.2 + Math.sin(elapsed * 12) * 0.35 : 0;
+        p.legL.rotation.x = 0;
+        p.legR.rotation.x = 0;
+        continue;
+      }
+
+      if (p.officeVisitor && p.zPos !== undefined && p.zDir !== undefined) {
+        // Walk cleanly in & out of the Office Campus front gate (z = -0.9 <-> -4.2)
+        p.zPos += p.zDir * p.speed * dt;
+        if (p.zPos <= OFFICE_CENTER.z + 0.2) {
+          p.zPos = OFFICE_CENTER.z + 0.2;
+          p.zDir = 1;
+          p.pauseSec = 2.6 + (p.phase % 2);
+        } else if (p.zPos >= -0.95) {
+          p.zPos = -0.95;
+          p.zDir = -1;
+          p.pauseSec = 2.0 + (p.phase % 2);
+        }
+        p.group.position.set(p.x, 0.05 + Math.abs(Math.sin(elapsed * 9.5 + p.phase)) * 0.05, p.zPos);
+        p.group.rotation.y = p.zDir > 0 ? 0 : Math.PI;
+      } else {
+        p.x += p.dir * p.speed * dt;
+        if (p.x >= p.maxX) {
+          p.x = p.maxX;
+          p.dir = -1;
+          p.pauseSec = 1.8 + (p.phase % 2);
+        } else if (p.x <= p.minX) {
+          p.x = p.minX;
+          p.dir = 1;
+          p.pauseSec = 1.8 + (p.phase % 2);
+        }
+        p.group.position.set(p.x, 0.05 + Math.abs(Math.sin(elapsed * 9.5 + p.phase)) * 0.05, p.laneZ);
+        p.group.rotation.y = p.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
+      }
+
+      const swing = Math.sin(elapsed * 9.5 + p.phase) * 0.5;
+      p.armL.rotation.x = swing;
+      p.armR.rotation.x = p.greetTimer > 0 ? -2.2 + Math.sin(elapsed * 12) * 0.35 : -swing;
+      p.legL.rotation.x = -swing;
+      p.legR.rotation.x = swing;
+    }
+
+    // Trigger friendly "Hi!" / "Morning!" speech bubbles when townspeople/visitors pass near each other
+    for (let i = 0; i < this.townspeople.length; i++) {
+      const a = this.townspeople[i];
+      if (a.greetCooldown > 0) continue;
+      for (let j = i + 1; j < this.townspeople.length; j++) {
+        const b = this.townspeople[j];
+        const dist = a.group.position.distanceTo(b.group.position);
+        if (dist < 2.2) {
+          a.greetTimer = 2.4;
+          a.greetCooldown = 9.0;
+          a.greetBubble.visible = true;
+          if (b.greetCooldown <= 0) {
+            b.greetTimer = 2.4;
+            b.greetCooldown = 9.0;
+            b.greetBubble.visible = true;
+          }
+          break;
+        }
+      }
+    }
+
+    // Cruise city cars & motorbikes smoothly along Main Boulevard & Uptown Avenue lanes
+    for (const v of this.roadTraffic) {
+      v.x += v.dir * v.speed * dt;
+      if (v.dir > 0 && v.x > v.maxX) v.x = v.minX;
+      if (v.dir < 0 && v.x < v.minX) v.x = v.maxX;
+      v.group.position.x = v.x;
+    }
   }
 
   dispose() {

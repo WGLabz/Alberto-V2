@@ -36,8 +36,8 @@ export class AmbienceProp implements VillageProp {
     this.group.name = 'village-ambience';
     const palette = ENVIRONMENT_PALETTES[ctx.phase];
 
-    // 1. Gradient Sky Dome
-    const skyGeo = new THREE.SphereGeometry(56, 16, 12);
+    // 1. Gradient Sky Dome (expanded to enclose circular valley, mountains & outer forest)
+    const skyGeo = new THREE.SphereGeometry(118, 16, 12);
     this.skyMat = new THREE.MeshBasicMaterial({
       map: getSkyGradientTexture(ctx.phase),
       side: THREE.BackSide,
@@ -64,7 +64,7 @@ export class AmbienceProp implements VillageProp {
     for (let i = 0; i < STAR_COUNT; i++) {
       const theta = ((i * 137.5) % 360) * (Math.PI / 180);
       const phi = 0.2 + ((i * 29) % 55) * 0.018;
-      const r = 46;
+      const r = 96;
       starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
       starPos[i * 3 + 1] = Math.abs(r * Math.cos(phi)) + 6;
       starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
@@ -115,14 +115,22 @@ export class AmbienceProp implements VillageProp {
     // 5. Vintage Overhanging Village Lantern Streetlamps (all InstancedMesh!)
     // [x, z, armYaw] where armYaw points the hanging lantern inward over the road
     const lampSpecs: Array<[number, number, number]> = [
+      [-25.0, -1.82, 0],            // Far West Forest Highway lamp
+      [-18.0, -1.82, 0],            // West Outskirts North curb (lights Playground & Cinema road)
       [-12.5, -1.82, 0],            // North curb -> overhangs South (+Z)
       [-6.8, -1.82, 0],
       [6.8, -1.82, 0],
       [12.5, -1.82, 0],
+      [18.0, -1.82, 0],             // East Outskirts North curb (lights Clocktower & Pool road)
+      [25.0, -1.82, 0],             // Far East Forest Highway lamp
+      [-25.0, 1.82, Math.PI],
+      [-18.0, 1.82, Math.PI],       // West Outskirts South curb
       [-10.2, 1.82, Math.PI],       // South curb -> overhangs North (-Z), clear of Bookshop path
       [-6.8, 1.82, Math.PI],
       [6.8, 1.82, Math.PI],
       [12.5, 1.82, Math.PI],
+      [18.0, 1.82, Math.PI],        // East Outskirts South curb
+      [25.0, 1.82, Math.PI],
       [-1.72, -7.2, Math.PI / 2],   // Royal Ave West -> overhangs East (+X)
       [1.72, -7.2, -Math.PI / 2],   // Royal Ave East -> overhangs West (-X)
     ];

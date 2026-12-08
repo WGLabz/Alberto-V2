@@ -3,6 +3,83 @@ import { ENVIRONMENT_PALETTES } from '../engine/LightingTheme';
 import type { PropMountContext, TimeOfDayPhase, VillageProp } from '../types';
 
 /**
+ * Generates an organic faceted low-poly mountain peak with displaced ridges,
+ * asymmetric shoulders, and altitude-blended vertex colors (mossy skirt -> granite -> jagged snowline).
+ */
+function createNaturalMountainGeometry(
+  radius: number,
+  height: number,
+  seed: number,
+  hasSnow: boolean,
+): THREE.BufferGeometry {
+  const raw = new THREE.ConeGeometry(radius, height, 11, 5, false);
+  raw.translate(0, height * 0.5, 0);
+  const pos = raw.attributes.position;
+
+  // Deterministic organic ridge & shoulder displacement
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i);
+    const y = pos.getY(i);
+    const z = pos.getZ(i);
+    const hNorm = Math.max(0, Math.min(1, y / height));
+    const angle = Math.atan2(z, x);
+
+    // Zero displacement at ground skirt so mountain sits flush; craggy ridges on slopes
+    const radialScale =
+      1 +
+      Math.sin(angle * 3 + seed * 1.7) * 0.22 * (1 - hNorm * 0.5) +
+      Math.cos(angle * 5 - seed * 2.3 + hNorm * 3.2) * 0.14 * (1 - hNorm * 0.35);
+    const leanX = Math.sin(seed * 1.9) * radius * 0.16 * hNorm;
+    const leanZ = Math.cos(seed * 1.3) * radius * 0.14 * hNorm;
+    const ny =
+      hNorm > 0.05 && hNorm < 0.96
+        ? y + Math.sin(angle * 4 + hNorm * 6 + seed) * height * 0.045
+        : y;
+
+    pos.setXYZ(i, x * radialScale + leanX, ny, z * radialScale + leanZ);
+  }
+
+  const geo = raw.toNonIndexed();
+  raw.dispose();
+  geo.computeVertexNormals();
+
+  // Per-vertex natural alpine coloring (grassy foothill -> granite rock -> jagged snowline)
+  const gPos = geo.attributes.position;
+  const colors = new Float32Array(gPos.count * 3);
+  const cFoot = new THREE.Color(0x4b6b4f);
+  const cRockDark = new THREE.Color(0x526071);
+  const cRockLight = new THREE.Color(0x6e7d8f);
+  const cSnow = new THREE.Color(0xf1f5f9);
+  const tmp = new THREE.Color();
+
+  for (let i = 0; i < gPos.count; i += 3) {
+    // Average face height & angle for crisp flat-shaded per-facet natural color
+    const cy = (gPos.getY(i) + gPos.getY(i + 1) + gPos.getY(i + 2)) / 3;
+    const cx = (gPos.getX(i) + gPos.getX(i + 1) + gPos.getX(i + 2)) / 3;
+    const cz = (gPos.getZ(i) + gPos.getZ(i + 1) + gPos.getZ(i + 2)) / 3;
+    const hNorm = Math.max(0, Math.min(1, cy / height));
+    const ang = Math.atan2(cz, cx);
+    const snowLine = 0.66 + Math.sin(ang * 4 + seed) * 0.08 + Math.cos(ang * 2 - seed) * 0.05;
+
+    if (hasSnow && hNorm >= snowLine) {
+      tmp.copy(cSnow);
+    } else if (hNorm < 0.24) {
+      tmp.copy(cFoot).lerp(cRockDark, hNorm / 0.24);
+    } else {
+      const rockMix = ((Math.sin(ang * 3 + cy * 0.5 + seed) + 1) * 0.5) * 0.7;
+      tmp.copy(cRockDark).lerp(cRockLight, rockMix);
+    }
+    for (let k = 0; k < 3; k++) {
+      colors[(i + k) * 3] = tmp.r;
+      colors[(i + k) * 3 + 1] = tmp.g;
+      colors[(i + k) * 3 + 2] = tmp.b;
+    }
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geo;
+}
+
+/**
  * Natural village greenery & funky boulevard landmarks:
  * - Organic broadleaf Oak trees (tapered trunks + 3 asymmetric leafy clusters w/ per-tree green shades)
  * - 3-tier varied Pine trees (staggered canopies w/ natural tilt & tint variation)
@@ -18,8 +95,33 @@ export class NatureProp implements VillageProp {
   private pineLeafMat: THREE.MeshLambertMaterial | null = null;
   private bushMat: THREE.MeshLambertMaterial | null = null;
   private grassTuftMat: THREE.MeshLambertMaterial | null = null;
+  private mountainMat: THREE.MeshLambertMaterial | null = null;
+  private hillMat: THREE.MeshLambertMaterial | null = null;
   private poolLightMat: THREE.MeshLambertMaterial | null = null;
   private poolGlowMat: THREE.MeshBasicMaterial | null = null;
+  private birdsGroup: THREE.Group | null = null;
+  private birds: Array<{
+    group: THREE.Group;
+    wingL: THREE.Mesh;
+    wingR: THREE.Mesh;
+    cx: number;
+    cz: number;
+    rx: number;
+    rz: number;
+    y: number;
+    speed: number;
+    phase: number;
+  }> = [];
+  private critters: Array<{
+    group: THREE.Group;
+    tail?: THREE.Mesh;
+    kind: 'dog' | 'bunny' | 'sheep';
+    cx: number;
+    cz: number;
+    radius: number;
+    speed: number;
+    phase: number;
+  }> = [];
   private disposables: Array<{ dispose(): void }> = [];
 
   mount(ctx: PropMountContext) {
@@ -28,19 +130,121 @@ export class NatureProp implements VillageProp {
     const dummy = new THREE.Object3D();
     const color = new THREE.Color();
 
-    // 1. Broadleaf Organic Oak Trees (tapered trunk + 3 asymmetric leafy icosahedron puffs)
-    const oakCoords: Array<[number, number, number]> = [
-      [-13.8, -11.2, 1.15],
-      [-7.2, -11.5, 1.22],
-      [4.5, -11.6, 1.05],
-      [11.2, -11.5, 1.18],
-      [-15.0, -7.0, 1.0],
-      [15.0, -7.2, 1.08],
-      [-10.8, 8.2, 1.1],
-      [10.8, 8.2, 1.05],
-      [-4.8, 8.5, 0.95],
-      [9.4, 7.6, 0.92],
+    // 0. Natural Sculpted Alpine Mountain Range + Rolling Grassy Foothills framing the Valley
+    this.mountainMat = new THREE.MeshLambertMaterial({
+      color: palette.isDarkSky ? 0x64748b : 0xffffff,
+      vertexColors: true,
+      flatShading: true,
+    });
+    this.hillMat = new THREE.MeshLambertMaterial({
+      color: palette.ground,
+      flatShading: true,
+    });
+
+    // Soft organic rolling hills blending flat meadow into mountain foothills & flanks
+    const hillSpecs: Array<[number, number, number, number, number]> = [
+      [-32, -22, 12, 3.2, 1.3],
+      [-18, -21, 10, 2.8, 1.1],
+      [-4, -22, 11, 3.0, 1.2],
+      [12, -21.5, 11, 2.9, 1.15],
+      [26, -21, 12, 3.3, 1.25],
+      [-36, -6, 10, 2.6, 1.4],
+      [36, -6, 10, 2.7, 1.35],
+      [-32, 14, 11, 2.2, 1.2],
+      [32, 14, 11, 2.3, 1.2],
     ];
+    for (let i = 0; i < hillSpecs.length; i++) {
+      const [hx, hz, rad, bh, stretch] = hillSpecs[i];
+      const hGeo = new THREE.SphereGeometry(rad, 9, 5, 0, Math.PI * 2, 0, Math.PI * 0.5);
+      hGeo.scale(stretch, bh / rad, 0.85);
+      const hill = new THREE.Mesh(hGeo, this.hillMat);
+      hill.position.set(hx, -0.15, hz);
+      hill.rotation.y = i * 0.8;
+      this.group.add(hill);
+      this.disposables.push(hGeo);
+    }
+    this.disposables.push(this.hillMat);
+
+    // Sweeping 16-peak sculpted alpine range (foreground ridges + tall snow-capped back peaks)
+    // [x, z, radius, height, hasSnow]
+    const mountainSpecs: Array<[number, number, number, number, boolean]> = [
+      // Main North-West to North-East alpine range
+      [-42, -22, 10.5, 14.5, true],
+      [-31, -28, 12.0, 18.5, true],
+      [-20, -30, 11.5, 17.0, true],
+      [-9, -32, 13.0, 20.5, true],
+      [3, -33, 13.5, 22.0, true],
+      [15, -31, 12.2, 19.0, true],
+      [27, -29, 11.8, 17.5, true],
+      [39, -24, 11.0, 15.0, true],
+      // Secondary lower shoulder ridges (adds natural overlapping silhouettes)
+      [-46, -12, 8.5, 10.2, false],
+      [-25, -24, 8.2, 11.0, false],
+      [-13, -25, 8.6, 11.8, false],
+      [-1, -26, 9.0, 12.4, false],
+      [11, -25, 8.4, 11.5, false],
+      [23, -24, 8.2, 11.2, false],
+      [45, -11, 8.8, 10.6, false],
+      [0, -40, 15.0, 25.0, true],
+    ];
+    for (let i = 0; i < mountainSpecs.length; i++) {
+      const [mx, mz, rad, h, snow] = mountainSpecs[i];
+      const peakGeo = createNaturalMountainGeometry(rad, h, i + 1.3, snow);
+      const peak = new THREE.Mesh(peakGeo, this.mountainMat);
+      peak.position.set(mx, -0.15, mz);
+      this.group.add(peak);
+      this.disposables.push(peakGeo);
+    }
+    this.disposables.push(this.mountainMat);
+
+    // 1. Broadleaf Organic Oak Trees (Curated parks + Extended 360° Deep Woodland Ring)
+    const oakCoords: Array<[number, number, number]> = [
+      // North foothills & behind Master Manor
+      [-13.8, -11.8, 1.15],
+      [-7.2, -12.2, 1.22],
+      [4.5, -12.2, 1.05],
+      [11.2, -12.0, 1.18],
+      [-19.5, -14.2, 1.28],
+      [-10.2, -16.2, 1.2],
+      [8.4, -16.0, 1.25],
+      [18.8, -14.0, 1.22],
+      // West forest flanking West Playground
+      [-16.2, -7.2, 1.08],
+      [-23.2, -6.5, 1.24],
+      [-24.8, 1.8, 1.18],
+      [-24.2, 8.8, 1.22],
+      [-16.5, 10.6, 1.14],
+      // East forest flanking East Lakeside Pool
+      [16.2, -7.2, 1.1],
+      [23.2, -6.2, 1.22],
+      [24.8, 2.2, 1.15],
+      [24.5, 8.6, 1.25],
+      [17.2, 10.4, 1.16],
+      // South park & woodland belt
+      [-10.8, 9.4, 1.1],
+      [-3.5, 10.8, 1.15],
+      [4.2, 10.6, 1.12],
+      [10.8, 9.6, 1.08],
+      [0.4, 13.5, 1.26],
+      [-9.2, 13.8, 1.2],
+      [9.6, 13.6, 1.22],
+    ];
+
+    // Procedurally extend deep oak woodland ring out to r = 52 (same single InstancedMesh draw call!)
+    for (let i = 0; i < 65; i++) {
+      const ang = (i * 2.39996) % (Math.PI * 2); // Golden-angle natural forest distribution
+      const rad = 25.5 + ((i * 19) % 27);
+      const ox = Math.cos(ang) * rad;
+      const oz = Math.sin(ang) * rad - 2.0;
+      if (oz < -20.5) continue; // Keep clear of mountain cliffs
+      if (Math.abs(oz) < 3.0) continue; // Keep extended forest highway corridor clear!
+      if (Math.abs(oz + 8.2) < 2.2 && Math.abs(ox) < 27.0) continue; // Keep Uptown Ave clear
+      if (ox > 19.5 && ox < 29.5 && oz > -8.2 && oz < -0.5) continue; // Keep East Outskirts Office Campus clear
+      if (ox > 18.2 && ox < 24.2 && oz > 1.5 && oz < 7.8) continue; // Keep East Pool clear
+      if (ox > -23.7 && ox < -17.0 && oz > 1.5 && oz < 8.0) continue; // Keep West Playground clear
+      if (oz < -1.2 && oz > -7.2 && (Math.abs(ox + 18.2) < 3.4 || Math.abs(ox - 17.2) < 3.0)) continue; // Cinema & Clocktower
+      oakCoords.push([ox, oz, 1.05 + (i % 5) * 0.14]);
+    }
 
     const oakTrunkGeo = new THREE.CylinderGeometry(0.11, 0.22, 1.25, 7);
     const trunkMat = new THREE.MeshLambertMaterial({ color: 0x5b4030 });
@@ -85,17 +289,59 @@ export class NatureProp implements VillageProp {
     this.group.add(oakTrunks, oakPuffs);
     this.disposables.push(oakTrunkGeo, trunkMat, puffGeo, this.oakLeafMat);
 
-    // 2. 3-Tier Natural Pine Trees (staggered canopies + gentle lean)
+    // 2. 3-Tier Natural Pine Trees (Dense Mountain Foothills + East/West/South Forest)
     const pineCoords: Array<[number, number, number]> = [
-      [-10.6, -11.8, 1.12],
-      [-4.2, -11.9, 1.02],
-      [7.6, -11.6, 1.18],
-      [14.4, -11.3, 1.24],
-      [-14.6, 8.1, 1.15],
-      [14.6, 8.1, 1.08],
-      [-6.8, 8.4, 0.96],
-      [6.4, 8.4, 1.02],
+      // Mountain foothills
+      [-21.5, -16.8, 1.32],
+      [-16.2, -17.5, 1.26],
+      [-12.6, -15.8, 1.18],
+      [-6.4, -17.2, 1.3],
+      [-2.2, -17.8, 1.24],
+      [3.8, -17.5, 1.28],
+      [12.2, -16.6, 1.22],
+      [16.8, -17.2, 1.3],
+      [21.6, -16.4, 1.28],
+      // Outer North-East & North-West flanks
+      [-10.6, -12.4, 1.12],
+      [-4.2, -12.5, 1.02],
+      [7.6, -12.2, 1.18],
+      [14.4, -12.0, 1.24],
+      [-21.8, -10.5, 1.25],
+      [21.8, -10.2, 1.25],
+      // West Playground Forest backdrop
+      [-24.6, -2.8, 1.18],
+      [-25.4, 5.2, 1.3],
+      [-22.5, 11.4, 1.26],
+      [-18.8, 12.2, 1.2],
+      // East Pool Forest backdrop
+      [24.6, -2.5, 1.2],
+      [25.2, 5.4, 1.28],
+      [22.6, 11.2, 1.24],
+      [19.2, 12.0, 1.2],
+      // South woodland perimeter
+      [-14.6, 10.2, 1.15],
+      [-6.8, 12.4, 1.12],
+      [6.4, 12.2, 1.14],
+      [14.6, 10.4, 1.12],
+      [-13.5, 14.5, 1.28],
+      [13.5, 14.5, 1.26],
     ];
+
+    // Procedurally extend deep alpine pine forest across foothills & 360° outskirts (zero extra draw calls!)
+    for (let i = 0; i < 130; i++) {
+      const ang = (i * 2.39996 + 0.55) % (Math.PI * 2);
+      const rad = 24.0 + ((i * 23) % 34);
+      const px = Math.cos(ang) * rad;
+      const pz = Math.sin(ang) * rad - 3.5;
+      if (pz < -24.5) continue;
+      if (Math.abs(pz) < 3.0) continue; // Keep extended forest highway corridor clear!
+      if (Math.abs(pz + 8.2) < 2.2 && Math.abs(px) < 27.0) continue; // Keep Uptown Ave clear
+      if (px > 19.5 && px < 29.5 && pz > -8.2 && pz < -0.5) continue; // Keep Office Campus clear
+      if (px > 18.2 && px < 24.2 && pz > 1.5 && pz < 7.8) continue;
+      if (px > -23.7 && px < -17.0 && pz > 1.5 && pz < 8.0) continue;
+      if (pz < -1.2 && pz > -7.2 && (Math.abs(px + 18.2) < 3.4 || Math.abs(px - 17.2) < 3.0)) continue;
+      pineCoords.push([px, pz, 1.08 + (i % 6) * 0.13]);
+    }
 
     const pineTrunkGeo = new THREE.CylinderGeometry(0.1, 0.18, 0.95, 6);
     const tier1Geo = new THREE.ConeGeometry(0.95, 1.15, 7);
@@ -191,21 +437,21 @@ export class NatureProp implements VillageProp {
     this.group.add(rocks);
     this.disposables.push(bushGeo, this.bushMat, rockGeo, rockMat);
 
-    // 3b. Instanced 3D Green Grass Tufts scattered across the park lawn (1 draw call!)
+    // 3b. Instanced 3D Green Grass Tufts scattered across the valley lawn (1 draw call!)
     const tuftGeo = new THREE.ConeGeometry(0.11, 0.34, 4);
     this.grassTuftMat = new THREE.MeshLambertMaterial({ color: palette.ground });
     const tuftPositions: Array<[number, number, number]> = [];
-    for (let i = 0; i < 240 && tuftPositions.length < 130; i++) {
-      const gx = -15.5 + ((i * 73) % 310) * 0.1;
-      const gz = -12.5 + ((i * 119) % 220) * 0.1;
-      // Skip main boulevard road, Royal Avenue, Central HQ plaza + perimeter walkways, Duck Pool, Playground & footpaths
+    for (let i = 0; i < 340 && tuftPositions.length < 180; i++) {
+      const gx = -24.5 + ((i * 73) % 490) * 0.1;
+      const gz = -16.5 + ((i * 119) % 290) * 0.1;
+      // Skip main boulevard road, Royal Avenue, Central HQ plaza + perimeter walkways, Fountain, East Pool, West Playground & venues
       if (Math.abs(gz) < 2.2) continue;
       if (Math.abs(gx) < 1.5 && gz < 0 && gz > -10.5) continue;
       if (Math.abs(gx) < 4.7 && gz > -7.0 && gz < -0.5) continue;
       if (gx > -7.1 && gx < -4.1 && gz > -4.9 && gz < -1.9) continue; // Fountain clearance
-      if (gx > -1.3 && gx < 4.0 && gz > 2.0 && gz < 6.8) continue; // Pool + pool path + playground path
-      if (gx > -4.2 && gx < 1.2 && gz > 6.3 && gz < 9.9) continue; // Playground
-      if (gz > 1.6 && gz < 5.8 && (Math.abs(gx - 10.8) < 2.1 || Math.abs(gx - 15.0) < 1.8 || Math.abs(gx + 12.4) < 1.8)) continue;
+      if (gx > 18.2 && gx < 22.8 && gz > 1.8 && gz < 7.0) continue; // East Outskirts Pool + path
+      if (gx > -22.2 && gx < -16.8 && gz > 1.8 && gz < 7.6) continue; // West Outskirts Playground + path
+      if (gz > 1.6 && gz < 5.8 && (Math.abs(gx - 10.8) < 2.1 || Math.abs(gx - 15.0) < 1.8 || Math.abs(gx + 12.4) < 1.8 || Math.abs(gx - 5.6) < 2.0)) continue;
       tuftPositions.push([gx, gz, 0.75 + (i % 5) * 0.14]);
     }
     const grassTufts = new THREE.InstancedMesh(tuftGeo, this.grassTuftMat, tuftPositions.length);
@@ -257,9 +503,9 @@ export class NatureProp implements VillageProp {
     this.group.add(fountain);
     this.disposables.push(basinGeo, basinMat, waterGeo, waterMat, spireGeo, spireMat);
 
-    // 5. Village Duck Pool (Set cleanly back from Boulevard roadside at z = 5.1, with wire safety fence & pool lights!)
+    // 5. Countryside Duck Pool (Outside city in East Outskirts at x = 21.2, z = 5.2, with wire safety fence & pool lights!)
     const pond = new THREE.Group();
-    pond.position.set(1.9, 0, 5.1);
+    pond.position.set(21.2, 0, 5.2);
 
     const pondRimGeo = new THREE.BoxGeometry(3.1, 0.22, 2.3);
     const pondRim = new THREE.Mesh(pondRimGeo, basinMat);
@@ -429,6 +675,168 @@ export class NatureProp implements VillageProp {
       cupMat,
     );
 
+    // 7. Wooden Park Benches (Central Lawn, East Pool Viewing Apron, West Playground, Fountain Plaza)
+    const benchWoodMat = new THREE.MeshLambertMaterial({ color: 0x78350f });
+    const benchLegMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+    const bSeatGeo = new THREE.BoxGeometry(1.15, 0.07, 0.36);
+    const bBackGeo = new THREE.BoxGeometry(1.15, 0.28, 0.06);
+    const bLegGeo = new THREE.BoxGeometry(0.08, 0.28, 0.3);
+    const benchSpecs: Array<[number, number, number]> = [
+      [0.8, 3.3, Math.PI],        // Central South Park Lawn facing Boulevard
+      [21.2, 3.18, 0],            // East Lakeside Pool Viewing Bench facing Pool
+      [-17.8, 4.1, -Math.PI / 2], // West Playground Bench facing Play Area
+      [-5.6, -1.95, Math.PI],     // Plaza Fountain Bench facing Fountain
+    ];
+    for (const [bx, bz, rot] of benchSpecs) {
+      const b = new THREE.Group();
+      b.position.set(bx, 0, bz);
+      b.rotation.y = rot;
+      const seat = new THREE.Mesh(bSeatGeo, benchWoodMat);
+      seat.position.y = 0.28;
+      const back = new THREE.Mesh(bBackGeo, benchWoodMat);
+      back.position.set(0, 0.44, -0.15);
+      const l1 = new THREE.Mesh(bLegGeo, benchLegMat);
+      l1.position.set(-0.44, 0.14, 0);
+      const l2 = new THREE.Mesh(bLegGeo, benchLegMat);
+      l2.position.set(0.44, 0.14, 0);
+      b.add(seat, back, l1, l2);
+      this.group.add(b);
+    }
+    this.disposables.push(benchWoodMat, benchLegMat, bSeatGeo, bBackGeo, bLegGeo);
+
+    // 8. Daytime Soaring Flock of Birds (visible dawn/day/dusk, roosting at night!)
+    this.birdsGroup = new THREE.Group();
+    this.birdsGroup.visible = ctx.phase !== 'night';
+    const birdBodyGeo = new THREE.BoxGeometry(0.14, 0.08, 0.28);
+    const birdWingGeo = new THREE.BoxGeometry(0.32, 0.03, 0.14);
+    const birdMat = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
+    const birdSpecs: Array<[number, number, number, number, number, number]> = [
+      [-6, -8, 12, 7, 8.8, 0.32],
+      [-4, -6, 13, 8, 9.4, 0.29],
+      [8, -10, 14, 7, 10.2, 0.26],
+      [12, 2, 10, 6, 8.4, 0.34],
+      [-14, 1, 11, 6, 9.0, 0.31],
+      [0, -14, 16, 8, 11.0, 0.24],
+    ];
+    birdSpecs.forEach(([cx, cz, rx, rz, y, speed], idx) => {
+      const bg = new THREE.Group();
+      const bBody = new THREE.Mesh(birdBodyGeo, birdMat);
+      const wingL = new THREE.Mesh(birdWingGeo, birdMat);
+      wingL.position.set(-0.18, 0.02, 0);
+      const wingR = new THREE.Mesh(birdWingGeo, birdMat);
+      wingR.position.set(0.18, 0.02, 0);
+      bg.add(bBody, wingL, wingR);
+      this.birdsGroup!.add(bg);
+      this.birds.push({ group: bg, wingL, wingR, cx, cz, rx, rz, y, speed, phase: idx * 1.15 });
+    });
+    this.group.add(this.birdsGroup);
+    this.disposables.push(birdBodyGeo, birdWingGeo, birdMat);
+
+    // 9. Friendly Village Animals (1 Park Dog + 2 Meadow Bunnies + 2 Grazing Sheep — clear of all roads & water!)
+    const dogMat = new THREE.MeshLambertMaterial({ color: 0xb45309 });
+    const earMat = new THREE.MeshLambertMaterial({ color: 0x78350f });
+    const dogGroup = new THREE.Group();
+    const dBodyGeo = new THREE.BoxGeometry(0.24, 0.2, 0.44);
+    const dHeadGeo = new THREE.BoxGeometry(0.2, 0.18, 0.2);
+    const dLegGeo = new THREE.BoxGeometry(0.06, 0.16, 0.06);
+    const dTailGeo = new THREE.BoxGeometry(0.05, 0.16, 0.05);
+    const dBody = new THREE.Mesh(dBodyGeo, dogMat);
+    dBody.position.y = 0.22;
+    const dHead = new THREE.Mesh(dHeadGeo, dogMat);
+    dHead.position.set(0, 0.32, 0.24);
+    const dTail = new THREE.Mesh(dTailGeo, earMat);
+    dTail.position.set(0, 0.32, -0.22);
+    dTail.rotation.x = -0.5;
+    for (const [lx, lz] of [
+      [-0.08, 0.14],
+      [0.08, 0.14],
+      [-0.08, -0.14],
+      [0.08, -0.14],
+    ]) {
+      const leg = new THREE.Mesh(dLegGeo, earMat);
+      leg.position.set(lx, 0.08, lz);
+      dogGroup.add(leg);
+    }
+    dogGroup.add(dBody, dHead, dTail);
+    this.group.add(dogGroup);
+    this.critters.push({
+      group: dogGroup,
+      tail: dTail,
+      kind: 'dog',
+      cx: 0.4,
+      cz: 5.4,
+      radius: 1.4,
+      speed: 0.55,
+      phase: 0,
+    });
+
+    // 2 Grazing Fluffy Sheep in the West & East Meadows
+    const woolMat = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
+    const faceMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+    const sBodyGeo = new THREE.BoxGeometry(0.42, 0.34, 0.56);
+    const sHeadGeo = new THREE.BoxGeometry(0.22, 0.22, 0.24);
+    const sheepPlots: Array<[number, number, number]> = [
+      [-15.5, 8.2, 0.0],
+      [16.2, 8.6, 2.1],
+    ];
+    for (const [sx, sz, ph] of sheepPlots) {
+      const sg = new THREE.Group();
+      const sb = new THREE.Mesh(sBodyGeo, woolMat);
+      sb.position.y = 0.34;
+      const sh = new THREE.Mesh(sHeadGeo, faceMat);
+      sh.position.set(0, 0.38, 0.32);
+      for (const [lx, lz] of [
+        [-0.14, 0.18],
+        [0.14, 0.18],
+        [-0.14, -0.18],
+        [0.14, -0.18],
+      ]) {
+        const leg = new THREE.Mesh(dLegGeo, faceMat);
+        leg.position.set(lx, 0.1, lz);
+        sg.add(leg);
+      }
+      sg.add(sb, sh);
+      this.group.add(sg);
+      this.critters.push({ group: sg, kind: 'sheep', cx: sx, cz: sz, radius: 0.9, speed: 0.22, phase: ph });
+    }
+
+    // 2 Hopping Park Bunnies near Playground & South Meadow
+    const bunnyGeo = new THREE.BoxGeometry(0.18, 0.16, 0.24);
+    const bunnyEarGeo = new THREE.BoxGeometry(0.05, 0.14, 0.05);
+    const bunnyMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0 });
+    const bunnyPlots: Array<[number, number, number]> = [
+      [-16.8, 3.2, 0.7],
+      [6.2, 8.4, 3.1],
+    ];
+    for (const [bx, bz, ph] of bunnyPlots) {
+      const bg = new THREE.Group();
+      const bb = new THREE.Mesh(bunnyGeo, bunnyMat);
+      bb.position.y = 0.1;
+      const eL = new THREE.Mesh(bunnyEarGeo, bunnyMat);
+      eL.position.set(-0.05, 0.22, 0.06);
+      const eR = new THREE.Mesh(bunnyEarGeo, bunnyMat);
+      eR.position.set(0.05, 0.22, 0.06);
+      bg.add(bb, eL, eR);
+      this.group.add(bg);
+      this.critters.push({ group: bg, kind: 'bunny', cx: bx, cz: bz, radius: 0.85, speed: 0.45, phase: ph });
+    }
+
+    this.disposables.push(
+      dogMat,
+      earMat,
+      dBodyGeo,
+      dHeadGeo,
+      dLegGeo,
+      dTailGeo,
+      woolMat,
+      faceMat,
+      sBodyGeo,
+      sHeadGeo,
+      bunnyGeo,
+      bunnyEarGeo,
+      bunnyMat,
+    );
+
     ctx.root.add(this.group);
   }
 
@@ -438,11 +846,29 @@ export class NatureProp implements VillageProp {
     this.pineLeafMat?.color.setHex(p.treeColor);
     this.bushMat?.color.setHex(p.treeColor);
     this.grassTuftMat?.color.setHex(p.ground);
+    if (this.mountainMat) {
+      // Tint vertex-colored alpine mountains cleanly by time of day
+      const mTint =
+        phase === 'night'
+          ? 0x56657a
+          : phase === 'dusk'
+            ? 0xd8b4a0
+            : phase === 'dawn'
+              ? 0xe8d5c4
+              : 0xffffff;
+      this.mountainMat.color.setHex(mTint);
+    }
+    if (this.hillMat) {
+      this.hillMat.color.setHex(p.ground);
+    }
     if (this.poolLightMat) {
       this.poolLightMat.emissiveIntensity = p.isDarkSky ? 1.5 : 0.65;
     }
     if (this.poolGlowMat) {
       this.poolGlowMat.opacity = p.isDarkSky ? 0.24 : 0.06;
+    }
+    if (this.birdsGroup) {
+      this.birdsGroup.visible = phase !== 'night';
     }
   }
 
@@ -457,6 +883,33 @@ export class NatureProp implements VillageProp {
       this.duckGroup.position.z = Math.sin(angle) * 0.58;
       this.duckGroup.position.y = 0.22 + Math.sin(elapsed * 3.0) * 0.035;
       this.duckGroup.rotation.y = -angle;
+    }
+    if (this.birdsGroup && this.birdsGroup.visible) {
+      for (const b of this.birds) {
+        const a = elapsed * b.speed + b.phase;
+        const x = b.cx + Math.cos(a) * b.rx;
+        const z = b.cz + Math.sin(a) * b.rz;
+        const dx = -Math.sin(a) * b.rx;
+        const dz = Math.cos(a) * b.rz;
+        b.group.position.set(x, b.y + Math.sin(elapsed * 1.3 + b.phase) * 0.45, z);
+        b.group.rotation.y = Math.atan2(dx, dz);
+        const flap = Math.sin(elapsed * 8.5 + b.phase * 2) * 0.45;
+        b.wingL.rotation.z = flap;
+        b.wingR.rotation.z = -flap;
+      }
+    }
+    for (const c of this.critters) {
+      const a = elapsed * c.speed + c.phase;
+      const x = c.cx + Math.cos(a) * c.radius;
+      const z = c.cz + Math.sin(a) * c.radius;
+      const dx = -Math.sin(a) * c.radius;
+      const dz = Math.cos(a) * c.radius;
+      const hop = c.kind === 'bunny' ? Math.abs(Math.sin(elapsed * 4.5 + c.phase)) * 0.18 : c.kind === 'dog' ? Math.abs(Math.sin(elapsed * 7.0)) * 0.05 : 0;
+      c.group.position.set(x, hop, z);
+      c.group.rotation.y = Math.atan2(dx, dz);
+      if (c.tail) {
+        c.tail.rotation.z = Math.sin(elapsed * 12.0) * 0.45;
+      }
     }
   }
 

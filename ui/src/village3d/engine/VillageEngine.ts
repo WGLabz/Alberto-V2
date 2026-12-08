@@ -58,11 +58,14 @@ export interface VillageEngineCallbacks {
   onSelect: (hit: RaycastHit) => void;
   onDoubleClick: (hit: RaycastHit) => void;
   onHover: (hit: RaycastHit | null, screenX: number, screenY: number) => void;
+  onFollowChange?: (agentId: string | null) => void;
 }
 
-// Elevated South-East vantage framing the linear East-West Boulevard + Central HQ + Master Manor
-const DEFAULT_CAM_POS = new THREE.Vector3(11.5, 13.5, 17.5);
-const DEFAULT_CAM_TARGET = new THREE.Vector3(0, 0.8, -1.8);
+// Default & Reset vantage frames the East Outskirts Office Campus HQ + gate + Boulevard
+const DEFAULT_CAM_POS = new THREE.Vector3(OFFICE_CENTER.x + 8.5, 9.5, OFFICE_CENTER.z + 13.5);
+const DEFAULT_CAM_TARGET = new THREE.Vector3(OFFICE_CENTER.x, 1.0, OFFICE_CENTER.z);
+const CITY_OVERVIEW_POS = new THREE.Vector3(4.0, 18.5, 25.5);
+const CITY_OVERVIEW_TARGET = new THREE.Vector3(4.0, 0.8, -2.2);
 
 interface CameraTransition {
   startPos: THREE.Vector3;
@@ -71,6 +74,18 @@ interface CameraTransition {
   endTarget: THREE.Vector3;
   progress: number;
   duration: number;
+}
+
+function applyShadowFlags(root: THREE.Object3D, cast: boolean, receive: boolean) {
+  root.traverse((obj) => {
+    if (obj instanceof THREE.Mesh) {
+      const mat = obj.material;
+      const isTransparent =
+        !Array.isArray(mat) && Boolean((mat as THREE.Material).transparent);
+      obj.castShadow = cast && !isTransparent;
+      obj.receiveShadow = receive;
+    }
+  });
 }
 
 export class VillageEngine {
@@ -93,6 +108,7 @@ export class VillageEngine {
   private office: OfficeRig;
   private workshop: WorkshopRig | null = null;
   private vehicleManager = new VehicleManager();
+  private communityProp = new CommunityProp();
   private packetTrails = new PacketTrailSystem();
   private propRegistry = new PropRegistry();
 
@@ -149,6 +165,9 @@ export class VillageEngine {
   private elapsed = 0;
   private lastOrbitTs = 0;
   private camTransition: CameraTransition | null = null;
+  private followingAgentId: string | null = null;
+  private readonly followTargetVec = new THREE.Vector3();
+  private readonly followDeltaVec = new THREE.Vector3();
   private disposed = false;
 
   // Raycasting & pointer tracking
@@ -174,15 +193,15 @@ export class VillageEngine {
     this.currentHour = initialEnv.hour;
     const palette = ENVIRONMENT_PALETTES[this.currentPhase];
 
-    // 1. Scene & lightweight fog
+    // 1. Scene & lightweight fog (extended horizon for mountains & outer forest)
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(palette.sky);
-    this.scene.fog = new THREE.Fog(palette.fog, 32, 74);
+    this.scene.fog = new THREE.Fog(palette.fog, 44, 112);
 
     // 2. Camera
     const width = Math.max(container.clientWidth, 320);
     const height = Math.max(container.clientHeight, 240);
-    this.camera = new THREE.PerspectiveCamera(40, width / height, 0.5, 120);
+    this.camera = new THREE.PerspectiveCamera(40, width / height, 0.5, 185);
     this.camera.position.copy(DEFAULT_CAM_POS);
 
     // 3. Fast WebGLRenderer
@@ -196,6 +215,8 @@ export class VillageEngine {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
     this.renderer.setSize(width, height);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
 
     // 4. OrbitControls (pan along linear boulevard + orbit + zoom)
@@ -206,7 +227,7 @@ export class VillageEngine {
     this.controls.maxPolarAngle = Math.PI * 0.44;
     this.controls.minPolarAngle = 0.25;
     this.controls.minDistance = 7;
-    this.controls.maxDistance = 44;
+    this.controls.maxDistance = 64;
     this.controls.addEventListener('start', this.onOrbitStart);
     this.controls.addEventListener('change', this.onOrbitChange);
     this.controls.update();
@@ -219,6 +240,17 @@ export class VillageEngine {
     );
     this.sunLight = new THREE.DirectionalLight(palette.sunColor, palette.sunIntensity);
     this.sunLight.position.copy(sunPositionForHour(this.currentHour));
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.camera.near = 2;
+    this.sunLight.shadow.camera.far = 96;
+    const d = 30;
+    this.sunLight.shadow.camera.left = -d;
+    this.sunLight.shadow.camera.right = d;
+    this.sunLight.shadow.camera.top = d;
+    this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.shadow.bias = -0.0008;
+    this.sunLight.shadow.normalBias = 0.03;
     this.scene.add(this.hemiLight, this.sunLight);
 
     // 6. Tactile ground hover ring
@@ -258,11 +290,14 @@ export class VillageEngine {
     // 8. Linear Boulevard Terrain + Central Office
     this.terrain = createTerrain(this.currentPhase);
     this.office = createCentralOffice(this.currentPhase);
+    applyShadowFlags(this.terrain.group, false, true);
+    applyShadowFlags(this.office.group, true, true);
+    applyShadowFlags(this.vehicleManager.group, true, false);
     this.worldRoot.add(this.terrain.group, this.office.group);
 
     // 9. Pluggable Props
     this.propRegistry.register(new BillboardProp());
-    this.propRegistry.register(new CommunityProp());
+    this.propRegistry.register(this.communityProp);
     this.propRegistry.register(new NatureProp());
     this.propRegistry.register(new AmbienceProp());
     this.propRegistry.mountAll({
@@ -271,6 +306,7 @@ export class VillageEngine {
       phase: this.currentPhase,
       hour: this.currentHour,
     });
+    applyShadowFlags(this.propsRoot, true, true);
 
     // 10. Initial snapshot sync
     this.syncSnapshot(initialSnapshot);
@@ -367,6 +403,7 @@ export class VillageEngine {
   }
 
   flyTo(endPos: THREE.Vector3, endTarget: THREE.Vector3, duration = 0.45) {
+    this.setFollowing(null);
     this.camTransition = {
       startPos: this.camera.position.clone(),
       endPos: endPos.clone(),
@@ -378,18 +415,46 @@ export class VillageEngine {
     this.lastOrbitTs = performance.now();
   }
 
+  private setFollowing(agentId: string | null) {
+    if (this.followingAgentId !== agentId) {
+      this.followingAgentId = agentId;
+      this.callbacks.onFollowChange?.(agentId);
+    }
+  }
+
+  followAgent(agentId: string | null) {
+    if (!agentId || !this.actors.has(agentId)) {
+      this.setFollowing(null);
+      return;
+    }
+    const actor = this.actors.get(agentId)!;
+    const p = actor.currentPosition;
+    // Frame nicely around the agent on initial lock; user can freely orbit & zoom around them afterwards!
+    this.camTransition = null;
+    this.controls.target.set(p.x, p.y + 0.9, p.z);
+    this.camera.position.set(p.x + 6.2, p.y + 6.4, p.z + 8.2);
+    this.controls.update();
+    this.setFollowing(agentId);
+    this.lastOrbitTs = performance.now();
+  }
+
   resetCamera() {
     this.flyTo(DEFAULT_CAM_POS, DEFAULT_CAM_TARGET);
   }
 
+  focusOverview() {
+    this.flyTo(CITY_OVERVIEW_POS, CITY_OVERVIEW_TARGET);
+  }
+
   focusOffice() {
-    this.flyTo(
-      new THREE.Vector3(6.2, 6.2, OFFICE_CENTER.z + 8.6),
-      new THREE.Vector3(OFFICE_CENTER.x, 1.0, OFFICE_CENTER.z),
-    );
+    this.flyTo(DEFAULT_CAM_POS, DEFAULT_CAM_TARGET);
   }
 
   focusMaster() {
+    if (this.actors.has('master')) {
+      this.followAgent('master');
+      return;
+    }
     const masterHome = this.homes.get('master');
     if (masterHome) {
       const p = masterHome.group.position;
@@ -504,12 +569,15 @@ export class VillageEngine {
 
     this.workshop = createToolShedWorkshop(workshopSlot, this.currentPhase);
     this.homesRoot.add(this.workshop.group);
+    applyShadowFlags(this.homesRoot, true, true);
+    applyShadowFlags(this.actorsRoot, true, false);
 
     this.terrain.updateLayout(allSlots, halfWidthX);
   }
 
   private onOrbitStart = () => {
     this.camTransition = null;
+    // Keep followingAgentId active so user can freely rotate/zoom around Master (or any followed villager)!
   };
 
   private onOrbitChange = () => {
@@ -541,6 +609,7 @@ export class VillageEngine {
 
   private isHighActivity(now: number): boolean {
     if (this.camTransition !== null) return true;
+    if (this.followingAgentId !== null) return true;
     if (now - this.lastOrbitTs < 700) return true;
     if (this.packetTrails.hasActivePackets) return true;
     if (this.snapshot.lastHelperSpark) return true;
@@ -582,6 +651,19 @@ export class VillageEngine {
       if (this.camTransition.progress >= 1) {
         this.camTransition = null;
       }
+    } else if (this.followingAgentId) {
+      const targetActor = this.actors.get(this.followingAgentId);
+      if (targetActor) {
+        const p = targetActor.currentPosition;
+        this.followTargetVec.set(p.x, p.y + 0.9, p.z);
+        const alpha = 1 - Math.exp(-dt * 6.0);
+        // Translate both target & camera by the same delta so OrbitControls rotation/zoom around the agent stays 100% free!
+        this.followDeltaVec.subVectors(this.followTargetVec, this.controls.target).multiplyScalar(alpha);
+        this.controls.target.add(this.followDeltaVec);
+        this.camera.position.add(this.followDeltaVec);
+      } else {
+        this.setFollowing(null);
+      }
     }
 
     this.controls.update();
@@ -595,9 +677,20 @@ export class VillageEngine {
       home.update(this.elapsed);
     }
 
+    let anyPlayingAtPlayground = false;
     for (const actor of this.actors.values()) {
       actor.update(dt, this.elapsed);
+      if (actor.isPlayingAtPlayground) anyPlayingAtPlayground = true;
     }
+    for (const actor of this.actors.values()) {
+      actor.applySeparation(this.actors.values(), dt);
+      const home = this.homes.get(actor.id);
+      if (home) {
+        home.setAwake(!actor.isActuallySleepingInside, this.currentPhase);
+      }
+    }
+    this.communityProp.setPlaygroundOccupied(anyPlayingAtPlayground);
+    this.vehicleManager.rebalanceIdleVehicles(dt);
     this.workshop?.update(dt, this.elapsed);
 
     if (this.hoverRing.visible) {

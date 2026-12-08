@@ -39,6 +39,8 @@ const skyMode = ref<SkyMode>('auto');
 const webglError = ref<string | null>(null);
 const loading3D = ref(false);
 const hoverTooltip = ref<{ hit: RaycastHit; x: number; y: number } | null>(null);
+const followingAgentId = ref<string | null>(null);
+const lastClickedAgentId = ref<string | null>(null);
 
 let engine: VillageEngine | null = null;
 let mountToken = 0;
@@ -72,13 +74,31 @@ function cycleSkyMode() {
 function handleHitSelect(hit: RaycastHit) {
   if (hit.type === 'agent') {
     const found = props.agents.find((a) => a.id === hit.id);
-    if (found) emit('select', found);
+    if (found) {
+      lastClickedAgentId.value = found.id;
+      emit('select', found);
+    }
   } else if (hit.type === 'helper') {
     void router.push('/helpers');
   } else if (hit.type === 'office') {
     engine?.focusOffice();
   }
 }
+
+function toggleFollowAgent(agentId: string | null) {
+  if (!agentId || followingAgentId.value === agentId) {
+    engine?.followAgent(null);
+    followingAgentId.value = null;
+  } else {
+    engine?.followAgent(agentId);
+    followingAgentId.value = agentId;
+  }
+}
+
+const activeFollowAgent = computed(() => {
+  const id = followingAgentId.value ?? lastClickedAgentId.value;
+  return id ? props.agents.find((a) => a.id === id) ?? null : null;
+});
 
 function handleHitDoubleClick(hit: RaycastHit) {
   if (hit.type === 'agent') {
@@ -112,6 +132,9 @@ async function mountEngine() {
       onDoubleClick: handleHitDoubleClick,
       onHover: (hit, x, y) => {
         hoverTooltip.value = hit ? { hit, x, y } : null;
+      },
+      onFollowChange: (id) => {
+        followingAgentId.value = id;
       },
     });
     engine.setPaused(paused.value);
@@ -148,6 +171,10 @@ function togglePause() {
 
 function resetCamera() {
   engine?.resetCamera();
+}
+
+function focusOverview() {
+  engine?.focusOverview();
 }
 
 function focusOffice() {
@@ -321,14 +348,36 @@ onUnmounted(() => {
 
     <!-- Bottom-Left Camera Presets (smooth fly-to) -->
     <div v-if="show3D && !webglError" class="cam-bar" aria-label="Camera presets">
-      <button type="button" class="hud-btn" title="Village overview" @click="resetCamera">
-        Overview
+      <button type="button" class="hud-btn" title="Wide city overview" @click="focusOverview">
+        City
       </button>
-      <button type="button" class="hud-btn" title="Focus Central Office HQ" @click="focusOffice">
+      <button type="button" class="hud-btn" title="Focus Office Campus HQ (default)" @click="focusOffice">
         Office
       </button>
-      <button type="button" class="hud-btn" title="Focus Master Manor" @click="focusMaster">
+      <button
+        type="button"
+        class="hud-btn"
+        :class="{ primary: followingAgentId === 'master' }"
+        title="Follow & orbit around Master Agent"
+        @click="focusMaster"
+      >
         Master
+      </button>
+      <button
+        v-if="activeFollowAgent && activeFollowAgent.id !== 'master'"
+        type="button"
+        class="hud-btn"
+        :class="{ primary: followingAgentId === activeFollowAgent.id }"
+        :title="followingAgentId === activeFollowAgent.id ? 'Stop following villager' : `Follow ${activeFollowAgent.name}`"
+        @click="toggleFollowAgent(activeFollowAgent.id)"
+      >
+        <span>
+          {{
+            followingAgentId === activeFollowAgent.id
+              ? `Following ${activeFollowAgent.name} ×`
+              : `Follow ${activeFollowAgent.name}`
+          }}
+        </span>
       </button>
       <button
         type="button"

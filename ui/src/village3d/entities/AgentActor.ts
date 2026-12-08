@@ -11,17 +11,20 @@ import {
   BAKERY_SPOTS,
   BISTRO_SEATS,
   BOOKSHOP_SPOTS,
+  CINEMA_SPOTS,
   PLAYGROUND_SPOTS,
+  POOL_VIEW_SPOTS,
   type VenueSpot,
 } from '../props/CommunityProp';
 import { createCharacterMesh, type CharacterMeshRig } from './CharacterFactory';
 import type { ParkingZone, VehicleManager } from './VehicleManager';
 import type { BuildingSlot, TimeOfDayPhase, Vec3Tuple } from '../types';
 
-export type VenueKind = 'bistro' | 'playground' | 'bakery' | 'bookshop';
+export type VenueKind = 'bistro' | 'playground' | 'bakery' | 'bookshop' | 'pool' | 'cinema';
 
 export type ActorMode =
   | 'sleeping_inside'
+  | 'going_to_sleep'
   | 'roaming'
   | 'heading_to_venue'
   | 'at_venue'
@@ -112,6 +115,7 @@ export class AgentActor {
   private lastLabel: string;
   private lastTheme: 'dark' | 'light';
   private lastPhase: TimeOfDayPhase = 'day';
+  private hasInitialSync = false;
 
   constructor(
     slot: BuildingSlot,
@@ -151,18 +155,29 @@ export class AgentActor {
     return this.interruptedActivity;
   }
 
+  get isActuallySleepingInside(): boolean {
+    return this.mode === 'sleeping_inside';
+  }
+
+  get isPlayingAtPlayground(): boolean {
+    return this.mode === 'at_venue' && this.activeVenue === 'playground';
+  }
+
   get isSeated(): boolean {
     if (this.waypoints.length > 0 || this.ridingVehicleId !== null) return false;
     if (this.mode === 'working_office') return true;
-    if (this.mode === 'at_venue' && this.activeVenue === 'bistro') {
-      return Boolean(this.activeSpot?.sit ?? true);
+    if (this.mode === 'at_venue') {
+      if (this.activeVenue === 'bistro') return Boolean(this.activeSpot?.sit ?? true);
+      if (this.activeVenue === 'playground') return Boolean(this.activeSpot?.sit ?? true);
     }
     return false;
   }
 
   get isCommuting(): boolean {
     return (
-      (this.mode === 'commuting_to_office' || this.mode === 'commuting_home') &&
+      (this.mode === 'commuting_to_office' ||
+        this.mode === 'commuting_home' ||
+        this.mode === 'going_to_sleep') &&
       this.waypoints.length > 0
     );
   }
@@ -313,6 +328,14 @@ export class AgentActor {
       const idx = (this.seed + this.venueStep) % BAKERY_SPOTS.length;
       return { spot: BAKERY_SPOTS[idx], seatIndex: idx };
     }
+    if (venue === 'pool') {
+      const idx = (this.seed + this.venueStep) % POOL_VIEW_SPOTS.length;
+      return { spot: POOL_VIEW_SPOTS[idx], seatIndex: idx };
+    }
+    if (venue === 'cinema') {
+      const idx = (this.seed + this.venueStep) % CINEMA_SPOTS.length;
+      return { spot: CINEMA_SPOTS[idx], seatIndex: idx };
+    }
     const idx = (this.seed + this.venueStep) % BOOKSHOP_SPOTS.length;
     return { spot: BOOKSHOP_SPOTS[idx], seatIndex: idx };
   }
@@ -334,29 +357,48 @@ export class AgentActor {
     this.lastTheme = opts.theme;
     this.lastPhase = opts.phase;
 
+    const isInitial = !this.hasInitialSync;
+    this.hasInitialSync = true;
+
     const currentBadge =
-      this.mode === 'at_venue' || this.mode === 'heading_to_venue'
-        ? this.venueBadge(opts.phase)
-        : undefined;
+      this.mode === 'going_to_sleep'
+        ? 'HEADING HOME · SLEEP'
+        : this.mode === 'at_venue' || this.mode === 'heading_to_venue'
+          ? this.venueBadge(opts.phase)
+          : undefined;
     this.refreshPlate(currentBadge);
 
     if (sleeping) {
-      if (this.mode !== 'sleeping_inside') {
+      if (this.mode === 'sleeping_inside') return;
+      // On initial page load when already sleeping, start quietly inside home
+      if (isInitial) {
         this.mode = 'sleeping_inside';
         this.waypoints = [];
-        this.pickupVehicleId = null;
-        this.pendingPostPickup = null;
-        this.pendingPostPark = null;
-        this.interruptedActivity = null;
-        this.returningToVenue = false;
         this.releaseBistroSeat();
-        // Park any active/reserved vehicle cleanly outside home (never stuck in_use)
         this.parkActiveVehicle('home', this.slot.porchPos, false);
         this.vehicles?.releaseAgent(this.id, 'home', this.slot.porchPos);
-        this.idleSec = 0;
         this.pos.set(this.slot.homePos.x, 0, this.slot.homePos.z);
         this.mesh.group.position.copy(this.pos);
         this.mesh.group.visible = false;
+        return;
+      }
+      // Connected story: walk/ride home, park bike, enter front door, THEN sleep!
+      if (this.mode !== 'going_to_sleep') {
+        this.mode = 'going_to_sleep';
+        this.interruptedActivity = null;
+        this.returningToVenue = false;
+        this.releaseBistroSeat();
+        this.refreshPlate('HEADING HOME · SLEEP');
+        this.planConnectedTrip(
+          {
+            finalTarget: { x: this.slot.porchPos.x, y: 0, z: this.slot.porchPos.z },
+            parkZone: 'home',
+            keepVehicleOwner: false,
+            onArriveMode: 'sleeping_inside',
+            onArriveFacing: this.slot.facingAngle,
+          },
+          true,
+        );
       }
       return;
     }
@@ -365,6 +407,17 @@ export class AgentActor {
       this.mesh.group.visible = true;
       this.pos.set(this.slot.porchPos.x, 0, this.slot.porchPos.z);
       this.mesh.group.position.copy(this.pos);
+    }
+
+    // Cancel pending walk-home-to-sleep if agent wakes up mid-way
+    if (this.mode === 'going_to_sleep') {
+      this.mode = 'roaming';
+      this.waypoints = [];
+      this.pendingPostPark = null;
+      this.pendingPostPickup = null;
+      this.pickupVehicleId = null;
+      this.roamPauseSec = 1.2;
+      this.refreshPlate(undefined);
     }
 
     if (working) {
@@ -439,6 +492,12 @@ export class AgentActor {
     if (this.activeVenue === 'bookshop') {
       return this.returningToVenue ? 'BACK TO BOOKSHOP' : 'BROWSING · BOOKSHOP';
     }
+    if (this.activeVenue === 'pool') {
+      return this.returningToVenue ? 'BACK TO POOL' : 'RELAXING · POOL';
+    }
+    if (this.activeVenue === 'cinema') {
+      return this.returningToVenue ? 'BACK TO CINEMA' : 'AT CINEMA · MOVIE';
+    }
     return mealLabelForPhase(phase, this.returningToVenue);
   }
 
@@ -475,10 +534,10 @@ export class AgentActor {
     this.venueStep++;
     const venues: VenueKind[] =
       this.slot.kind === 'minion'
-        ? ['playground', 'bakery', 'playground', 'bistro']
+        ? ['playground', 'bakery', 'cinema', 'pool', 'bistro']
         : this.slot.kind === 'master'
-          ? ['bistro', 'bookshop', 'bakery', 'playground']
-          : ['bistro', 'playground', 'bookshop', 'bakery'];
+          ? ['bistro', 'cinema', 'bookshop', 'pool', 'bakery', 'playground']
+          : ['bistro', 'cinema', 'playground', 'pool', 'bookshop', 'bakery'];
     const nextVenue = venues[(this.seed + this.venueStep) % venues.length];
     this.dispatchToVenue(nextVenue, 16 + (this.seed % 8), undefined, false);
   }
@@ -534,13 +593,49 @@ export class AgentActor {
   private completeStageArrival(stage: PendingTripStage) {
     this.mode = stage.onArriveMode;
     this.mesh.group.rotation.y = stage.onArriveFacing;
-    if (stage.onArriveMode === 'at_venue') {
+    if (stage.onArriveMode === 'sleeping_inside') {
+      // Arrived at front porch -> step inside home, release bike, turn off lights!
+      this.parkActiveVehicle('home', this.slot.porchPos, false);
+      this.vehicles?.releaseAgent(this.id, 'home', this.slot.porchPos);
+      this.idleSec = 0;
+      this.pos.set(this.slot.homePos.x, 0, this.slot.homePos.z);
+      this.mesh.group.position.copy(this.pos);
+      this.mesh.group.visible = false;
+      this.refreshPlate(undefined);
+    } else if (stage.onArriveMode === 'at_venue') {
       this.returningToVenue = false;
       this.venueStaySec = stage.onArriveStaySec ?? 16 + (this.seed % 8);
       this.refreshPlate(this.venueBadge(this.lastPhase));
     } else if (stage.onArriveMode === 'roaming') {
       this.roamPauseSec = 2.5 + ((this.seed + this.roamStep) % 3);
       this.refreshPlate(undefined);
+    }
+  }
+
+  /** Smooth personal-space separation so walking agents step around each other instead of clipping. */
+  applySeparation(peers: Iterable<AgentActor>, dt: number) {
+    if (!this.mesh.group.visible || this.waypoints.length === 0) return;
+    let pushX = 0;
+    let pushZ = 0;
+    for (const peer of peers) {
+      if (peer.id === this.id || !peer.mesh.group.visible) continue;
+      const dx = this.pos.x - peer.pos.x;
+      const dz = this.pos.z - peer.pos.z;
+      const d = Math.hypot(dx, dz);
+      if (d > 0.001 && d < 0.82) {
+        const strength = (0.82 - d) / 0.82;
+        pushX += (dx / d) * strength;
+        pushZ += (dz / d) * strength;
+      }
+    }
+    if (pushX !== 0 || pushZ !== 0) {
+      const safe = clampOutOfWater({
+        x: this.pos.x + pushX * dt * 1.4,
+        y: this.pos.y,
+        z: this.pos.z + pushZ * dt * 1.4,
+      });
+      this.pos.set(safe.x, safe.y, safe.z);
+      this.mesh.group.position.copy(this.pos);
     }
   }
 
