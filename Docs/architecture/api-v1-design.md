@@ -129,6 +129,7 @@ sequenceDiagram
 | `POST /internal/minions/graph/extract` | Internal Hub-mediated structured E-R extraction via `graph-minion` (worker `hub_token`) | Emits ephemeral Village edge from caller -> `graph-minion` |
 | `POST /internal/events/publish` | Internal Hub `AgentEventBus` publish (`{topic, payload}`, worker `hub_token`, ACL-enforced) | Drives async reactive subscribers (`chat.turn_completed`, `memory.graph_requested`, `memory.graph_updated`, `agent.alert`) |
 | `POST /internal/memory/{search,facts,notes,forget}` | Single-writer Hub memory proxy used by `memory-mcp` (prevents multi-process vector/SQLite locking) | Worker `hub_token` authenticated |
+| `GET /internal/admin/inventory` | Sanitized read-only system inventory (bots, minions, helpers, LLM endpoints, memory reranker/embeddings, runtime flags) used by `admin-mcp` | ACL-restricted to `admin-agent` / `master` (`403` for other bots) |
 
 ---
 
