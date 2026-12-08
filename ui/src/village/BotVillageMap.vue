@@ -172,15 +172,53 @@ function syncGraph() {
     }
   });
 
-  nodes.value = nextNodes;
-  edges.value = nextEdges;
+  // Incremental in-place updates so VueFlow never tears down active SVG animations on status/packet ticks
+  const curNodes = nodes.value as Node[];
+  const sameNodeIds =
+    curNodes.length === nextNodes.length &&
+    nextNodes.every((nextN) => curNodes.some((n) => n.id === nextN.id));
+  if (sameNodeIds) {
+    for (const nextN of nextNodes) {
+      const cur = curNodes.find((n) => n.id === nextN.id);
+      if (cur) {
+        cur.data = nextN.data;
+        if (savedPositions.value[nextN.id]) {
+          cur.position = savedPositions.value[nextN.id];
+        }
+      }
+    }
+  } else {
+    nodes.value = nextNodes;
+  }
+
+  const curEdges = edges.value as Edge[];
+  const sameEdgeIds =
+    curEdges.length === nextEdges.length &&
+    nextEdges.every((nextE) => curEdges.some((e) => e.id === nextE.id));
+  if (sameEdgeIds) {
+    for (const nextE of nextEdges) {
+      const cur = curEdges.find((e) => e.id === nextE.id);
+      if (cur) cur.data = nextE.data;
+    }
+  } else {
+    edges.value = nextEdges;
+  }
 }
 
-watch(
-  () => [props.agents, props.pendingAgentIds, props.activePackets, villageWs.inFlightRoutes.value],
-  syncGraph,
-  { immediate: true, deep: true },
-);
+// Only sync VueFlow graph topology when agent roster or active minion edges change
+// (live status & packet ticks flow directly into VillageNode/VillageEdge in <16ms)
+const topologyKey = computed(() => {
+  const agentKey = props.agents.map((a) => `${a.id}:${a.name}:${a.category ?? ''}:${a.model_name ?? ''}`).join('|');
+  const minionIds = new Set(minions.value.map((m) => m.id));
+  const minionEdgeKey = Object.values(props.activePackets ?? {})
+    .filter((p) => minionIds.has(p.to) || minionIds.has(p.from))
+    .map((p) => [p.from, p.to].sort().join('<->'))
+    .sort()
+    .join(',');
+  return `${agentKey}#${minionEdgeKey}`;
+});
+
+watch(topologyKey, syncGraph, { immediate: true });
 
 function onNodeDragStop(event: NodeDragEvent) {
   const n = event.node;

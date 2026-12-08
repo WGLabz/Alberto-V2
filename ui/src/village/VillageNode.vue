@@ -3,7 +3,9 @@ import { computed } from 'vue';
 import { Handle, Position } from '@vue-flow/core';
 import { AlertTriangle, MessageSquare, Zap } from 'lucide-vue-next';
 import VillageSprite, { type SpriteKind } from './VillageSprite.vue';
-import type { VillageAgent } from '@/composables/useVillageWs';
+import { useVillageWs, type VillageAgent } from '@/composables/useVillageWs';
+
+const ws = useVillageWs();
 
 const props = defineProps<{
   data: {
@@ -16,8 +18,18 @@ const props = defineProps<{
   };
 }>();
 
+const liveStatus = computed(
+  () => ws.statusByAgentId.value[props.data.agent.id] ?? props.data.agent.status,
+);
+const liveHasHitl = computed(
+  () =>
+    props.data.hasHitl ||
+    liveStatus.value === 'input_required' ||
+    ws.pendingApprovals.value.some((a) => a.agent_id === props.data.agent.id),
+);
+
 const statusClass = computed(() => {
-  const st = props.data.agent.status;
+  const st = liveStatus.value;
   if (st === 'online') return 'st-online';
   if (st === 'working') return 'st-working';
   if (st === 'input_required') return 'st-approval';
@@ -33,14 +45,14 @@ const spriteKind = computed<SpriteKind>(() => {
 });
 
 const isMinion = computed(() => props.data.agent.category === 'minion');
-const isSleeping = computed(() => props.data.agent.status === 'sleeping');
+const isSleeping = computed(() => liveStatus.value === 'sleeping');
 const isOffline = computed(
-  () => props.data.agent.status === 'offline' || props.data.agent.status === 'sleeping',
+  () => liveStatus.value === 'offline' || liveStatus.value === 'sleeping',
 );
 
 const emoteText = computed(() => {
-  const st = props.data.agent.status;
-  if (props.data.hasHitl || st === 'input_required') return 'Need approval!';
+  const st = liveStatus.value;
+  if (liveHasHitl.value || st === 'input_required') return 'Need approval!';
   if (st === 'working') return isMinion.value ? '⚡ Extracting…' : '⚡ Casting…';
   if (st === 'offline' || st === 'sleeping') return '';
   if (isMinion.value) return 'Minion ready';
@@ -60,7 +72,7 @@ const shortModel = computed(() => {
 <template>
   <div
     class="v-node cottage"
-    :class="[statusClass, { 'is-master': data.isMaster, 'is-minion': isMinion, 'has-hitl': data.hasHitl }]"
+    :class="[statusClass, { 'is-master': data.isMaster, 'is-minion': isMinion, 'has-hitl': liveHasHitl }]"
     role="button"
     tabindex="0"
     @click="data.onInspect(data.agent)"
@@ -81,12 +93,12 @@ const shortModel = computed(() => {
     />
 
     <!-- Floating RPG speech bubble -->
-    <div v-if="emoteText && !data.hasHitl" class="emote-bubble mono">
+    <div v-if="emoteText && !liveHasHitl" class="emote-bubble mono">
       {{ emoteText }}
     </div>
 
     <!-- HITL bouncing quest exclamation -->
-    <div v-if="data.hasHitl" class="hitl-flag" title="Approval Required">
+    <div v-if="liveHasHitl" class="hitl-flag" title="Approval Required">
       <AlertTriangle :size="11" />
       <span>! QUEST</span>
     </div>
@@ -99,7 +111,7 @@ const shortModel = computed(() => {
     </div>
 
     <!-- Subtle scanline shimmer on working -->
-    <div v-if="data.agent.status === 'working'" class="overdrive-sheen" aria-hidden="true" />
+    <div v-if="liveStatus === 'working'" class="overdrive-sheen" aria-hidden="true" />
 
     <div class="node-body">
       <div class="node-head">
@@ -107,7 +119,7 @@ const shortModel = computed(() => {
         <VillageSprite
           :kind="spriteKind"
           :offline="isOffline"
-          :working="data.agent.status === 'working'"
+          :working="liveStatus === 'working'"
         />
 
         <div class="title-col">
@@ -118,7 +130,7 @@ const shortModel = computed(() => {
             </span>
             <span class="live-tag" :class="statusClass">
               <i class="beacon" />
-              {{ isSleeping ? 'SLEEP' : data.agent.status.toUpperCase() }}
+              {{ isSleeping ? 'SLEEP' : liveStatus.toUpperCase() }}
             </span>
           </div>
           <!-- Segmented RPG Energy Bar -->

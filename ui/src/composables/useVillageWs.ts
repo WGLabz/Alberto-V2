@@ -34,8 +34,8 @@ export interface ActivePacket {
   expiresAt: number;
 }
 
-const PACKET_FLIGHT_MS = 1350;
-const IN_FLIGHT_TTL_MS = 45_000;
+const TERMINAL_FLIGHT_MS = 580;
+const ORPHAN_SAFETY_TTL_MS = 60_000;
 const PING_INTERVAL_MS = 20_000;
 const PONG_TIMEOUT_MS = 8_000;
 
@@ -70,9 +70,54 @@ function routeKeyOf(a: string, b: string): string {
   return [a, b].sort().join('<->');
 }
 
+const packetExpiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
 function clearTransientPacketState() {
+  for (const t of packetExpiryTimers.values()) clearTimeout(t);
+  packetExpiryTimers.clear();
   activePackets.value = {};
   inFlightRoutes.value = {};
+}
+
+function removePacket(packetId: string) {
+  const timer = packetExpiryTimers.get(packetId);
+  if (timer) {
+    clearTimeout(timer);
+    packetExpiryTimers.delete(packetId);
+  }
+  if (!(packetId in activePackets.value)) return;
+  const next = { ...activePackets.value };
+  delete next[packetId];
+  activePackets.value = next;
+}
+
+function clearPacketsByCorrelation(correlationId: string, phaseFilter?: 'sent') {
+  let changed = false;
+  const next: Record<string, ActivePacket> = {};
+  for (const [k, pkt] of Object.entries(activePackets.value)) {
+    const matchesCorr = pkt.correlationId === correlationId;
+    const matchesPhase = !phaseFilter || pkt.phase === phaseFilter;
+    if (matchesCorr && matchesPhase) {
+      const timer = packetExpiryTimers.get(k);
+      if (timer) {
+        clearTimeout(timer);
+        packetExpiryTimers.delete(k);
+      }
+      changed = true;
+    } else {
+      next[k] = pkt;
+    }
+  }
+  if (changed) activePackets.value = next;
+}
+
+function schedulePacketExpiry(packetId: string, delayMs: number) {
+  const prev = packetExpiryTimers.get(packetId);
+  if (prev) clearTimeout(prev);
+  packetExpiryTimers.set(
+    packetId,
+    setTimeout(() => removePacket(packetId), delayMs),
+  );
 }
 
 function sweepExpiredPackets() {
@@ -142,7 +187,7 @@ export function useVillageWs() {
   const { request } = useApi();
 
   if (!sweepTimer) {
-    sweepTimer = setInterval(sweepExpiredPackets, 400);
+    sweepTimer = setInterval(sweepExpiredPackets, 5000);
   }
 
   async function connect() {
@@ -199,53 +244,64 @@ export function useVillageWs() {
             const phase = String(msg.data.phase ?? (msg.data.active === false ? 'completed' : 'sent'));
             const rk = routeKeyOf(from, to);
             const now = Date.now();
+            const corrId = String(msg.data.correlation_id ?? rk);
 
-            if (phase === 'completed' || msg.data.active === false) {
-              // End steady in-flight edge glow, but allow any in-flight reply packet to finish its 1.35s glide
+            if (phase === 'completed' || (msg.data.active === false && phase !== 'failed')) {
+              // Call finished: stop outbound loop & in-flight route immediately; terminal reply finishes its own 580ms glide
+              clearPacketsByCorrelation(corrId, 'sent');
               const nextRoutes = { ...inFlightRoutes.value };
               delete nextRoutes[rk];
               inFlightRoutes.value = nextRoutes;
-              if (phase === 'failed' && to) {
-                const pktId = String(msg.data.packet_id ?? `pkt_${now}_${Math.random().toString(36).slice(2, 6)}`);
+            } else if (phase === 'replied' || phase === 'failed') {
+              // Terminal event: replace outbound loop with one crisp 580ms return glide
+              clearPacketsByCorrelation(corrId, 'sent');
+              const nextRoutes = { ...inFlightRoutes.value };
+              delete nextRoutes[rk];
+              inFlightRoutes.value = nextRoutes;
+              if (to) {
+                const pktId = String(
+                  msg.data.packet_id ?? `pkt_${now}_${Math.random().toString(36).slice(2, 6)}`,
+                );
                 activePackets.value = {
                   ...activePackets.value,
                   [pktId]: {
                     packetId: pktId,
-                    correlationId: String(msg.data.correlation_id ?? pktId),
+                    correlationId: corrId,
                     from,
                     to,
-                    label: msg.data.label ? String(msg.data.label) : 'Failed',
+                    label: msg.data.label ? String(msg.data.label) : phase === 'failed' ? 'Failed' : 'Reply',
                     direction: 'inbound',
-                    phase: 'failed',
+                    phase,
                     ts: now,
-                    expiresAt: now + PACKET_FLIGHT_MS,
+                    expiresAt: now + TERMINAL_FLIGHT_MS,
                   },
                 };
+                schedulePacketExpiry(pktId, TERMINAL_FLIGHT_MS);
               }
             } else if (to) {
-              const pktId = String(msg.data.packet_id ?? `pkt_${now}_${Math.random().toString(36).slice(2, 6)}`);
-              const dir: 'outbound' | 'inbound' =
-                msg.data.direction === 'inbound' || phase === 'replied' ? 'inbound' : 'outbound';
-              if (dir === 'outbound') {
-                inFlightRoutes.value = {
-                  ...inFlightRoutes.value,
-                  [rk]: now + IN_FLIGHT_TTL_MS,
-                };
-              }
+              // Outbound 'sent': continue animating until next event arrives (60s orphan safety cap only)
+              const pktId = String(
+                msg.data.packet_id ?? `pkt_${now}_${Math.random().toString(36).slice(2, 6)}`,
+              );
+              inFlightRoutes.value = {
+                ...inFlightRoutes.value,
+                [rk]: now + ORPHAN_SAFETY_TTL_MS,
+              };
               activePackets.value = {
                 ...activePackets.value,
                 [pktId]: {
                   packetId: pktId,
-                  correlationId: String(msg.data.correlation_id ?? pktId),
+                  correlationId: corrId,
                   from,
                   to,
                   label: msg.data.label ? String(msg.data.label) : undefined,
-                  direction: dir,
-                  phase: phase === 'replied' ? 'replied' : 'sent',
+                  direction: 'outbound',
+                  phase: 'sent',
                   ts: now,
-                  expiresAt: now + PACKET_FLIGHT_MS,
+                  expiresAt: now + ORPHAN_SAFETY_TTL_MS,
                 },
               };
+              schedulePacketExpiry(pktId, ORPHAN_SAFETY_TTL_MS);
             }
           } else if (msg.type === 'approval.created') {
             const item = msg.data as unknown as ApprovalItem;

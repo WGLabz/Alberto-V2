@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { getSmoothStepPath, type EdgeProps } from '@vue-flow/core';
-import type { ActivePacket } from '@/composables/useVillageWs';
+import { useVillageWs, type ActivePacket } from '@/composables/useVillageWs';
 
 const props = defineProps<EdgeProps>();
+const ws = useVillageWs();
 
 const pathData = computed(() => {
   const [path] = getSmoothStepPath({
@@ -18,11 +19,29 @@ const pathData = computed(() => {
   return path;
 });
 
-const packets = computed<ActivePacket[]>(() =>
-  Array.isArray(props.data?.packets) ? (props.data.packets as ActivePacket[]) : [],
+const routeKey = computed(() => [props.source, props.target].sort().join('<->'));
+
+// Read directly from useVillageWs() for 1-frame (<16ms) instant reactivity without VueFlow edge churn
+const packets = computed<ActivePacket[]>(() => {
+  const live = Object.values(ws.activePackets.value).filter(
+    (p) =>
+      (p.from === props.source && p.to === props.target) ||
+      (p.from === props.target && p.to === props.source),
+  );
+  if (live.length > 0) return live;
+  return Array.isArray(props.data?.packets) ? (props.data.packets as ActivePacket[]) : [];
+});
+const isActive = computed(
+  () =>
+    packets.value.length > 0 ||
+    Boolean(ws.inFlightRoutes.value[routeKey.value]) ||
+    Boolean(props.data?.isActive),
 );
-const isActive = computed(() => Boolean(props.data?.isActive) || packets.value.length > 0);
-const isOnline = computed(() => Boolean(props.data?.isOnline));
+const isOnline = computed(() => {
+  const st = ws.statusByAgentId.value[props.target];
+  if (st) return st === 'online' || st === 'working';
+  return Boolean(props.data?.isOnline);
+});
 const isInboundDominant = computed(() => {
   if (packets.value.length > 0) {
     return packets.value[packets.value.length - 1].direction === 'inbound';
@@ -139,11 +158,12 @@ function packetStroke(pkt: ActivePacket): string {
 .mail-packet {
   offset-rotate: 0deg;
 }
+/* 1 real message = 1 crisp single-pass glide; marching dashed edge + WORKING node show active processing */
 .mail-packet.flow-out {
-  animation: packet-out 1.25s ease-in-out 1 forwards;
+  animation: packet-out 0.65s ease-out 1 forwards;
 }
 .mail-packet.flow-in {
-  animation: packet-in 1.15s ease-in-out 1 forwards;
+  animation: packet-in 0.55s ease-out 1 forwards;
 }
 @keyframes packet-out {
   0% { offset-distance: 0%; opacity: 0; }
