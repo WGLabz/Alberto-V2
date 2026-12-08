@@ -30,6 +30,7 @@ from alberto.core.vault import CredentialVault
 from alberto.events.scheduler import DeterministicScheduler
 from alberto.hub.approvals import ApprovalError, ApprovalService, ApprovalTamperError
 from alberto.hub.auth import AuthService
+from alberto.hub.event_bus import AgentEventBus
 from alberto.hub.mesh import MeshHub
 from alberto.launcher.supervisor import WorkerLauncher
 from alberto.models.api.auth import ClientSessionInfo
@@ -113,6 +114,7 @@ def create_core_v1_router(
     village_bus: VillageEventBus | None = None,
     retrieval: RetrievalEngine | None = None,
     graph_minion: GraphMinionService | None = None,
+    event_bus: AgentEventBus | None = None,
 ) -> APIRouter:
     """Create shared /api/v1 core router."""
     router = APIRouter(prefix="/api/v1", tags=["v1"])
@@ -120,58 +122,6 @@ def create_core_v1_router(
     bg_tasks: dict[str, asyncio.Task[Any]] = {}
     approvals_svc = ApprovalService.from_settings(settings)
     scheduler_svc = DeterministicScheduler.from_settings(settings)
-
-    # Single-concurrency non-blocking observer queue forwarding turns to memory-agent
-    observer_queue: asyncio.Queue[tuple[str, str, str, str]] = asyncio.Queue(maxsize=32)
-    observer_worker_ref: list[asyncio.Task[None]] = []
-
-    async def _memory_observer_loop() -> None:
-        while True:
-            sess_id, src_agent, user_msg, bot_reply = await observer_queue.get()
-            try:
-                if hub.get_registered("memory-agent") is not None:
-                    obs_prompt = (
-                        "[Conversation Observer]\n"
-                        f"Source Agent: {src_agent}\n"
-                        f"User: {user_msg}\n"
-                        f"Assistant: {bot_reply[:800]}\n\n"
-                        "Evaluate if any durable fact, entity, or preference is worth storing. "
-                        "If worth storing in the Knowledge Graph, call extract_to_graph(text) "
-                        "so Graph Minion extracts typed nodes & edges. Use save_note for "
-                        "narrative notes, or reply NO_MEMORY if trivial."
-                    )
-                    await hub.ask_bot(
-                        target_agent_id="memory-agent",
-                        instruction=obs_prompt,
-                        caller_agent_id="master",
-                        caller_role="master",
-                        hop_count=0,
-                        context_id=f"obs_{sess_id}",
-                    )
-                elif graph_minion is not None:
-                    await graph_minion.extract_from_turn(
-                        caller_agent_id=src_agent,
-                        user_msg=user_msg,
-                        bot_reply=bot_reply,
-                    )
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("memory_observer_failed", error=type(exc).__name__)
-            finally:
-                observer_queue.task_done()
-
-    def _enqueue_memory_observation(
-        sess_id: str, src_agent: str, user_msg: str, bot_reply: str
-    ) -> None:
-        if src_agent == "memory-agent" or len(user_msg.strip()) < 15:
-            return
-        if graph_minion is None and hub.get_registered("memory-agent") is None:
-            return
-        if not observer_worker_ref or observer_worker_ref[0].done():
-            observer_worker_ref[:] = [asyncio.create_task(_memory_observer_loop())]
-        try:
-            observer_queue.put_nowait((sess_id, src_agent, user_msg, bot_reply))
-        except asyncio.QueueFull:
-            pass
 
     @router.get("/health")
     async def health() -> dict[str, Any]:
@@ -202,7 +152,12 @@ def create_core_v1_router(
         rows = await repo_list_agents(settings)
         for row in rows:
             if row.get("category") == "minion":
-                row["status"] = "online" if row.get("lifecycle_status") == "active" else "offline"
+                if row.get("lifecycle_status") != "active":
+                    row["status"] = "offline"
+                elif graph_minion is not None:
+                    row["status"] = graph_minion.status
+                else:
+                    row["status"] = "sleeping"
             else:
                 row["status"] = await hub.resolve_agent_state(str(row["id"]))
         return {"items": rows}
@@ -218,13 +173,16 @@ def create_core_v1_router(
         task_id = new_ulid("tsk")
         reg = hub.get_registered(agent_id)
         if reg is None:
+            reg = await hub.ensure_awake(agent_id)
+        if reg is None:
             state = await hub.resolve_agent_state(agent_id)
             raise _api_error(
                 503,
                 "AGENT_UNAVAILABLE",
                 f"Agent '{agent_id}' is {state} right now.",
-                retryable=(state == "offline"),
+                retryable=(state in ("offline", "sleeping")),
             )
+        hub.touch_activity(agent_id)
 
         async def _execute_worker_turn() -> dict[str, Any]:
             if village_bus is not None:
@@ -287,12 +245,21 @@ def create_core_v1_router(
                 resp.raise_for_status()
                 res_json = dict(resp.json())
 
-                # Non-blocking background handoff to memory-agent (uses its own LLM + prompt.md)
+                # Publish turn completion on shared Hub EventBus for reactive subscribers
                 task_obj = res_json.get("result", {}).get("task", {})
                 parts = task_obj.get("status", {}).get("message", {}).get("parts", [])
                 reply_text = "\n".join(str(p.get("text", "")) for p in parts if p.get("text"))
-                if reply_text:
-                    _enqueue_memory_observation(session_id, agent_id, body.message, reply_text)
+                if reply_text and event_bus is not None:
+                    event_bus.publish(
+                        "chat.turn_completed",
+                        publisher_id="hub",
+                        payload={
+                            "session_id": session_id,
+                            "agent_id": agent_id,
+                            "user_msg": body.message,
+                            "bot_reply": reply_text,
+                        },
+                    )
 
                 return res_json
             finally:

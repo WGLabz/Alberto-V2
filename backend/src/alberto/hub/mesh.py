@@ -6,7 +6,7 @@ import asyncio
 import hmac
 import json
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -25,7 +25,7 @@ from alberto.stores.registry import get_agent_lifecycle_status, list_specialist_
 
 logger = get_logger(__name__)
 
-AgentRoutingState = Literal["online", "offline", "unconfigured", "detached"]
+AgentRoutingState = Literal["online", "sleeping", "offline", "unconfigured", "detached"]
 HEARTBEAT_TTL_SEC = 45.0
 MAX_DELEGATION_HOPS = 1
 
@@ -42,6 +42,7 @@ class RegisteredWorker:
     worker_bearer_token: str
     hub_token: str
     last_heartbeat_monotonic: float = field(default_factory=time.monotonic)
+    last_activity_monotonic: float = field(default_factory=time.monotonic)
     status: str = "online"
 
 
@@ -55,11 +56,13 @@ class MeshHub:
         heartbeat_ttl_sec: float = HEARTBEAT_TTL_SEC,
         http_client: httpx.AsyncClient | None = None,
         on_event: Callable[[str, dict[str, Any]], Any] | None = None,
+        wake_worker: Callable[[str], Awaitable[RegisteredWorker | None]] | None = None,
     ) -> None:
         self._settings = settings or get_settings()
         self._heartbeat_ttl_sec = heartbeat_ttl_sec
         self._http_client = http_client
         self._on_event = on_event
+        self._wake_worker = wake_worker
         self._workers: dict[str, RegisteredWorker] = {}
 
     def register_worker(
@@ -85,6 +88,53 @@ class MeshHub:
 
     def deregister_worker(self, agent_id: str) -> None:
         self._workers.pop(agent_id, None)
+
+    def touch_activity(self, agent_id: str) -> None:
+        """Record recent work on agent_id so the idle reaper keeps it awake."""
+        reg = self._workers.get(agent_id)
+        if reg is not None:
+            reg.last_activity_monotonic = time.monotonic()
+
+    async def ensure_awake(self, agent_id: str) -> RegisteredWorker | None:
+        """Return online worker or transparently wake a sleeping worker on demand."""
+        reg = self._workers.get(agent_id)
+        if reg is not None and self._is_worker_fresh_online(agent_id):
+            reg.last_activity_monotonic = time.monotonic()
+            return reg
+        if self._wake_worker is None:
+            return reg
+        woken = await self._wake_worker(agent_id)
+        if woken is not None:
+            woken.last_activity_monotonic = time.monotonic()
+        return woken
+
+    async def reap_idle_workers(
+        self,
+        *,
+        idle_sec: float,
+        stop_worker: Callable[[str], Awaitable[None]],
+        now_monotonic: float | None = None,
+    ) -> list[str]:
+        """Put idle specialist workers (never master) to sleep after idle_sec of inactivity."""
+        if idle_sec <= 0:
+            return []
+        now = now_monotonic if now_monotonic is not None else time.monotonic()
+        reaped: list[str] = []
+        for agent_id, reg in list(self._workers.items()):
+            if reg.role == "master" or agent_id == "master":
+                continue
+            if reg.status == "working":
+                continue
+            if (now - reg.last_activity_monotonic) > idle_sec:
+                await stop_worker(agent_id)
+                self._workers.pop(agent_id, None)
+                reaped.append(agent_id)
+                if self._on_event is not None:
+                    self._on_event(
+                        "bot.status_changed",
+                        {"agent_id": agent_id, "status": "sleeping"},
+                    )
+        return reaped
 
     def get_registered(self, agent_id: str) -> RegisteredWorker | None:
         return self._workers.get(agent_id)
@@ -130,7 +180,7 @@ class MeshHub:
         return (time.monotonic() - reg.last_heartbeat_monotonic) <= self._heartbeat_ttl_sec
 
     async def resolve_agent_state(self, agent_id: str) -> AgentRoutingState:
-        """Compute live 4-state routing status: online | offline | unconfigured | detached."""
+        """Compute live routing status: online | sleeping | offline | unconfigured | detached."""
         lifecycle = await get_agent_lifecycle_status(
             self._settings.control_db_path("registry"), agent_id
         )
@@ -140,7 +190,9 @@ class MeshHub:
             return "detached"
         if lifecycle != "active":
             return "offline"
-        return "online" if self._is_worker_fresh_online(agent_id) else "offline"
+        if self._is_worker_fresh_online(agent_id):
+            return "online"
+        return "sleeping" if self._wake_worker is not None else "offline"
 
     async def discover_agents(
         self,
@@ -237,6 +289,9 @@ class MeshHub:
             raise StarTopologyViolationError("Self-delegation to master is forbidden")
 
         state = await self.resolve_agent_state(target_agent_id)
+        if state == "sleeping":
+            woken = await self.ensure_awake(target_agent_id)
+            state = "online" if woken is not None else "offline"
         if state != "online":
             msg = f"{target_agent_id} is {state} right now."
             await self._log_activity(
@@ -249,6 +304,7 @@ class MeshHub:
             return {"status": state, "agent_id": target_agent_id, "reply": msg}
 
         reg = self._workers[target_agent_id]
+        reg.last_activity_monotonic = time.monotonic()
         t0 = time.perf_counter()
         payload = {
             "jsonrpc": "2.0",

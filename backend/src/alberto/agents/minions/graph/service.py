@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Literal
 
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import SecretStr
@@ -91,6 +92,33 @@ class GraphMinionService:
         self._vector = vector
         self._on_event = on_event
         self._extractor_fn = extractor_fn
+        self._working = False
+        self._last_used_monotonic: float | None = None
+        self._reported_sleeping = True
+
+    @property
+    def status(self) -> Literal["sleeping", "working", "online"]:
+        """Return live minion state: sleeping on boot/idle, working during invoke, else online."""
+        if self._working:
+            return "working"
+        if self._last_used_monotonic is None:
+            return "sleeping"
+        idle_sec = self._settings.worker_idle_reap_sec
+        if idle_sec > 0 and (time.monotonic() - self._last_used_monotonic) > idle_sec:
+            return "sleeping"
+        return "online"
+
+    def check_idle_sleep(self, *, now_monotonic: float | None = None) -> bool:
+        """Emit sleeping status once when an idle minion crosses worker_idle_reap_sec."""
+        idle_sec = self._settings.worker_idle_reap_sec
+        if idle_sec <= 0 or self._working or self._last_used_monotonic is None:
+            return False
+        now = now_monotonic if now_monotonic is not None else time.monotonic()
+        if not self._reported_sleeping and (now - self._last_used_monotonic) > idle_sec:
+            self._reported_sleeping = True
+            self._emit("bot.status_changed", {"agent_id": GRAPH_MINION_ID, "status": "sleeping"})
+            return True
+        return False
 
     def _emit(self, ev_type: str, data: dict[str, Any]) -> None:
         if self._on_event is not None:
@@ -177,6 +205,8 @@ class GraphMinionService:
         text: str,
     ) -> dict[str, Any]:
         """Extract typed E-R graph nodes/edges via graph-minion and emit live Village events."""
+        self._working = True
+        self._reported_sleeping = False
         self._emit("bot.status_changed", {"agent_id": GRAPH_MINION_ID, "status": "working"})
         self._emit(
             "mesh.message_routed",
@@ -318,6 +348,8 @@ class GraphMinionService:
                 "error": str(exc),
             }
         finally:
+            self._working = False
+            self._last_used_monotonic = time.monotonic()
             self._emit(
                 "mesh.message_routed",
                 {

@@ -15,4 +15,6 @@ organizations, pets, or decisions worth remembering across sessions.
    `predicate` -> `target_id`), using concise `UPPER_SNAKE_CASE` predicates.
 5. Use clear PascalCase `entity_type` names (Person, Place, Project, Organization, Device, Tool,
    System, Preference, Decision, or new domain types as needed).
-6. NEVER extract passwords, API keys, tokens, or secrets.
+6. Normalize typos, casing, and grammar in `canonical_name`, `attributes`, and `statement` into
+   clean, concise English while preserving proper nouns, brand names, and technical terms.
+7. NEVER extract passwords, API keys, tokens, or secrets.

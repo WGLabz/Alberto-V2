@@ -86,6 +86,7 @@ def create_village_ws_router(
     auth: AuthService,
     hub: MeshHub,
     bus: VillageEventBus,
+    graph_minion: Any = None,
 ) -> APIRouter:
     """Create WS /api/v1/ws/village router with single-use ws-ticket auth."""
     router = APIRouter(prefix="/api/v1", tags=["village-ws"])
@@ -112,9 +113,12 @@ def create_village_ws_router(
             agent_rows = await repo_list_agents(settings)
             for row in agent_rows:
                 if row.get("category") == "minion":
-                    row["status"] = (
-                        "online" if row.get("lifecycle_status") == "active" else "offline"
-                    )
+                    if row.get("lifecycle_status") != "active":
+                        row["status"] = "offline"
+                    elif graph_minion is not None:
+                        row["status"] = graph_minion.status
+                    else:
+                        row["status"] = "sleeping"
                 else:
                     row["status"] = await hub.resolve_agent_state(str(row["id"]))
             approvals = await approvals_svc.list_approvals(status="pending")

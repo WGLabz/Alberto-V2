@@ -22,6 +22,7 @@ from alberto.agents.bots.memory.ops_db import (
 )
 from alberto.agents.minions import GraphMinionService
 from alberto.core.config import Settings
+from alberto.hub.event_bus import AgentEventBus, TopicPermissionError
 from alberto.hub.mesh import MeshHub, RegisteredWorker, StarTopologyViolationError
 
 
@@ -61,6 +62,11 @@ class InternalMemoryForgetRequest(BaseModel):
     reason: str = "user_requested"
 
 
+class InternalEventPublishRequest(BaseModel):
+    topic: str = Field(..., min_length=1, max_length=64)
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
 def create_internal_router(
     hub: MeshHub,
     *,
@@ -71,6 +77,7 @@ def create_internal_router(
     vector: VectorRepository | None = None,
     memory_api: MemoryAPI | None = None,
     retrieval: RetrievalEngine | None = None,
+    event_bus: AgentEventBus | None = None,
 ) -> APIRouter:
     """Build /internal router with worker heartbeat & Master-only /internal/mcp/master."""
     router = APIRouter(prefix="/internal", include_in_schema=False)
@@ -142,10 +149,43 @@ def create_internal_router(
         """Hub-mediated E-R graph extraction usable by Butler or any Bot (zero bot-to-bot)."""
         if graph_minion is None:
             raise HTTPException(status_code=503, detail="Graph Minion service unavailable")
-        return await graph_minion.extract_and_persist(
+        res = await graph_minion.extract_and_persist(
             caller_agent_id=caller.agent_id,
             text=body.text,
         )
+        if (
+            event_bus is not None
+            and res.get("ok")
+            and (res.get("entities_saved", 0) or res.get("facts_saved", 0))
+        ):
+            event_bus.publish(
+                "memory.graph_updated",
+                publisher_id="graph-minion",
+                payload={
+                    "caller_agent_id": caller.agent_id,
+                    "entities_saved": res["entities_saved"],
+                    "facts_saved": res["facts_saved"],
+                },
+            )
+        return res
+
+    @router.post("/events/publish")
+    async def internal_publish_event(
+        body: InternalEventPublishRequest,
+        caller: RegisteredWorker = Depends(_require_worker),  # noqa: B008
+    ) -> dict[str, Any]:
+        """Publish an async event onto the shared Hub AgentEventBus (ACL-enforced)."""
+        if event_bus is None:
+            raise HTTPException(status_code=503, detail="Event bus unavailable")
+        try:
+            ev = event_bus.publish(
+                body.topic,
+                publisher_id=caller.agent_id,
+                payload=body.payload,
+            )
+        except TopicPermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        return {"accepted": True, "event_id": ev.event_id, "topic": ev.topic}
 
     def _internal_scope_token(agent_id: str) -> CallerScopeToken:
         return CallerScopeToken(

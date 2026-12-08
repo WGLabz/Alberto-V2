@@ -36,7 +36,8 @@ from alberto.core.db import migrate_control_databases
 from alberto.core.logging import get_logger
 from alberto.core.vault import CredentialVault
 from alberto.hub.auth import AuthService
-from alberto.hub.mesh import MeshHub
+from alberto.hub.event_bus import AgentEvent, AgentEventBus
+from alberto.hub.mesh import MeshHub, RegisteredWorker
 from alberto.launcher.supervisor import WorkerLauncher
 from alberto.provisioning.service import ProvisioningService
 from alberto.stores.registry import list_agents, register_agent, upsert_llm_endpoint
@@ -95,10 +96,44 @@ def create_hub_app(
     vault = CredentialVault.from_settings(cfg)
     auth = AuthService(cfg)
     village_bus = VillageEventBus()
+    event_bus = AgentEventBus()
+    wake_locks: dict[str, asyncio.Lock] = {}
+
+    async def _wake_worker(agent_id: str) -> RegisteredWorker | None:
+        if launcher is None:
+            return None
+        lock = wake_locks.setdefault(agent_id, asyncio.Lock())
+        async with lock:
+            existing = hub.get_registered(agent_id)
+            if existing is not None and existing.status == "online":
+                return existing
+            role = "master" if agent_id == "master" else "specialist"
+            village_bus.publish("bot.status_changed", {"agent_id": agent_id, "status": "working"})
+            try:
+                managed = await launcher.start_worker(agent_id, ready_timeout_sec=45.0)
+                reg = hub.register_worker(
+                    agent_id=managed.agent_id,
+                    role=role,
+                    base_url=managed.base_url,
+                    worker_bearer_token=managed.bearer_token,
+                    hub_token=managed.hub_token,
+                )
+                village_bus.publish(
+                    "bot.status_changed", {"agent_id": agent_id, "status": "online"}
+                )
+                return reg
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("wake_worker_failed", agent_id=agent_id, error=str(exc))
+                village_bus.publish(
+                    "bot.status_changed", {"agent_id": agent_id, "status": "offline"}
+                )
+                return None
+
     hub = MeshHub(
         cfg,
         http_client=http_client,
         on_event=lambda ev_type, data: village_bus.publish(ev_type, data),  # type: ignore[arg-type]
+        wake_worker=_wake_worker if launcher is not None else None,
     )
     provisioning = ProvisioningService.from_settings(cfg)
     js_runner = helper_runner or JSHelperRunner()
@@ -130,6 +165,77 @@ def create_hub_app(
         on_event=lambda ev_type, data: village_bus.publish(ev_type, data),  # type: ignore[arg-type]
     )
 
+    async def _on_chat_turn_completed(ev: AgentEvent) -> None:
+        src_agent = str(ev.payload.get("agent_id") or "master")
+        user_msg = str(ev.payload.get("user_msg") or "")
+        bot_reply = str(ev.payload.get("bot_reply") or "")
+        sess_id = str(ev.payload.get("session_id") or "default")
+        if src_agent == "memory-agent" or len(user_msg.strip()) < 15:
+            return
+        mem_state = await hub.resolve_agent_state("memory-agent")
+        if mem_state in ("online", "sleeping"):
+            obs_prompt = (
+                "[Conversation Observer]\n"
+                f"Source Agent: {src_agent}\n"
+                f"User: {user_msg}\n"
+                f"Assistant: {bot_reply[:800]}\n\n"
+                "Evaluate if any durable fact, entity, or preference is worth storing. "
+                "If worth storing in the Knowledge Graph, call extract_to_graph(text) "
+                "so Graph Minion extracts typed nodes & edges. Use save_note for "
+                "narrative notes, or reply NO_MEMORY if trivial."
+            )
+            await hub.ask_bot(
+                target_agent_id="memory-agent",
+                instruction=obs_prompt,
+                caller_agent_id="master",
+                caller_role="master",
+                hop_count=0,
+                context_id=f"obs_{sess_id}",
+            )
+        else:
+            event_bus.publish(
+                "memory.graph_requested",
+                publisher_id="hub",
+                payload={
+                    "text": f"User: {user_msg}\nAssistant ({src_agent}): {bot_reply[:800]}",
+                    "source_agent": src_agent,
+                },
+            )
+
+    async def _on_graph_requested(ev: AgentEvent) -> None:
+        text = str(ev.payload.get("text") or "").strip()
+        if not text:
+            return
+        caller = str(ev.payload.get("source_agent") or ev.publisher_id)
+        res = await graph_minion.extract_and_persist(caller_agent_id=caller, text=text)
+        if res.get("ok") and (res.get("entities_saved", 0) or res.get("facts_saved", 0)):
+            event_bus.publish(
+                "memory.graph_updated",
+                publisher_id="graph-minion",
+                payload={
+                    "caller_agent_id": caller,
+                    "entities_saved": res["entities_saved"],
+                    "facts_saved": res["facts_saved"],
+                },
+            )
+            village_bus.publish(
+                "activity.appended",
+                {
+                    "agent_id": "graph-minion",
+                    "summary": (
+                        f"Graph updated: {res['entities_saved']} entities, "
+                        f"{res['facts_saved']} facts"
+                    ),
+                },
+            )
+
+    event_bus.subscribe(
+        "chat.turn_completed", subscriber_id="memory-agent", handler=_on_chat_turn_completed
+    )
+    event_bus.subscribe(
+        "memory.graph_requested", subscriber_id="graph-minion", handler=_on_graph_requested
+    )
+
     async def _boot_active_workers() -> None:
         if launcher is None:
             return
@@ -139,6 +245,9 @@ def create_hub_app(
             if row.get("lifecycle_status") != "active" or row.get("category") == "minion":
                 return
             aid = str(row["id"])
+            if cfg.lazy_boot_specialists and aid != "master":
+                village_bus.publish("bot.status_changed", {"agent_id": aid, "status": "sleeping"})
+                return
             role = "master" if row.get("role") == "master" else "specialist"
             try:
                 managed = await launcher.start_worker(aid, ready_timeout_sec=45.0)
@@ -155,6 +264,19 @@ def create_hub_app(
 
         await asyncio.gather(*(_boot_one(r) for r in rows))
 
+    async def _idle_reap_loop() -> None:
+        while True:
+            await asyncio.sleep(30.0)
+            try:
+                if launcher is not None and cfg.worker_idle_reap_sec > 0:
+                    await hub.reap_idle_workers(
+                        idle_sec=float(cfg.worker_idle_reap_sec),
+                        stop_worker=launcher.stop_worker,
+                    )
+                graph_minion.check_idle_sleep()
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("idle_reap_failed", error=str(exc))
+
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         await migrate_control_databases(cfg)
@@ -163,14 +285,21 @@ def create_hub_app(
         await seed_builtin_browser_agent(cfg)
         await seed_builtin_helpers(cfg)
         await seed_builtin_minions(cfg)
+        event_bus.start()
         boot_task: asyncio.Task[None] | None = None
+        reap_task: asyncio.Task[None] | None = None
         if launcher is not None:
             boot_task = asyncio.create_task(_boot_active_workers())
+        if cfg.worker_idle_reap_sec > 0:
+            reap_task = asyncio.create_task(_idle_reap_loop())
         try:
             yield
         finally:
+            await event_bus.stop()
             if boot_task is not None and not boot_task.done():
                 boot_task.cancel()
+            if reap_task is not None and not reap_task.done():
+                reap_task.cancel()
             graph.close()
             vector.close()
             if launcher is not None:
@@ -205,10 +334,17 @@ def create_hub_app(
             village_bus=village_bus,
             retrieval=retrieval,
             graph_minion=graph_minion,
+            event_bus=event_bus,
         )
     )
     app.include_router(
-        create_village_ws_router(settings=cfg, auth=auth, hub=hub, bus=village_bus)
+        create_village_ws_router(
+            settings=cfg,
+            auth=auth,
+            hub=hub,
+            bus=village_bus,
+            graph_minion=graph_minion,
+        )
     )
     app.include_router(
         create_memory_v1_router(
@@ -238,6 +374,7 @@ def create_hub_app(
             vector=vector,
             memory_api=memory_api,
             retrieval=retrieval,
+            event_bus=event_bus,
         )
     )
 
@@ -248,6 +385,7 @@ def create_hub_app(
     app.state.vault = vault
     app.state.provisioning = provisioning
     app.state.village_bus = village_bus
+    app.state.event_bus = event_bus
     app.state.launcher = launcher
     app.state.helper_runner = js_runner
     app.state.graph_minion = graph_minion

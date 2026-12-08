@@ -48,6 +48,8 @@ class Settings(BaseSettings):
     worker_port_max: int = Field(default=8199, ge=1024, le=65535)
     max_parallel_delegations: int = Field(default=2, ge=1, le=16)
     default_task_timeout_sec: int = Field(default=120, ge=5, le=3600)
+    worker_idle_reap_sec: int = Field(default=300, ge=0, le=86400)
+    lazy_boot_specialists: bool = True
 
     # Default local inference endpoint (Mac mini 16 GB oMLX)
     default_llm_endpoint_id: str = "omlx-mini"
