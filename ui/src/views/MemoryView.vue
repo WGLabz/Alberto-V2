@@ -18,6 +18,7 @@ import {
 import BaseBadge from '@/components/base/BaseBadge.vue';
 import BaseButton from '@/components/base/BaseButton.vue';
 import BaseInput from '@/components/base/BaseInput.vue';
+import BaseModal from '@/components/base/BaseModal.vue';
 import MarkdownViewer from '@/components/base/MarkdownViewer.vue';
 import KnowledgeGraphExplorer, {
   type GraphEdgeItem,
@@ -70,6 +71,18 @@ interface VectorOverviewResponse {
   total_vectors: number;
   by_kind: Record<string, number>;
   entries: VectorEntryRow[];
+}
+
+interface SynthesisResponse {
+  synthesis_id: string;
+  topic: string;
+  summary: string;
+  applied_scopes: string[];
+  sources_consulted: string[];
+  saved_doc_id: string | null;
+  saved_rel_path: string | null;
+  backend: string;
+  duration_ms: number;
 }
 
 const BASELINE_PREDICATES = [
@@ -128,6 +141,15 @@ const factObject = ref('');
 const factStatement = ref('');
 const savingFact = ref(false);
 const rebuildingVectors = ref(false);
+
+// Opt-in Deep Knowledge Synthesis (P4-M4-02)
+const showSynthesisModal = ref(false);
+const synthTopic = ref('');
+const synthIncludeHistorical = ref(true);
+const synthSaveNote = ref(false);
+const synthSavePath = ref('');
+const synthesizing = ref(false);
+const synthesisResult = ref<SynthesisResponse | null>(null);
 
 const selectedEntity = computed(
   () => entities.value.find((e) => e.id === selectedEntityId.value) ?? null,
@@ -378,6 +400,50 @@ async function rebuildVectors() {
   }
 }
 
+function openSynthesisModal() {
+  synthesisResult.value = null;
+  showSynthesisModal.value = true;
+}
+
+async function runDeepSynthesis() {
+  const topic = synthTopic.value.trim();
+  if (!topic) return;
+  synthesizing.value = true;
+  try {
+    const res = await request<SynthesisResponse>('/api/v1/memory/synthesize', {
+      method: 'POST',
+      body: JSON.stringify({
+        topic,
+        include_historical: synthIncludeHistorical.value,
+        save_note: synthSaveNote.value,
+        save_rel_path: synthSaveNote.value && synthSavePath.value.trim() ? synthSavePath.value.trim() : null,
+      }),
+    });
+    synthesisResult.value = res;
+    ui.showToast(
+      res.saved_rel_path
+        ? `Synthesized & saved to ${res.saved_rel_path}`
+        : `Synthesized from ${res.sources_consulted.length} sources`,
+      'success',
+    );
+    if (res.saved_rel_path) {
+      await loadDocuments();
+      await loadVectors();
+    }
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    synthesizing.value = false;
+  }
+}
+
+function openSynthesizedNote() {
+  const rel = synthesisResult.value?.saved_rel_path;
+  if (!rel) return;
+  showSynthesisModal.value = false;
+  void openDocument(rel);
+}
+
 onMounted(() => {
   void loadDocuments();
   void loadVectors();
@@ -528,6 +594,15 @@ onMounted(() => {
         </div>
 
         <div class="row">
+          <BaseButton
+            size="sm"
+            variant="secondary"
+            data-testid="deep-synthesis-btn"
+            @click="openSynthesisModal"
+          >
+            <Sparkles :size="13" />
+            Deep Synthesis
+          </BaseButton>
           <BaseButton size="sm" variant="secondary" data-testid="add-fact-btn" @click="openFactComposer()">
             <Plus :size="13" />
             Remember Fact
@@ -829,6 +904,75 @@ onMounted(() => {
         </div>
       </template>
     </aside>
+
+    <!-- Opt-In Deep Knowledge Synthesis Modal (P4-M4-02) -->
+    <BaseModal
+      :open="showSynthesisModal"
+      title="Deep Knowledge Synthesis"
+      @close="showSynthesisModal = false"
+    >
+      <div class="synth-body">
+        <p class="muted synth-desc">
+          Runs an opt-in multi-step research compaction over your Graph facts, Markdown notes, and
+          Vectors inside an ephemeral StateBackend scratchpad (zero host disk writes).
+        </p>
+        <BaseInput
+          v-model="synthTopic"
+          label="Research Topic / Question"
+          placeholder="e.g. Compact Q1 launch decisions, timeline changes, and open conflicts"
+          data-testid="synth-topic-input"
+        />
+        <div class="synth-opts">
+          <label class="synth-check">
+            <input v-model="synthIncludeHistorical" type="checkbox" />
+            <span>Include historical &amp; superseded facts</span>
+          </label>
+          <label class="synth-check">
+            <input v-model="synthSaveNote" type="checkbox" data-testid="synth-save-checkbox" />
+            <span>Save compacted synthesis as Markdown note in Vault</span>
+          </label>
+        </div>
+        <BaseInput
+          v-if="synthSaveNote"
+          v-model="synthSavePath"
+          label="Optional Vault Path"
+          placeholder="synthesis/my-topic.md (auto-generated if blank)"
+          monospace
+        />
+        <div v-if="synthesisResult" class="synth-result" data-testid="synth-result">
+          <div class="row-between">
+            <div class="row">
+              <BaseBadge tone="online">{{ synthesisResult.backend }} backend</BaseBadge>
+              <BaseBadge tone="neutral">{{ synthesisResult.sources_consulted.length }} sources</BaseBadge>
+              <span class="mono muted score-txt">{{ synthesisResult.duration_ms }} ms</span>
+            </div>
+            <button
+              v-if="synthesisResult.saved_rel_path"
+              type="button"
+              class="link-btn"
+              @click="openSynthesizedNote"
+            >
+              Open Note
+            </button>
+          </div>
+          <pre class="synth-output">{{ synthesisResult.summary }}</pre>
+        </div>
+      </div>
+      <template #footer>
+        <BaseButton variant="ghost" size="sm" @click="showSynthesisModal = false">Close</BaseButton>
+        <BaseButton
+          variant="primary"
+          size="sm"
+          :loading="synthesizing"
+          :disabled="!synthTopic.trim()"
+          data-testid="run-synthesis-btn"
+          @click="runDeepSynthesis"
+        >
+          <Sparkles :size="13" />
+          Run Synthesis
+        </BaseButton>
+      </template>
+    </BaseModal>
   </div>
 </template>
 
@@ -1167,5 +1311,48 @@ onMounted(() => {
 .empty-hint {
   font-size: var(--text-xs);
   padding: 4px 2px;
+}
+.synth-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.synth-desc {
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  margin: 0;
+}
+.synth-opts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.synth-check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.synth-result {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+}
+.synth-output {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--text-primary);
+  max-height: 260px;
+  overflow-y: auto;
 }
 </style>
