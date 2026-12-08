@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -33,13 +32,17 @@ from alberto.api.v1.memory import create_memory_v1_router
 from alberto.api.v1.village_ws import VillageEventBus, create_village_ws_router
 from alberto.core.config import Settings, get_settings
 from alberto.core.db import migrate_control_databases
+from alberto.core.ids import new_ulid
 from alberto.core.logging import get_logger
 from alberto.core.vault import CredentialVault
+from alberto.events.bridge import EventBridge
+from alberto.events.scheduler import DeterministicScheduler
 from alberto.hub.auth import AuthService
 from alberto.hub.event_bus import AgentEvent, AgentEventBus
 from alberto.hub.mesh import MeshHub, RegisteredWorker
 from alberto.launcher.supervisor import WorkerLauncher
 from alberto.provisioning.service import ProvisioningService
+from alberto.stores.control import record_event_dlq
 from alberto.stores.registry import list_agents, register_agent, upsert_llm_endpoint
 
 logger = get_logger(__name__)
@@ -96,7 +99,30 @@ def create_hub_app(
     vault = CredentialVault.from_settings(cfg)
     auth = AuthService(cfg)
     village_bus = VillageEventBus()
-    event_bus = AgentEventBus()
+
+    async def _dlq_sink(
+        ev: AgentEvent,
+        subscriber_id: str,
+        attempts: int,
+        error_type: str,
+        error_message: str,
+    ) -> None:
+        await record_event_dlq(
+            cfg.control_db_path("runtime_state"),
+            dlq_id=new_ulid("dlq"),
+            event_id=ev.event_id,
+            topic=ev.topic,
+            publisher_id=ev.publisher_id,
+            subscriber_id=subscriber_id,
+            correlation_id=ev.correlation_id,
+            causation_id=ev.causation_id,
+            payload=ev.payload,
+            attempts=attempts,
+            error_type=error_type,
+            error_message=error_message,
+        )
+
+    event_bus = AgentEventBus(dlq_sink=_dlq_sink)
     wake_locks: dict[str, asyncio.Lock] = {}
 
     async def _wake_worker(agent_id: str) -> RegisteredWorker | None:
@@ -148,13 +174,17 @@ def create_hub_app(
         fallback=LocalHashEmbeddingProvider(),
     )
     vector = VectorRepository.from_settings(embedder, cfg)
+    # Derive persistent HMAC secret from Vault keyring (stable across restarts)
+    memory_hmac_secret = vault.derive_subkey("alberto-memory-context-v1")
     memory_api = MemoryAPI(
         settings=cfg,
         graph=graph,
         markdown=markdown,
-        hmac_secret=secrets.token_urlsafe(32),
+        hmac_secret=memory_hmac_secret,
         vector_delete_fn=vector.delete_by_source_id,
     )
+    scheduler = DeterministicScheduler.from_settings(cfg)
+    event_bridge = EventBridge.from_settings(cfg)
     retrieval = RetrievalEngine(graph=graph, vector=vector, markdown=markdown)
     graph_minion = GraphMinionService(
         settings=cfg,
@@ -196,6 +226,8 @@ def create_hub_app(
             event_bus.publish(
                 "memory.graph_requested",
                 publisher_id="hub",
+                correlation_id=ev.correlation_id,
+                causation_id=ev.event_id,
                 payload={
                     "text": f"User: {user_msg}\nAssistant ({src_agent}): {bot_reply[:800]}",
                     "source_agent": src_agent,
@@ -212,28 +244,65 @@ def create_hub_app(
             event_bus.publish(
                 "memory.graph_updated",
                 publisher_id="graph-minion",
+                correlation_id=ev.correlation_id,
+                causation_id=ev.event_id,
                 payload={
                     "caller_agent_id": caller,
                     "entities_saved": res["entities_saved"],
                     "facts_saved": res["facts_saved"],
                 },
             )
-            village_bus.publish(
-                "activity.appended",
-                {
-                    "agent_id": "graph-minion",
-                    "summary": (
-                        f"Graph updated: {res['entities_saved']} entities, "
-                        f"{res['facts_saved']} facts"
-                    ),
-                },
-            )
+
+    async def _project_graph_updated(ev: AgentEvent) -> None:
+        entities_saved = int(ev.payload.get("entities_saved") or 0)
+        facts_saved = int(ev.payload.get("facts_saved") or 0)
+        village_bus.publish(
+            "activity.appended",
+            {
+                "agent_id": "graph-minion",
+                "correlation_id": ev.correlation_id,
+                "summary": f"Graph updated: {entities_saved} entities, {facts_saved} facts",
+            },
+        )
+
+    async def _project_agent_alert(ev: AgentEvent) -> None:
+        village_bus.publish(
+            "agent.alert",
+            {
+                "agent_id": ev.publisher_id,
+                "correlation_id": ev.correlation_id,
+                "severity": str(ev.payload.get("severity") or "info"),
+                "summary": str(ev.payload.get("summary") or ""),
+            },
+        )
 
     event_bus.subscribe(
-        "chat.turn_completed", subscriber_id="memory-agent", handler=_on_chat_turn_completed
+        "chat.turn_completed",
+        subscriber_id="memory-agent",
+        handler=_on_chat_turn_completed,
+        timeout_sec=45.0,
+        max_retries=1,
     )
     event_bus.subscribe(
-        "memory.graph_requested", subscriber_id="graph-minion", handler=_on_graph_requested
+        "memory.graph_requested",
+        subscriber_id="graph-minion",
+        handler=_on_graph_requested,
+        timeout_sec=45.0,
+        max_retries=2,
+    )
+    event_bus.subscribe(
+        "memory.graph_updated",
+        subscriber_id="village-projector",
+        handler=_project_graph_updated,
+        timeout_sec=5.0,
+        max_retries=0,
+    )
+    event_bus.subscribe(
+        "agent.alert",
+        subscriber_id="village-projector",
+        handler=_project_agent_alert,
+        timeout_sec=5.0,
+        max_retries=0,
     )
 
     async def _boot_active_workers() -> None:
@@ -264,10 +333,38 @@ def create_hub_app(
 
         await asyncio.gather(*(_boot_one(r) for r in rows))
 
-    async def _idle_reap_loop() -> None:
+    async def _dispatch_scheduled_job(job: dict[str, object]) -> None:
+        title = str(job.get("title") or "Scheduled Job")
+        msg = str(job.get("prompt_or_message") or title)
+        if job.get("action_mode") == "deterministic_notify":
+            event_bus.publish(
+                "agent.alert",
+                publisher_id="hub",
+                payload={"severity": "info", "summary": f"[Schedule] {title}: {msg}"},
+            )
+            return
+        target = str(job.get("target_agent_id") or "")
+        if target and target != "master":
+            await hub.ask_bot(
+                target_agent_id=target,
+                instruction=msg,
+                caller_agent_id="master",
+                caller_role="master",
+                hop_count=0,
+            )
+        else:
+            event_bus.publish(
+                "agent.alert",
+                publisher_id="hub",
+                payload={"severity": "info", "summary": f"[Schedule] {title}: {msg}"},
+            )
+
+    async def _maintenance_loop() -> None:
         while True:
-            await asyncio.sleep(30.0)
+            await asyncio.sleep(15.0)
             try:
+                await hub.sweep_stale_heartbeats()
+                await scheduler.tick_due_jobs(_dispatch_scheduled_job)
                 if launcher is not None and cfg.worker_idle_reap_sec > 0:
                     await hub.reap_idle_workers(
                         idle_sec=float(cfg.worker_idle_reap_sec),
@@ -275,7 +372,7 @@ def create_hub_app(
                     )
                 graph_minion.check_idle_sleep()
             except Exception as exc:  # noqa: BLE001
-                logger.warning("idle_reap_failed", error=str(exc))
+                logger.warning("maintenance_loop_failed", error=str(exc))
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -287,19 +384,17 @@ def create_hub_app(
         await seed_builtin_minions(cfg)
         event_bus.start()
         boot_task: asyncio.Task[None] | None = None
-        reap_task: asyncio.Task[None] | None = None
+        maint_task = asyncio.create_task(_maintenance_loop())
         if launcher is not None:
             boot_task = asyncio.create_task(_boot_active_workers())
-        if cfg.worker_idle_reap_sec > 0:
-            reap_task = asyncio.create_task(_idle_reap_loop())
         try:
             yield
         finally:
             await event_bus.stop()
             if boot_task is not None and not boot_task.done():
                 boot_task.cancel()
-            if reap_task is not None and not reap_task.done():
-                reap_task.cancel()
+            if not maint_task.done():
+                maint_task.cancel()
             graph.close()
             vector.close()
             if launcher is not None:
@@ -314,7 +409,7 @@ def create_hub_app(
     )
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+        allow_origins=cfg.cors_origin_list,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -375,6 +470,7 @@ def create_hub_app(
             memory_api=memory_api,
             retrieval=retrieval,
             event_bus=event_bus,
+            event_bridge=event_bridge,
         )
     )
 

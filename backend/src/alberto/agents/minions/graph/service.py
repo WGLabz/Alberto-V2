@@ -11,11 +11,14 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import SecretStr
 
 from alberto.agents.bots.memory import (
-    CallerScopeToken,
+    DEFAULT_OWNER_SCOPES,
     GraphRepository,
     MemoryAPI,
     SecretBlockedError,
     VectorRepository,
+    canonical_entity_label,
+    default_owner_scope_token,
+    normalize_entity_id,
 )
 from alberto.agents.bots.memory.ops_db import (
     ensure_entity_type_registered,
@@ -23,6 +26,7 @@ from alberto.agents.bots.memory.ops_db import (
 )
 from alberto.core.bot_files import read_bot_prompt_files
 from alberto.core.config import Settings
+from alberto.core.ids import new_ulid
 from alberto.core.logging import get_logger
 from alberto.core.vault import CredentialVault
 from alberto.models.domain.llm import LLMEndpointConfig, LLMProviderType
@@ -34,22 +38,10 @@ logger = get_logger(__name__)
 
 GRAPH_MINION_ID = "graph-minion"
 
-_OWNER_ALIASES = {"user", "me", "i", "we", "owner", "usr_primary"}
-
 _FALLBACK_SYSTEM_PROMPT = (
     "You are Graph Minion, a specialized non-chat Entity-Relationship extraction engine. "
     "Extract durable typed entities and relationships; never store secrets."
 )
-
-
-def _slug_entity_id(raw: str) -> str:
-    cleaned = " ".join(raw.strip().split()).lower()
-    if cleaned in _OWNER_ALIASES:
-        return "owner"
-    slug = "".join(ch if ch.isalnum() else "_" for ch in cleaned).strip("_")
-    while "__" in slug:
-        slug = slug.replace("__", "_")
-    return slug or "entity"
 
 
 async def seed_builtin_minions(settings: Settings) -> None:
@@ -207,13 +199,19 @@ class GraphMinionService:
         """Extract typed E-R graph nodes/edges via graph-minion and emit live Village events."""
         self._working = True
         self._reported_sleeping = False
+        corr_id = new_ulid("cor")
+        pkt_id = new_ulid("pkt")
+        t0 = time.perf_counter()
         self._emit("bot.status_changed", {"agent_id": GRAPH_MINION_ID, "status": "working"})
         self._emit(
             "mesh.message_routed",
             {
+                "packet_id": pkt_id,
+                "correlation_id": corr_id,
                 "from": caller_agent_id,
                 "to": GRAPH_MINION_ID,
                 "label": "Extract E-R",
+                "phase": "sent",
                 "direction": "outbound",
                 "active": True,
             },
@@ -222,7 +220,7 @@ class GraphMinionService:
         saved_facts: list[str] = []
         try:
             existing_entities = self._graph.list_entity_index(
-                authorized_scope_keys={"global:system", "user:usr_primary"},
+                authorized_scope_keys=set(DEFAULT_OWNER_SCOPES),
                 limit=50,
             )
             if existing_entities:
@@ -235,20 +233,15 @@ class GraphMinionService:
                 extraction_input = text
 
             batch = await self._run_llm_extraction(extraction_input)
-            token = CallerScopeToken(
-                caller_role="master",
-                caller_agent_id=GRAPH_MINION_ID,
-                authorized_scope_keys=frozenset({"global:system", "user:usr_primary"}),
-                include_restricted=False,
-            )
+            token = default_owner_scope_token(GRAPH_MINION_ID)
 
             id_map: dict[str, str] = {}
             for ent in batch.entities:
-                eid = _slug_entity_id(ent.id or ent.canonical_name)
+                eid = normalize_entity_id(ent.id or ent.canonical_name)
                 id_map[ent.id] = eid
                 id_map[eid] = eid
                 etype = await ensure_entity_type_registered(self._settings, ent.entity_type)
-                name = "Owner" if eid == "owner" else ent.canonical_name.strip()
+                name = canonical_entity_label(ent.canonical_name, eid)
                 await self._graph.upsert_entity(
                     entity_type=etype,
                     canonical_name=name,
@@ -298,8 +291,8 @@ class GraphMinionService:
                         logger.warning("graph_minion_secret_blocked", subject_id=eid)
 
             for rel in batch.relationships:
-                src_id = id_map.get(rel.source_id, _slug_entity_id(rel.source_id))
-                dst_id = id_map.get(rel.target_id, _slug_entity_id(rel.target_id))
+                src_id = id_map.get(rel.source_id, normalize_entity_id(rel.source_id))
+                dst_id = id_map.get(rel.target_id, normalize_entity_id(rel.target_id))
                 if not src_id or not dst_id or src_id == dst_id:
                     continue
                 norm_pred = await ensure_predicate_registered(self._settings, rel.predicate)
@@ -332,6 +325,20 @@ class GraphMinionService:
                 except SecretBlockedError:
                     logger.warning("graph_minion_secret_blocked", subject_id=src_id)
 
+            self._emit(
+                "mesh.message_routed",
+                {
+                    "packet_id": new_ulid("pkt"),
+                    "correlation_id": corr_id,
+                    "from": GRAPH_MINION_ID,
+                    "to": caller_agent_id,
+                    "label": f"+{len(saved_entities)}E/{len(saved_facts)}F",
+                    "phase": "replied",
+                    "direction": "inbound",
+                    "active": True,
+                    "duration_ms": int(round((time.perf_counter() - t0) * 1000.0)),
+                },
+            )
             return {
                 "ok": True,
                 "minion_id": GRAPH_MINION_ID,
@@ -353,8 +360,11 @@ class GraphMinionService:
             self._emit(
                 "mesh.message_routed",
                 {
+                    "packet_id": pkt_id,
+                    "correlation_id": corr_id,
                     "from": caller_agent_id,
                     "to": GRAPH_MINION_ID,
+                    "phase": "completed",
                     "active": False,
                 },
             )

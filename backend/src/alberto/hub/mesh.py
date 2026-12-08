@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import hmac
 import json
 import time
@@ -171,6 +170,12 @@ class MeshHub:
 
         if expired:
             await mark_workers_offline(self._settings.control_db_path("runtime_state"), expired)
+            if self._on_event is not None:
+                for agent_id in expired:
+                    self._on_event(
+                        "bot.status_changed",
+                        {"agent_id": agent_id, "status": "offline"},
+                    )
         return expired
 
     def _is_worker_fresh_online(self, agent_id: str) -> bool:
@@ -194,6 +199,25 @@ class MeshHub:
             return "online"
         return "sleeping" if self._wake_worker is not None else "offline"
 
+    async def resolve_all_agent_states(
+        self,
+        rows: list[dict[str, Any]],
+        *,
+        graph_minion: Any = None,
+    ) -> list[dict[str, Any]]:
+        """Populate live 'status' across all agent & minion rows in one shared path."""
+        for row in rows:
+            if row.get("category") == "minion":
+                if row.get("lifecycle_status") != "active":
+                    row["status"] = "offline"
+                elif graph_minion is not None:
+                    row["status"] = graph_minion.status
+                else:
+                    row["status"] = "sleeping"
+            else:
+                row["status"] = await self.resolve_agent_state(str(row["id"]))
+        return rows
+
     async def discover_agents(
         self,
         *,
@@ -214,6 +238,8 @@ class MeshHub:
                 status: AgentRoutingState = "detached"
             elif lifecycle == "active" and self._is_worker_fresh_online(agent_id):
                 status = "online"
+            elif lifecycle == "active" and self._wake_worker is not None:
+                status = "sleeping"
             else:
                 status = "offline"
 
@@ -324,6 +350,8 @@ class MeshHub:
             "Authorization": f"Bearer {reg.worker_bearer_token}",
         }
 
+        correlation_id = new_ulid("cor")
+        req_packet_id = new_ulid("pkt")
         if self._on_event is not None:
             clean_label = (
                 "Learning memory…"
@@ -334,9 +362,12 @@ class MeshHub:
             self._on_event(
                 "mesh.message_routed",
                 {
+                    "packet_id": req_packet_id,
+                    "correlation_id": correlation_id,
                     "from": caller_agent_id,
                     "to": target_agent_id,
                     "active": True,
+                    "phase": "sent",
                     "direction": "outbound",
                     "label": short_label,
                 },
@@ -356,6 +387,20 @@ class MeshHub:
                 async with httpx.AsyncClient(timeout=timeout) as cli:
                     resp = await cli.post(f"{reg.base_url}/", json=payload, headers=headers)
         except httpx.TimeoutException:
+            if self._on_event is not None:
+                self._on_event(
+                    "mesh.message_routed",
+                    {
+                        "packet_id": new_ulid("pkt"),
+                        "correlation_id": correlation_id,
+                        "from": target_agent_id,
+                        "to": caller_agent_id,
+                        "active": False,
+                        "phase": "failed",
+                        "direction": "inbound",
+                        "label": "Timeout",
+                    },
+                )
             return {
                 "status": "timeout",
                 "a2a_state": "TASK_STATE_FAILED",
@@ -363,18 +408,22 @@ class MeshHub:
                 "reply": f"{target_agent_id} timed out before finishing the request.",
             }
         else:
+            elapsed_ms = int(round((time.perf_counter() - t0) * 1000.0))
             if self._on_event is not None:
                 self._on_event(
                     "mesh.message_routed",
                     {
+                        "packet_id": new_ulid("pkt"),
+                        "correlation_id": correlation_id,
                         "from": target_agent_id,
                         "to": caller_agent_id,
                         "active": True,
+                        "phase": "replied",
                         "direction": "inbound",
                         "label": "Reply",
+                        "duration_ms": elapsed_ms,
                     },
                 )
-                await asyncio.sleep(1.1)
         finally:
             if self._on_event is not None:
                 self._on_event(
@@ -383,7 +432,14 @@ class MeshHub:
                 )
                 self._on_event(
                     "mesh.message_routed",
-                    {"from": caller_agent_id, "to": target_agent_id, "active": False},
+                    {
+                        "packet_id": req_packet_id,
+                        "correlation_id": correlation_id,
+                        "from": caller_agent_id,
+                        "to": target_agent_id,
+                        "active": False,
+                        "phase": "completed",
+                    },
                 )
 
         resp.raise_for_status()

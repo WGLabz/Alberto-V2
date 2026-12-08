@@ -71,9 +71,11 @@ class Settings(BaseSettings):
     ws_ticket_ttl_sec: int = Field(default=30, ge=5, le=300)
     qr_pair_ttl_sec: int = Field(default=60, ge=15, le=600)
 
-    # OAuth & timezone
+    # OAuth, CORS, webhooks & timezone
     public_callback_url: str = "http://localhost:8000/api/v1/oauth/callback"
     mobile_callback_scheme: str = "butler://oauth/callback"
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    webhook_secret: SecretStr = SecretStr("")
     house_timezone: str = "Asia/Kolkata"
 
     @model_validator(mode="after")
@@ -85,6 +87,10 @@ class Settings(BaseSettings):
         if not self.backup_dir.is_absolute():
             self.backup_dir = (REPO_ROOT / self.backup_dir).resolve()
         return self
+
+    @property
+    def cors_origin_list(self) -> list[str]:
+        return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
     @property
     def control_dir(self) -> Path:

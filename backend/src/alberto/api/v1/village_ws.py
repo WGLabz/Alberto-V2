@@ -23,6 +23,7 @@ VillageEventType = Literal[
     "approval.created",
     "approval.resolved",
     "activity.appended",
+    "agent.alert",
 ]
 
 
@@ -64,6 +65,15 @@ class VillageEventBus:
                 except asyncio.QueueEmpty:
                     pass
         return envelope
+
+    def can_replay_since(self, since_event_id: int) -> bool:
+        """Return True if since_event_id is within the retained ring-buffer window."""
+        if since_event_id <= 0 or since_event_id > self._seq:
+            return False
+        if not self._buffer:
+            return since_event_id == self._seq
+        oldest = int(self._buffer[0]["event_id"])
+        return since_event_id >= oldest - 1
 
     def replay_since(self, since_event_id: int) -> list[dict[str, Any]]:
         """Return buffered events strictly newer than since_event_id."""
@@ -111,21 +121,13 @@ def create_village_ws_router(
         approvals_svc = ApprovalService.from_settings(settings)
         try:
             agent_rows = await repo_list_agents(settings)
-            for row in agent_rows:
-                if row.get("category") == "minion":
-                    if row.get("lifecycle_status") != "active":
-                        row["status"] = "offline"
-                    elif graph_minion is not None:
-                        row["status"] = graph_minion.status
-                    else:
-                        row["status"] = "sleeping"
-                else:
-                    row["status"] = await hub.resolve_agent_state(str(row["id"]))
+            await hub.resolve_all_agent_states(agent_rows, graph_minion=graph_minion)
             approvals = await approvals_svc.list_approvals(status="pending")
 
+            snapshot_seq = bus.latest_event_id
             snapshot = {
                 "v": 1,
-                "event_id": bus.latest_event_id,
+                "event_id": snapshot_seq,
                 "type": "village.snapshot",
                 "ts": _now_iso(),
                 "data": {
@@ -135,8 +137,18 @@ def create_village_ws_router(
             }
             await websocket.send_json(snapshot)
 
-            for missed in bus.replay_since(since_event_id):
-                await websocket.send_json(missed)
+            last_sent_id = snapshot_seq
+            if since_event_id > 0 and since_event_id < snapshot_seq:
+                # Only replay non-state-overwriting telemetry (packets/activity/alerts) or
+                # events newer than since_event_id when caller explicitly asked for delta catch-up.
+                for missed in bus.replay_since(since_event_id):
+                    ev_id = int(missed["event_id"])
+                    if ev_id <= snapshot_seq and missed.get("type") == "bot.status_changed":
+                        # Snapshot already holds the fresher live status; skip stale status flips.
+                        continue
+                    await websocket.send_json(missed)
+                    if ev_id > last_sent_id:
+                        last_sent_id = ev_id
 
             async def _reader() -> None:
                 try:
@@ -148,8 +160,14 @@ def create_village_ws_router(
                     return
 
             async def _writer() -> None:
+                nonlocal last_sent_id
                 while True:
                     event = await queue.get()
+                    ev_id = int(event.get("event_id", 0))
+                    if ev_id > 0 and ev_id <= last_sent_id:
+                        continue
+                    if ev_id > last_sent_id:
+                        last_sent_id = ev_id
                     await websocket.send_json(event)
 
             read_task = asyncio.create_task(_reader())

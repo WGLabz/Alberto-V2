@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends
 
 from alberto.agents.helpers import JSHelperRunner
 from alberto.api.v1.auth import make_require_owner
+from alberto.api.v1.errors import api_error as _api_error
 from alberto.api.v1.village_ws import VillageEventBus
 from alberto.core.config import Settings
-from alberto.core.ids import new_ulid
 from alberto.hub.auth import AuthService
 from alberto.models.api.v1 import (
     HelperCreateRequest,
@@ -30,22 +30,6 @@ from alberto.stores.registry import (
 from alberto.stores.registry import (
     upsert_helper as repo_upsert_helper,
 )
-
-
-def _api_error(
-    status_code: int, code: str, message: str, *, retryable: bool = False
-) -> HTTPException:
-    return HTTPException(
-        status_code=status_code,
-        detail={
-            "error": {
-                "code": code,
-                "message": message,
-                "retryable": retryable,
-                "request_id": new_ulid("req"),
-            }
-        },
-    )
 
 
 def create_helpers_v1_router(

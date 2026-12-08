@@ -10,16 +10,17 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
 from alberto.agents.bots.memory import (
-    CallerScopeToken,
     RetrievalEngine,
+    default_owner_scope_token,
 )
 from alberto.agents.minions import GraphMinionService
 from alberto.api.v1.auth import make_require_owner
+from alberto.api.v1.errors import api_error as _api_error
 from alberto.api.v1.village_ws import VillageEventBus
 from alberto.core.bot_files import read_bot_prompt_files, write_bot_prompt_files
 from alberto.core.config import Settings
@@ -43,8 +44,11 @@ from alberto.models.api.v1 import (
 )
 from alberto.provisioning.service import ProvisioningService
 from alberto.stores.control import (
+    get_event_dlq,
     get_uploaded_file,
     list_activity_delta,
+    list_event_dlq,
+    mark_event_dlq_replayed,
     record_uploaded_file,
 )
 from alberto.stores.registry import (
@@ -86,22 +90,6 @@ class BotPromptFilesRequest(BaseModel):
     skills_md: str | None = None
 
 
-def _api_error(
-    status_code: int, code: str, message: str, *, retryable: bool = False
-) -> HTTPException:
-    return HTTPException(
-        status_code=status_code,
-        detail={
-            "error": {
-                "code": code,
-                "message": message,
-                "retryable": retryable,
-                "request_id": new_ulid("req"),
-            }
-        },
-    )
-
-
 def create_core_v1_router(
     *,
     settings: Settings,
@@ -120,7 +108,14 @@ def create_core_v1_router(
     router = APIRouter(prefix="/api/v1", tags=["v1"])
     require_owner = make_require_owner(auth)
     bg_tasks: dict[str, asyncio.Task[Any]] = {}
-    approvals_svc = ApprovalService.from_settings(settings)
+    approvals_svc = ApprovalService.from_settings(
+        settings,
+        on_event=(
+            (lambda ev_type, data: village_bus.publish(ev_type, data))  # type: ignore[arg-type]
+            if village_bus is not None
+            else None
+        ),
+    )
     scheduler_svc = DeterministicScheduler.from_settings(settings)
 
     @router.get("/health")
@@ -150,16 +145,7 @@ def create_core_v1_router(
         _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
     ) -> dict[str, Any]:
         rows = await repo_list_agents(settings)
-        for row in rows:
-            if row.get("category") == "minion":
-                if row.get("lifecycle_status") != "active":
-                    row["status"] = "offline"
-                elif graph_minion is not None:
-                    row["status"] = graph_minion.status
-                else:
-                    row["status"] = "sleeping"
-            else:
-                row["status"] = await hub.resolve_agent_state(str(row["id"]))
+        await hub.resolve_all_agent_states(rows, graph_minion=graph_minion)
         return {"items": rows}
 
     # --- Disconnect-Safe SSE Chat & Session Catch-up ---
@@ -193,12 +179,7 @@ def create_core_v1_router(
             # Pre-turn memory recall for Butler Master
             if agent_id == "master" and retrieval is not None:
                 try:
-                    owner_tok = CallerScopeToken(
-                        caller_role="master",
-                        caller_agent_id="master",
-                        authorized_scope_keys=frozenset({"global:system", "user:usr_primary"}),
-                        include_restricted=False,
-                    )
+                    owner_tok = default_owner_scope_token("master")
                     mem = await retrieval.retrieve(owner_tok, query=body.message, max_tokens=400)
                     hits = mem.get("items") or mem.get("results") or []
                     lines = [
@@ -690,5 +671,50 @@ def create_core_v1_router(
             )
         except ValueError as exc:
             raise _api_error(422, "INVALID_AGENT_ID", str(exc)) from exc
+
+    @router.get("/system/events/metrics")
+    async def get_event_bus_metrics(
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        if event_bus is None:
+            raise _api_error(503, "EVENT_BUS_UNAVAILABLE", "Event bus is unavailable")
+        return {
+            "event_bus": event_bus.metrics(),
+            "village_latest_event_id": village_bus.latest_event_id if village_bus else 0,
+        }
+
+    @router.get("/system/events/dlq")
+    async def list_event_bus_dlq(
+        include_replayed: bool = False,
+        limit: int = 50,
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        items = await list_event_dlq(
+            settings.control_db_path("runtime_state"),
+            include_replayed=include_replayed,
+            limit=limit,
+        )
+        return {"items": items}
+
+    @router.post("/system/events/dlq/{dlq_id}/replay")
+    async def replay_event_bus_dlq(
+        dlq_id: str,
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        if event_bus is None:
+            raise _api_error(503, "EVENT_BUS_UNAVAILABLE", "Event bus is unavailable")
+        rt_db = settings.control_db_path("runtime_state")
+        entry = await get_event_dlq(rt_db, dlq_id)
+        if entry is None:
+            raise _api_error(404, "DLQ_NOT_FOUND", f"DLQ entry '{dlq_id}' not found")
+        ev = event_bus.publish(
+            str(entry["topic"]),
+            publisher_id="hub",
+            payload=dict(entry.get("payload") or {}),
+            correlation_id=str(entry.get("correlation_id") or ""),
+            causation_id=str(entry.get("event_id") or ""),
+        )
+        await mark_event_dlq_replayed(rt_db, dlq_id)
+        return {"replayed": True, "dlq_id": dlq_id, "event_id": ev.event_id}
 
     return router

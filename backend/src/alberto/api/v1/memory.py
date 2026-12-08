@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from alberto.agents.bots.memory import (
+    DEFAULT_OWNER_SCOPES,
     CallerScopeToken,
     GraphRepository,
     MarkdownManager,
@@ -19,6 +20,7 @@ from alberto.agents.bots.memory import (
     RetrievalEngine,
     SecretBlockedError,
     VectorRepository,
+    default_owner_scope_token,
 )
 from alberto.api.v1.auth import make_require_owner
 from alberto.core.ids import new_ulid
@@ -67,11 +69,10 @@ def create_memory_v1_router(
     require_owner = make_require_owner(auth)
 
     def _owner_token(scopes: list[str] | None = None) -> CallerScopeToken:
-        auth_scopes = frozenset(scopes or ["global:system", "user:usr_primary"])
-        return CallerScopeToken(
+        return default_owner_scope_token(
+            "user:usr_primary",
             caller_role="owner",
-            caller_agent_id="user:usr_primary",
-            authorized_scope_keys=auth_scopes,
+            scopes=scopes if scopes else DEFAULT_OWNER_SCOPES,
             include_restricted=True,
         )
 

@@ -37,13 +37,24 @@ def _iso_utc(dt: datetime) -> str:
 class ApprovalService:
     """Manages durable HITL approvals in automation.db and dispatches signed resumes."""
 
-    def __init__(self, automation_db: Path) -> None:
+    def __init__(
+        self,
+        automation_db: Path,
+        *,
+        on_event: Callable[[str, dict[str, Any]], Any] | None = None,
+    ) -> None:
         self._db = automation_db
+        self._on_event = on_event
 
     @classmethod
-    def from_settings(cls, settings: Settings | None = None) -> ApprovalService:
+    def from_settings(
+        cls,
+        settings: Settings | None = None,
+        *,
+        on_event: Callable[[str, dict[str, Any]], Any] | None = None,
+    ) -> ApprovalService:
         cfg = settings or get_settings()
-        return cls(cfg.control_db_path("automation"))
+        return cls(cfg.control_db_path("automation"), on_event=on_event)
 
     async def create_approval(
         self,
@@ -79,15 +90,24 @@ class ApprovalService:
             expires_at_iso=exp_iso,
         )
 
-        return {
+        record = {
             "id": approval_id,
             "agent_id": agent_id,
             "thread_id": thread_id,
             "tool_name": tool_name,
+            "tool_args": tool_args,
             "tool_args_hash": args_hash,
+            "reason": reason,
             "status": "pending",
             "expires_at": exp_iso,
         }
+        if self._on_event is not None:
+            self._on_event("approval.created", record)
+            self._on_event(
+                "bot.status_changed",
+                {"agent_id": agent_id, "status": "input_required"},
+            )
+        return record
 
     async def list_approvals(self, *, status: str | None = "pending") -> list[dict[str, Any]]:
         return await store_list_approvals(self._db, status=status)

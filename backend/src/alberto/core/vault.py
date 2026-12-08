@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 from collections.abc import Mapping
 from pathlib import Path
@@ -55,6 +57,12 @@ class CredentialVault:
     def _save_keyring(self, payload: Mapping[str, object]) -> None:
         encoded = (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8")
         atomic_write_bytes(self._master_key_path, encoded, mode=0o600)
+
+    def derive_subkey(self, purpose: str) -> str:
+        """Derive a stable, purpose-bound HMAC-SHA256 subkey from the Vault keyring."""
+        active_id, keys = self._load_or_init_keyring()
+        root_key = keys[active_id].encode("utf-8")
+        return hmac.new(root_key, purpose.encode("utf-8"), hashlib.sha256).hexdigest()
 
     @staticmethod
     def _build_multi_fernet(active_key_id: str, keys: dict[str, str]) -> MultiFernet:

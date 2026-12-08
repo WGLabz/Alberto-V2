@@ -198,3 +198,113 @@ async def upsert_worker_instance(
             if conn.in_transaction:
                 await conn.execute("ROLLBACK;")
             raise
+
+
+async def record_event_dlq(
+    rt_db: Path,
+    *,
+    dlq_id: str,
+    event_id: str,
+    topic: str,
+    publisher_id: str,
+    subscriber_id: str,
+    correlation_id: str,
+    causation_id: str,
+    payload: dict[str, Any],
+    attempts: int,
+    error_type: str,
+    error_message: str,
+) -> None:
+    """Persist a failed or backpressure-dropped AgentEventBus delivery to runtime_state.db."""
+    async with open_sqlite(rt_db) as conn:
+        await conn.execute("BEGIN IMMEDIATE;")
+        try:
+            await conn.execute(
+                """
+                INSERT INTO event_bus_dlq(
+                    id, event_id, topic, publisher_id, subscriber_id,
+                    correlation_id, causation_id, payload_json,
+                    attempts, error_type, error_message
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    dlq_id,
+                    event_id,
+                    topic,
+                    publisher_id,
+                    subscriber_id,
+                    correlation_id,
+                    causation_id,
+                    json.dumps(payload),
+                    attempts,
+                    error_type,
+                    error_message[:1000],
+                ),
+            )
+            await conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                await conn.execute("ROLLBACK;")
+            raise
+
+
+async def list_event_dlq(
+    rt_db: Path,
+    *,
+    include_replayed: bool = False,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    """List dead-lettered event bus deliveries (newest first)."""
+    sql = (
+        "SELECT * FROM event_bus_dlq ORDER BY created_at DESC LIMIT ?"
+        if include_replayed
+        else (
+            "SELECT * FROM event_bus_dlq WHERE replayed_at IS NULL "
+            "ORDER BY created_at DESC LIMIT ?"
+        )
+    )
+    async with open_sqlite(rt_db) as conn:
+        async with conn.execute(sql, (max(1, min(limit, 200)),)) as cur:
+            rows = [dict(r) for r in await cur.fetchall()]
+    for r in rows:
+        try:
+            r["payload"] = json.loads(str(r.pop("payload_json", "{}")))
+        except json.JSONDecodeError:
+            r["payload"] = {}
+    return rows
+
+
+async def get_event_dlq(rt_db: Path, dlq_id: str) -> dict[str, Any] | None:
+    """Fetch a single DLQ row by id."""
+    async with open_sqlite(rt_db) as conn:
+        async with conn.execute("SELECT * FROM event_bus_dlq WHERE id = ?", (dlq_id,)) as cur:
+            row = await cur.fetchone()
+    if row is None:
+        return None
+    item = dict(row)
+    try:
+        item["payload"] = json.loads(str(item.pop("payload_json", "{}")))
+    except json.JSONDecodeError:
+        item["payload"] = {}
+    return item
+
+
+async def mark_event_dlq_replayed(rt_db: Path, dlq_id: str) -> bool:
+    """Mark a DLQ entry as replayed."""
+    async with open_sqlite(rt_db) as conn:
+        await conn.execute("BEGIN IMMEDIATE;")
+        try:
+            cur = await conn.execute(
+                """
+                UPDATE event_bus_dlq
+                SET replayed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                WHERE id = ? AND replayed_at IS NULL
+                """,
+                (dlq_id,),
+            )
+            await conn.execute("COMMIT;")
+            return cur.rowcount > 0
+        except Exception:
+            if conn.in_transaction:
+                await conn.execute("ROLLBACK;")
+            raise

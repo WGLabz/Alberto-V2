@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from alberto.agents.bots.memory import (
@@ -15,6 +15,9 @@ from alberto.agents.bots.memory import (
     RetrievalEngine,
     SecretBlockedError,
     VectorRepository,
+    canonical_entity_label,
+    default_owner_scope_token,
+    normalize_entity_id,
 )
 from alberto.agents.bots.memory.ops_db import (
     ensure_entity_type_registered,
@@ -22,6 +25,7 @@ from alberto.agents.bots.memory.ops_db import (
 )
 from alberto.agents.minions import GraphMinionService
 from alberto.core.config import Settings
+from alberto.events.bridge import EventBridge, verify_webhook_signature
 from alberto.hub.event_bus import AgentEventBus, TopicPermissionError
 from alberto.hub.mesh import MeshHub, RegisteredWorker, StarTopologyViolationError
 
@@ -67,6 +71,11 @@ class InternalEventPublishRequest(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
 
 
+class InternalEventDispatchRequest(BaseModel):
+    source: str = Field(..., min_length=1, max_length=64)
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
 def create_internal_router(
     hub: MeshHub,
     *,
@@ -78,6 +87,7 @@ def create_internal_router(
     memory_api: MemoryAPI | None = None,
     retrieval: RetrievalEngine | None = None,
     event_bus: AgentEventBus | None = None,
+    event_bridge: EventBridge | None = None,
 ) -> APIRouter:
     """Build /internal router with worker heartbeat & Master-only /internal/mcp/master."""
     router = APIRouter(prefix="/internal", include_in_schema=False)
@@ -187,13 +197,66 @@ def create_internal_router(
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         return {"accepted": True, "event_id": ev.event_id, "topic": ev.topic}
 
-    def _internal_scope_token(agent_id: str) -> CallerScopeToken:
-        return CallerScopeToken(
-            caller_role="master",
-            caller_agent_id=agent_id,
-            authorized_scope_keys=frozenset({"global:system", "user:usr_primary"}),
-            include_restricted=False,
+    @router.post("/events/dispatch")
+    async def internal_dispatch_event(
+        request: Request,
+        body: InternalEventDispatchRequest,
+        x_hub_signature_256: str | None = Header(default=None),
+        authorization: str | None = Header(default=None),
+    ) -> dict[str, Any]:
+        """Signed webhook / worker event bridge entrypoint evaluating event_rules."""
+        if event_bridge is None:
+            raise HTTPException(status_code=503, detail="Event bridge unavailable")
+        webhook_secret = settings.webhook_secret.get_secret_value() if settings else ""
+        authed = False
+        if authorization and authorization.startswith("Bearer "):
+            authed = hub.verify_hub_token(authorization[7:]) is not None
+        if not authed and webhook_secret:
+            raw_body = await request.body()
+            if not x_hub_signature_256 or not verify_webhook_signature(
+                webhook_secret, raw_body, x_hub_signature_256
+            ):
+                raise HTTPException(status_code=401, detail="Invalid webhook signature")
+            authed = True
+        if not authed:
+            raise HTTPException(
+                status_code=401,
+                detail="Missing worker hub token or configured ALBERTO_WEBHOOK_SECRET signature",
+            )
+
+        async def _notify(rule: dict[str, Any], payload: dict[str, Any]) -> None:
+            if event_bus is not None:
+                event_bus.publish(
+                    "agent.alert",
+                    publisher_id="hub",
+                    payload={
+                        "severity": "info",
+                        "summary": str(rule.get("name") or body.source),
+                        "source": body.source,
+                        "event": payload,
+                    },
+                )
+
+        async def _dispatch_agent(target: str, prompt: str) -> str:
+            res = await hub.ask_bot(
+                target_agent_id=target,
+                instruction=prompt,
+                caller_agent_id="master",
+                caller_role="master",
+                hop_count=0,
+            )
+            return str(res.get("reply") or "")
+
+        outcomes = await event_bridge.process_event(
+            source=body.source,
+            payload=body.payload,
+            notify_fn=_notify,
+            dispatch_agent_fn=_dispatch_agent,
         )
+        return {"source": body.source, "outcomes": outcomes}
+
+    def _internal_scope_token(agent_id: str) -> CallerScopeToken:
+        return default_owner_scope_token(agent_id)
 
     @router.post("/memory/search")
     async def internal_memory_search(
@@ -224,12 +287,8 @@ def create_internal_router(
         raw_subj = " ".join(body.subject.strip().split())
         if not raw_subj:
             return {"status": "error", "error": "subject is required"}
-        subj_id = (
-            "owner"
-            if raw_subj.lower() in {"user", "me", "i", "we", "owner", "usr_primary"}
-            else "".join(c if c.isalnum() else "_" for c in raw_subj.lower()).strip("_") or "entity"
-        )
-        subj_label = "Owner" if subj_id == "owner" else raw_subj
+        subj_id = normalize_entity_id(raw_subj)
+        subj_label = canonical_entity_label(raw_subj, subj_id)
         try:
             stype = await ensure_entity_type_registered(settings, body.subject_type or "Person")
             await graph.upsert_entity(
@@ -242,16 +301,11 @@ def create_internal_router(
             obj_id = ""
             if body.object_name.strip():
                 raw_obj = " ".join(body.object_name.strip().split())
-                obj_id = (
-                    "owner"
-                    if raw_obj.lower() in {"user", "me", "i", "we", "owner", "usr_primary"}
-                    else "".join(c if c.isalnum() else "_" for c in raw_obj.lower()).strip("_")
-                    or "entity"
-                )
+                obj_id = normalize_entity_id(raw_obj)
                 otype = await ensure_entity_type_registered(settings, body.object_type or "Concept")
                 await graph.upsert_entity(
                     entity_type=otype,
-                    canonical_name="Owner" if obj_id == "owner" else raw_obj,
+                    canonical_name=canonical_entity_label(raw_obj, obj_id),
                     scope="global",
                     owner_id="system",
                     entity_id=obj_id,
