@@ -87,6 +87,22 @@ def create_memory_v1_router(
             max_tokens=max_tokens,
         )
 
+    @router.get("/graph")
+    async def get_knowledge_graph(
+        as_of: str | None = None,
+        entity_id: str | None = None,
+        scope: str = "global:system,user:usr_primary",
+        include_historical: bool = True,
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        scopes = {s.strip() for s in scope.split(",") if s.strip()}
+        return graph.get_graph_snapshot(
+            authorized_scope_keys=scopes,
+            as_of=as_of,
+            entity_id=entity_id,
+            include_historical=include_historical,
+        )
+
     @router.get("/entities/{entity_id}")
     async def get_entity(
         entity_id: str,
@@ -144,6 +160,28 @@ def create_memory_v1_router(
                 }
                 for d in docs
             ]
+        }
+
+    @router.get("/documents/{rel_path:path}")
+    async def get_document(
+        rel_path: str,
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        try:
+            doc = markdown.read_document(rel_path)
+        except PathTraversalError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if doc is None:
+            raise HTTPException(status_code=404, detail=f"Document '{rel_path}' not found")
+        return {
+            "doc_id": doc.doc_id,
+            "rel_path": doc.rel_path,
+            "title": doc.title,
+            "scope": doc.scope,
+            "owner_id": doc.owner_id,
+            "body": doc.body,
+            "tags": list(doc.frontmatter.get("tags") or []),
+            "content_hash": doc.content_hash,
         }
 
     @router.put("/documents/{doc_id}")

@@ -32,6 +32,7 @@ async def register_agent(
     builtin: bool = False,
     category: str = "general",
     summary: str = "",
+    avatar_style: str = "cottage_default",
     tags: list[str] | None = None,
     capabilities: list[str] | None = None,
     trust_zone: TrustZone = "trusted_local",
@@ -54,9 +55,9 @@ async def register_agent(
                 """
                 INSERT OR IGNORE INTO agents(
                     id, name, role, kind, builtin, lifecycle_status,
-                    category, tags_json, capabilities_json, summary,
+                    category, tags_json, capabilities_json, summary, avatar_style,
                     trust_zone, allow_shell, allow_host_fs, active_runtime_version
-                ) VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, 1)
+                ) VALUES (?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, 1)
                 """,
                 (
                     agent_id,
@@ -68,6 +69,7 @@ async def register_agent(
                     json.dumps(tags or []),
                     json.dumps(capabilities or []),
                     summary,
+                    avatar_style,
                     trust_zone,
                     1 if allow_shell else 0,
                     1 if allow_host_fs else 0,
@@ -278,7 +280,7 @@ async def list_specialist_agents(reg_db: Path) -> list[dict[str, Any]]:
             """
             SELECT id, name, category, tags_json, capabilities_json, summary, lifecycle_status
             FROM agents
-            WHERE role = 'specialist' AND lifecycle_status != 'archived'
+            WHERE role = 'specialist' AND category != 'minion' AND lifecycle_status != 'archived'
             ORDER BY id ASC
             """
         ) as cur:

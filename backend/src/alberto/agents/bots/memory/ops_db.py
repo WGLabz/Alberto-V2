@@ -99,18 +99,88 @@ async def seed_baseline_type_registry(settings: Settings) -> None:
             raise
 
 
+_ENTITY_TYPE_SYNONYMS: dict[str, str] = {
+    "human": "Person",
+    "user": "Person",
+    "individual": "Person",
+    "contact": "Person",
+    "family": "Person",
+    "city": "Place",
+    "country": "Place",
+    "location": "Place",
+    "room": "Place",
+    "address": "Place",
+    "company": "Organization",
+    "team": "Organization",
+    "org": "Organization",
+    "employer": "Organization",
+    "app": "Tool",
+    "library": "Tool",
+    "software": "Tool",
+    "setting": "Preference",
+    "habit": "Preference",
+}
+
+
+async def ensure_entity_type_registered(settings: Settings, entity_type: str) -> str:
+    """Normalize synonym/PascalCase and idempotently register entity_type in type_registry."""
+    raw = entity_type.strip()
+    if not raw:
+        return "Concept"
+    low = raw.lower()
+    if low in _ENTITY_TYPE_SYNONYMS:
+        canonical = _ENTITY_TYPE_SYNONYMS[low]
+    else:
+        matched_base = next(
+            (name for name, _ in BASELINE_ENTITY_TYPES if name.lower() == low),
+            None,
+        )
+        if matched_base is not None:
+            canonical = matched_base
+        else:
+            parts = [
+                p
+                for p in "".join(c if c.isalnum() else " " for c in raw).split()
+                if p
+            ]
+            canonical = "".join(p[:1].upper() + p[1:] for p in parts) or "Concept"
+
+    meta_db = memory_ops_db_path(settings, "meta")
+    async with open_sqlite(meta_db, secure_file=True) as conn:
+        await conn.execute("BEGIN IMMEDIATE;")
+        try:
+            await conn.execute(
+                """
+                INSERT OR IGNORE INTO type_registry(
+                    kind, name, description, cardinality_mode, status, version
+                ) VALUES (
+                    'entity_type', ?, 'Auto-registered entity type', 'multi_active', 'active', 1
+                )
+                """,
+                (canonical,),
+            )
+            await conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                await conn.execute("ROLLBACK;")
+            raise
+    return canonical
+
+
 async def ensure_predicate_registered(
     settings: Settings,
     predicate: str,
     *,
     cardinality_mode: str = "multi_active",
 ) -> str:
-    """Normalize and idempotently register a predicate in type_registry."""
-    clean = "".join(c if c.isalnum() or c == "_" else "_" for c in predicate.strip().lower()).strip(
+    """Normalize to UPPER_SNAKE_CASE and idempotently register a predicate in type_registry."""
+    clean = "".join(c if c.isalnum() or c == "_" else "_" for c in predicate.strip().upper()).strip(
         "_"
     )
+    while "__" in clean:
+        clean = clean.replace("__", "_")
     if not clean:
-        clean = "remembered_fact"
+        clean = "REMEMBERED_FACT"
     meta_db = memory_ops_db_path(settings, "meta")
     async with open_sqlite(meta_db, secure_file=True) as conn:
         await conn.execute("BEGIN IMMEDIATE;")

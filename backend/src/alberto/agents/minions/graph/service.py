@@ -1,0 +1,340 @@
+"""Hub-hosted Graph Minion: non-chat, configurable-LLM structured E-R extractor."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from typing import Any
+
+from langchain_core.messages import HumanMessage, SystemMessage
+from pydantic import SecretStr
+
+from alberto.agents.bots.memory import (
+    CallerScopeToken,
+    GraphRepository,
+    MemoryAPI,
+    SecretBlockedError,
+    VectorRepository,
+)
+from alberto.agents.bots.memory.ops_db import (
+    ensure_entity_type_registered,
+    ensure_predicate_registered,
+)
+from alberto.core.bot_files import read_bot_prompt_files
+from alberto.core.config import Settings
+from alberto.core.logging import get_logger
+from alberto.core.vault import CredentialVault
+from alberto.models.domain.llm import LLMEndpointConfig, LLMProviderType
+from alberto.models.llm.extraction import GraphExtractionBatch
+from alberto.stores.registry import fetch_agent_boot_records, register_agent
+from alberto.worker.model_factory import ModelFactory
+
+logger = get_logger(__name__)
+
+GRAPH_MINION_ID = "graph-minion"
+
+_OWNER_ALIASES = {"user", "me", "i", "we", "owner", "usr_primary"}
+
+_FALLBACK_SYSTEM_PROMPT = (
+    "You are Graph Minion, a specialized non-chat Entity-Relationship extraction engine. "
+    "Extract durable typed entities and relationships; never store secrets."
+)
+
+
+def _slug_entity_id(raw: str) -> str:
+    cleaned = " ".join(raw.strip().split()).lower()
+    if cleaned in _OWNER_ALIASES:
+        return "owner"
+    slug = "".join(ch if ch.isalnum() else "_" for ch in cleaned).strip("_")
+    while "__" in slug:
+        slug = slug.replace("__", "_")
+    return slug or "entity"
+
+
+async def seed_builtin_minions(settings: Settings) -> None:
+    """Idempotently register built-in Hub-hosted Minions in registry.db."""
+    await register_agent(
+        agent_id=GRAPH_MINION_ID,
+        name="Graph Minion",
+        role="specialist",
+        kind="llm_agent",
+        builtin=True,
+        category="minion",
+        avatar_style="minion",
+        tags=["minion", "no_chat", "graph", "extraction"],
+        capabilities=["er_extraction", "graph_builder"],
+        summary="Non-chat background Minion extracting typed Entities & Relationships into Memory.",
+        trust_zone="trusted_local",
+        runtime_type="langgraph_agent",
+        settings=settings,
+    )
+
+
+class GraphMinionService:
+    """Executes structured E-R graph extraction using graph-minion's configured LLM & prompt.md."""
+
+    def __init__(
+        self,
+        *,
+        settings: Settings,
+        vault: CredentialVault,
+        graph: GraphRepository,
+        memory_api: MemoryAPI,
+        vector: VectorRepository,
+        on_event: Callable[[str, dict[str, Any]], Any] | None = None,
+        extractor_fn: Callable[[str, str], Any] | None = None,
+    ) -> None:
+        self._settings = settings
+        self._vault = vault
+        self._graph = graph
+        self._memory_api = memory_api
+        self._vector = vector
+        self._on_event = on_event
+        self._extractor_fn = extractor_fn
+
+    def _emit(self, ev_type: str, data: dict[str, Any]) -> None:
+        if self._on_event is not None:
+            self._on_event(ev_type, data)
+
+    def _load_system_prompt(self) -> str:
+        files = read_bot_prompt_files(GRAPH_MINION_ID, settings=self._settings)
+        parts = [p.strip() for p in (files["prompt_md"], files["skills_md"]) if p and p.strip()]
+        return "\n\n".join(parts) if parts else _FALLBACK_SYSTEM_PROMPT
+
+    async def _resolve_llm_config(self) -> LLMEndpointConfig:
+        reg_db = self._settings.control_db_path("registry")
+        records = await fetch_agent_boot_records(
+            reg_db, GRAPH_MINION_ID, self._settings.default_llm_endpoint_id
+        )
+        if records is None:
+            return LLMEndpointConfig(
+                endpoint_id=self._settings.default_llm_endpoint_id,
+                provider_type=self._settings.default_llm_provider,  # type: ignore[arg-type]
+                model_name=self._settings.default_llm_model,
+                base_url=self._settings.default_llm_base_url,
+                api_key=self._settings.default_llm_api_key,
+            )
+
+        rt = records["runtime"]
+        ep_row = records["endpoint"]
+        endpoint_id = str(records["endpoint_id"])
+        if ep_row is not None:
+            provider_type: LLMProviderType = ep_row["provider_type"]
+            base_url = ep_row["base_url"]
+            model_name = str(
+                rt["model_name"] or ep_row["default_model"] or self._settings.default_llm_model
+            )
+        else:
+            provider_type = "openai_compatible"
+            base_url = self._settings.default_llm_base_url
+            model_name = str(rt["model_name"] or self._settings.default_llm_model)
+
+        llm_secret = await self._vault.get_secret("llm_provider", endpoint_id, "LLM_API_KEY")
+        if llm_secret is None and endpoint_id == self._settings.default_llm_endpoint_id:
+            llm_secret = self._settings.default_llm_api_key.get_secret_value()
+        model_params = json.loads(str(rt["model_params_json"] or "{}"))
+        return LLMEndpointConfig(
+            endpoint_id=endpoint_id,
+            provider_type=provider_type,
+            model_name=model_name,
+            base_url=base_url,
+            api_key=SecretStr(llm_secret) if llm_secret else None,
+            model_params=model_params,
+            read_timeout_sec=30.0,
+        )
+
+    async def _run_llm_extraction(self, text: str) -> GraphExtractionBatch:
+        system_prompt = self._load_system_prompt()
+        if self._extractor_fn is not None:
+            res = self._extractor_fn(system_prompt, text)
+            if hasattr(res, "__await__"):
+                res = await res
+            return (
+                res
+                if isinstance(res, GraphExtractionBatch)
+                else GraphExtractionBatch.model_validate(res)
+            )
+
+        cfg = await self._resolve_llm_config()
+        model = ModelFactory.build_chat_model(cfg)
+        structured = model.with_structured_output(GraphExtractionBatch, method="json_schema")
+        raw = await structured.ainvoke(
+            [
+                SystemMessage(content=system_prompt),
+                HumanMessage(content=text),
+            ]
+        )
+        return (
+            raw
+            if isinstance(raw, GraphExtractionBatch)
+            else GraphExtractionBatch.model_validate(raw)
+        )
+
+    async def extract_and_persist(
+        self,
+        *,
+        caller_agent_id: str,
+        text: str,
+    ) -> dict[str, Any]:
+        """Extract typed E-R graph nodes/edges via graph-minion and emit live Village events."""
+        self._emit("bot.status_changed", {"agent_id": GRAPH_MINION_ID, "status": "working"})
+        self._emit(
+            "mesh.message_routed",
+            {
+                "from": caller_agent_id,
+                "to": GRAPH_MINION_ID,
+                "label": "Extract E-R",
+                "direction": "outbound",
+                "active": True,
+            },
+        )
+        saved_entities: list[str] = []
+        saved_facts: list[str] = []
+        try:
+            existing_entities = self._graph.list_entity_index(
+                authorized_scope_keys={"global:system", "user:usr_primary"},
+                limit=50,
+            )
+            if existing_entities:
+                ent_lines = "\n".join(
+                    f"- {e['id']} ({e['entity_type']}): {e['canonical_name']}"
+                    for e in existing_entities
+                )
+                extraction_input = f"Existing Entities:\n{ent_lines}\n\nInput:\n{text}"
+            else:
+                extraction_input = text
+
+            batch = await self._run_llm_extraction(extraction_input)
+            token = CallerScopeToken(
+                caller_role="master",
+                caller_agent_id=GRAPH_MINION_ID,
+                authorized_scope_keys=frozenset({"global:system", "user:usr_primary"}),
+                include_restricted=False,
+            )
+
+            id_map: dict[str, str] = {}
+            for ent in batch.entities:
+                eid = _slug_entity_id(ent.id or ent.canonical_name)
+                id_map[ent.id] = eid
+                id_map[eid] = eid
+                etype = await ensure_entity_type_registered(self._settings, ent.entity_type)
+                name = "Owner" if eid == "owner" else ent.canonical_name.strip()
+                await self._graph.upsert_entity(
+                    entity_type=etype,
+                    canonical_name=name,
+                    scope="global",
+                    owner_id="system",
+                    entity_id=eid,
+                    summary=ent.summary,
+                )
+                saved_entities.append(eid)
+
+                # Store unary entity attributes directly on this entity (object_id="")
+                if ent.attributes:
+                    attr_pred = await ensure_predicate_registered(
+                        self._settings, "HAS_PROPERTY", cardinality_mode="multi_active"
+                    )
+                for attr in ent.attributes:
+                    clean_attr = attr.strip()
+                    if not clean_attr:
+                        continue
+                    try:
+                        res = await self._memory_api.update_memory_fact(
+                            token,
+                            subject_id=eid,
+                            object_id="",
+                            predicate=attr_pred,
+                            statement=clean_attr,
+                            scope="global",
+                            owner_id="system",
+                            source_tier=2,
+                            confidence=0.9,
+                        )
+                        await self._vector.upsert(
+                            vec_id=f"vec_{res.fact_id}",
+                            source_id=res.fact_id,
+                            source_kind="fact",
+                            scope_key="global:system",
+                            document_text=f"{name}: {clean_attr}",
+                            metadata={
+                                "subject_id": eid,
+                                "object_id": "",
+                                "predicate": attr_pred,
+                                "source_tier": 2,
+                            },
+                        )
+                        saved_facts.append(res.fact_id)
+                    except SecretBlockedError:
+                        logger.warning("graph_minion_secret_blocked", subject_id=eid)
+
+            for rel in batch.relationships:
+                src_id = id_map.get(rel.source_id, _slug_entity_id(rel.source_id))
+                dst_id = id_map.get(rel.target_id, _slug_entity_id(rel.target_id))
+                if not src_id or not dst_id or src_id == dst_id:
+                    continue
+                norm_pred = await ensure_predicate_registered(self._settings, rel.predicate)
+                try:
+                    res = await self._memory_api.update_memory_fact(
+                        token,
+                        subject_id=src_id,
+                        object_id=dst_id,
+                        predicate=norm_pred,
+                        statement=rel.statement,
+                        scope="global",
+                        owner_id="system",
+                        source_tier=2,
+                        confidence=rel.confidence,
+                    )
+                    await self._vector.upsert(
+                        vec_id=f"vec_{res.fact_id}",
+                        source_id=res.fact_id,
+                        source_kind="fact",
+                        scope_key="global:system",
+                        document_text=rel.statement,
+                        metadata={
+                            "subject_id": src_id,
+                            "object_id": dst_id,
+                            "predicate": norm_pred,
+                            "source_tier": 2,
+                        },
+                    )
+                    saved_facts.append(res.fact_id)
+                except SecretBlockedError:
+                    logger.warning("graph_minion_secret_blocked", subject_id=src_id)
+
+            return {
+                "ok": True,
+                "minion_id": GRAPH_MINION_ID,
+                "entities_saved": len(saved_entities),
+                "facts_saved": len(saved_facts),
+            }
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("graph_minion_failed", caller=caller_agent_id, error=str(exc))
+            return {
+                "ok": False,
+                "minion_id": GRAPH_MINION_ID,
+                "entities_saved": len(saved_entities),
+                "facts_saved": len(saved_facts),
+                "error": str(exc),
+            }
+        finally:
+            self._emit(
+                "mesh.message_routed",
+                {
+                    "from": caller_agent_id,
+                    "to": GRAPH_MINION_ID,
+                    "active": False,
+                },
+            )
+            self._emit("bot.status_changed", {"agent_id": GRAPH_MINION_ID, "status": "online"})
+
+    async def extract_from_turn(
+        self,
+        *,
+        caller_agent_id: str,
+        user_msg: str,
+        bot_reply: str,
+    ) -> dict[str, Any]:
+        """Extract durable E-R memories from a completed chat turn."""
+        snippet = f"User: {user_msg}\nAssistant ({caller_agent_id}): {bot_reply[:800]}"
+        return await self.extract_and_persist(caller_agent_id=caller_agent_id, text=snippet)

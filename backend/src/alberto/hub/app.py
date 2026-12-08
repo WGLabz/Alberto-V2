@@ -23,6 +23,7 @@ from alberto.agents.bots.memory import (
     migrate_memory_ops,
 )
 from alberto.agents.helpers import JSHelperRunner, seed_builtin_helpers
+from alberto.agents.minions import GraphMinionService, seed_builtin_minions
 from alberto.api.internal.router import create_internal_router
 from alberto.api.v1.auth import create_auth_router
 from alberto.api.v1.core import create_core_v1_router
@@ -120,6 +121,14 @@ def create_hub_app(
         vector_delete_fn=vector.delete_by_source_id,
     )
     retrieval = RetrievalEngine(graph=graph, vector=vector, markdown=markdown)
+    graph_minion = GraphMinionService(
+        settings=cfg,
+        vault=vault,
+        graph=graph,
+        memory_api=memory_api,
+        vector=vector,
+        on_event=lambda ev_type, data: village_bus.publish(ev_type, data),  # type: ignore[arg-type]
+    )
 
     async def _boot_active_workers() -> None:
         if launcher is None:
@@ -127,7 +136,7 @@ def create_hub_app(
         rows = await list_agents(cfg)
 
         async def _boot_one(row: dict[str, object]) -> None:
-            if row.get("lifecycle_status") != "active":
+            if row.get("lifecycle_status") != "active" or row.get("category") == "minion":
                 return
             aid = str(row["id"])
             role = "master" if row.get("role") == "master" else "specialist"
@@ -153,6 +162,7 @@ def create_hub_app(
         await seed_default_control_records(cfg)
         await seed_builtin_browser_agent(cfg)
         await seed_builtin_helpers(cfg)
+        await seed_builtin_minions(cfg)
         boot_task: asyncio.Task[None] | None = None
         if launcher is not None:
             boot_task = asyncio.create_task(_boot_active_workers())
@@ -194,6 +204,7 @@ def create_hub_app(
             http_client=http_client,
             village_bus=village_bus,
             retrieval=retrieval,
+            graph_minion=graph_minion,
         )
     )
     app.include_router(
@@ -217,7 +228,18 @@ def create_hub_app(
             village_bus=village_bus,
         )
     )
-    app.include_router(create_internal_router(hub))
+    app.include_router(
+        create_internal_router(
+            hub,
+            settings=cfg,
+            graph_minion=graph_minion,
+            graph=graph,
+            markdown=markdown,
+            vector=vector,
+            memory_api=memory_api,
+            retrieval=retrieval,
+        )
+    )
 
     # Expose services on app.state for tests & runtime inspection
     app.state.settings = cfg
@@ -228,4 +250,5 @@ def create_hub_app(
     app.state.village_bus = village_bus
     app.state.launcher = launcher
     app.state.helper_runner = js_runner
+    app.state.graph_minion = graph_minion
     return app

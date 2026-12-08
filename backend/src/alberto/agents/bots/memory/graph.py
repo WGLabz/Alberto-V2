@@ -153,6 +153,10 @@ CREATE TABLE IF NOT EXISTS EXTRACTED_FROM (
 """
 
 
+def _normalize_statement(text: str) -> str:
+    return " ".join(text.strip().lower().split())
+
+
 def compute_fact_fingerprint(
     *,
     scope: str,
@@ -161,20 +165,24 @@ def compute_fact_fingerprint(
     predicate: str,
     object_id: str,
     value_json: str,
+    statement: str = "",
 ) -> str:
-    payload = json.dumps(
-        {
-            "scope": scope,
-            "owner_id": owner_id,
-            "subject_id": subject_id,
-            "predicate": predicate,
-            "object_id": object_id,
-            "value_json": value_json,
-        },
+    payload: dict[str, str] = {
+        "scope": scope,
+        "owner_id": owner_id,
+        "subject_id": subject_id,
+        "predicate": predicate,
+        "object_id": object_id,
+        "value_json": value_json,
+    }
+    if not object_id and not value_json and statement:
+        payload["statement_norm"] = _normalize_statement(statement)
+    raw = json.dumps(
+        payload,
         sort_keys=True,
         separators=(",", ":"),
     )
-    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 
 def _iso_now(dt: datetime | None = None) -> str:
@@ -206,6 +214,41 @@ class GraphRepository:
         self._conn.row_factory = sqlite3.Row
         self._conn.executescript(_SQLITE_GRAPH_DDL)
         self._conn.commit()
+        self.deduplicate_active_facts()
+
+    def deduplicate_active_facts(self) -> int:
+        """Remove exact duplicate active facts sharing (scope, owner, subject, predicate, stmt)."""
+        rows = self._conn.execute(
+            """
+            SELECT id, scope, owner_id, subject_id, predicate, object_id, value_json, statement
+            FROM Fact
+            WHERE status = 'active'
+            ORDER BY source_tier ASC, recorded_at ASC
+            """
+        ).fetchall()
+        seen: set[tuple[str, str, str, str, str, str, str]] = set()
+        dup_ids: list[str] = []
+        for r in rows:
+            key = (
+                str(r["scope"]),
+                str(r["owner_id"]),
+                str(r["subject_id"]),
+                str(r["predicate"]),
+                str(r["object_id"] or ""),
+                str(r["value_json"] or ""),
+                _normalize_statement(str(r["statement"] or "")),
+            )
+            if key in seen:
+                dup_ids.append(str(r["id"]))
+            else:
+                seen.add(key)
+        for did in dup_ids:
+            self._conn.execute("DELETE FROM ABOUT_SUBJECT WHERE fact_id = ?", (did,))
+            self._conn.execute("DELETE FROM ABOUT_OBJECT WHERE fact_id = ?", (did,))
+            self._conn.execute("DELETE FROM Fact WHERE id = ?", (did,))
+        if dup_ids:
+            self._conn.commit()
+        return len(dup_ids)
 
     @classmethod
     def from_settings(cls, settings: Settings | None = None) -> GraphRepository:
@@ -315,7 +358,39 @@ class GraphRepository:
             predicate=predicate,
             object_id=object_id,
             value_json=value_json,
+            statement=statement,
         )
+
+        # Idempotent deduplication: if an identical active fact already exists, update in place
+        norm_stmt = _normalize_statement(statement)
+        active_matches = self._conn.execute(
+            """
+            SELECT id, fact_fingerprint, statement, confidence, source_tier
+            FROM Fact
+            WHERE subject_id = ? AND predicate = ? AND scope = ? AND owner_id = ?
+              AND status = 'active'
+            ORDER BY source_tier ASC, recorded_at ASC
+            """,
+            (subject_id, predicate, scope, owner_id),
+        ).fetchall()
+        for existing in active_matches:
+            same_fp = str(existing["fact_fingerprint"]) == fp and bool(object_id or value_json)
+            same_stmt = _normalize_statement(str(existing["statement"])) == norm_stmt
+            if same_fp or same_stmt:
+                existing_id = str(existing["id"])
+                best_conf = max(float(existing["confidence"]), float(confidence))
+                best_tier = min(int(existing["source_tier"]), int(source_tier))
+                self._conn.execute(
+                    "UPDATE Fact SET confidence = ?, source_tier = ?, fact_fingerprint = ? "
+                    "WHERE id = ?",
+                    (best_conf, best_tier, fp, existing_id),
+                )
+                self._conn.commit()
+                return FactWriteResult(
+                    fact_id=existing_id,
+                    status="active",
+                    fact_fingerprint=fp,
+                )
 
         superseded_ids: list[str] = []
         conflict_ids: list[str] = []
@@ -573,4 +648,208 @@ class GraphRepository:
             **dict(row),
             "facts": [dict(f) for f in facts],
             "related": [dict(r) for r in related],
+        }
+
+    def list_entity_index(
+        self,
+        *,
+        authorized_scope_keys: set[str],
+        limit: int = 50,
+    ) -> list[dict[str, str]]:
+        """Return compact active entity catalog (id, canonical_name, entity_type) for reuse."""
+        rows = self._conn.execute(
+            "SELECT id, canonical_name, entity_type, scope, owner_id "
+            "FROM Entity WHERE status = 'active' ORDER BY updated_at DESC LIMIT ?",
+            (limit,),
+        ).fetchall()
+        out: list[dict[str, str]] = []
+        for r in rows:
+            if f"{r['scope']}:{r['owner_id']}" not in authorized_scope_keys:
+                continue
+            out.append(
+                {
+                    "id": str(r["id"]),
+                    "canonical_name": str(r["canonical_name"]),
+                    "entity_type": str(r["entity_type"]),
+                }
+            )
+        return out
+
+    def get_graph_snapshot(
+        self,
+        *,
+        authorized_scope_keys: set[str],
+        as_of: str | None = None,
+        entity_id: str | None = None,
+        include_historical: bool = True,
+        limit_entities: int = 80,
+        limit_facts: int = 200,
+    ) -> dict[str, Any]:
+        """Return interactive knowledge graph nodes, edges, facts, and bi-temporal timeline."""
+        ent_rows = self._conn.execute(
+            "SELECT id, entity_type, canonical_name, summary, scope, owner_id, status "
+            "FROM Entity WHERE status = 'active' ORDER BY updated_at DESC LIMIT ?",
+            (limit_entities,),
+        ).fetchall()
+        entities_by_id: dict[str, dict[str, Any]] = {}
+        for r in ent_rows:
+            if f"{r['scope']}:{r['owner_id']}" not in authorized_scope_keys:
+                continue
+            entities_by_id[str(r["id"])] = {
+                "id": str(r["id"]),
+                "label": str(r["canonical_name"]),
+                "entity_type": str(r["entity_type"]),
+                "summary": str(r["summary"] or ""),
+                "fact_count": 0,
+                "active_fact_count": 0,
+            }
+
+        fact_rows = self._conn.execute(
+            "SELECT id, predicate, subject_id, object_id, statement, status, "
+            "source_tier, confidence, valid_from, valid_to, recorded_at, superseded_at, "
+            "scope, owner_id FROM Fact ORDER BY recorded_at DESC LIMIT ?",
+            (limit_facts,),
+        ).fetchall()
+
+        timeline_set: set[str] = set()
+        scoped_facts: list[dict[str, Any]] = []
+        for r in fact_rows:
+            if f"{r['scope']}:{r['owner_id']}" not in authorized_scope_keys:
+                continue
+            fdict = dict(r)
+            for ts_key in ("recorded_at", "valid_from", "superseded_at"):
+                val = fdict.get(ts_key)
+                if val:
+                    timeline_set.add(str(val))
+            scoped_facts.append(fdict)
+
+        def _effective_start(fact: dict[str, Any]) -> str:
+            return str(fact.get("valid_from") or fact.get("recorded_at") or "")
+
+        def _is_active_at(fact: dict[str, Any], ts: str | None) -> bool:
+            if ts is None:
+                return str(fact["status"]) in ("active", "disputed")
+            start = _effective_start(fact)
+            if start and start > ts:
+                return False
+            v_to = str(fact.get("valid_to") or "")
+            if v_to and v_to <= ts:
+                return False
+            if not v_to:
+                sup = str(fact.get("superseded_at") or "")
+                if sup and sup <= ts:
+                    return False
+            return True
+
+        filtered_facts: list[dict[str, Any]] = []
+        for fact in scoped_facts:
+            start = _effective_start(fact)
+            if as_of is not None and start and start > as_of:
+                continue
+            active_now = _is_active_at(fact, as_of)
+            if not include_historical and not active_now:
+                continue
+            fact_out = {
+                "id": str(fact["id"]),
+                "predicate": str(fact["predicate"]),
+                "subject_id": str(fact["subject_id"]),
+                "object_id": str(fact["object_id"] or ""),
+                "statement": str(fact["statement"]),
+                "status": str(fact["status"]),
+                "source_tier": int(fact["source_tier"]),
+                "confidence": float(fact["confidence"]),
+                "valid_from": fact["valid_from"],
+                "valid_to": fact["valid_to"],
+                "recorded_at": str(fact["recorded_at"]),
+                "superseded_at": fact["superseded_at"],
+                "active_at_as_of": active_now,
+            }
+            filtered_facts.append(fact_out)
+
+            # Ensure synthetic nodes exist for facts whose subject/object lacks an Entity row
+            for nid in (fact_out["subject_id"], fact_out["object_id"]):
+                if nid and nid not in entities_by_id:
+                    entities_by_id[nid] = {
+                        "id": nid,
+                        "label": nid,
+                        "entity_type": "Concept",
+                        "summary": "",
+                        "fact_count": 0,
+                        "active_fact_count": 0,
+                    }
+
+        # Aggregate edges from RELATED + entity-to-entity facts
+        edge_map: dict[tuple[str, str, str], dict[str, Any]] = {}
+        rel_rows = self._conn.execute(
+            "SELECT src_entity_id, dst_entity_id, predicate, scope, owner_id, active_fact_count "
+            "FROM RELATED LIMIT 250"
+        ).fetchall()
+        for r in rel_rows:
+            if f"{r['scope']}:{r['owner_id']}" not in authorized_scope_keys:
+                continue
+            src = str(r["src_entity_id"])
+            dst = str(r["dst_entity_id"])
+            pred = str(r["predicate"])
+            if src in entities_by_id and dst in entities_by_id:
+                edge_map[(src, dst, pred)] = {
+                    "id": f"e:{src}:{pred}:{dst}",
+                    "source": src,
+                    "target": dst,
+                    "predicate": pred,
+                    "fact_count": int(r["active_fact_count"]),
+                    "active": as_of is None,
+                }
+
+        for fact in filtered_facts:
+            subj = fact["subject_id"]
+            obj = fact["object_id"]
+            if subj in entities_by_id:
+                entities_by_id[subj]["fact_count"] += 1
+                if fact["active_at_as_of"]:
+                    entities_by_id[subj]["active_fact_count"] += 1
+            if subj and obj and subj in entities_by_id and obj in entities_by_id:
+                key = (subj, obj, fact["predicate"])
+                if key not in edge_map:
+                    edge_map[key] = {
+                        "id": f"e:{subj}:{fact['predicate']}:{obj}",
+                        "source": subj,
+                        "target": obj,
+                        "predicate": fact["predicate"],
+                        "fact_count": 0,
+                        "active": False,
+                    }
+                edge_map[key]["fact_count"] = max(edge_map[key]["fact_count"], 1)
+                if fact["active_at_as_of"]:
+                    edge_map[key]["active"] = True
+
+        # Optional 1-hop neighborhood filter
+        if entity_id:
+            neighbor_ids = {entity_id}
+            for e in edge_map.values():
+                if e["source"] == entity_id:
+                    neighbor_ids.add(e["target"])
+                elif e["target"] == entity_id:
+                    neighbor_ids.add(e["source"])
+            filtered_facts = [
+                f
+                for f in filtered_facts
+                if f["subject_id"] in neighbor_ids or f["object_id"] in neighbor_ids
+            ]
+            nodes = [n for nid, n in entities_by_id.items() if nid in neighbor_ids]
+            edges = [
+                e
+                for e in edge_map.values()
+                if e["source"] in neighbor_ids and e["target"] in neighbor_ids
+            ]
+        else:
+            nodes = list(entities_by_id.values())
+            edges = list(edge_map.values())
+
+        return {
+            "as_of": as_of,
+            "entity_id": entity_id,
+            "nodes": nodes,
+            "edges": edges,
+            "facts": filtered_facts,
+            "timeline_points": sorted(timeline_set),
         }

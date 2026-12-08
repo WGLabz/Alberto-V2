@@ -7,6 +7,21 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field
 
+from alberto.agents.bots.memory import (
+    CallerScopeToken,
+    GraphRepository,
+    MarkdownManager,
+    MemoryAPI,
+    RetrievalEngine,
+    SecretBlockedError,
+    VectorRepository,
+)
+from alberto.agents.bots.memory.ops_db import (
+    ensure_entity_type_registered,
+    ensure_predicate_registered,
+)
+from alberto.agents.minions import GraphMinionService
+from alberto.core.config import Settings
 from alberto.hub.mesh import MeshHub, RegisteredWorker, StarTopologyViolationError
 
 
@@ -16,7 +31,47 @@ class MasterToolCallRequest(BaseModel):
     hop_count: int = Field(default=0, ge=0)
 
 
-def create_internal_router(hub: MeshHub) -> APIRouter:
+class GraphMinionInvokeRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=16000)
+
+
+class InternalMemorySearchRequest(BaseModel):
+    query: str
+    include_historical: bool = False
+    max_tokens: int = 1200
+
+
+class InternalMemoryFactRequest(BaseModel):
+    subject: str
+    predicate: str
+    statement: str
+    subject_type: str = "Person"
+    object_name: str = ""
+    object_type: str = "Concept"
+
+
+class InternalMemoryNoteRequest(BaseModel):
+    rel_path: str
+    title: str
+    body: str
+
+
+class InternalMemoryForgetRequest(BaseModel):
+    fact_id: str
+    reason: str = "user_requested"
+
+
+def create_internal_router(
+    hub: MeshHub,
+    *,
+    settings: Settings | None = None,
+    graph_minion: GraphMinionService | None = None,
+    graph: GraphRepository | None = None,
+    markdown: MarkdownManager | None = None,
+    vector: VectorRepository | None = None,
+    memory_api: MemoryAPI | None = None,
+    retrieval: RetrievalEngine | None = None,
+) -> APIRouter:
     """Build /internal router with worker heartbeat & Master-only /internal/mcp/master."""
     router = APIRouter(prefix="/internal", include_in_schema=False)
 
@@ -78,5 +133,163 @@ def create_internal_router(hub: MeshHub) -> APIRouter:
         except StarTopologyViolationError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         return {"tool": "ask_bot", "result": result}
+
+    @router.post("/minions/graph/extract")
+    async def invoke_graph_minion(
+        body: GraphMinionInvokeRequest,
+        caller: RegisteredWorker = Depends(_require_worker),  # noqa: B008
+    ) -> dict[str, Any]:
+        """Hub-mediated E-R graph extraction usable by Butler or any Bot (zero bot-to-bot)."""
+        if graph_minion is None:
+            raise HTTPException(status_code=503, detail="Graph Minion service unavailable")
+        return await graph_minion.extract_and_persist(
+            caller_agent_id=caller.agent_id,
+            text=body.text,
+        )
+
+    def _internal_scope_token(agent_id: str) -> CallerScopeToken:
+        return CallerScopeToken(
+            caller_role="master",
+            caller_agent_id=agent_id,
+            authorized_scope_keys=frozenset({"global:system", "user:usr_primary"}),
+            include_restricted=False,
+        )
+
+    @router.post("/memory/search")
+    async def internal_memory_search(
+        body: InternalMemorySearchRequest,
+        caller: RegisteredWorker = Depends(_require_worker),  # noqa: B008
+    ) -> dict[str, Any]:
+        if retrieval is None:
+            raise HTTPException(status_code=503, detail="Memory retrieval unavailable")
+        return await retrieval.retrieve(
+            _internal_scope_token(caller.agent_id),
+            query=body.query,
+            include_historical=body.include_historical,
+            max_tokens=body.max_tokens,
+        )
+
+    @router.post("/memory/facts")
+    async def internal_memory_remember_fact(
+        body: InternalMemoryFactRequest,
+        caller: RegisteredWorker = Depends(_require_worker),  # noqa: B008
+    ) -> dict[str, Any]:
+        if (
+            settings is None
+            or graph is None
+            or memory_api is None
+            or vector is None
+        ):
+            raise HTTPException(status_code=503, detail="Memory store unavailable")
+        raw_subj = " ".join(body.subject.strip().split())
+        if not raw_subj:
+            return {"status": "error", "error": "subject is required"}
+        subj_id = (
+            "owner"
+            if raw_subj.lower() in {"user", "me", "i", "we", "owner", "usr_primary"}
+            else "".join(c if c.isalnum() else "_" for c in raw_subj.lower()).strip("_") or "entity"
+        )
+        subj_label = "Owner" if subj_id == "owner" else raw_subj
+        try:
+            stype = await ensure_entity_type_registered(settings, body.subject_type or "Person")
+            await graph.upsert_entity(
+                entity_type=stype,
+                canonical_name=subj_label,
+                scope="global",
+                owner_id="system",
+                entity_id=subj_id,
+            )
+            obj_id = ""
+            if body.object_name.strip():
+                raw_obj = " ".join(body.object_name.strip().split())
+                obj_id = (
+                    "owner"
+                    if raw_obj.lower() in {"user", "me", "i", "we", "owner", "usr_primary"}
+                    else "".join(c if c.isalnum() else "_" for c in raw_obj.lower()).strip("_")
+                    or "entity"
+                )
+                otype = await ensure_entity_type_registered(settings, body.object_type or "Concept")
+                await graph.upsert_entity(
+                    entity_type=otype,
+                    canonical_name="Owner" if obj_id == "owner" else raw_obj,
+                    scope="global",
+                    owner_id="system",
+                    entity_id=obj_id,
+                )
+            norm_pred = await ensure_predicate_registered(settings, body.predicate)
+            res = await memory_api.update_memory_fact(
+                _internal_scope_token(caller.agent_id),
+                subject_id=subj_id,
+                object_id=obj_id,
+                predicate=norm_pred,
+                statement=body.statement,
+                scope="global",
+                owner_id="system",
+                source_tier=1,
+                confidence=0.95,
+            )
+            await vector.upsert(
+                vec_id=f"vec_{res.fact_id}",
+                source_id=res.fact_id,
+                source_kind="fact",
+                scope_key="global:system",
+                document_text=body.statement,
+                metadata={
+                    "subject_id": subj_id,
+                    "object_id": obj_id,
+                    "predicate": norm_pred,
+                    "source_tier": 1,
+                },
+            )
+            return {
+                "status": "saved",
+                "fact_id": res.fact_id,
+                "subject_id": subj_id,
+                "object_id": obj_id,
+                "predicate": norm_pred,
+                "statement": body.statement,
+            }
+        except SecretBlockedError as exc:
+            return {"status": "blocked_secret", "error": str(exc)}
+
+    @router.post("/memory/notes")
+    async def internal_memory_save_note(
+        body: InternalMemoryNoteRequest,
+        _caller: RegisteredWorker = Depends(_require_worker),  # noqa: B008
+    ) -> dict[str, Any]:
+        if markdown is None or vector is None:
+            raise HTTPException(status_code=503, detail="Markdown store unavailable")
+        doc = markdown.write_document(
+            body.rel_path,
+            title=body.title,
+            scope="global",
+            owner_id="system",
+            body=body.body,
+        )
+        await vector.upsert(
+            vec_id=f"vec_{doc.doc_id}",
+            source_id=doc.doc_id,
+            source_kind="markdown",
+            scope_key="global:system",
+            document_text=f"{doc.title}\n{doc.body}",
+            metadata={"rel_path": doc.rel_path, "source_tier": 2},
+        )
+        return {"status": "saved", "doc_id": doc.doc_id, "rel_path": doc.rel_path}
+
+    @router.post("/memory/forget")
+    async def internal_memory_forget(
+        body: InternalMemoryForgetRequest,
+        caller: RegisteredWorker = Depends(_require_worker),  # noqa: B008
+    ) -> dict[str, Any]:
+        if memory_api is None:
+            raise HTTPException(status_code=503, detail="Memory API unavailable")
+        return await memory_api.delete_memory(
+            _internal_scope_token(caller.agent_id),
+            target_id=body.fact_id,
+            target_kind="fact",
+            scope="global",
+            owner_id="system",
+            reason=body.reason,
+        )
 
     return router

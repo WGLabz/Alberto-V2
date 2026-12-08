@@ -13,6 +13,7 @@ from alberto.core.config import Settings
 from alberto.hub.approvals import ApprovalService
 from alberto.hub.auth import AuthError, AuthService
 from alberto.hub.mesh import MeshHub
+from alberto.stores.registry import list_agents as repo_list_agents
 
 VillageEventType = Literal[
     "village.snapshot",
@@ -108,7 +109,14 @@ def create_village_ws_router(
         queue = bus.subscribe()
         approvals_svc = ApprovalService.from_settings(settings)
         try:
-            agents = await hub.discover_agents(include_unavailable=True)
+            agent_rows = await repo_list_agents(settings)
+            for row in agent_rows:
+                if row.get("category") == "minion":
+                    row["status"] = (
+                        "online" if row.get("lifecycle_status") == "active" else "offline"
+                    )
+                else:
+                    row["status"] = await hub.resolve_agent_state(str(row["id"]))
             approvals = await approvals_svc.list_approvals(status="pending")
 
             snapshot = {
@@ -117,7 +125,7 @@ def create_village_ws_router(
                 "type": "village.snapshot",
                 "ts": _now_iso(),
                 "data": {
-                    "agents": [{"id": a.agent_id, **a.model_dump()} for a in agents],
+                    "agents": agent_rows,
                     "pending_approvals": approvals,
                 },
             }

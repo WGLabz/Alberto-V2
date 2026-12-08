@@ -18,6 +18,7 @@ from alberto.agents.bots.memory import (
     CallerScopeToken,
     RetrievalEngine,
 )
+from alberto.agents.minions import GraphMinionService
 from alberto.api.v1.auth import make_require_owner
 from alberto.api.v1.village_ws import VillageEventBus
 from alberto.core.bot_files import read_bot_prompt_files, write_bot_prompt_files
@@ -111,6 +112,7 @@ def create_core_v1_router(
     http_client: httpx.AsyncClient | None = None,
     village_bus: VillageEventBus | None = None,
     retrieval: RetrievalEngine | None = None,
+    graph_minion: GraphMinionService | None = None,
 ) -> APIRouter:
     """Create shared /api/v1 core router."""
     router = APIRouter(prefix="/api/v1", tags=["v1"])
@@ -127,24 +129,31 @@ def create_core_v1_router(
         while True:
             sess_id, src_agent, user_msg, bot_reply = await observer_queue.get()
             try:
-                if hub.get_registered("memory-agent") is None:
-                    continue
-                obs_prompt = (
-                    "[Conversation Observer]\n"
-                    f"Source Agent: {src_agent}\n"
-                    f"User: {user_msg}\n"
-                    f"Assistant: {bot_reply[:800]}\n\n"
-                    "Evaluate if any durable fact or preference is worth remembering. "
-                    "Use remember_fact or save_note if yes; otherwise reply NO_MEMORY."
-                )
-                await hub.ask_bot(
-                    target_agent_id="memory-agent",
-                    instruction=obs_prompt,
-                    caller_agent_id="master",
-                    caller_role="master",
-                    hop_count=0,
-                    context_id=f"obs_{sess_id}",
-                )
+                if hub.get_registered("memory-agent") is not None:
+                    obs_prompt = (
+                        "[Conversation Observer]\n"
+                        f"Source Agent: {src_agent}\n"
+                        f"User: {user_msg}\n"
+                        f"Assistant: {bot_reply[:800]}\n\n"
+                        "Evaluate if any durable fact, entity, or preference is worth storing. "
+                        "If worth storing in the Knowledge Graph, call extract_to_graph(text) "
+                        "so Graph Minion extracts typed nodes & edges. Use save_note for "
+                        "narrative notes, or reply NO_MEMORY if trivial."
+                    )
+                    await hub.ask_bot(
+                        target_agent_id="memory-agent",
+                        instruction=obs_prompt,
+                        caller_agent_id="master",
+                        caller_role="master",
+                        hop_count=0,
+                        context_id=f"obs_{sess_id}",
+                    )
+                elif graph_minion is not None:
+                    await graph_minion.extract_from_turn(
+                        caller_agent_id=src_agent,
+                        user_msg=user_msg,
+                        bot_reply=bot_reply,
+                    )
             except Exception as exc:  # noqa: BLE001
                 logger.warning("memory_observer_failed", error=type(exc).__name__)
             finally:
@@ -155,7 +164,7 @@ def create_core_v1_router(
     ) -> None:
         if src_agent == "memory-agent" or len(user_msg.strip()) < 15:
             return
-        if hub.get_registered("memory-agent") is None:
+        if graph_minion is None and hub.get_registered("memory-agent") is None:
             return
         if not observer_worker_ref or observer_worker_ref[0].done():
             observer_worker_ref[:] = [asyncio.create_task(_memory_observer_loop())]
@@ -192,7 +201,10 @@ def create_core_v1_router(
     ) -> dict[str, Any]:
         rows = await repo_list_agents(settings)
         for row in rows:
-            row["status"] = await hub.resolve_agent_state(str(row["id"]))
+            if row.get("category") == "minion":
+                row["status"] = "online" if row.get("lifecycle_status") == "active" else "offline"
+            else:
+                row["status"] = await hub.resolve_agent_state(str(row["id"]))
         return {"items": rows}
 
     # --- Disconnect-Safe SSE Chat & Session Catch-up ---

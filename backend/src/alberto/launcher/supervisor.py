@@ -125,15 +125,20 @@ def _builtin_browser_mcp_config(data_dir: Path) -> MCPServerConfig | None:
     )
 
 
-def _builtin_memory_mcp_config(data_dir: Path) -> MCPServerConfig | None:
+def _builtin_memory_mcp_config(
+    data_dir: Path, *, hub_url: str | None = None
+) -> MCPServerConfig | None:
     mcp_script = Path(__file__).resolve().parents[3] / "mcps" / "memory-mcp" / "server.py"
     if not mcp_script.is_file():
         return None
+    args = [str(mcp_script), "--data-dir", str(data_dir.resolve())]
+    if hub_url:
+        args.extend(["--hub-url", hub_url])
     return MCPServerConfig(
         server_id="memory-mcp",
         transport="stdio",
         command=sys.executable,
-        args=[str(mcp_script), "--data-dir", str(data_dir.resolve())],
+        args=args,
     )
 
 
@@ -308,7 +313,9 @@ class WorkerLauncher:
                     ]
 
         if agent_id == "memory-agent" and not mcp_servers:
-            memory_cfg = _builtin_memory_mcp_config(self._settings.data_dir)
+            memory_cfg = _builtin_memory_mcp_config(
+                self._settings.data_dir, hub_url=self._hub_url
+            )
             if memory_cfg is not None:
                 mcp_servers.append(memory_cfg)
                 if tool_permissions is None:
@@ -320,7 +327,7 @@ class WorkerLauncher:
                             quarantined=False,
                         ),
                         ToolPermission(
-                            tool_name="remember_fact",
+                            tool_name="extract_to_graph",
                             enabled=True,
                             requires_approval=False,
                             quarantined=False,
