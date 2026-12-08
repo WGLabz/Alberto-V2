@@ -16,5 +16,5 @@ description: Frontend Vue 3, Global CSS Variables, and reusable component rules 
 ## 2. Thin Client & API Contract
 - Zero client-side business logic, permission enforcement, or direct connections to worker ports or SQLite.
 - Generate TypeScript API types directly from `/api/v1/openapi.json` (`npm run gen:api` -> `src/api/schema.d.ts`).
-- 2D Bot Village uses **`@vue-flow/core`** + pure 2D SVG/CSS animations (zero WebGL/3D engines, no MiniMap, mail-packet animation strictly during active `mesh.message_routed` delegation).
+- 3D Bot Village (`src/village3d/`) uses lazy-loaded **Three.js** procedural low-poly geometry with adaptive frame pacing, on-demand Hide/Show 3D Eco mode (0% GPU when hidden/backgrounded), and pluggable `PropRegistry` props; keep `src/village/` 2D primitives intact until fully retired.
 - Place all UI unit & Playwright tests in `../tests/ui/{unit,e2e}/`.
