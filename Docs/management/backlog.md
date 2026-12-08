@@ -19,7 +19,7 @@
 ### Priority `P1` — High-Value Near-Term Additions (Slot into Phase 1–3 Once Core Runs)
 - [ ] **`BKL-01` Built-In Provider Presets:** Turnkey Marketplace templates for Google Calendar, Gmail, GitHub, Notion, CalDAV/IMAP, and optional Home Assistant.
 - [ ] **`BKL-02` Neural Reranker Option in `memory-agent`:** Optional hook calling Mac mini oMLX `POST /v1/rerank` on top-20 hybrid candidates if RRF precision needs a boost on long research notes.
-- [ ] **`BKL-03` Worker Idle-Reap Mode:** Optional idle timeout (`ALBERTO_WORKER_IDLE_REAP_SEC`) stopping rarely used specialist workers after `30m` idle and waking them transparently on next A2A request (`<2.5s`).
+- [x] **`BKL-03` Worker Idle-Reap Mode:** Optional idle timeout (`ALBERTO_WORKER_IDLE_REAP_SEC`, default `300s` = 5 min + lazy cold-start sleep for specialists & minions) stopping idle specialist workers and waking them transparently on next A2A/chat request while showing `sleeping` (`zzz`) in Village UI.
 - [ ] **`BKL-04` Docker Compose / Linux Multi-UID Launcher Privilege Drop (`infra/`):** Because `infra/entrypoint.sh` currently drops to `butler-control` (`1001`) before starting `alberto.hub`, `launcher` cannot `setuid` child workers to `1002`/`1003` inside the container. Solve cleanly for Linux prod via either a minimal root-owned `launcher` supervisor (or `s6-overlay`) that spawns `hub` (`1001`), `memory-agent` (`1002`), and specialist workers (`1003`) with exact `0600`/`0700` isolation.
 
 ### Priority `P2` — Deferred / Icebox (Explicitly Out of MVP Scope per YAGNI)

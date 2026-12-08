@@ -106,6 +106,8 @@ sequenceDiagram
 |---|---|---|
 | `GET /api/v1/memory/search` | Hybrid / filtered search across authorized scopes (`?q=&scope=&intent=&include_historical=`) | Slim cards + `score_breakdown` |
 | `GET /api/v1/memory/graph` | Bi-temporal Knowledge Graph snapshot (`?as_of=&entity_id=&scope=&include_historical=`) returning typed `nodes`, `edges`, `facts`, and `timeline_points` | Powers Interactive Graph & Timeline Explorer |
+| `GET /api/v1/memory/vectors` | Embedding model metadata, counts by kind (`fact`/`markdown`), and source-linked vector entries (`vec_id`, `source_id`, `dims`) | Powers Memory `Vectors` tab & Settings status |
+| `PUT /api/v1/memory/embeddings/config` | Update runtime embedding `base_url`, `model_name`, and `dimensions` (pair with `rebuild-vectors`) | Configurable in Settings (`/settings`) |
 | `GET /api/v1/memory/entities/{id}` | Entity detail + active `Fact`s + `RELATED` neighbors + supersession timeline | Powers Mobile/Web Timeline view |
 | `POST /api/v1/memory/facts` | Create/deduplicate durable fact (optional `object_id` link) | Idempotent on normalized statement |
 | `POST /api/v1/memory/facts/{id}/correct` | Submit explicit Tier 1 correction or resolve `CONFLICTS_WITH` dispute (`update_memory`) | Synchronous commit |
@@ -125,6 +127,8 @@ sequenceDiagram
 | `POST /api/v1/helpers` / `PUT /{id}` / `DELETE /{id}` | Create, update, or archive custom JS helpers (OOB helpers protected `403`) | Stored in `registry.db` |
 | `POST /api/v1/helpers/{id}/run` | Execute helper in zero-permission Deno sandbox (`2s` timeout, `64 MB` V8 cap) | Emits `helper.invoked` on Village WS |
 | `POST /internal/minions/graph/extract` | Internal Hub-mediated structured E-R extraction via `graph-minion` (worker `hub_token`) | Emits ephemeral Village edge from caller -> `graph-minion` |
+| `POST /internal/events/publish` | Internal Hub `AgentEventBus` publish (`{topic, payload}`, worker `hub_token`, ACL-enforced) | Drives async reactive subscribers (`chat.turn_completed`, `memory.graph_requested`, `memory.graph_updated`, `agent.alert`) |
+| `POST /internal/memory/{search,facts,notes,forget}` | Single-writer Hub memory proxy used by `memory-mcp` (prevents multi-process vector/SQLite locking) | Worker `hub_token` authenticated |
 
 ---
 
