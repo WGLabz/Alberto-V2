@@ -17,7 +17,13 @@ import {
 import { resolveTimeOfDay } from '../../../ui/src/village3d/engine/LightingTheme';
 import { VehicleManager } from '../../../ui/src/village3d/entities/VehicleManager';
 import { AgentActor } from '../../../ui/src/village3d/entities/AgentActor';
-import { BISTRO_DOOR_POS, BISTRO_SEATS, PLAYGROUND_POS, PLAYGROUND_SPOTS } from '../../../ui/src/village3d/props/CommunityProp';
+import {
+  BISTRO_DOOR_POS,
+  BISTRO_SEATS,
+  PLAYGROUND_POS,
+  PLAYGROUND_SPOTS,
+  computeAnalogClockAngles,
+} from '../../../ui/src/village3d/props/CommunityProp';
 import Village3DMap from '../../../ui/src/village3d/Village3DMap.vue';
 
 vi.mock('vue-router', () => ({
@@ -75,6 +81,17 @@ describe('3D Agents Village (Linear Boulevard + Real-Time Sky + Eco Mode)', () =
     expect(resolveTimeOfDay('auto', new Date(2026, 0, 1, 18, 15)).phase).toBe('dusk');
     expect(resolveTimeOfDay('auto', new Date(2026, 0, 1, 22, 30)).phase).toBe('night');
     expect(resolveTimeOfDay('dusk').phase).toBe('dusk');
+
+    // Watchtower analog clock hand angles (clockwise negative Z rotation)
+    const threeOClock = computeAnalogClockAngles(new Date(2026, 0, 1, 3, 0, 0, 0));
+    expect(threeOClock.hourZ).toBeCloseTo(-Math.PI / 2, 5);
+    expect(threeOClock.minuteZ).toBeCloseTo(0, 5);
+    expect(threeOClock.secondZ).toBeCloseTo(0, 5);
+
+    const sixThirty = computeAnalogClockAngles(new Date(2026, 0, 1, 18, 30, 15, 0));
+    expect(sixThirty.minuteZ).toBeCloseTo(-Math.PI - (15 / 3600) * Math.PI * 2, 4);
+    expect(sixThirty.secondZ).toBeCloseTo(-Math.PI / 2, 5);
+    expect(sixThirty.hourZ).toBeCloseTo(-((6.5 + 15 / 3600) / 12) * Math.PI * 2, 4);
   });
 
   it('Village3DMap supports on-demand Hide 3D eco roster and emits select/chat', async () => {
