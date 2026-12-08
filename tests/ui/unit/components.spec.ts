@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import ApprovalCard from '../../../ui/src/components/base/ApprovalCard.vue';
+import BotVillageMap from '../../../ui/src/village/BotVillageMap.vue';
 import VillageNode from '../../../ui/src/village/VillageNode.vue';
 import { mapApiErrorMessage } from '../../../ui/src/composables/useApi';
 import { useUiStore } from '../../../ui/src/stores/ui';
@@ -101,6 +102,44 @@ describe('Alberto v2 Web UI Primitives & Village', () => {
 
     expect(wrapper.text()).toContain('MINION');
     expect(wrapper.find('.chat-chip').exists()).toBe(false);
+  });
+
+  it('BotVillageMap mounts cleanly with master, specialists, minions, and active packets', () => {
+    const wrapper = mount(BotVillageMap, {
+      props: {
+        agents: [
+          { id: 'master', name: 'Butler Master', role: 'master', status: 'online' },
+          { id: 'memory-agent', name: 'Memory Agent', role: 'specialist', category: 'memory', status: 'sleeping' },
+          { id: 'graph-minion', name: 'Graph Minion', role: 'specialist', category: 'minion', status: 'sleeping' },
+        ],
+        pendingAgentIds: new Set<string>(),
+        activePackets: {
+          pkt_1: {
+            packetId: 'pkt_1',
+            correlationId: 'cor_1',
+            from: 'master',
+            to: 'memory-agent',
+            label: 'Recall',
+            direction: 'outbound',
+            phase: 'sent',
+            ts: Date.now(),
+            expiresAt: Date.now() + 2000,
+          },
+        },
+      },
+      global: {
+        stubs: {
+          VueFlow: true,
+          Background: true,
+          Controls: true,
+          RouterLink: true,
+        },
+      },
+    });
+
+    expect(wrapper.text()).toContain('ALBERTO HQ');
+    expect(wrapper.text()).toContain('1 online');
+    expect(wrapper.text()).toContain('2 sleeping');
   });
 
   it('useUiStore defaults to dark theme & collapsed sidebar and toggles [data-theme]', () => {

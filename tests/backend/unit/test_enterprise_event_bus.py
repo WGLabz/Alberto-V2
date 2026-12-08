@@ -209,3 +209,26 @@ def test_event_bus_metrics_and_dlq_endpoints(tmp_path: Path) -> None:
         dlq_res = client.get("/api/v1/system/events/dlq", headers=headers)
         assert dlq_res.status_code == 200
         assert dlq_res.json()["items"] == []
+
+
+@pytest.mark.asyncio
+async def test_discover_agents_accepts_sleeping_state(tmp_path: Path) -> None:
+    cfg = Settings(data_dir=tmp_path / "data")
+    await migrate_control_databases(cfg)
+    from alberto.stores.registry import register_agent
+
+    await register_agent(
+        agent_id="lazy-bot",
+        name="Lazy Bot",
+        role="specialist",
+        category="utility",
+        settings=cfg,
+    )
+
+    async def _dummy_wake(_agent_id: str) -> None:
+        return None
+
+    hub = MeshHub(cfg, wake_worker=_dummy_wake)
+    found = await hub.discover_agents(include_unavailable=True)
+    by_id = {a.agent_id: a for a in found}
+    assert by_id["lazy-bot"].status == "sleeping"
