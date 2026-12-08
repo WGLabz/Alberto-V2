@@ -5,7 +5,8 @@ import BaseBadge from '@/components/base/BaseBadge.vue';
 import BaseButton from '@/components/base/BaseButton.vue';
 import BaseCard from '@/components/base/BaseCard.vue';
 import BaseDrawer from '@/components/base/BaseDrawer.vue';
-import BotVillageMap from '@/village/BotVillageMap.vue';
+import Village3DMap from '@/village3d/Village3DMap.vue';
+import type { HelperSummary } from '@/village3d/types';
 import ChatView from '@/views/ChatView.vue';
 import { useApi } from '@/composables/useApi';
 import { useUiStore } from '@/stores/ui';
@@ -25,6 +26,7 @@ const ui = useUiStore();
 const ws = useVillageWs();
 
 const agents = ref<VillageAgent[]>([]);
+const helpers = ref<HelperSummary[]>([]);
 const pendingAgentIds = ref<Set<string>>(new Set());
 const endpoints = ref<LlmEndpoint[]>([]);
 const models = ref<string[]>([]);
@@ -76,12 +78,14 @@ function focusChatWith(agent: VillageAgent) {
 async function loadBootstrap() {
   loading.value = true;
   try {
-    const [agentRes, boot, eps] = await Promise.all([
+    const [agentRes, boot, eps, helperRes] = await Promise.all([
       request<{ items: VillageAgent[] }>('/api/v1/agents'),
       request<{ pending_approvals: Array<{ agent_id: string }> }>('/api/v1/bootstrap'),
       request<{ items: LlmEndpoint[] }>('/api/v1/llm-endpoints'),
+      request<{ items: HelperSummary[] }>('/api/v1/helpers').catch(() => ({ items: [] })),
     ]);
     agents.value = agentRes.items;
+    helpers.value = helperRes.items ?? [];
     pendingAgentIds.value = new Set(boot.pending_approvals.map((a) => a.agent_id));
     endpoints.value = eps.items;
     if (eps.items.length > 0 && !selectedEndpointId.value) {
@@ -249,9 +253,10 @@ onUnmounted(() => {
     <!-- Right Pane: Live Interactive Bot Village -->
     <div class="pane village-pane">
       <div v-if="loading" class="skeleton" style="width: 100%; height: 100%" />
-      <BotVillageMap
+      <Village3DMap
         v-else
         :agents="liveAgents"
+        :helpers="helpers"
         :pending-agent-ids="livePendingAgentIds"
         :active-packets="ws.activePackets.value"
         @select="openDrawer"

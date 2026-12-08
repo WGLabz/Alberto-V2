@@ -1,0 +1,318 @@
+import * as THREE from 'three';
+import { createVehicleMesh, type VehicleKind, type VehicleRig } from './VehicleFactory';
+import type { Vec3Tuple } from '../types';
+
+export type ParkingZone =
+  | 'dock'
+  | 'office'
+  | 'bistro'
+  | 'bakery'
+  | 'bookshop'
+  | 'playground'
+  | 'home'
+  | 'in_use';
+
+export interface ParkingSlotSpec {
+  x: number;
+  y: number;
+  z: number;
+  rotationY: number;
+}
+
+export const PARKING_ZONES: Record<Exclude<ParkingZone, 'in_use' | 'home'>, readonly ParkingSlotSpec[]> = {
+  // Mobility Dock bays at (-2.5, 0, 2.25) — exact alignment with CommunityProp dock bay guides
+  dock: [
+    { x: -3.35, y: 0.08, z: 2.27, rotationY: 0 },
+    { x: -2.75, y: 0.08, z: 2.27, rotationY: 0 },
+    { x: -2.15, y: 0.08, z: 2.27, rotationY: 0 },
+    { x: -1.65, y: 0.08, z: 2.27, rotationY: 0 },
+  ],
+  // Central Office HQ front curb bike/scooter racks flanking the entrance steps
+  office: [
+    { x: -2.22, y: 0.06, z: -1.05, rotationY: Math.PI },
+    { x: -1.78, y: 0.06, z: -1.05, rotationY: Math.PI },
+    { x: 1.78, y: 0.06, z: -1.05, rotationY: Math.PI },
+    { x: 2.22, y: 0.06, z: -1.05, rotationY: Math.PI },
+  ],
+  // Bistro curb parking outside the front path
+  bistro: [
+    { x: 9.0, y: 0.02, z: 2.0, rotationY: Math.PI },
+    { x: 9.45, y: 0.02, z: 2.0, rotationY: Math.PI },
+    { x: 12.25, y: 0.02, z: 2.0, rotationY: Math.PI },
+  ],
+  // Bakery curb parking
+  bakery: [
+    { x: 13.7, y: 0.02, z: 2.0, rotationY: Math.PI },
+    { x: 16.3, y: 0.02, z: 2.0, rotationY: Math.PI },
+  ],
+  // Bookshop curb parking
+  bookshop: [
+    { x: -11.1, y: 0.02, z: 2.0, rotationY: Math.PI },
+    { x: -13.7, y: 0.02, z: 2.0, rotationY: Math.PI },
+  ],
+  // Playground north footpath edge (cleanly west of Pool fence minX=0.18)
+  playground: [
+    { x: -1.15, y: 0.02, z: 6.1, rotationY: 0 },
+    { x: -0.25, y: 0.02, z: 6.1, rotationY: 0 },
+  ],
+};
+
+export interface ManagedVehicle {
+  readonly id: string;
+  readonly kind: VehicleKind;
+  readonly colorHex: number;
+  readonly rig: VehicleRig;
+  zone: ParkingZone;
+  slotIndex: number;
+  pos: Vec3Tuple;
+  rotationY: number;
+  riderId: string | null;
+  ownerAgentId: string | null;
+}
+
+export interface VehicleStorySnapshot {
+  id: string;
+  zone: ParkingZone;
+  slotIndex: number;
+  pos: Vec3Tuple;
+  rotationY: number;
+  ownerAgentId: string | null;
+}
+
+const DEFAULT_FLEET: ReadonlyArray<{ id: string; kind: VehicleKind; colorHex: number; dockSlot: number }> = [
+  { id: 'bike-1', kind: 'bicycle', colorHex: 0x14b8a6, dockSlot: 0 },
+  { id: 'bike-2', kind: 'bicycle', colorHex: 0xef4444, dockSlot: 1 },
+  { id: 'scooter-1', kind: 'scooter', colorHex: 0xfacc15, dockSlot: 2 },
+  { id: 'scooter-2', kind: 'scooter', colorHex: 0x38bdf8, dockSlot: 3 },
+];
+
+export class VehicleManager {
+  readonly group = new THREE.Group();
+  private vehicles = new Map<string, ManagedVehicle>();
+
+  constructor() {
+    this.group.name = 'village-vehicles';
+    for (const spec of DEFAULT_FLEET) {
+      const dockBay = PARKING_ZONES.dock[spec.dockSlot];
+      const rig = createVehicleMesh(spec.kind, spec.colorHex);
+      rig.group.position.set(dockBay.x, dockBay.y, dockBay.z);
+      rig.group.rotation.y = dockBay.rotationY;
+      this.group.add(rig.group);
+
+      this.vehicles.set(spec.id, {
+        id: spec.id,
+        kind: spec.kind,
+        colorHex: spec.colorHex,
+        rig,
+        zone: 'dock',
+        slotIndex: spec.dockSlot,
+        pos: { x: dockBay.x, y: dockBay.y, z: dockBay.z },
+        rotationY: dockBay.rotationY,
+        riderId: null,
+        ownerAgentId: null,
+      });
+    }
+  }
+
+  getAll(): ManagedVehicle[] {
+    return Array.from(this.vehicles.values());
+  }
+
+  getVehicle(id: string | null | undefined): ManagedVehicle | null {
+    if (!id) return null;
+    return this.vehicles.get(id) ?? null;
+  }
+
+  getOwnedVehicle(agentId: string): ManagedVehicle | null {
+    for (const v of this.vehicles.values()) {
+      if (v.ownerAgentId === agentId) return v;
+    }
+    return null;
+  }
+
+  /**
+   * Finds the best physical vehicle for an agent's trip:
+   * 1. If the agent already owns a parked vehicle (e.g., parked right outside the office or cafe), reuse it.
+   * 2. Otherwise find the closest unowned, un-ridden vehicle of preferredKind whose pickup detour is worthwhile.
+   */
+  findVehicleForAgent(
+    agentId: string,
+    preferredKind: VehicleKind,
+    fromPos: Vec3Tuple,
+    tripDist: number,
+  ): ManagedVehicle | null {
+    const owned = this.getOwnedVehicle(agentId);
+    if (owned && (owned.riderId === null || owned.riderId === agentId)) {
+      const distToOwned = Math.hypot(owned.pos.x - fromPos.x, owned.pos.z - fromPos.z);
+      if (distToOwned <= Math.max(5.5, tripDist * 0.75)) {
+        return owned;
+      }
+    }
+
+    let best: ManagedVehicle | null = null;
+    let bestDist = Infinity;
+    for (const v of this.vehicles.values()) {
+      if (v.kind !== preferredKind) continue;
+      if (v.riderId !== null) continue;
+      if (v.ownerAgentId !== null && v.ownerAgentId !== agentId) continue;
+      const d = Math.hypot(v.pos.x - fromPos.x, v.pos.z - fromPos.z);
+      // Only walk to pick up a vehicle if it saves effort or is nearby
+      if (d + 2.2 < tripDist && d < bestDist) {
+        best = v;
+        bestDist = d;
+      }
+    }
+    return best;
+  }
+
+  reserve(vehicleId: string, agentId: string): boolean {
+    const v = this.vehicles.get(vehicleId);
+    if (!v) return false;
+    if (v.riderId !== null && v.riderId !== agentId) return false;
+    if (v.ownerAgentId !== null && v.ownerAgentId !== agentId) return false;
+    v.ownerAgentId = agentId;
+    return true;
+  }
+
+  mount(vehicleId: string, agentId: string): boolean {
+    const v = this.vehicles.get(vehicleId);
+    if (!v) return false;
+    if (v.riderId !== null && v.riderId !== agentId) return false;
+    v.riderId = agentId;
+    v.ownerAgentId = agentId;
+    v.zone = 'in_use';
+    v.slotIndex = -1;
+    return true;
+  }
+
+  syncMounted(vehicleId: string, pos: Vec3Tuple, rotationY: number, dt: number, speed: number) {
+    const v = this.vehicles.get(vehicleId);
+    if (!v || v.zone !== 'in_use') return;
+    v.pos = { x: pos.x, y: pos.y, z: pos.z };
+    v.rotationY = rotationY;
+    v.rig.group.position.set(pos.x, pos.y, pos.z);
+    v.rig.group.rotation.y = rotationY;
+    v.rig.spinWheels(dt, speed);
+  }
+
+  private pickFreeSlot(
+    zone: Exclude<ParkingZone, 'in_use' | 'home'>,
+    ignoreVehicleId?: string,
+  ): { slotIndex: number; spec: ParkingSlotSpec } {
+    const slots = PARKING_ZONES[zone];
+    const used = new Set<number>();
+    for (const v of this.vehicles.values()) {
+      if (v.id === ignoreVehicleId) continue;
+      if (v.zone === zone && v.slotIndex >= 0) used.add(v.slotIndex);
+    }
+    for (let i = 0; i < slots.length; i++) {
+      if (!used.has(i)) return { slotIndex: i, spec: slots[i] };
+    }
+    return { slotIndex: 0, spec: slots[0] };
+  }
+
+  getParkingTarget(
+    zone: Exclude<ParkingZone, 'in_use'>,
+    fallbackPos: Vec3Tuple,
+    vehicleId?: string,
+  ): Vec3Tuple {
+    if (zone === 'home') {
+      return { x: fallbackPos.x + 0.85, y: 0.02, z: fallbackPos.z };
+    }
+    const { spec } = this.pickFreeSlot(zone, vehicleId);
+    return { x: spec.x, y: spec.y, z: spec.z };
+  }
+
+  park(
+    vehicleId: string,
+    zone: Exclude<ParkingZone, 'in_use'>,
+    fallbackPos: Vec3Tuple,
+    keepOwner: boolean,
+  ) {
+    const v = this.vehicles.get(vehicleId);
+    if (!v) return;
+
+    v.riderId = null;
+    if (!keepOwner) {
+      v.ownerAgentId = null;
+    }
+
+    if (zone === 'home') {
+      v.zone = 'home';
+      v.slotIndex = -1;
+      v.pos = { x: fallbackPos.x + 0.85, y: 0.02, z: fallbackPos.z };
+      v.rotationY = Math.PI / 2;
+    } else {
+      const { slotIndex, spec } = this.pickFreeSlot(zone, v.id);
+      v.zone = zone;
+      v.slotIndex = slotIndex;
+      v.pos = { x: spec.x, y: spec.y, z: spec.z };
+      v.rotationY = spec.rotationY;
+    }
+
+    v.rig.group.position.set(v.pos.x, v.pos.y, v.pos.z);
+    v.rig.group.rotation.y = v.rotationY;
+  }
+
+  releaseAgent(agentId: string, fallbackZone: Exclude<ParkingZone, 'in_use'>, fallbackPos: Vec3Tuple) {
+    for (const v of this.vehicles.values()) {
+      if (v.riderId === agentId) {
+        this.park(v.id, fallbackZone, fallbackPos, false);
+      } else if (v.ownerAgentId === agentId) {
+        v.ownerAgentId = null;
+      }
+    }
+  }
+
+  serialize(): VehicleStorySnapshot[] {
+    return Array.from(this.vehicles.values()).map((v) => ({
+      id: v.id,
+      zone: v.zone,
+      slotIndex: v.slotIndex,
+      pos: { x: v.pos.x, y: v.pos.y, z: v.pos.z },
+      rotationY: v.rotationY,
+      ownerAgentId: v.ownerAgentId,
+    }));
+  }
+
+  hydrate(saved: VehicleStorySnapshot[] | undefined) {
+    if (!Array.isArray(saved)) return;
+    for (const item of saved) {
+      const v = this.vehicles.get(item.id);
+      if (!v) continue;
+      if (
+        !item.pos ||
+        !Number.isFinite(item.pos.x) ||
+        !Number.isFinite(item.pos.y) ||
+        !Number.isFinite(item.pos.z)
+      ) {
+        continue;
+      }
+      // If a vehicle was mid-ride on reload, safely park it at its last spot (or dock)
+      if (item.zone === 'in_use') {
+        v.zone = 'home';
+        v.slotIndex = -1;
+        v.riderId = null;
+        v.ownerAgentId = item.ownerAgentId ?? null;
+        v.pos = { x: item.pos.x, y: Math.max(0.02, item.pos.y), z: item.pos.z };
+        v.rotationY = Number.isFinite(item.rotationY) ? item.rotationY : 0;
+      } else {
+        v.zone = item.zone;
+        v.slotIndex = Number.isInteger(item.slotIndex) ? item.slotIndex : -1;
+        v.riderId = null;
+        v.ownerAgentId = item.ownerAgentId ?? null;
+        v.pos = { x: item.pos.x, y: item.pos.y, z: item.pos.z };
+        v.rotationY = Number.isFinite(item.rotationY) ? item.rotationY : 0;
+      }
+      v.rig.group.position.set(v.pos.x, v.pos.y, v.pos.z);
+      v.rig.group.rotation.y = v.rotationY;
+    }
+  }
+
+  dispose() {
+    for (const v of this.vehicles.values()) {
+      v.rig.dispose();
+    }
+    this.vehicles.clear();
+  }
+}

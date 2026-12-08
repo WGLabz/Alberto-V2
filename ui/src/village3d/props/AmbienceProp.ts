@@ -1,0 +1,327 @@
+import * as THREE from 'three';
+import {
+  ENVIRONMENT_PALETTES,
+  getRadialGlowTexture,
+  getSkyGradientTexture,
+  sunPositionForHour,
+} from '../engine/LightingTheme';
+import type { PropMountContext, TimeOfDayPhase, VillageProp } from '../types';
+
+/**
+ * Real-time Day/Night Atmosphere:
+ * - Procedural gradient Sky Dome + Celestial Sun / Moon orb
+ * - Starfield + Slow-drifting low-poly clouds
+ * - Vintage overhanging wrought-iron village lantern streetlamps (instanced!)
+ *   with flared plinth, arm facing inward onto road, hanging lantern, light cone & ground pool
+ * - Single-draw-call drifting fireflies
+ */
+export class AmbienceProp implements VillageProp {
+  readonly id = 'village-ambience';
+  private group = new THREE.Group();
+  private skyMat: THREE.MeshBasicMaterial | null = null;
+  private celestialMesh: THREE.Mesh | null = null;
+  private celestialMat: THREE.MeshBasicMaterial | null = null;
+  private starMat: THREE.PointsMaterial | null = null;
+  private cloudMat: THREE.MeshLambertMaterial | null = null;
+  private clouds: THREE.Group[] = [];
+  private bulbMat: THREE.MeshLambertMaterial | null = null;
+  private coneMat: THREE.MeshBasicMaterial | null = null;
+  private haloMat: THREE.MeshBasicMaterial | null = null;
+  private fireflyMat: THREE.PointsMaterial | null = null;
+  private fireflies: THREE.Points | null = null;
+  private basePositions: Float32Array | null = null;
+  private disposables: Array<{ dispose(): void }> = [];
+
+  mount(ctx: PropMountContext) {
+    this.group.name = 'village-ambience';
+    const palette = ENVIRONMENT_PALETTES[ctx.phase];
+
+    // 1. Gradient Sky Dome
+    const skyGeo = new THREE.SphereGeometry(56, 16, 12);
+    this.skyMat = new THREE.MeshBasicMaterial({
+      map: getSkyGradientTexture(ctx.phase),
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+    });
+    this.group.add(new THREE.Mesh(skyGeo, this.skyMat));
+    this.disposables.push(skyGeo, this.skyMat);
+
+    // 2. Celestial Sun / Moon Orb
+    const celGeo = new THREE.IcosahedronGeometry(1.75, 1);
+    this.celestialMat = new THREE.MeshBasicMaterial({
+      color: ctx.phase === 'night' ? 0xe2e8f0 : ctx.phase === 'dusk' ? 0xff8c5a : 0xfff3b0,
+      fog: false,
+    });
+    this.celestialMesh = new THREE.Mesh(celGeo, this.celestialMat);
+    this.celestialMesh.position.copy(sunPositionForHour(ctx.hour));
+    this.group.add(this.celestialMesh);
+    this.disposables.push(celGeo, this.celestialMat);
+
+    // 3. Starfield
+    const STAR_COUNT = 95;
+    const starPos = new Float32Array(STAR_COUNT * 3);
+    for (let i = 0; i < STAR_COUNT; i++) {
+      const theta = ((i * 137.5) % 360) * (Math.PI / 180);
+      const phi = 0.2 + ((i * 29) % 55) * 0.018;
+      const r = 46;
+      starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
+      starPos[i * 3 + 1] = Math.abs(r * Math.cos(phi)) + 6;
+      starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
+    }
+    const starGeo = new THREE.BufferGeometry();
+    starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+    this.starMat = new THREE.PointsMaterial({
+      color: 0xe2e8f0,
+      size: 0.36,
+      transparent: true,
+      opacity: palette.starOpacity,
+      depthWrite: false,
+      fog: false,
+    });
+    this.group.add(new THREE.Points(starGeo, this.starMat));
+    this.disposables.push(starGeo, this.starMat);
+
+    // 4. Drifting Low-Poly Clouds
+    const puffGeo = new THREE.IcosahedronGeometry(1.1, 0);
+    this.cloudMat = new THREE.MeshLambertMaterial({
+      color: palette.cloudColor,
+      transparent: true,
+      opacity: palette.cloudOpacity,
+    });
+    const cloudConfigs: Array<[number, number, number, number]> = [
+      [-15, 13.5, -16, 1.2],
+      [11, 14.5, -13, 1.0],
+      [-18, 12.8, 7, 0.95],
+      [16, 13.2, 9, 1.1],
+    ];
+    for (const [cx, cy, cz, scale] of cloudConfigs) {
+      const cg = new THREE.Group();
+      cg.position.set(cx, cy, cz);
+      cg.scale.setScalar(scale);
+      const p1 = new THREE.Mesh(puffGeo, this.cloudMat);
+      const p2 = new THREE.Mesh(puffGeo, this.cloudMat);
+      p2.position.set(1.1, -0.15, 0.2);
+      p2.scale.setScalar(0.78);
+      const p3 = new THREE.Mesh(puffGeo, this.cloudMat);
+      p3.position.set(-1.0, -0.2, -0.15);
+      p3.scale.setScalar(0.72);
+      cg.add(p1, p2, p3);
+      this.group.add(cg);
+      this.clouds.push(cg);
+    }
+    this.disposables.push(puffGeo, this.cloudMat);
+
+    // 5. Vintage Overhanging Village Lantern Streetlamps (all InstancedMesh!)
+    // [x, z, armYaw] where armYaw points the hanging lantern inward over the road
+    const lampSpecs: Array<[number, number, number]> = [
+      [-12.5, -1.82, 0],            // North curb -> overhangs South (+Z)
+      [-6.8, -1.82, 0],
+      [6.8, -1.82, 0],
+      [12.5, -1.82, 0],
+      [-10.2, 1.82, Math.PI],       // South curb -> overhangs North (-Z), clear of Bookshop path
+      [-6.8, 1.82, Math.PI],
+      [6.8, 1.82, Math.PI],
+      [12.5, 1.82, Math.PI],
+      [-1.72, -7.2, Math.PI / 2],   // Royal Ave West -> overhangs East (+X)
+      [1.72, -7.2, -Math.PI / 2],   // Royal Ave East -> overhangs West (-X)
+    ];
+
+    const ironMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+    const plinthGeo = new THREE.CylinderGeometry(0.1, 0.16, 0.32, 6);
+    const poleGeo = new THREE.CylinderGeometry(0.045, 0.075, 2.25, 6);
+    const armGeo = new THREE.BoxGeometry(0.06, 0.06, 0.62);
+    const capGeo = new THREE.ConeGeometry(0.22, 0.16, 6);
+    const lanternGeo = new THREE.CylinderGeometry(0.13, 0.09, 0.28, 6);
+
+    this.bulbMat = new THREE.MeshLambertMaterial({
+      color: 0xffd97d,
+      emissive: 0xffc857,
+      emissiveIntensity: palette.lampEmissiveIntensity,
+    });
+
+    // Subtle volumetric warm light cone beneath lantern at Dusk/Night
+    const coneGeo = new THREE.ConeGeometry(0.95, 1.85, 12, 1, true);
+    this.coneMat = new THREE.MeshBasicMaterial({
+      color: 0xffd166,
+      transparent: true,
+      opacity: palette.lampHaloOpacity * 0.22,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+
+    const haloGeo = new THREE.PlaneGeometry(3.2, 3.2);
+    this.haloMat = new THREE.MeshBasicMaterial({
+      map: getRadialGlowTexture('rgba(255, 209, 102, 0.58)'),
+      transparent: true,
+      opacity: palette.lampHaloOpacity,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+
+    const n = lampSpecs.length;
+    const plinths = new THREE.InstancedMesh(plinthGeo, ironMat, n);
+    const poles = new THREE.InstancedMesh(poleGeo, ironMat, n);
+    const arms = new THREE.InstancedMesh(armGeo, ironMat, n);
+    const caps = new THREE.InstancedMesh(capGeo, ironMat, n);
+    const lanterns = new THREE.InstancedMesh(lanternGeo, this.bulbMat, n);
+    const cones = new THREE.InstancedMesh(coneGeo, this.coneMat, n);
+    const halos = new THREE.InstancedMesh(haloGeo, this.haloMat, n);
+    const dummy = new THREE.Object3D();
+
+    lampSpecs.forEach(([x, z, yaw], i) => {
+      const dx = Math.sin(yaw);
+      const dz = Math.cos(yaw);
+      const armOffset = 0.28;
+      const tipOffset = 0.54;
+
+      // Cast-iron base plinth
+      dummy.position.set(x, 0.16, z);
+      dummy.rotation.set(0, yaw, 0);
+      dummy.updateMatrix();
+      plinths.setMatrixAt(i, dummy.matrix);
+
+      // Tapered iron post
+      dummy.position.set(x, 1.32, z);
+      dummy.updateMatrix();
+      poles.setMatrixAt(i, dummy.matrix);
+
+      // Overhanging arm
+      dummy.position.set(x + dx * armOffset, 2.42, z + dz * armOffset);
+      dummy.rotation.set(0, yaw, 0);
+      dummy.updateMatrix();
+      arms.setMatrixAt(i, dummy.matrix);
+
+      // Lantern hood cap
+      const lx = x + dx * tipOffset;
+      const lz = z + dz * tipOffset;
+      dummy.position.set(lx, 2.34, lz);
+      dummy.rotation.set(0, yaw, 0);
+      dummy.updateMatrix();
+      caps.setMatrixAt(i, dummy.matrix);
+
+      // Hanging glowing glass lantern
+      dummy.position.set(lx, 2.12, lz);
+      dummy.updateMatrix();
+      lanterns.setMatrixAt(i, dummy.matrix);
+
+      // Soft downward light cone
+      dummy.position.set(lx, 1.12, lz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      cones.setMatrixAt(i, dummy.matrix);
+
+      // Ground warm halo pool
+      dummy.position.set(lx, 0.07, lz);
+      dummy.rotation.set(-Math.PI / 2, 0, 0);
+      dummy.updateMatrix();
+      halos.setMatrixAt(i, dummy.matrix);
+    });
+
+    for (const m of [plinths, poles, arms, caps, lanterns, cones, halos]) {
+      m.instanceMatrix.needsUpdate = true;
+      this.group.add(m);
+    }
+    this.disposables.push(
+      ironMat,
+      plinthGeo,
+      poleGeo,
+      armGeo,
+      capGeo,
+      lanternGeo,
+      this.bulbMat,
+      coneGeo,
+      this.coneMat,
+      haloGeo,
+      this.haloMat,
+    );
+
+    // 6. 28 Ambient Fireflies
+    const COUNT = 28;
+    const positions = new Float32Array(COUNT * 3);
+    this.basePositions = new Float32Array(COUNT * 3);
+    for (let i = 0; i < COUNT; i++) {
+      const x = -14 + (i / (COUNT - 1)) * 28;
+      const y = 1.1 + ((i * 13) % 22) * 0.1;
+      const z = -8 + ((i * 17) % 16);
+      positions[i * 3] = x;
+      positions[i * 3 + 1] = y;
+      positions[i * 3 + 2] = z;
+      this.basePositions[i * 3] = x;
+      this.basePositions[i * 3 + 1] = y;
+      this.basePositions[i * 3 + 2] = z;
+    }
+
+    const ffGeo = new THREE.BufferGeometry();
+    ffGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    this.fireflyMat = new THREE.PointsMaterial({
+      color: 0x7dd3fc,
+      size: 0.22,
+      transparent: true,
+      opacity: palette.fireflyOpacity,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.fireflies = new THREE.Points(ffGeo, this.fireflyMat);
+    this.group.add(this.fireflies);
+    this.disposables.push(ffGeo, this.fireflyMat);
+
+    ctx.root.add(this.group);
+  }
+
+  onEnvironment(phase: TimeOfDayPhase, hour: number) {
+    const palette = ENVIRONMENT_PALETTES[phase];
+    if (this.skyMat) {
+      this.skyMat.map = getSkyGradientTexture(phase);
+      this.skyMat.needsUpdate = true;
+    }
+    if (this.celestialMesh && this.celestialMat) {
+      this.celestialMesh.position.copy(sunPositionForHour(hour));
+      this.celestialMat.color.setHex(
+        phase === 'night'
+          ? 0xe2e8f0
+          : phase === 'dusk'
+            ? 0xff8c5a
+            : phase === 'dawn'
+              ? 0xffc899
+              : 0xfff3b0,
+      );
+    }
+    if (this.starMat) this.starMat.opacity = palette.starOpacity;
+    if (this.cloudMat) {
+      this.cloudMat.color.setHex(palette.cloudColor);
+      this.cloudMat.opacity = palette.cloudOpacity;
+    }
+    if (this.bulbMat) this.bulbMat.emissiveIntensity = palette.lampEmissiveIntensity;
+    if (this.coneMat) this.coneMat.opacity = palette.lampHaloOpacity * 0.22;
+    if (this.haloMat) this.haloMat.opacity = palette.lampHaloOpacity;
+    if (this.fireflyMat) this.fireflyMat.opacity = palette.fireflyOpacity;
+  }
+
+  update(dt: number, elapsed: number) {
+    for (let i = 0; i < this.clouds.length; i++) {
+      const c = this.clouds[i];
+      c.position.x += dt * (0.28 + i * 0.06);
+      if (c.position.x > 26) c.position.x = -26;
+    }
+
+    if (!this.fireflies || !this.basePositions) return;
+    const attr = this.fireflies.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const arr = attr.array as Float32Array;
+    const count = arr.length / 3;
+    for (let i = 0; i < count; i++) {
+      const bx = this.basePositions[i * 3];
+      const by = this.basePositions[i * 3 + 1];
+      const bz = this.basePositions[i * 3 + 2];
+      arr[i * 3] = bx + Math.sin(elapsed * 0.7 + i) * 0.45;
+      arr[i * 3 + 1] = by + Math.sin(elapsed * 1.3 + i * 1.7) * 0.28;
+      arr[i * 3 + 2] = bz + Math.cos(elapsed * 0.6 + i) * 0.45;
+    }
+    attr.needsUpdate = true;
+  }
+
+  dispose() {
+    for (const d of this.disposables) d.dispose();
+  }
+}

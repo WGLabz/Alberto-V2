@@ -1,0 +1,630 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
+import { Box, Eye, EyeOff, Pause, Play, RotateCcw, Sun, Wrench } from 'lucide-vue-next';
+import { useUiStore } from '@/stores/ui';
+import { useVillageWs, type ActivePacket, type VillageAgent } from '@/composables/useVillageWs';
+import type { HelperSummary, RaycastHit, SkyMode, VillageWorldSnapshot } from './types';
+import type { VillageEngine } from './engine/VillageEngine';
+
+const VISIBILITY_STORAGE_KEY = 'alberto_village_3d_visible_v1';
+const SKY_MODE_CYCLE: SkyMode[] = ['auto', 'day', 'dusk', 'night', 'dawn'];
+
+const props = withDefaults(
+  defineProps<{
+    agents: VillageAgent[];
+    pendingAgentIds: Set<string>;
+    activePackets?: Record<string, ActivePacket>;
+    helpers?: HelperSummary[];
+  }>(),
+  {
+    activePackets: () => ({}),
+    helpers: () => [],
+  },
+);
+
+const emit = defineEmits<{
+  (e: 'select', agent: VillageAgent): void;
+  (e: 'chat', agent: VillageAgent): void;
+}>();
+
+const router = useRouter();
+const ui = useUiStore();
+const villageWs = useVillageWs();
+
+const canvasHost = ref<HTMLElement | null>(null);
+const show3D = ref<boolean>(localStorage.getItem(VISIBILITY_STORAGE_KEY) !== 'false');
+const paused = ref(false);
+const skyMode = ref<SkyMode>('auto');
+const webglError = ref<string | null>(null);
+const loading3D = ref(false);
+const hoverTooltip = ref<{ hit: RaycastHit; x: number; y: number } | null>(null);
+
+let engine: VillageEngine | null = null;
+let mountToken = 0;
+
+function isWebGLSupported(): boolean {
+  try {
+    const c = document.createElement('canvas');
+    return Boolean(c.getContext('webgl2') || c.getContext('webgl'));
+  } catch {
+    return false;
+  }
+}
+
+function buildSnapshot(): VillageWorldSnapshot {
+  return {
+    agents: props.agents,
+    helpers: props.helpers,
+    pendingAgentIds: props.pendingAgentIds,
+    activePackets: props.activePackets ?? {},
+    lastHelperSpark: villageWs.lastHelperSpark.value,
+    theme: ui.theme,
+    skyMode: skyMode.value,
+  };
+}
+
+function cycleSkyMode() {
+  const idx = SKY_MODE_CYCLE.indexOf(skyMode.value);
+  skyMode.value = SKY_MODE_CYCLE[(idx + 1) % SKY_MODE_CYCLE.length];
+}
+
+function handleHitSelect(hit: RaycastHit) {
+  if (hit.type === 'agent') {
+    const found = props.agents.find((a) => a.id === hit.id);
+    if (found) emit('select', found);
+  } else if (hit.type === 'helper') {
+    void router.push('/helpers');
+  } else if (hit.type === 'office') {
+    engine?.focusOffice();
+  }
+}
+
+function handleHitDoubleClick(hit: RaycastHit) {
+  if (hit.type === 'agent') {
+    const found = props.agents.find((a) => a.id === hit.id);
+    if (found) {
+      if (found.category === 'minion') emit('select', found);
+      else emit('chat', found);
+    }
+  }
+}
+
+async function mountEngine() {
+  const token = ++mountToken;
+  if (!show3D.value) return;
+  await nextTick();
+  if (token !== mountToken || !canvasHost.value) return;
+
+  if (!isWebGLSupported()) {
+    webglError.value = 'WebGL unavailable — showing compact eco roster.';
+    return;
+  }
+
+  loading3D.value = true;
+  webglError.value = null;
+  try {
+    const mod = await import('./engine/VillageEngine');
+    if (token !== mountToken || !canvasHost.value || !show3D.value) return;
+
+    engine = new mod.VillageEngine(canvasHost.value, buildSnapshot(), {
+      onSelect: handleHitSelect,
+      onDoubleClick: handleHitDoubleClick,
+      onHover: (hit, x, y) => {
+        hoverTooltip.value = hit ? { hit, x, y } : null;
+      },
+    });
+    engine.setPaused(paused.value);
+  } catch (err) {
+    webglError.value = (err as Error).message || 'Failed to initialize 3D Village';
+  } finally {
+    if (token === mountToken) loading3D.value = false;
+  }
+}
+
+function teardownEngine() {
+  mountToken++;
+  hoverTooltip.value = null;
+  if (engine) {
+    engine.dispose();
+    engine = null;
+  }
+}
+
+function toggle3D() {
+  show3D.value = !show3D.value;
+  localStorage.setItem(VISIBILITY_STORAGE_KEY, String(show3D.value));
+  if (show3D.value) {
+    void mountEngine();
+  } else {
+    teardownEngine();
+  }
+}
+
+function togglePause() {
+  paused.value = !paused.value;
+  engine?.setPaused(paused.value);
+}
+
+function resetCamera() {
+  engine?.resetCamera();
+}
+
+function focusOffice() {
+  engine?.focusOffice();
+}
+
+function focusMaster() {
+  engine?.focusMaster();
+}
+
+// Sync live WS, theme, and prop changes into 3D engine without remounting
+watch(
+  [
+    () => props.agents,
+    () => props.helpers,
+    () => props.pendingAgentIds,
+    () => props.activePackets,
+    () => villageWs.lastHelperSpark.value,
+    () => ui.theme,
+    () => skyMode.value,
+  ],
+  () => {
+    engine?.syncSnapshot(buildSnapshot());
+  },
+  { deep: false },
+);
+
+const statusCounts = computed(() => {
+  let online = 0;
+  let working = 0;
+  let sleeping = 0;
+  let offline = 0;
+  for (const a of props.agents) {
+    if (a.status === 'online') online++;
+    else if (a.status === 'working') working++;
+    else if (a.status === 'sleeping') sleeping++;
+    else offline++;
+  }
+  return { online, working, sleeping, offline, hitl: props.pendingAgentIds.size };
+});
+
+onMounted(() => {
+  if (show3D.value) {
+    void mountEngine();
+  }
+});
+
+onUnmounted(() => {
+  teardownEngine();
+});
+</script>
+
+<template>
+  <div class="village-3d-wrap">
+    <!-- 3D WebGL Canvas (only mounted & rendering when show3D is true) -->
+    <div
+      v-if="show3D && !webglError"
+      ref="canvasHost"
+      class="canvas-host"
+      aria-label="Interactive 3D Agents Village"
+    />
+
+    <!-- Eco / Hidden-on-Demand Roster View (0% GPU/CPU when 3D is hidden or WebGL unavailable) -->
+    <div v-else class="eco-view">
+      <div class="eco-header">
+        <div class="eco-title">
+          <Box :size="16" />
+          <strong>3D Village Paused (Eco Mode)</strong>
+          <span class="muted">{{ webglError ?? '0% GPU · Click Show 3D anytime' }}</span>
+        </div>
+        <button
+          v-if="!webglError"
+          type="button"
+          class="hud-btn primary"
+          @click="toggle3D"
+        >
+          <Eye :size="13" />
+          <span>Show 3D Village</span>
+        </button>
+      </div>
+
+      <div class="eco-grid">
+        <div
+          v-for="agent in agents"
+          :key="agent.id"
+          class="eco-card"
+          :class="{ working: agent.status === 'working', sleeping: agent.status === 'sleeping' || agent.status === 'offline' }"
+          @click="emit('select', agent)"
+        >
+          <div class="eco-card-top">
+            <span class="eco-dot" :class="agent.status" />
+            <strong class="eco-name">{{ agent.name }}</strong>
+            <span class="eco-role mono">{{ agent.category === 'minion' ? 'MINION' : agent.id === 'master' ? 'MASTER' : 'BOT' }}</span>
+          </div>
+          <div class="eco-card-sub mono">
+            <span>{{ agent.status === 'working' ? 'At Central Office' : agent.status }}</span>
+            <button
+              v-if="agent.category !== 'minion'"
+              type="button"
+              class="eco-chat-btn"
+              @click.stop="emit('chat', agent)"
+            >
+              Chat
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Loading shimmer while Three.js chunk hydrates -->
+    <div v-if="loading3D" class="loading-pill mono">Loading 3D Village…</div>
+
+    <!-- Floating Hover Tooltip -->
+    <div
+      v-if="hoverTooltip && show3D"
+      class="hover-tip"
+      :style="{ left: `${hoverTooltip.x + 14}px`, top: `${hoverTooltip.y - 12}px` }"
+    >
+      <strong>{{ hoverTooltip.hit.label }}</strong>
+      <span v-if="hoverTooltip.hit.subtitle" class="muted mono">{{ hoverTooltip.hit.subtitle }}</span>
+      <span v-if="hoverTooltip.hit.type === 'agent'" class="tip-hint">Click to inspect · Double-click to chat</span>
+    </div>
+
+    <!-- Top-Left HQ HUD Badge -->
+    <div class="hud-badge mono" aria-hidden="true">
+      <span class="hud-radar" :class="{ paused: !show3D || paused }" />
+      <span>ALBERTO HQ · 3D VILLAGE</span>
+    </div>
+
+    <!-- Top-Right Telemetry & On-Demand Controls -->
+    <div class="legend-bar" aria-label="Village telemetry summary">
+      <span class="leg-item"><i class="leg-dot online" /> {{ statusCounts.online }} online</span>
+      <span v-if="statusCounts.working" class="leg-item"><i class="leg-dot working" /> {{ statusCounts.working }} office</span>
+      <span v-if="statusCounts.hitl" class="leg-item"><i class="leg-dot hitl" /> {{ statusCounts.hitl }} HITL</span>
+      <span v-if="statusCounts.sleeping" class="leg-item"><i class="leg-dot offline" /> {{ statusCounts.sleeping }} sleeping</span>
+      <span v-if="statusCounts.offline" class="leg-item"><i class="leg-dot offline" /> {{ statusCounts.offline }} offline</span>
+
+      <button
+        v-if="show3D && !webglError"
+        type="button"
+        class="hud-btn"
+        :title="paused ? 'Resume 3D animation' : 'Pause 3D animation'"
+        @click="togglePause"
+      >
+        <Play v-if="paused" :size="12" />
+        <Pause v-else :size="12" />
+      </button>
+
+      <button
+        v-if="show3D && !webglError"
+        type="button"
+        class="hud-btn"
+        title="Reset camera view"
+        @click="resetCamera"
+      >
+        <RotateCcw :size="12" />
+        <span>Reset</span>
+      </button>
+
+      <button
+        type="button"
+        class="hud-btn"
+        :title="show3D ? 'Hide 3D canvas (0% GPU eco mode)' : 'Show 3D Village'"
+        @click="toggle3D"
+      >
+        <EyeOff v-if="show3D" :size="12" />
+        <Eye v-else :size="12" />
+        <span>{{ show3D ? 'Hide 3D' : 'Show 3D' }}</span>
+      </button>
+    </div>
+
+    <!-- Bottom-Left Camera Presets (smooth fly-to) -->
+    <div v-if="show3D && !webglError" class="cam-bar" aria-label="Camera presets">
+      <button type="button" class="hud-btn" title="Village overview" @click="resetCamera">
+        Overview
+      </button>
+      <button type="button" class="hud-btn" title="Focus Central Office HQ" @click="focusOffice">
+        Office
+      </button>
+      <button type="button" class="hud-btn" title="Focus Master Manor" @click="focusMaster">
+        Master
+      </button>
+      <button
+        type="button"
+        class="hud-btn"
+        title="Cycle sky time-of-day (Auto follows real local clock)"
+        @click="cycleSkyMode"
+      >
+        <Sun :size="12" />
+        <span>{{ skyMode === 'auto' ? 'Auto Sky' : skyMode.toUpperCase() }}</span>
+      </button>
+    </div>
+
+    <!-- Bottom-Right Tool Shed HUD (sparks on helper.invoked) -->
+    <RouterLink
+      to="/helpers"
+      class="tool-shed-hud mono"
+      :class="{ sparking: Boolean(villageWs.lastHelperSpark.value) }"
+      title="Open Tool Shed (Sandboxed JS Helpers)"
+    >
+      <Wrench :size="13" />
+      <span v-if="villageWs.lastHelperSpark.value">
+        Tool Shed · {{ villageWs.lastHelperSpark.value.helperId }} ({{ villageWs.lastHelperSpark.value.durationMs }}ms)
+      </span>
+      <span v-else>Tool Shed ({{ helpers.length }})</span>
+    </RouterLink>
+  </div>
+</template>
+
+<style scoped>
+.village-3d-wrap {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 460px;
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.canvas-host {
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+}
+.canvas-host:active {
+  cursor: grabbing;
+}
+.eco-view {
+  width: 100%;
+  height: 100%;
+  padding: 58px var(--space-4) 56px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.eco-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+.eco-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+.eco-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: var(--space-3);
+}
+.eco-card {
+  padding: var(--space-3);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  transition: border-color var(--transition-fast);
+}
+.eco-card:hover {
+  border-color: var(--accent-primary);
+}
+.eco-card.working {
+  border-color: var(--status-working);
+}
+.eco-card.sleeping {
+  opacity: 0.72;
+}
+.eco-card-top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.eco-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--status-offline);
+  flex-shrink: 0;
+}
+.eco-dot.online { background: var(--status-online); }
+.eco-dot.working { background: var(--status-working); }
+.eco-dot.input_required { background: var(--status-approval); }
+.eco-name {
+  font-size: var(--text-sm);
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.eco-role {
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+.eco-card-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.eco-chat-btn {
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 11px;
+  cursor: pointer;
+}
+.eco-chat-btn:hover {
+  border-color: var(--accent-primary);
+}
+.loading-pill {
+  position: absolute;
+  bottom: var(--space-3);
+  left: var(--space-3);
+  z-index: 12;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.hover-tip {
+  position: absolute;
+  z-index: 15;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--accent-primary);
+  box-shadow: var(--shadow-md);
+  font-size: 12px;
+  max-width: 220px;
+}
+.tip-hint {
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+.hud-badge {
+  position: absolute;
+  top: var(--space-3);
+  left: var(--space-3);
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-surface) 84%, transparent);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-sm);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-primary);
+}
+.cam-bar {
+  position: absolute;
+  bottom: var(--space-3);
+  left: var(--space-3);
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-surface) 84%, transparent);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-sm);
+}
+.hud-radar {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--status-online);
+  box-shadow: 0 0 10px var(--status-online);
+}
+.hud-radar.paused {
+  background: var(--status-offline);
+  box-shadow: none;
+}
+.legend-bar {
+  position: absolute;
+  top: var(--space-3);
+  right: var(--space-3);
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: 5px var(--space-3);
+  background: color-mix(in srgb, var(--bg-surface) 84%, transparent);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-sm);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+.leg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.leg-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  display: inline-block;
+}
+.leg-dot.online { background: var(--status-online); }
+.leg-dot.working { background: var(--status-working); }
+.leg-dot.hitl { background: var(--status-approval); }
+.leg-dot.offline { background: var(--status-offline); }
+.hud-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 11px;
+  cursor: pointer;
+}
+.hud-btn:hover {
+  border-color: var(--accent-primary);
+}
+.hud-btn.primary {
+  background: var(--accent-primary);
+  border-color: var(--accent-primary);
+  color: #ffffff;
+}
+.tool-shed-hud {
+  position: absolute;
+  bottom: var(--space-3);
+  right: var(--space-3);
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+  text-decoration: none;
+  box-shadow: var(--shadow-sm);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast), color var(--transition-fast);
+}
+.tool-shed-hud:hover {
+  border-color: var(--accent-primary);
+  color: var(--text-primary);
+}
+.tool-shed-hud.sparking {
+  border-color: var(--status-working);
+  color: var(--text-primary);
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.55);
+}
+</style>
