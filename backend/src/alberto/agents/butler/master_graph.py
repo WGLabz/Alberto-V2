@@ -32,7 +32,8 @@ MASTER_LAYER1_PROMPT = (
     "You have ZERO direct external tools or credentials. "
     "Inspect ONLY the lightweight specialist roster provided to decide:\n"
     "- action='direct_reply': answer general questions yourself with direct_response.\n"
-    "- action='delegate': delegate 1+ concrete subtasks to ONLINE specialists.\n"
+    "- action='delegate': delegate 1+ concrete subtasks to ONLINE or SLEEPING specialists "
+    "(sleeping specialists wake automatically on demand).\n"
     "- action='clarify': ask a concise clarification_question when multiple accounts match.\n"
     "- action='unavailable': explain politely when the needed specialist is offline, "
     "unconfigured, or detached.\n"
@@ -132,7 +133,7 @@ def build_master_graph(
         bounded: list[DelegationSubtask] = plan.subtasks[:max_parallel_delegations]
         for sub in bounded:
             meta = roster_by_id.get(sub.agent_id)
-            if meta is None or meta.get("status") != "online":
+            if meta is None or meta.get("status") not in ("online", "sleeping"):
                 continue
             sends.append(
                 Send(

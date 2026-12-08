@@ -23,7 +23,7 @@ class CandidateAgentMeta(BaseModel):
     tags: list[str] = Field(default_factory=list)
     capabilities: list[str] = Field(default_factory=list)
     summary: str = ""
-    status: Literal["online", "offline", "unconfigured", "detached"] = "offline"
+    status: Literal["online", "sleeping", "offline", "unconfigured", "detached"] = "offline"
 
 
 class WorkerBootBundle(BaseModel):

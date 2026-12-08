@@ -200,7 +200,11 @@ def create_hub_app(
         user_msg = str(ev.payload.get("user_msg") or "")
         bot_reply = str(ev.payload.get("bot_reply") or "")
         sess_id = str(ev.payload.get("session_id") or "default")
-        if src_agent == "memory-agent" or len(user_msg.strip()) < 15:
+        cleaned_user = user_msg.strip()
+        trivial_noise = {"hi", "hello", "hey", "ok", "okay", "k", "thanks", "thank you", "bye"}
+        if src_agent == "memory-agent" or len(cleaned_user) < 4:
+            return
+        if cleaned_user.lower().rstrip("!.?") in trivial_noise:
             return
         mem_state = await hub.resolve_agent_state("memory-agent")
         if mem_state in ("online", "sleeping"):
