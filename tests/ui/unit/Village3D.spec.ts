@@ -152,6 +152,11 @@ describe('3D Agents Village (Linear Boulevard + Real-Time Sky + Eco Mode)', () =
       (p) => Math.abs(p.x - BISTRO_DOOR_POS.x) < 0.2 && Math.abs(p.z - BISTRO_DOOR_POS.z) < 0.2,
     );
     expect(usesBistroDoor).toBe(true);
+
+    // Minion leaving Avenue 2 (z = 22.0) routes via Avenue 2 (z = 21.0) -> Central Spine (x = -2.0) -> Gate
+    const minionAve2Route = buildRoadRoute({ x: -8.8, y: 0, z: 22.0 }, { x: 9.4, y: 0, z: 4.15 });
+    expect(minionAve2Route.some((p) => Math.abs(p.x - -2.0) < 0.1 && Math.abs(p.z - 21.0) < 0.1)).toBe(true);
+    expect(minionAve2Route.some((p) => Math.abs(p.x - -2.0) < 0.1 && Math.abs(p.z - 8.6) < 0.1)).toBe(true);
   });
 
   it('connects full story: bicycle leaves dock, parks outside office, and resumes interrupted lunch inside cafe', () => {
