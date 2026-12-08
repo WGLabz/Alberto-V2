@@ -107,6 +107,11 @@ export function isInsideBistro(p: Pick<Vec3Tuple, 'x' | 'z'>): boolean {
 
 export const MINION_GATE_X = -2.0;
 export const MINION_AVE_Z = 14.5;
+export const MINION_AVE2_Z = 21.0;
+
+function minionAveZFor(z: number): number {
+  return z >= 18.0 ? MINION_AVE2_Z : MINION_AVE_Z;
+}
 
 export function isInsidePlayground(p: Pick<Vec3Tuple, 'x' | 'z'>): boolean {
   return p.x >= -22.7 && p.x <= -17.7 && p.z >= 4.05 && p.z <= 7.4;
@@ -169,20 +174,30 @@ export function buildRoadRoute(
   const fromSouthTownship = cur.z >= 9.6;
   const toSouthTownship = to.z >= 9.6;
 
-  // 2. Both inside South Minion Township -> travel along internal Minion Avenue
+  // 2. Both inside South Minion Township -> travel along Avenue 1 / Avenue 2 & Central N-S Spine
   if (fromSouthTownship && toSouthTownship) {
-    if (Math.abs(cur.x - to.x) > 0.4) {
-      push(cur.x, 0, MINION_AVE_Z);
-      push(to.x, 0, MINION_AVE_Z);
+    const startAve = minionAveZFor(cur.z);
+    const endAve = minionAveZFor(to.z);
+    if (startAve === endAve) {
+      if (Math.abs(cur.x - to.x) > 0.4) {
+        push(cur.x, 0, startAve);
+        push(to.x, 0, startAve);
+      }
+    } else {
+      push(cur.x, 0, startAve);
+      push(MINION_GATE_X, 0, startAve);
+      push(MINION_GATE_X, 0, endAve);
+      push(to.x, 0, endAve);
     }
     push(to.x, to.y, to.z);
     return raw;
   }
 
-  // 2b. Leaving South Minion Township -> exit via Minion Avenue -> Township Gate -> South Park Lane -> Cross Street -> Boulevard
+  // 2b. Leaving South Minion Township -> exit via local Avenue -> Central Spine -> Township Gate -> South Park Lane -> Cross Street -> Boulevard
   if (fromSouthTownship) {
-    push(cur.x, 0, MINION_AVE_Z);
-    push(MINION_GATE_X, 0, MINION_AVE_Z);
+    const startAve = minionAveZFor(cur.z);
+    push(cur.x, 0, startAve);
+    push(MINION_GATE_X, 0, startAve);
     push(MINION_GATE_X, 0, SOUTH_PARK_LANE_Z);
     const crossX = to.x >= 0 ? EAST_CROSS_ST_X : WEST_CROSS_ST_X;
     push(crossX, 0, SOUTH_PARK_LANE_Z);
@@ -249,14 +264,15 @@ export function buildRoadRoute(
     return raw;
   }
 
-  // 5b. Heading into South Minion Township -> Cross Street -> South Park Lane -> Township Gate -> Minion Avenue
+  // 5b. Heading into South Minion Township -> Cross Street -> South Park Lane -> Township Gate -> Spine -> local Avenue
   if (toSouthTownship) {
+    const endAve = minionAveZFor(to.z);
     const crossX = cur.x >= 0 ? EAST_CROSS_ST_X : WEST_CROSS_ST_X;
     push(crossX, 0, laneZ);
     push(crossX, 0, SOUTH_PARK_LANE_Z);
     push(MINION_GATE_X, 0, SOUTH_PARK_LANE_Z);
-    push(MINION_GATE_X, 0, MINION_AVE_Z);
-    push(to.x, 0, MINION_AVE_Z);
+    push(MINION_GATE_X, 0, endAve);
+    push(to.x, 0, endAve);
     push(to.x, to.y, to.z);
     return raw;
   }

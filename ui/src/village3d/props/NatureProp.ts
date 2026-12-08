@@ -813,8 +813,8 @@ export class NatureProp implements VillageProp {
     const bunnyPlots: Array<[number, number, number]> = [
       [-16.8, 3.2, 0.7],
       [6.2, 8.4, 3.1],
-      [-5.1, 16.4, 1.4],
-      [-2.8, 17.6, 4.2],
+      [-3.1, 16.4, 1.4],
+      [-0.8, 18.3, 4.2],
     ];
     for (const [bx, bz, ph] of bunnyPlots) {
       const bg = new THREE.Group();
@@ -840,9 +840,9 @@ export class NatureProp implements VillageProp {
     const chickCombMat = new THREE.MeshLambertMaterial({ color: 0xef4444 });
     const chickBeakMat = new THREE.MeshLambertMaterial({ color: 0xf59e0b });
     const chickenPlots: Array<[number, number, number, boolean]> = [
-      [-4.2, 16.1, 0.4, true],
-      [-3.1, 15.6, 2.3, false],
-      [-5.6, 15.5, 4.5, true],
+      [-2.4, 16.5, 0.4, true],
+      [-0.9, 17.1, 2.3, false],
+      [-3.2, 18.4, 4.5, true],
     ];
     for (const [cx, cz, ph, isWhite] of chickenPlots) {
       const cg = new THREE.Group();

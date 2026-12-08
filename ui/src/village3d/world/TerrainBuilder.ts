@@ -60,7 +60,7 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   disposables.push(curbGeo, curbMat);
 
   // Multi-Road City Grid: Uptown Avenue (North E-W), West & East Cross Streets (N-S), South Park Lane (South E-W)
-  const uptownGeo = new THREE.BoxGeometry(52, 0.08, 2.3);
+  const uptownGeo = new THREE.BoxGeometry(64, 0.08, 2.3);
   const uptownAve = new THREE.Mesh(uptownGeo, roadMat);
   uptownAve.position.set(0, 0.02, UPTOWN_AVE_Z);
 
@@ -122,7 +122,7 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   const laneMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0 });
   const laneLine = new THREE.Mesh(laneGeo, laneMat);
   laneLine.position.set(0, 0.065, BOULEVARD_Z);
-  const uptownLaneGeo = new THREE.BoxGeometry(49, 0.02, 0.07);
+  const uptownLaneGeo = new THREE.BoxGeometry(60, 0.02, 0.07);
   const uptownLane = new THREE.Mesh(uptownLaneGeo, laneMat);
   uptownLane.position.set(0, 0.065, UPTOWN_AVE_Z);
   group.add(laneLine, uptownLane);

@@ -647,10 +647,12 @@ export class AgentActor {
     if (this.slot.kind === 'minion') {
       const spots: Array<[number, number]> = [
         [this.slot.porchPos.x, this.slot.porchPos.z],
-        [-4.0, 14.5],
+        [-2.0, 14.5],
         [-9.2, 14.5],
-        [1.2, 14.5],
-        [-4.0, 8.6],
+        [5.2, 14.5],
+        [-2.0, 21.0],
+        [-8.5, 21.0],
+        [-2.0, 8.6],
         [-2.5, BOULEVARD_Z + 0.5],
       ];
       const [x, z] = pickSpot(spots);

@@ -114,6 +114,8 @@ function handleHitSelect(hit: RaycastHit) {
     void router.push('/helpers');
   } else if (hit.type === 'office') {
     engine?.focusOffice();
+  } else if (hit.id === 'minion-township') {
+    engine?.focusMinions();
   }
 }
 

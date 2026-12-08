@@ -990,11 +990,13 @@ export class CommunityProp implements VillageProp {
       { a: [7.8, 1.85, 2.95], b: [11.0, 1.85, 2.95], sag: 0.24, count: 9 },
       // Market stall canopy garland
       { a: [-0.95, 1.88, 3.7], b: [1.35, 1.88, 3.7], sag: 0.16, count: 7 },
-      // Minion Township North gateway & central plaza garlands
-      { a: [-13.4, 0.85, 10.0], b: [-5.6, 2.25, 10.0], sag: 0.28, count: 9 },
-      { a: [-2.4, 2.25, 10.0], b: [5.4, 0.85, 10.0], sag: 0.28, count: 9 },
-      { a: [-10.5, 2.25, 13.4], b: [-4.0, 1.95, 14.5], sag: 0.3, count: 8 },
-      { a: [-4.0, 1.95, 14.5], b: [2.5, 2.25, 13.4], sag: 0.3, count: 8 },
+      // Minion Township North gateway & central plaza garlands (aligned to expanded x ∈ [-16, +12], gate x = -2.0)
+      { a: [-16.0, 0.85, 10.0], b: [-3.85, 2.55, 10.0], sag: 0.32, count: 11 },
+      { a: [-0.15, 2.55, 10.0], b: [12.0, 0.85, 10.0], sag: 0.32, count: 11 },
+      { a: [-11.5, 2.25, 13.4], b: [-2.0, 1.95, 14.5], sag: 0.3, count: 9 },
+      { a: [-2.0, 1.95, 14.5], b: [7.5, 2.25, 13.4], sag: 0.3, count: 9 },
+      { a: [-11.5, 2.25, 19.9], b: [-2.0, 1.85, 21.0], sag: 0.28, count: 9 },
+      { a: [-2.0, 1.85, 21.0], b: [7.5, 2.25, 19.9], sag: 0.28, count: 9 },
     ];
 
     const totalBulbs = strands.reduce((sum, s) => sum + s.count, 0);
@@ -1721,9 +1723,10 @@ export class CommunityProp implements VillageProp {
       { shirt: 0xd97706, hair: 0x334155, laneZ: 1.25, minX: -14, maxX: 24, startX: 14, speed: 1.55, scale: 0.94 },
       { shirt: 0x6366f1, hair: 0x451a03, laneZ: -1.25, minX: -22, maxX: 16, startX: -17, speed: 1.25, scale: 0.98 },
       { shirt: 0x16a34a, hair: 0x111827, laneZ: 1.32, minX: -21, maxX: 10, startX: -3, speed: 1.65, scale: 0.82 },
-      // 2 Minion Township residents & visitors strolling Minion Avenue & South Park Lane
-      { shirt: 0xc084fc, hair: 0x1e293b, laneZ: 14.5, minX: -12.2, maxX: 4.2, startX: -8.5, speed: 1.15, scale: 0.92 },
-      { shirt: 0x38bdf8, hair: 0x78350f, laneZ: 8.6, minX: -12.5, maxX: 9.0, startX: -3.5, speed: 1.25, scale: 0.96 },
+      // Minion Township residents & visitors strolling Avenue 1, Avenue 2 & South Park Lane
+      { shirt: 0xc084fc, hair: 0x1e293b, laneZ: 14.5, minX: -14.2, maxX: 10.2, startX: -8.5, speed: 1.15, scale: 0.92 },
+      { shirt: 0x38bdf8, hair: 0x78350f, laneZ: 21.0, minX: -13.5, maxX: 9.5, startX: 4.0, speed: 1.1, scale: 0.9 },
+      { shirt: 0x10b981, hair: 0x451a03, laneZ: 8.6, minX: -12.5, maxX: 9.0, startX: -2.0, speed: 1.25, scale: 0.96 },
       // 2 Office Campus visitors walking in & out of the Office Campus gate and saying Hi!
       { shirt: 0x0284c7, hair: 0x1e293b, laneZ: OFFICE_DOOR_POS.z, minX: OFFICE_CENTER.x - 0.5, maxX: OFFICE_CENTER.x - 0.5, startX: OFFICE_CENTER.x - 0.5, speed: 1.25, scale: 0.98, officeVisitor: true },
       { shirt: 0x9333ea, hair: 0x451a03, laneZ: OFFICE_DOOR_POS.z, minX: OFFICE_CENTER.x + 0.5, maxX: OFFICE_CENTER.x + 0.5, startX: OFFICE_CENTER.x + 0.5, speed: 1.15, scale: 0.96, officeVisitor: true },
