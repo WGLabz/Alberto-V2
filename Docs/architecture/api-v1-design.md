@@ -101,20 +101,30 @@ sequenceDiagram
 | `GET /api/v1/schedules` / `POST` / `PATCH` / `DELETE` | Inspect, create, pause, or delete one-shot reminders & recurring cron briefings (`scheduled_jobs`) | Shows schedules created via Chat by `master` or via UI |
 | `GET /api/v1/activity` | Cursor-paginated `activity_log` (`?cursor=&agent_id=&event_type=`) | Lightweight mobile feed |
 
-### 3.5 Memory & Knowledge Governance (Proxied by `mesh-hub` -> `memory-agent`)
+### 3.5 Memory & Knowledge Governance (Proxied by `mesh-hub` -> `memory-agent` & `graph-minion`)
 | Method & Path | Purpose | Mobile Notes |
 |---|---|---|
 | `GET /api/v1/memory/search` | Hybrid / filtered search across authorized scopes (`?q=&scope=&intent=&include_historical=`) | Slim cards + `score_breakdown` |
+| `GET /api/v1/memory/graph` | Bi-temporal Knowledge Graph snapshot (`?as_of=&entity_id=&scope=&include_historical=`) returning typed `nodes`, `edges`, `facts`, and `timeline_points` | Powers Interactive Graph & Timeline Explorer |
 | `GET /api/v1/memory/entities/{id}` | Entity detail + active `Fact`s + `RELATED` neighbors + supersession timeline | Powers Mobile/Web Timeline view |
+| `POST /api/v1/memory/facts` | Create/deduplicate durable fact (optional `object_id` link) | Idempotent on normalized statement |
 | `POST /api/v1/memory/facts/{id}/correct` | Submit explicit Tier 1 correction or resolve `CONFLICTS_WITH` dispute (`update_memory`) | Synchronous commit |
-| `GET /api/v1/memory/documents` | Cursor-paginated Markdown index (`doc_id`, `title`, `scope`, `sync_status`, `updated_at`) | Body omitted in list |
-| `GET /api/v1/memory/documents/{doc_id}` | Full Markdown text + frontmatter + `content_hash` | — |
+| `GET /api/v1/memory/documents` | Markdown vault index (`doc_id`, `rel_path`, `title`, `scope`, `content_hash`) | Body omitted in list |
+| `GET /api/v1/memory/documents/{rel_path:path}` | Full Markdown text + frontmatter `tags` + `content_hash` | Path-jailed under `data/memory/markdown/` |
 | `PUT /api/v1/memory/documents/{doc_id}` | Save Markdown edit with `if_match_hash` (`409 Conflict` if edited concurrently on disk) | Optimistic concurrency safe |
 | `POST /api/v1/memory/imports` | Import an uploaded `file_id` (`POST /api/v1/files`) into selective Memory extraction | Supports iOS/Android Share Sheet |
 | `DELETE /api/v1/memory/records/{target_id}` | Tombstone-backed irreversible deletion (`fct_*`, `ent_*`, `doc_*`) | Returns `DeletionReceipt` |
 | `POST /api/v1/memory/admin/{action}` | `rebuild-vectors` \| `sync-markdown` \| `create-backup` \| `retry-job` | Memory-scoped admin actions |
 | `POST /api/v1/system/backups` | Create unified passphrase-encrypted whole-system backup (`data/control/{registry,vault,auth,automation}.db` + wrapped `master.key` + `sessions.db` + `memory/`) to `ALBERTO_BACKUP_DIR` | Protects against full host SSD loss |
 | `GET /api/v1/system/backups` / `POST /api/v1/system/restore` | List encrypted archives in `ALBERTO_BACKUP_DIR` or execute verified full-system restore (with tombstone replay) | Owner admin only |
+
+### 3.6 Deterministic JS Helpers (`Tool Shed`) & Internal Minions
+| Method & Path | Purpose | Notes |
+|---|---|---|
+| `GET /api/v1/helpers` / `GET /{id}` | List or inspect active JS helpers (`kind='function'`) + `deno_available` status | Includes seeded OOB helpers |
+| `POST /api/v1/helpers` / `PUT /{id}` / `DELETE /{id}` | Create, update, or archive custom JS helpers (OOB helpers protected `403`) | Stored in `registry.db` |
+| `POST /api/v1/helpers/{id}/run` | Execute helper in zero-permission Deno sandbox (`2s` timeout, `64 MB` V8 cap) | Emits `helper.invoked` on Village WS |
+| `POST /internal/minions/graph/extract` | Internal Hub-mediated structured E-R extraction via `graph-minion` (worker `hub_token`) | Emits ephemeral Village edge from caller -> `graph-minion` |
 
 ---
 

@@ -17,12 +17,13 @@ Scoped coding rules auto-load from `backend/AGENTS.md`, `ui/AGENTS.md`, and `mob
 - `data/` — Runtime Docker-mounted volume ONLY (`../data:/data`). **Never** place code, migrations, or static assets inside `data/`.
 - Root holds only `./butler.sh`, shared `.env` / `.env.example`, `.gitignore`, `.gitattributes`, `.dockerignore`, `AGENTS.md`, and `README.md`.
 
-## 2. Three Agent Types & Strict Star Topology
+## 2. Agent Types (Butler, Bot, Minion, Helper) & Strict Star Topology
 1. **Butler (`agents/butler/`):** OOB Master Agent (`master_graph` LangGraph `StateGraph`). Zero external credentials. Editable `prompt.md` + `skills.md` live directly in `agents/butler/`.
-2. **Bot (`agents/bots/` + `data/bots/`):** Integration-specific & user-defined specialists (`1` connected integration instance = `1` dedicated Bot). OOB Bots: `memory` (`agents/bots/memory/{prompt.md,skills.md}` + `mcps/memory-mcp/` + non-blocking post-turn observer & pre-turn recall) and `browser` (`agents/bots/browser/{prompt.md,skills.md}` + `mcps/browser-mcp/`). User/integration bot `prompt.md` + `skills.md` live in `data/bots/<bot_id>/`.
-3. **Helper (`agents/helpers/` + `data/helpers/`):** Non-LLM deterministic JS functions in Deno (`--allow-none --no-remote`), exposed to Butler & Bots via `helpers-mcp`.
+2. **Bot (`agents/bots/` + `data/bots/`):** Integration-specific & user-defined conversational specialists (`1` connected integration instance = `1` dedicated Bot). OOB Bots: `memory` (`agents/bots/memory/{prompt.md,skills.md}` + `mcps/memory-mcp/` + pre-turn recall) and `browser` (`agents/bots/browser/{prompt.md,skills.md}` + `mcps/browser-mcp/`). User/integration bot `prompt.md` + `skills.md` live in `data/bots/<bot_id>/`.
+3. **Minion (`agents/minions/<name>/`):** Non-chat, Hub-hosted specialized LLM workers (`category='minion'`, `avatar_style='minion'`), one folder per minion with editable `prompt.md` + `skills.md` + per-minion configurable LLM endpoints/models (`agent_runtime_configs`) and zero extra worker subprocesses. OOB Minion: `graph-minion` (`agents/minions/graph/{prompt.md,skills.md,service.py}` — structured `GraphExtractionBatch` E-R extractor with dynamic entity types, idempotent fact deduplication, post-turn Conversation Observer, and `POST /internal/minions/graph/extract`). Shown in Village with ephemeral on-the-fly edges only when invoked (zero direct chat).
+4. **Helper (`agents/helpers/` + `mcps/helpers-mcp/`):** Non-LLM deterministic JS functions in zero-permission Deno (`deno run --no-prompt --no-remote --no-npm --v8-flags=--max-old-space-size=64 -`, `2s` hard timeout), exposed to Butler & Bots via `helpers-mcp` and managed in Tool Shed (`/helpers`).
 
-- **Topology:** Strict `Butler <-> Mesh Hub <-> Bot`. **Zero** Bot-to-Bot calls, **zero** direct specialist-to-Memory calls (`Bot -> Butler -> Mesh Hub -> memory-agent`), `max_hops=1` on `child_report`.
+- **Topology:** Strict `Butler <-> Mesh Hub <-> Bot` (and Hub-mediated `Caller -> Mesh Hub -> Minion`). **Zero** direct Bot-to-Bot sockets, **zero** sibling tokens, `max_hops=1` on `child_report`.
 - **Prompts are NEVER security boundaries:** Enforce scope ACLs, tool allowlists, SSRF blocks, and HITL `interrupt()` gates in Python/OS code.
 
 ## 3. Storage & Inference Invariants

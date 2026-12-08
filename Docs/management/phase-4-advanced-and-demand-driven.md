@@ -10,6 +10,6 @@
 - [ ] **`P4-02` Remote External A2A Agents (`kind=a2a_remote`):** SSRF-guarded `/.well-known/agent-card.json` onboarding, periodic health polling, and `remote_untrusted` zone containment.
 
 ## 4.2 Memory Phase `M4` & Extended Channels
-- [ ] **`P4-M4-01` Interactive Knowledge Graph & Timeline Explorer:** Visual entity/relationship neighborhood & bi-temporal slider inside `ui/` and `mobile/`.
+- [x] **`P4-M4-01` Interactive Knowledge Graph & Timeline Explorer:** Visual entity/relationship neighborhood & bi-temporal slider inside `ui/` and `mobile/`.
 - [ ] **`P4-M4-02` Opt-In Deep Knowledge Synthesis:** `StateBackend`-locked `deep_agent` synthesis workflow inside `memory-agent` for large cross-project research compaction.
 - [ ] **`P4-03` Additional Channels & Native Push/Voice (Optional):** WhatsApp non-LLM adapter (`/internal/channels/whatsapp/ingest`), optional FCM/ntfy background mobile push subscriber, and optional server-side `/api/v1/audio` (STT/TTS).
