@@ -15,6 +15,7 @@ from alberto.agents.bots.memory import (
     MarkdownManager,
     MemoryAccessDeniedError,
     MemoryAPI,
+    OmlxRerankerProvider,
     OptimisticConcurrencyError,
     PathTraversalError,
     QueryIntent,
@@ -57,6 +58,13 @@ class EmbeddingConfigUpdateRequest(BaseModel):
     dimensions: int = Field(default=1024, ge=64, le=8192)
 
 
+class RerankerConfigUpdateRequest(BaseModel):
+    enabled: bool | None = None
+    base_url: str | None = None
+    model_name: str | None = Field(default=None, min_length=1, max_length=160)
+    top_k: int | None = Field(default=None, ge=1, le=50)
+
+
 class DeepSynthesisRequest(BaseModel):
     topic: str = Field(..., min_length=1, max_length=4000)
     scopes: list[str] | None = None
@@ -78,6 +86,7 @@ def create_memory_v1_router(
     vector: VectorRepository,
     retrieval: RetrievalEngine,
     synthesizer: DeepKnowledgeSynthesizer | None = None,
+    reranker: OmlxRerankerProvider | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/v1/memory", tags=["memory"])
     require_owner = make_require_owner(auth)
@@ -97,6 +106,7 @@ def create_memory_v1_router(
         intent: QueryIntent | None = None,
         include_historical: bool = False,
         max_tokens: int = 1800,
+        rerank: bool | None = None,
         _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
     ) -> dict[str, Any]:
         scopes = [s.strip() for s in scope.split(",") if s.strip()]
@@ -106,6 +116,7 @@ def create_memory_v1_router(
             intent=intent,
             include_historical=include_historical,
             max_tokens=max_tokens,
+            rerank=rerank,
         )
 
     @router.get("/vectors")
@@ -128,6 +139,29 @@ def create_memory_v1_router(
                 dimensions=body.dimensions,
             )
         return vector.get_vector_overview(limit=1)
+
+    @router.get("/reranker/config")
+    async def get_reranker_config(
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        if reranker is None:
+            return {"enabled": False, "base_url": "", "model_name": "", "top_k": 20}
+        return reranker.config_summary()
+
+    @router.put("/reranker/config")
+    async def update_reranker_config(
+        body: RerankerConfigUpdateRequest,
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        if reranker is None:
+            raise HTTPException(status_code=503, detail="Memory reranker unavailable")
+        reranker.configure(
+            enabled=body.enabled,
+            base_url=body.base_url,
+            model=body.model_name,
+            top_k=body.top_k,
+        )
+        return reranker.config_summary()
 
     @router.get("/graph")
     async def get_knowledge_graph(

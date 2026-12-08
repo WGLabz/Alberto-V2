@@ -63,6 +63,11 @@ class Settings(BaseSettings):
     memory_embedding_model: str = "BAAI/bge-m3"
     memory_embedding_dimensions: int = Field(default=1024, ge=64, le=8192)
 
+    # Opt-in neural reranker (Mac mini oMLX POST /v1/rerank, BKL-02)
+    memory_rerank_enabled: bool = False
+    memory_rerank_model: str = "BAAI/bge-reranker-v2-m3"
+    memory_rerank_top_k: int = Field(default=20, ge=1, le=50)
+
     # Single-owner .env auth & session lifetimes
     auth_username: str = "admin"
     auth_password: SecretStr = SecretStr("change-me-strong-password")

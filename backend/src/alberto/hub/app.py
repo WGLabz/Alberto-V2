@@ -18,6 +18,7 @@ from alberto.agents.bots.memory import (
     MarkdownManager,
     MemoryAPI,
     OmlxEmbeddingProvider,
+    OmlxRerankerProvider,
     RetrievalEngine,
     VectorRepository,
     migrate_memory_ops,
@@ -186,7 +187,17 @@ def create_hub_app(
     )
     scheduler = DeterministicScheduler.from_settings(cfg)
     event_bridge = EventBridge.from_settings(cfg)
-    retrieval = RetrievalEngine(graph=graph, vector=vector, markdown=markdown)
+    reranker = OmlxRerankerProvider(
+        base_url=cfg.default_llm_base_url,
+        api_key=cfg.default_llm_api_key.get_secret_value(),
+        model=cfg.memory_rerank_model,
+        enabled=cfg.memory_rerank_enabled,
+        top_k=cfg.memory_rerank_top_k,
+        http_client=http_client,
+    )
+    retrieval = RetrievalEngine(
+        graph=graph, vector=vector, markdown=markdown, reranker=reranker
+    )
     synthesizer = DeepKnowledgeSynthesizer(
         settings=cfg,
         graph=graph,
@@ -473,6 +484,7 @@ def create_hub_app(
             vector=vector,
             retrieval=retrieval,
             synthesizer=synthesizer,
+            reranker=reranker,
         )
     )
     app.include_router(
@@ -512,4 +524,5 @@ def create_hub_app(
     app.state.graph_minion = graph_minion
     app.state.memory_synthesizer = synthesizer
     app.state.synthesis_minion = synthesizer
+    app.state.memory_reranker = reranker
     return app

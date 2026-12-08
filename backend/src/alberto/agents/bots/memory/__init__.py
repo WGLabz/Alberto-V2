@@ -27,6 +27,11 @@ from alberto.agents.bots.memory.ops_db import (
     record_operation,
     write_tombstone,
 )
+from alberto.agents.bots.memory.reranker import (
+    OmlxRerankerProvider,
+    RerankerProvider,
+    RerankScore,
+)
 from alberto.agents.bots.memory.retrieval import QueryIntent, RetrievalEngine
 from alberto.agents.bots.memory.saga import DurableJobProcessor
 from alberto.agents.bots.memory.scopes import (
@@ -56,9 +61,12 @@ __all__ = [
     "MemoryAPI",
     "MemoryAccessDeniedError",
     "OmlxEmbeddingProvider",
+    "OmlxRerankerProvider",
     "OptimisticConcurrencyError",
     "PathTraversalError",
     "QueryIntent",
+    "RerankScore",
+    "RerankerProvider",
     "RetrievalEngine",
     "ScrubResult",
     "SecretBlockedError",

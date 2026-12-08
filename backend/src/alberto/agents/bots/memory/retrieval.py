@@ -9,6 +9,7 @@ from typing import Any, Literal
 from alberto.agents.bots.memory.api import CallerScopeToken
 from alberto.agents.bots.memory.graph import GraphRepository
 from alberto.agents.bots.memory.markdown import MarkdownManager, split_markdown_sections
+from alberto.agents.bots.memory.reranker import RerankerProvider
 from alberto.agents.bots.memory.vector import VectorRepository
 
 QueryIntent = Literal[
@@ -87,10 +88,12 @@ class RetrievalEngine:
         graph: GraphRepository,
         vector: VectorRepository,
         markdown: MarkdownManager,
+        reranker: RerankerProvider | None = None,
     ) -> None:
         self._graph = graph
         self._vector = vector
         self._markdown = markdown
+        self._reranker = reranker
 
     async def retrieve(
         self,
@@ -100,6 +103,7 @@ class RetrievalEngine:
         intent: QueryIntent | None = None,
         include_historical: bool = False,
         max_tokens: int = 1800,
+        rerank: bool | None = None,
     ) -> dict[str, Any]:
         resolved_intent = classify_query_intent(query, explicit=intent)
         hist = include_historical or resolved_intent == "historical_timeline"
@@ -213,6 +217,54 @@ class RetrievalEngine:
             )
         ranked.sort(key=lambda item: float(item.score_breakdown["final_score"]), reverse=True)
 
+        # Optional BKL-02 Neural Reranker over top-K hybrid candidates (falls back cleanly to RRF)
+        reranked = False
+        reranker_model: str | None = None
+        should_rerank = (
+            self._reranker is not None
+            and len(ranked) > 1
+            and (rerank is True or (rerank is None and self._reranker.enabled))
+        )
+        if should_rerank and self._reranker is not None:
+            top_k = max(1, self._reranker.top_k)
+            head = ranked[:top_k]
+            tail = ranked[top_k:]
+            scores = await self._reranker.rerank(
+                query, [item.text for item in head], top_n=len(head)
+            )
+            if scores:
+                score_by_idx = {s.index: s.relevance_score for s in scores}
+                rescored_head: list[RankedMemoryItem] = []
+                for idx, item in enumerate(head):
+                    if idx in score_by_idx:
+                        rel = score_by_idx[idx]
+                        r_mult = round(0.75 + 0.75 * rel, 4)
+                        base_final = float(item.score_breakdown["final_score"])
+                        updated_bd = {
+                            **item.score_breakdown,
+                            "rerank_score": round(rel, 4),
+                            "rerank_multiplier": r_mult,
+                            "final_score": round(base_final * r_mult, 6),
+                        }
+                        rescored_head.append(
+                            RankedMemoryItem(
+                                item_id=item.item_id,
+                                kind=item.kind,
+                                text=item.text,
+                                status=item.status,
+                                scope_key=item.scope_key,
+                                score_breakdown=updated_bd,
+                            )
+                        )
+                    else:
+                        rescored_head.append(item)
+                ranked = rescored_head + tail
+                ranked.sort(
+                    key=lambda item: float(item.score_breakdown["final_score"]), reverse=True
+                )
+                reranked = True
+                reranker_model = self._reranker.model_name
+
         # Pin open CONFLICTS_WITH peers so disputed facts are never silently dropped
         fact_ids = [r.item_id for r in ranked if r.kind == "fact"]
         conflicts = self._graph.get_open_conflicts_for(fact_ids)
@@ -239,6 +291,8 @@ class RetrievalEngine:
 
         return {
             "intent": resolved_intent,
+            "reranked": reranked,
+            "reranker_model": reranker_model,
             "items": packed_items,
             "conflicts": [
                 {"id": str(c["id"]), "statement": str(c["statement"]), "status": str(c["status"])}
