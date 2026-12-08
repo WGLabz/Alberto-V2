@@ -31,8 +31,17 @@ EXPECTED_CONTROL_TABLES: dict[str, set[str]] = {
     "vault": {"integration_credentials"},
     "auth": {"system_settings", "client_sessions"},
     "automation": {"event_rules", "scheduled_jobs", "approvals", "uploaded_files"},
-    "runtime_state": {"worker_instances"},
+    "runtime_state": {"worker_instances", "event_bus_dlq"},
     "audit_logs": {"activity_log"},
+}
+
+EXPECTED_CONTROL_VERSIONS: dict[str, int] = {
+    "registry": 1,
+    "vault": 1,
+    "auth": 1,
+    "automation": 1,
+    "runtime_state": 2,
+    "audit_logs": 1,
 }
 
 
@@ -48,9 +57,9 @@ async def test_migrate_all_six_control_dbs_and_idempotency(tmp_path: Path) -> No
     cfg = Settings(_env_file=None, data_dir=tmp_path / "data", backup_dir=tmp_path / "backups")
 
     versions = await migrate_control_databases(cfg)
-    assert versions == {name: 1 for name in EXPECTED_CONTROL_TABLES}
+    assert versions == EXPECTED_CONTROL_VERSIONS
 
-    # Verify WAL mode, FK enforcement, and exact table inventory (18 total)
+    # Verify WAL mode, FK enforcement, and exact table inventory (19 total)
     total_tables = 0
     for db_name, expected in EXPECTED_CONTROL_TABLES.items():
         db_path = cfg.control_db_path(db_name)  # type: ignore[arg-type]
@@ -66,9 +75,9 @@ async def test_migrate_all_six_control_dbs_and_idempotency(tmp_path: Path) -> No
             async with conn.execute("PRAGMA foreign_keys;") as cur:
                 row = await cur.fetchone()
                 assert row is not None and int(row[0]) == 1
-            assert await get_user_version(conn) == 1
+            assert await get_user_version(conn) == EXPECTED_CONTROL_VERSIONS[db_name]
 
-    assert total_tables == 18
+    assert total_tables == 19
 
     # Second run must be a clean no-op
     versions_again = await migrate_control_databases(cfg)
