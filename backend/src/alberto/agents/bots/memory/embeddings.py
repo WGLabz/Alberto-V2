@@ -89,6 +89,28 @@ class OmlxEmbeddingProvider(EmbeddingProvider):
     def dimensions(self) -> int:
         return self._dims
 
+    @property
+    def base_url(self) -> str:
+        return self._base_url
+
+    def configure(
+        self,
+        *,
+        base_url: str | None = None,
+        api_key: str | None = None,
+        model: str | None = None,
+        dimensions: int | None = None,
+    ) -> None:
+        """Update embedding endpoint/model/dimensions at runtime."""
+        if base_url:
+            self._base_url = base_url.rstrip("/")
+        if api_key is not None:
+            self._api_key = api_key
+        if model:
+            self._model = model
+        if dimensions is not None:
+            self._dims = int(dimensions)
+
     async def embed_texts(self, texts: Sequence[str]) -> list[list[float]]:
         if not texts:
             return []

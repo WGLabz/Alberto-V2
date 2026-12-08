@@ -97,6 +97,64 @@ class VectorRepository:
     def active_collection(self) -> str:
         return self._active_collection
 
+    def get_vector_overview(self, *, limit: int = 100) -> dict[str, Any]:
+        """Return embedding model metadata, counts by kind, and source-linked vector entries."""
+        rows = self._conn.execute(
+            """
+            SELECT vec_id, source_id, source_kind, scope_key, status,
+                   document_text, embedding_json, metadata_json
+            FROM vector_entries
+            WHERE collection_name = ?
+            ORDER BY rowid DESC
+            LIMIT ?
+            """,
+            (self._active_collection, limit),
+        ).fetchall()
+        count_rows = self._conn.execute(
+            """
+            SELECT source_kind, COUNT(*) AS cnt
+            FROM vector_entries
+            WHERE collection_name = ?
+            GROUP BY source_kind
+            """,
+            (self._active_collection,),
+        ).fetchall()
+        by_kind = {str(r["source_kind"]): int(r["cnt"]) for r in count_rows}
+        total = sum(by_kind.values())
+
+        entries: list[dict[str, Any]] = []
+        for r in rows:
+            try:
+                emb = json.loads(str(r["embedding_json"] or "[]"))
+                dims = len(emb) if isinstance(emb, list) else 0
+            except json.JSONDecodeError:
+                dims = 0
+            try:
+                meta = json.loads(str(r["metadata_json"] or "{}"))
+            except json.JSONDecodeError:
+                meta = {}
+            entries.append(
+                {
+                    "vec_id": str(r["vec_id"]),
+                    "source_id": str(r["source_id"]),
+                    "source_kind": str(r["source_kind"]),
+                    "scope_key": str(r["scope_key"]),
+                    "status": str(r["status"]),
+                    "document_text": str(r["document_text"]),
+                    "dims": dims,
+                    "metadata": meta,
+                }
+            )
+        return {
+            "active_collection": self._active_collection,
+            "model_name": self._embedder.model_name,
+            "dimensions": self._embedder.dimensions,
+            "provider": type(self._embedder).__name__,
+            "total_vectors": total,
+            "by_kind": by_kind,
+            "entries": entries,
+        }
+
     def close(self) -> None:
         self._conn.close()
 

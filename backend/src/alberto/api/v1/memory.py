@@ -48,6 +48,12 @@ class MarkdownPutRequest(BaseModel):
     if_match_hash: str | None = None
 
 
+class EmbeddingConfigUpdateRequest(BaseModel):
+    base_url: str | None = None
+    model_name: str = Field(..., min_length=1, max_length=120)
+    dimensions: int = Field(default=1024, ge=64, le=8192)
+
+
 def create_memory_v1_router(
     *,
     auth: AuthService,
@@ -86,6 +92,27 @@ def create_memory_v1_router(
             include_historical=include_historical,
             max_tokens=max_tokens,
         )
+
+    @router.get("/vectors")
+    async def get_vectors_overview(
+        limit: int = 100,
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        return vector.get_vector_overview(limit=max(1, min(limit, 500)))
+
+    @router.put("/embeddings/config")
+    async def update_embedding_config(
+        body: EmbeddingConfigUpdateRequest,
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        embedder = getattr(vector, "_embedder", None)
+        if embedder is not None and hasattr(embedder, "configure"):
+            embedder.configure(
+                base_url=body.base_url,
+                model=body.model_name,
+                dimensions=body.dimensions,
+            )
+        return vector.get_vector_overview(limit=1)
 
     @router.get("/graph")
     async def get_knowledge_graph(
