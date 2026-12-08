@@ -334,4 +334,148 @@ describe('3D Agents Village (Linear Boulevard + Real-Time Sky + Eco Mode)', () =
     actor.dispose();
     vehicles.dispose();
   });
+
+  it('persists mid-ride commute + interrupted lunch across reload, keeps at_home_inside hidden on WS sync, and parks bike on wake', () => {
+    const { agentSlots } = computeVillageLayout([
+      { id: 'master', name: 'Butler Master', role: 'master', status: 'online' },
+      { id: 'browser-agent', name: 'Browser Agent', role: 'specialist', category: 'browser', status: 'online' },
+    ]);
+    const slot = agentSlots.get('browser-agent')!;
+    const vehicles = new VehicleManager();
+    const actor = new AgentActor(slot, 'Browser Agent', 'dark', vehicles);
+
+    // 1. Start lunch at Bistro, wait until riding, then interrupt with work mid-ride
+    actor.dispatchToVenue('bistro', 16, 0, false);
+    for (let i = 0; i < 400; i++) {
+      actor.update(0.1, i * 0.1);
+      if (actor.currentRidingVehicleId) break;
+    }
+    const midRideBikeId = actor.currentRidingVehicleId;
+    expect(midRideBikeId).not.toBeNull();
+    expect(vehicles.getVehicle(midRideBikeId!)?.zone).toBe('in_use');
+
+    actor.syncState({
+      status: 'working',
+      isPacketActive: false,
+      hasHitl: false,
+      label: 'Browser Agent',
+      theme: 'dark',
+      phase: 'day',
+    });
+    expect(actor.currentMode).toBe('commuting_to_office');
+    expect(actor.currentInterruptedActivity?.venue).toBe('bistro');
+    actor.update(0.1, 1);
+
+    // 2. Serialize mid-ride & reload into fresh VehicleManager + AgentActor
+    const savedVehicles = vehicles.serialize();
+    const savedActor = actor.serialize();
+    expect(savedActor.ridingVehicleId).toBe(midRideBikeId);
+
+    const restoredVehicles = new VehicleManager();
+    restoredVehicles.hydrate(savedVehicles);
+    const restoredActor = new AgentActor(slot, 'Browser Agent', 'dark', restoredVehicles);
+    restoredActor.hydrate(savedActor);
+
+    expect(restoredActor.currentMode).toBe('commuting_to_office');
+    expect(restoredActor.currentRidingVehicleId).toBe(midRideBikeId);
+    expect(restoredActor.currentInterruptedActivity?.venue).toBe('bistro');
+
+    // Sync working state after reload -> finishes ride, parks outside Office, sits at desk
+    restoredActor.syncState({
+      status: 'working',
+      isPacketActive: false,
+      hasHitl: false,
+      label: 'Browser Agent',
+      theme: 'dark',
+      phase: 'day',
+    });
+    for (let i = 0; i < 600; i++) {
+      restoredActor.update(0.1, i * 0.1);
+      if (restoredActor.currentMode === 'working_office') break;
+    }
+    expect(restoredActor.currentMode).toBe('working_office');
+    expect(restoredVehicles.getVehicle(midRideBikeId!)?.zone).toBe('office');
+
+    // Work finishes -> returns to Bistro lunch and sits inside
+    restoredActor.syncState({
+      status: 'online',
+      isPacketActive: false,
+      hasHitl: false,
+      label: 'Browser Agent',
+      theme: 'dark',
+      phase: 'day',
+    });
+    for (let i = 0; i < 600; i++) {
+      restoredActor.update(0.1, i * 0.1);
+      if (restoredActor.currentMode === 'at_venue') break;
+    }
+    expect(restoredActor.currentMode).toBe('at_venue');
+    expect(restoredActor.isSeated).toBe(true);
+    expect(isInsideBistro(restoredActor.currentPosition)).toBe(true);
+
+    // 3. Awake at_home_inside must stay inside & hidden across repeated WS online syncs
+    restoredActor.dispatchToVenue('home', 10, undefined, false);
+    for (let i = 0; i < 400; i++) {
+      restoredActor.update(0.1, i * 0.1);
+      if (restoredActor.currentMode === 'at_home_inside') break;
+    }
+    expect(restoredActor.currentMode).toBe('at_home_inside');
+    expect(restoredActor.mesh.group.visible).toBe(false);
+    restoredActor.syncState({
+      status: 'online',
+      isPacketActive: false,
+      hasHitl: false,
+      label: 'Browser Agent',
+      theme: 'dark',
+      phase: 'day',
+    });
+    expect(restoredActor.currentMode).toBe('at_home_inside');
+    expect(restoredActor.mesh.group.visible).toBe(false);
+
+    // 4. Waking up mid-ride during going_to_sleep releases the bike instead of roaming glued to it
+    restoredActor.dispatchToVenue('bistro', 12, 0, false);
+    for (let i = 0; i < 400; i++) {
+      restoredActor.update(0.1, i * 0.1);
+      if (restoredActor.currentRidingVehicleId) break;
+    }
+    restoredActor.syncState({
+      status: 'sleeping',
+      isPacketActive: false,
+      hasHitl: false,
+      label: 'Browser Agent',
+      theme: 'dark',
+      phase: 'night',
+    });
+    expect(restoredActor.currentMode).toBe('going_to_sleep');
+    expect(restoredActor.currentRidingVehicleId).not.toBeNull();
+
+    restoredActor.syncState({
+      status: 'online',
+      isPacketActive: false,
+      hasHitl: false,
+      label: 'Browser Agent',
+      theme: 'dark',
+      phase: 'day',
+    });
+    expect(restoredActor.currentMode).toBe('roaming');
+    expect(restoredActor.currentRidingVehicleId).toBeNull();
+
+    // 5. Prune ownership for deleted bots while preserving active bots' parked vehicles
+    const bike1 = restoredVehicles.getVehicle('bike-1')!;
+    const bike2 = restoredVehicles.getVehicle('bike-2')!;
+    restoredVehicles.park(bike1.id, 'office', slot.porchPos, false);
+    restoredVehicles.reserve(bike1.id, 'deleted-bot');
+    restoredVehicles.park(bike2.id, 'bistro', slot.porchPos, false);
+    restoredVehicles.reserve(bike2.id, 'browser-agent');
+    restoredVehicles.pruneUnknownOwners(new Set(['master', 'browser-agent']));
+    expect(bike1.ownerAgentId).toBeNull();
+    expect(bike1.zone).toBe('office'); // Stays at last parked location
+    expect(bike2.ownerAgentId).toBe('browser-agent');
+    expect(bike2.zone).toBe('bistro');
+
+    actor.dispose();
+    restoredActor.dispose();
+    vehicles.dispose();
+    restoredVehicles.dispose();
+  });
 });
