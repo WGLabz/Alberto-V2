@@ -23,12 +23,21 @@ export interface VillageEvent {
 }
 
 export interface ActivePacket {
+  packetId: string;
+  correlationId: string;
   from: string;
   to: string;
   label?: string;
   direction?: 'outbound' | 'inbound';
+  phase?: 'sent' | 'replied' | 'failed';
   ts: number;
+  expiresAt: number;
 }
+
+const PACKET_FLIGHT_MS = 1350;
+const IN_FLIGHT_TTL_MS = 45_000;
+const PING_INTERVAL_MS = 20_000;
+const PONG_TIMEOUT_MS = 8_000;
 
 const connected = ref(false);
 const reconnecting = ref(false);
@@ -36,22 +45,105 @@ const agents = ref<VillageAgent[]>([]);
 const statusByAgentId = ref<Record<string, string>>({});
 const pendingApprovals = ref<ApprovalItem[]>([]);
 const events = ref<VillageEvent[]>([]);
+// Keyed by packetId so concurrent delegations & rapid outbound/inbound packets never collide
 const activePackets = ref<Record<string, ActivePacket>>({});
+// Tracks active correlationIds per undirected routeKey so long-running edges stay lit
+const inFlightRoutes = ref<Record<string, number>>({});
 const lastHelperSpark = ref<{
   helperId: string;
   ok: boolean;
   durationMs: number;
   ts: number;
 } | null>(null);
+
 let sparkTimer: ReturnType<typeof setTimeout> | null = null;
 let lastEventId = 0;
 let socket: WebSocket | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-let reconnectDelayMs = 2500;
+let pingTimer: ReturnType<typeof setInterval> | null = null;
+let pongTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
+let sweepTimer: ReturnType<typeof setInterval> | null = null;
+let reconnectDelayMs = 2000;
 let stopped = false;
+
+function routeKeyOf(a: string, b: string): string {
+  return [a, b].sort().join('<->');
+}
+
+function clearTransientPacketState() {
+  activePackets.value = {};
+  inFlightRoutes.value = {};
+}
+
+function sweepExpiredPackets() {
+  const now = Date.now();
+  let changedPackets = false;
+  const nextPackets: Record<string, ActivePacket> = {};
+  for (const [k, pkt] of Object.entries(activePackets.value)) {
+    if (pkt.expiresAt > now) {
+      nextPackets[k] = pkt;
+    } else {
+      changedPackets = true;
+    }
+  }
+  if (changedPackets) activePackets.value = nextPackets;
+
+  let changedRoutes = false;
+  const nextRoutes: Record<string, number> = {};
+  for (const [rk, exp] of Object.entries(inFlightRoutes.value)) {
+    if (exp > now) {
+      nextRoutes[rk] = exp;
+    } else {
+      changedRoutes = true;
+    }
+  }
+  if (changedRoutes) inFlightRoutes.value = nextRoutes;
+}
+
+function stopHeartbeat() {
+  if (pingTimer) {
+    clearInterval(pingTimer);
+    pingTimer = null;
+  }
+  if (pongTimeoutTimer) {
+    clearTimeout(pongTimeoutTimer);
+    pongTimeoutTimer = null;
+  }
+}
+
+function startHeartbeat() {
+  stopHeartbeat();
+  pingTimer = setInterval(() => {
+    if (!socket || socket.readyState !== WebSocket.OPEN) return;
+    try {
+      socket.send(JSON.stringify({ type: 'ping' }));
+    } catch {
+      return;
+    }
+    if (pongTimeoutTimer) clearTimeout(pongTimeoutTimer);
+    pongTimeoutTimer = setTimeout(() => {
+      // Half-open TCP/VPN socket detected; force clean reconnect
+      socket?.close();
+    }, PONG_TIMEOUT_MS);
+  }, PING_INTERVAL_MS);
+}
+
+function scheduleReconnect(connectFn: () => Promise<void>) {
+  if (stopped) return;
+  reconnecting.value = true;
+  const jitter = Math.round(Math.random() * 500);
+  const wait = reconnectDelayMs + jitter;
+  reconnectDelayMs = Math.min(reconnectDelayMs * 2, 30_000);
+  if (reconnectTimer) clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(() => void connectFn(), wait);
+}
 
 export function useVillageWs() {
   const { request } = useApi();
+
+  if (!sweepTimer) {
+    sweepTimer = setInterval(sweepExpiredPackets, 400);
+  }
 
   async function connect() {
     stopped = false;
@@ -67,19 +159,28 @@ export function useVillageWs() {
       socket.onopen = () => {
         connected.value = true;
         reconnecting.value = false;
-        reconnectDelayMs = 2500;
+        reconnectDelayMs = 2000;
+        clearTransientPacketState();
+        startHeartbeat();
       };
 
       socket.onmessage = (ev) => {
         try {
           const msg = JSON.parse(String(ev.data)) as VillageEvent;
+          if (msg.type === 'pong') {
+            if (pongTimeoutTimer) {
+              clearTimeout(pongTimeoutTimer);
+              pongTimeoutTimer = null;
+            }
+            return;
+          }
           if (typeof msg.event_id === 'number' && msg.event_id > lastEventId) {
             lastEventId = msg.event_id;
           }
           if (msg.type === 'village.snapshot') {
             const snapAgents = (msg.data.agents as VillageAgent[]) ?? [];
             agents.value = snapAgents;
-            const nextStatus: Record<string, string> = { ...statusByAgentId.value };
+            const nextStatus: Record<string, string> = {};
             for (const a of snapAgents) {
               if (a.id && a.status) nextStatus[a.id] = a.status;
             }
@@ -95,22 +196,61 @@ export function useVillageWs() {
           } else if (msg.type === 'mesh.message_routed') {
             const from = String(msg.data.from ?? 'master');
             const to = String(msg.data.to ?? '');
-            const routeKey = [from, to].sort().join('<->');
-            if (msg.data.active === false) {
-              const next = { ...activePackets.value };
-              delete next[routeKey];
-              activePackets.value = next;
+            const phase = String(msg.data.phase ?? (msg.data.active === false ? 'completed' : 'sent'));
+            const rk = routeKeyOf(from, to);
+            const now = Date.now();
+
+            if (phase === 'completed' || msg.data.active === false) {
+              // End steady in-flight edge glow, but allow any in-flight reply packet to finish its 1.35s glide
+              const nextRoutes = { ...inFlightRoutes.value };
+              delete nextRoutes[rk];
+              inFlightRoutes.value = nextRoutes;
+              if (phase === 'failed' && to) {
+                const pktId = String(msg.data.packet_id ?? `pkt_${now}_${Math.random().toString(36).slice(2, 6)}`);
+                activePackets.value = {
+                  ...activePackets.value,
+                  [pktId]: {
+                    packetId: pktId,
+                    correlationId: String(msg.data.correlation_id ?? pktId),
+                    from,
+                    to,
+                    label: msg.data.label ? String(msg.data.label) : 'Failed',
+                    direction: 'inbound',
+                    phase: 'failed',
+                    ts: now,
+                    expiresAt: now + PACKET_FLIGHT_MS,
+                  },
+                };
+              }
             } else if (to) {
+              const pktId = String(msg.data.packet_id ?? `pkt_${now}_${Math.random().toString(36).slice(2, 6)}`);
+              const dir: 'outbound' | 'inbound' =
+                msg.data.direction === 'inbound' || phase === 'replied' ? 'inbound' : 'outbound';
+              if (dir === 'outbound') {
+                inFlightRoutes.value = {
+                  ...inFlightRoutes.value,
+                  [rk]: now + IN_FLIGHT_TTL_MS,
+                };
+              }
               activePackets.value = {
                 ...activePackets.value,
-                [routeKey]: {
+                [pktId]: {
+                  packetId: pktId,
+                  correlationId: String(msg.data.correlation_id ?? pktId),
                   from,
                   to,
                   label: msg.data.label ? String(msg.data.label) : undefined,
-                  direction: msg.data.direction === 'inbound' ? 'inbound' : 'outbound',
-                  ts: Date.now(),
+                  direction: dir,
+                  phase: phase === 'replied' ? 'replied' : 'sent',
+                  ts: now,
+                  expiresAt: now + PACKET_FLIGHT_MS,
                 },
               };
+            }
+          } else if (msg.type === 'approval.created') {
+            const item = msg.data as unknown as ApprovalItem;
+            if (item?.id && !pendingApprovals.value.some((a) => a.id === item.id)) {
+              pendingApprovals.value = [item, ...pendingApprovals.value];
             }
           } else if (msg.type === 'approval.resolved') {
             const id = String(msg.data.approval_id ?? '');
@@ -127,7 +267,7 @@ export function useVillageWs() {
               lastHelperSpark.value = null;
             }, 2500);
           }
-          if (msg.type !== 'pong' && msg.type !== 'village.snapshot') {
+          if (msg.type !== 'village.snapshot') {
             events.value = [msg, ...events.value].slice(0, 80);
           }
         } catch {
@@ -137,26 +277,21 @@ export function useVillageWs() {
 
       socket.onclose = () => {
         connected.value = false;
-        if (!stopped) {
-          reconnecting.value = true;
-          const wait = reconnectDelayMs;
-          reconnectDelayMs = Math.min(reconnectDelayMs * 2, 30000);
-          reconnectTimer = setTimeout(() => void connect(), wait);
-        }
+        stopHeartbeat();
+        clearTransientPacketState();
+        scheduleReconnect(connect);
       };
     } catch {
       connected.value = false;
-      if (!stopped) {
-        reconnecting.value = true;
-        const wait = reconnectDelayMs;
-        reconnectDelayMs = Math.min(reconnectDelayMs * 2, 30000);
-        reconnectTimer = setTimeout(() => void connect(), wait);
-      }
+      stopHeartbeat();
+      scheduleReconnect(connect);
     }
   }
 
   function disconnect() {
     stopped = true;
+    stopHeartbeat();
+    clearTransientPacketState();
     if (reconnectTimer) clearTimeout(reconnectTimer);
     socket?.close();
     socket = null;
@@ -170,6 +305,7 @@ export function useVillageWs() {
     pendingApprovals,
     events,
     activePackets,
+    inFlightRoutes,
     lastHelperSpark,
     connect,
     disconnect,

@@ -95,13 +95,21 @@ async function loadBootstrap() {
   }
 }
 
-// Derive live agent statuses directly from WS statusByAgentId (zero dropped frames)
-const liveAgents = computed<VillageAgent[]>(() =>
-  agents.value.map((a) => ({
+// Derive live agent statuses & pending HITL agents directly from WS (zero stale state)
+const liveAgents = computed<VillageAgent[]>(() => {
+  const base = ws.agents.value.length > 0 ? ws.agents.value : agents.value;
+  return base.map((a) => ({
     ...a,
     status: ws.statusByAgentId.value[a.id] ?? a.status,
-  })),
-);
+  }));
+});
+
+const livePendingAgentIds = computed<Set<string>>(() => {
+  if (ws.connected.value) {
+    return new Set(ws.pendingApprovals.value.map((a) => a.agent_id));
+  }
+  return pendingAgentIds.value;
+});
 
 async function discoverModels(endpointId: string) {
   if (!endpointId) return;
@@ -244,7 +252,7 @@ onUnmounted(() => {
       <BotVillageMap
         v-else
         :agents="liveAgents"
-        :pending-agent-ids="pendingAgentIds"
+        :pending-agent-ids="livePendingAgentIds"
         :active-packets="ws.activePackets.value"
         @select="openDrawer"
         @chat="focusChatWith"

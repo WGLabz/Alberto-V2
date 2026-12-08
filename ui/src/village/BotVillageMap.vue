@@ -92,12 +92,14 @@ function syncGraph() {
   });
 
   const packetList = Object.values(props.activePackets ?? {});
+  const inFlight = villageWs.inFlightRoutes.value;
 
   specs.forEach((sp, idx) => {
-    const starPacket = packetList.find(
+    const starPackets = packetList.filter(
       (p) => (p.from === m.id && p.to === sp.id) || (p.from === sp.id && p.to === m.id),
     );
-    const isActive = Boolean(starPacket);
+    const rk = [m.id, sp.id].sort().join('<->');
+    const isActive = starPackets.length > 0 || Boolean(inFlight[rk]);
     const isOnline = sp.status === 'online' || sp.status === 'working';
 
     nextNodes.push({
@@ -113,7 +115,7 @@ function syncGraph() {
       },
     });
 
-    // Strict star-topology edge: Butler <-> Specialist with live message packet
+    // Strict star-topology edge: Butler <-> Specialist with concurrent live packets
     nextEdges.push({
       id: `star-${m.id}-${sp.id}`,
       source: m.id,
@@ -123,9 +125,7 @@ function syncGraph() {
       data: {
         isOnline,
         isActive,
-        label: starPacket?.label || (isActive ? 'Routing…' : ''),
-        direction: starPacket?.direction || 'outbound',
-        packetTs: starPacket?.ts || 0,
+        packets: starPackets,
       },
     });
   });
@@ -145,21 +145,26 @@ function syncGraph() {
       },
     });
 
-    const minionPackets = packetList.filter((p) => p.to === mn.id || p.from === mn.id);
-    for (const pkt of minionPackets) {
-      const callerId = pkt.to === mn.id ? pkt.from : pkt.to;
+    const minionPacketsByCaller = new Map<string, ActivePacket[]>();
+    for (const pkt of packetList) {
+      if (pkt.to === mn.id || pkt.from === mn.id) {
+        const callerId = (pkt.to === mn.id ? pkt.from : pkt.to) || m.id;
+        const list = minionPacketsByCaller.get(callerId) ?? [];
+        list.push(pkt);
+        minionPacketsByCaller.set(callerId, list);
+      }
+    }
+    for (const [callerId, pkts] of minionPacketsByCaller.entries()) {
       nextEdges.push({
         id: `minion-live-${callerId}-${mn.id}`,
-        source: callerId || m.id,
+        source: callerId,
         target: mn.id,
         type: 'village',
         class: 'star-road minion-road',
         data: {
           isOnline: true,
           isActive: true,
-          label: pkt.label || 'Minion…',
-          direction: pkt.direction || 'outbound',
-          packetTs: pkt.ts || 0,
+          packets: pkts,
         },
       });
     }
@@ -170,7 +175,7 @@ function syncGraph() {
 }
 
 watch(
-  () => [props.agents, props.pendingAgentIds, props.activePackets],
+  () => [props.agents, props.pendingAgentIds, props.activePackets, villageWs.inFlightRoutes.value],
   syncGraph,
   { immediate: true, deep: true },
 );

@@ -25,33 +25,48 @@ export function mapApiErrorMessage(code: string, fallback: string): string {
   return ERROR_UX_MAP[code] ?? fallback;
 }
 
-function makeIdempotencyKey(): string {
+export function makeIdempotencyKey(): string {
   return `idem_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 }
+
+// Single-flight refresh mutex so concurrent 401s never race refresh-token rotation
+let refreshInFlight: Promise<boolean> | null = null;
 
 export function useApi() {
   const auth = useAuthStore();
 
   async function tryRefresh(): Promise<boolean> {
     if (!auth.refreshToken) return false;
-    const res = await fetch('/api/v1/auth/refresh', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ refresh_token: auth.refreshToken }),
-    });
-    if (!res.ok) {
-      auth.clear();
-      return false;
-    }
-    const data = await res.json();
-    auth.setTokens(data);
-    return true;
+    if (refreshInFlight) return refreshInFlight;
+
+    refreshInFlight = (async () => {
+      try {
+        const res = await fetch('/api/v1/auth/refresh', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ refresh_token: auth.refreshToken }),
+        });
+        if (!res.ok) {
+          auth.clear();
+          return false;
+        }
+        const data = await res.json();
+        auth.setTokens(data);
+        return true;
+      } catch {
+        return false;
+      } finally {
+        refreshInFlight = null;
+      }
+    })();
+
+    return refreshInFlight;
   }
 
-  async function request<T>(
+  async function authorizedFetch(
     path: string,
     options: RequestInit & { idempotent?: boolean; skipAuth?: boolean } = {},
-  ): Promise<T> {
+  ): Promise<Response> {
     const headers = new Headers(options.headers ?? {});
     if (!options.skipAuth && auth.accessToken) {
       headers.set('Authorization', `Bearer ${auth.accessToken}`);
@@ -68,6 +83,14 @@ export function useApi() {
       headers.set('Authorization', `Bearer ${auth.accessToken}`);
       res = await fetch(path, { ...options, headers });
     }
+    return res;
+  }
+
+  async function request<T>(
+    path: string,
+    options: RequestInit & { idempotent?: boolean; skipAuth?: boolean } = {},
+  ): Promise<T> {
+    const res = await authorizedFetch(path, options);
 
     if (!res.ok) {
       let code = 'API_ERROR';
@@ -92,5 +115,5 @@ export function useApi() {
     return (await res.json()) as T;
   }
 
-  return { request };
+  return { request, authorizedFetch };
 }

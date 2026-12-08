@@ -1,5 +1,4 @@
 import { ref } from 'vue';
-import { useAuthStore } from '@/stores/auth';
 import { useApi } from './useApi';
 
 export interface ChatMessage {
@@ -17,8 +16,7 @@ export interface AgentSessionRow {
 }
 
 export function useChatStream() {
-  const auth = useAuthStore();
-  const { request } = useApi();
+  const { request, authorizedFetch } = useApi();
   const messages = ref<ChatMessage[]>([]);
   const streaming = ref(false);
   const loadingHistory = ref(false);
@@ -78,12 +76,9 @@ export function useChatStream() {
 
     abortCtrl = new AbortController();
     try {
-      const res = await fetch(`/api/v1/chat/${encodeURIComponent(agentId)}`, {
+      const res = await authorizedFetch(`/api/v1/chat/${encodeURIComponent(agentId)}`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(auth.accessToken ? { Authorization: `Bearer ${auth.accessToken}` } : {}),
-        },
+        idempotent: true,
         body: JSON.stringify({ message: trimmed, session_id: sessionId.value }),
         signal: abortCtrl.signal,
       });

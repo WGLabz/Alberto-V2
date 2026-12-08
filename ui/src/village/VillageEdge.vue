@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { getSmoothStepPath, type EdgeProps } from '@vue-flow/core';
+import type { ActivePacket } from '@/composables/useVillageWs';
 
 const props = defineProps<EdgeProps>();
 
@@ -17,19 +18,33 @@ const pathData = computed(() => {
   return path;
 });
 
-const isActive = computed(() => Boolean(props.data?.isActive));
+const packets = computed<ActivePacket[]>(() =>
+  Array.isArray(props.data?.packets) ? (props.data.packets as ActivePacket[]) : [],
+);
+const isActive = computed(() => Boolean(props.data?.isActive) || packets.value.length > 0);
 const isOnline = computed(() => Boolean(props.data?.isOnline));
-const packetLabel = computed(() => String(props.data?.label || 'Routing…'));
-const isInbound = computed(() => props.data?.direction === 'inbound');
-const packetKey = computed(() => `${props.data?.packetTs ?? 0}-${props.data?.direction ?? 'out'}`);
+const isInboundDominant = computed(() => {
+  if (packets.value.length > 0) {
+    return packets.value[packets.value.length - 1].direction === 'inbound';
+  }
+  return props.data?.direction === 'inbound';
+});
 
 const strokeColor = computed(() => {
+  if (packets.value.some((p) => p.phase === 'failed')) return 'var(--status-danger)';
   if (isActive.value) return 'var(--status-working)';
   if (isOnline.value) return 'var(--accent-primary)';
   return 'var(--border-subtle)';
 });
 
-const chipWidth = computed(() => Math.min(180, Math.max(76, packetLabel.value.length * 6.2 + 28)));
+function chipWidthFor(label?: string): number {
+  const text = label || 'Routing…';
+  return Math.min(180, Math.max(76, text.length * 6.2 + 28));
+}
+
+function packetStroke(pkt: ActivePacket): string {
+  return pkt.phase === 'failed' ? 'var(--status-danger)' : 'var(--status-working)';
+}
 </script>
 
 <template>
@@ -52,29 +67,32 @@ const chipWidth = computed(() => Math.min(180, Math.max(76, packetLabel.value.le
       :stroke-width="isActive ? 2.5 : 1.5"
       :stroke-opacity="isActive ? 1 : isOnline ? 0.45 : 0.35"
       :stroke-dasharray="isActive ? '7 5' : isOnline ? undefined : '4 6'"
-      :class="{ 'edge-flow edge-fast': isActive && !isInbound, 'edge-flow-rev edge-fast': isActive && isInbound }"
+      :class="{
+        'edge-flow edge-fast': isActive && !isInboundDominant,
+        'edge-flow-rev edge-fast': isActive && isInboundDominant,
+      }"
     />
 
-    <!-- Single crisp message packet per real call (CSS offset-path starts cleanly at t=0 on mount) -->
+    <!-- Concurrent message packets keyed by packetId so parallel calls never collide -->
     <g
-      v-if="isActive"
-      :key="packetKey"
+      v-for="pkt in packets"
+      :key="pkt.packetId"
       class="mail-packet"
-      :class="isInbound ? 'flow-in' : 'flow-out'"
+      :class="pkt.direction === 'inbound' ? 'flow-in' : 'flow-out'"
       :style="{ offsetPath: `path('${pathData}')` }"
     >
       <rect
-        :x="-chipWidth / 2"
+        :x="-chipWidthFor(pkt.label) / 2"
         y="-11"
-        :width="chipWidth"
+        :width="chipWidthFor(pkt.label)"
         height="22"
         rx="5"
         fill="var(--bg-surface)"
-        :stroke="strokeColor"
+        :stroke="packetStroke(pkt)"
         stroke-width="1.5"
       />
       <!-- Mini mail icon on left of chip -->
-      <g :transform="`translate(${-chipWidth / 2 + 12}, 0)`">
+      <g :transform="`translate(${-chipWidthFor(pkt.label) / 2 + 12}, 0)`">
         <rect
           x="-5.5"
           y="-4"
@@ -82,27 +100,27 @@ const chipWidth = computed(() => Math.min(180, Math.max(76, packetLabel.value.le
           height="8"
           rx="1.5"
           fill="none"
-          :stroke="strokeColor"
+          :stroke="packetStroke(pkt)"
           stroke-width="1.3"
         />
         <polyline
           points="-4.8,-3.2 0,0.6 4.8,-3.2"
           fill="none"
-          :stroke="strokeColor"
+          :stroke="packetStroke(pkt)"
           stroke-width="1.2"
           stroke-linecap="round"
           stroke-linejoin="round"
         />
       </g>
       <text
-        :x="-chipWidth / 2 + 23"
+        :x="-chipWidthFor(pkt.label) / 2 + 23"
         y="3.5"
         fill="var(--text-primary)"
         font-size="10"
         font-family="var(--font-mono)"
         font-weight="600"
       >
-        {{ packetLabel }}
+        {{ pkt.label || 'Routing…' }}
       </text>
     </g>
   </g>
