@@ -9,9 +9,12 @@ from pydantic import BaseModel, Field
 
 from alberto.agents.bots.memory import (
     CallerScopeToken,
+    DeepKnowledgeSynthesizer,
     GraphRepository,
     MarkdownManager,
+    MemoryAccessDeniedError,
     MemoryAPI,
+    PathTraversalError,
     RetrievalEngine,
     SecretBlockedError,
     VectorRepository,
@@ -66,6 +69,14 @@ class InternalMemoryForgetRequest(BaseModel):
     reason: str = "user_requested"
 
 
+class InternalMemorySynthesizeRequest(BaseModel):
+    topic: str = Field(..., min_length=1, max_length=4000)
+    include_historical: bool = True
+    save_note: bool = False
+    save_rel_path: str | None = None
+    timeout_sec: float = Field(default=120.0, ge=5.0, le=300.0)
+
+
 class InternalEventPublishRequest(BaseModel):
     topic: str = Field(..., min_length=1, max_length=64)
     payload: dict[str, Any] = Field(default_factory=dict)
@@ -86,6 +97,7 @@ def create_internal_router(
     vector: VectorRepository | None = None,
     memory_api: MemoryAPI | None = None,
     retrieval: RetrievalEngine | None = None,
+    synthesizer: DeepKnowledgeSynthesizer | None = None,
     event_bus: AgentEventBus | None = None,
     event_bridge: EventBridge | None = None,
 ) -> APIRouter:
@@ -385,5 +397,31 @@ def create_internal_router(
             owner_id="system",
             reason=body.reason,
         )
+
+    @router.post("/memory/synthesize")
+    async def internal_memory_synthesize(
+        body: InternalMemorySynthesizeRequest,
+        caller: RegisteredWorker = Depends(_require_worker),  # noqa: B008
+    ) -> dict[str, Any]:
+        if synthesizer is None:
+            raise HTTPException(status_code=503, detail="Deep knowledge synthesis unavailable")
+        try:
+            res = await synthesizer.synthesize(
+                _internal_scope_token(caller.agent_id),
+                topic=body.topic,
+                include_historical=body.include_historical,
+                save_note=body.save_note,
+                save_rel_path=body.save_rel_path,
+                timeout_sec=body.timeout_sec,
+            )
+        except TimeoutError as exc:
+            raise HTTPException(status_code=504, detail="Deep synthesis timed out") from exc
+        except SecretBlockedError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except PathTraversalError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except MemoryAccessDeniedError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        return res.to_dict()
 
     return router

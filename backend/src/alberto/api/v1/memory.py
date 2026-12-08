@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 from alberto.agents.bots.memory import (
     DEFAULT_OWNER_SCOPES,
     CallerScopeToken,
+    DeepKnowledgeSynthesizer,
     GraphRepository,
     MarkdownManager,
     MemoryAccessDeniedError,
@@ -56,6 +57,18 @@ class EmbeddingConfigUpdateRequest(BaseModel):
     dimensions: int = Field(default=1024, ge=64, le=8192)
 
 
+class DeepSynthesisRequest(BaseModel):
+    topic: str = Field(..., min_length=1, max_length=4000)
+    scopes: list[str] | None = None
+    include_historical: bool = True
+    max_tokens_per_query: int = Field(default=2000, ge=400, le=8000)
+    save_note: bool = False
+    save_rel_path: str | None = None
+    save_scope: str = "global"
+    save_owner_id: str = "system"
+    timeout_sec: float = Field(default=120.0, ge=5.0, le=300.0)
+
+
 def create_memory_v1_router(
     *,
     auth: AuthService,
@@ -64,6 +77,7 @@ def create_memory_v1_router(
     markdown: MarkdownManager,
     vector: VectorRepository,
     retrieval: RetrievalEngine,
+    synthesizer: DeepKnowledgeSynthesizer | None = None,
 ) -> APIRouter:
     router = APIRouter(prefix="/api/v1/memory", tags=["memory"])
     require_owner = make_require_owner(auth)
@@ -257,6 +271,38 @@ def create_memory_v1_router(
             owner_id=owner_id,
             rel_path=rel_path,
         )
+
+    @router.post("/synthesize")
+    async def synthesize_knowledge(
+        body: DeepSynthesisRequest,
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        if synthesizer is None:
+            raise HTTPException(status_code=503, detail="Deep knowledge synthesis unavailable")
+        token = _owner_token(body.scopes)
+        try:
+            res = await synthesizer.synthesize(
+                token,
+                topic=body.topic,
+                include_historical=body.include_historical,
+                max_tokens_per_query=body.max_tokens_per_query,
+                save_note=body.save_note,
+                save_rel_path=body.save_rel_path,
+                save_scope=body.save_scope,
+                save_owner_id=body.save_owner_id,
+                timeout_sec=body.timeout_sec,
+            )
+        except TimeoutError as exc:
+            raise HTTPException(status_code=504, detail="Deep synthesis timed out") from exc
+        except SecretBlockedError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except PathTraversalError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except MemoryAccessDeniedError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        return res.to_dict()
 
     @router.post("/admin/rebuild-vectors")
     async def rebuild_vectors(

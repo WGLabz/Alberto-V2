@@ -4,7 +4,8 @@ OOB agents keep their prompt.md & skills.md right in their own agent folder:
   - master        -> src/alberto/agents/butler/
   - browser-agent -> src/alberto/agents/bots/browser/
   - memory-agent  -> src/alberto/agents/bots/memory/
-  - graph-minion  -> src/alberto/agents/minions/graph/
+  - graph-minion     -> src/alberto/agents/minions/graph/
+  - synthesis-minion -> src/alberto/agents/minions/synthesis/
 User/integration bots keep theirs in data/bots/<agent_id>/.
 """
 
@@ -24,6 +25,7 @@ OOB_AGENT_DIRS: dict[str, Path] = {
     "browser-agent": _AGENTS_ROOT / "bots" / "browser",
     "memory-agent": _AGENTS_ROOT / "bots" / "memory",
     "graph-minion": _AGENTS_ROOT / "minions" / "graph",
+    "synthesis-minion": _AGENTS_ROOT / "minions" / "synthesis",
 }
 
 

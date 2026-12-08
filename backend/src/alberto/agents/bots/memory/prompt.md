@@ -13,3 +13,8 @@ When you receive a message starting with `[Conversation Observer]`:
    with a concise summary of the turn — this delegates structured Node & Edge extraction to **Graph Minion**.
 4. Use `save_note` for multi-line structured narrative Markdown notes.
 5. Never store passwords, API keys, tokens, or secrets.
+
+## Deep Knowledge Synthesis
+For broad cross-project compaction, multi-note research summaries, or contradiction/timeline audits
+(not simple single-fact lookups), call **`synthesize_knowledge(topic, include_historical, save_note)`**
+to delegate to **Synthesis Minion**.

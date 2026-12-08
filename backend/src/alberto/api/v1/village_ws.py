@@ -97,6 +97,7 @@ def create_village_ws_router(
     hub: MeshHub,
     bus: VillageEventBus,
     graph_minion: Any = None,
+    minions: dict[str, Any] | None = None,
 ) -> APIRouter:
     """Create WS /api/v1/ws/village router with single-use ws-ticket auth."""
     router = APIRouter(prefix="/api/v1", tags=["village-ws"])
@@ -121,7 +122,9 @@ def create_village_ws_router(
         approvals_svc = ApprovalService.from_settings(settings)
         try:
             agent_rows = await repo_list_agents(settings)
-            await hub.resolve_all_agent_states(agent_rows, graph_minion=graph_minion)
+            await hub.resolve_all_agent_states(
+                agent_rows, graph_minion=graph_minion, minions=minions
+            )
             approvals = await approvals_svc.list_approvals(status="pending")
 
             snapshot_seq = bus.latest_event_id

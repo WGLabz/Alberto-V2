@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from alberto.agents.bots.browser.registration import seed_builtin_browser_agent
 from alberto.agents.bots.memory import (
+    DeepKnowledgeSynthesizer,
     GraphRepository,
     LocalHashEmbeddingProvider,
     MarkdownManager,
@@ -186,6 +187,15 @@ def create_hub_app(
     scheduler = DeterministicScheduler.from_settings(cfg)
     event_bridge = EventBridge.from_settings(cfg)
     retrieval = RetrievalEngine(graph=graph, vector=vector, markdown=markdown)
+    synthesizer = DeepKnowledgeSynthesizer(
+        settings=cfg,
+        graph=graph,
+        markdown=markdown,
+        retrieval=retrieval,
+        vector=vector,
+        vault=vault,
+        on_event=lambda ev_type, data: village_bus.publish(ev_type, data),  # type: ignore[arg-type]
+    )
     graph_minion = GraphMinionService(
         settings=cfg,
         vault=vault,
@@ -381,6 +391,7 @@ def create_hub_app(
                         stop_worker=launcher.stop_worker,
                     )
                 graph_minion.check_idle_sleep()
+                synthesizer.check_idle_sleep()
             except Exception as exc:  # noqa: BLE001
                 logger.warning("maintenance_loop_failed", error=str(exc))
 
@@ -439,6 +450,7 @@ def create_hub_app(
             village_bus=village_bus,
             retrieval=retrieval,
             graph_minion=graph_minion,
+            minions={"graph-minion": graph_minion, "synthesis-minion": synthesizer},
             event_bus=event_bus,
         )
     )
@@ -449,6 +461,7 @@ def create_hub_app(
             hub=hub,
             bus=village_bus,
             graph_minion=graph_minion,
+            minions={"graph-minion": graph_minion, "synthesis-minion": synthesizer},
         )
     )
     app.include_router(
@@ -459,6 +472,7 @@ def create_hub_app(
             markdown=markdown,
             vector=vector,
             retrieval=retrieval,
+            synthesizer=synthesizer,
         )
     )
     app.include_router(
@@ -479,6 +493,7 @@ def create_hub_app(
             vector=vector,
             memory_api=memory_api,
             retrieval=retrieval,
+            synthesizer=synthesizer,
             event_bus=event_bus,
             event_bridge=event_bridge,
         )
@@ -495,4 +510,6 @@ def create_hub_app(
     app.state.launcher = launcher
     app.state.helper_runner = js_runner
     app.state.graph_minion = graph_minion
+    app.state.memory_synthesizer = synthesizer
+    app.state.synthesis_minion = synthesizer
     return app

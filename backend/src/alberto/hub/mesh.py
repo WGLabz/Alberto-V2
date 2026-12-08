@@ -204,16 +204,19 @@ class MeshHub:
         rows: list[dict[str, Any]],
         *,
         graph_minion: Any = None,
+        minions: dict[str, Any] | None = None,
     ) -> list[dict[str, Any]]:
         """Populate live 'status' across all agent & minion rows in one shared path."""
+        minion_map: dict[str, Any] = dict(minions or {})
+        if graph_minion is not None and "graph-minion" not in minion_map:
+            minion_map["graph-minion"] = graph_minion
         for row in rows:
             if row.get("category") == "minion":
                 if row.get("lifecycle_status") != "active":
                     row["status"] = "offline"
-                elif graph_minion is not None:
-                    row["status"] = graph_minion.status
                 else:
-                    row["status"] = "sleeping"
+                    svc = minion_map.get(str(row.get("id") or ""))
+                    row["status"] = svc.status if svc is not None else "sleeping"
             else:
                 row["status"] = await self.resolve_agent_state(str(row["id"]))
         return rows

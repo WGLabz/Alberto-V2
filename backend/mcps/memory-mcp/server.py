@@ -21,6 +21,7 @@ from mcp.types import ToolAnnotations
 
 from alberto.agents.bots.memory import (
     CallerScopeToken,
+    DeepKnowledgeSynthesizer,
     GraphRepository,
     LocalHashEmbeddingProvider,
     MarkdownManager,
@@ -112,8 +113,10 @@ def build_memory_mcp_server(
             local_state["retrieval"],
         )
 
-    async def _hub_post(path: str, payload: dict[str, Any]) -> str:
-        async with httpx.AsyncClient(timeout=35.0) as client:
+    async def _hub_post(
+        path: str, payload: dict[str, Any], *, http_timeout_sec: float = 35.0
+    ) -> str:
+        async with httpx.AsyncClient(timeout=http_timeout_sec) as client:
             resp = await client.post(
                 f"{resolved_hub_url}{path}",
                 headers={"Authorization": f"Bearer {resolved_hub_token}"},
@@ -266,6 +269,45 @@ def build_memory_mcp_server(
             )
         try:
             return await _hub_post("/internal/minions/graph/extract", {"text": text})
+        except Exception as exc:  # noqa: BLE001
+            return json.dumps({"ok": False, "error": str(exc)})
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False))
+    async def synthesize_knowledge(
+        topic: str,
+        include_historical: bool = True,
+        save_note: bool = False,
+        save_rel_path: str = "",
+    ) -> str:
+        """Run opt-in StateBackend-locked deep knowledge synthesis across authorized memories."""
+        if use_hub_proxy:
+            return await _hub_post(
+                "/internal/memory/synthesize",
+                {
+                    "topic": topic,
+                    "include_historical": include_historical,
+                    "save_note": save_note,
+                    "save_rel_path": save_rel_path or None,
+                },
+                http_timeout_sec=135.0,
+            )
+        graph, markdown, vector, _, retrieval = _ensure_local()
+        synthesizer = DeepKnowledgeSynthesizer(
+            settings=cfg,
+            graph=graph,
+            markdown=markdown,
+            retrieval=retrieval,
+            vector=vector,
+        )
+        try:
+            res = await synthesizer.synthesize(
+                _owner_scope_token(),
+                topic=topic,
+                include_historical=include_historical,
+                save_note=save_note,
+                save_rel_path=save_rel_path or None,
+            )
+            return json.dumps(res.to_dict(), default=str)
         except Exception as exc:  # noqa: BLE001
             return json.dumps({"ok": False, "error": str(exc)})
 

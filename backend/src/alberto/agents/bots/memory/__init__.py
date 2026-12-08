@@ -37,6 +37,7 @@ from alberto.agents.bots.memory.scopes import (
     normalize_entity_id,
 )
 from alberto.agents.bots.memory.scrubber import REDACTED_SECRET, ScrubResult, SecretScrubber
+from alberto.agents.bots.memory.synthesis import DeepKnowledgeSynthesizer, SynthesisResult
 from alberto.agents.bots.memory.vector import VectorHit, VectorRepository
 
 __all__ = [
@@ -44,6 +45,7 @@ __all__ = [
     "OWNER_ALIASES",
     "REDACTED_SECRET",
     "CallerScopeToken",
+    "DeepKnowledgeSynthesizer",
     "DurableJobProcessor",
     "EmbeddingProvider",
     "FactWriteResult",
@@ -61,6 +63,7 @@ __all__ = [
     "ScrubResult",
     "SecretBlockedError",
     "SecretScrubber",
+    "SynthesisResult",
     "VectorHit",
     "VectorRepository",
     "canonical_entity_label",

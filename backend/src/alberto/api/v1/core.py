@@ -102,6 +102,7 @@ def create_core_v1_router(
     village_bus: VillageEventBus | None = None,
     retrieval: RetrievalEngine | None = None,
     graph_minion: GraphMinionService | None = None,
+    minions: dict[str, Any] | None = None,
     event_bus: AgentEventBus | None = None,
 ) -> APIRouter:
     """Create shared /api/v1 core router."""
@@ -145,7 +146,7 @@ def create_core_v1_router(
         _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
     ) -> dict[str, Any]:
         rows = await repo_list_agents(settings)
-        await hub.resolve_all_agent_states(rows, graph_minion=graph_minion)
+        await hub.resolve_all_agent_states(rows, graph_minion=graph_minion, minions=minions)
         return {"items": rows}
 
     # --- Disconnect-Safe SSE Chat & Session Catch-up ---

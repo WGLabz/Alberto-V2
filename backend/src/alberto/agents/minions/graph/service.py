@@ -61,6 +61,23 @@ async def seed_builtin_minions(settings: Settings) -> None:
         runtime_type="langgraph_agent",
         settings=settings,
     )
+    await register_agent(
+        agent_id="synthesis-minion",
+        name="Synthesis Minion",
+        role="specialist",
+        kind="llm_agent",
+        builtin=True,
+        category="minion",
+        avatar_style="minion",
+        tags=["minion", "no_chat", "memory", "synthesis", "research"],
+        capabilities=["deep_synthesis", "knowledge_compaction"],
+        summary=(
+            "Non-chat StateBackend Minion for opt-in cross-project research compaction & synthesis."
+        ),
+        trust_zone="trusted_local",
+        runtime_type="deep_agent",
+        settings=settings,
+    )
 
 
 class GraphMinionService:
