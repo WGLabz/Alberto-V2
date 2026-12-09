@@ -1,11 +1,38 @@
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
+/// Where the web UI (Village WebView) lives relative to the Hub host.
+class WebUiSettings {
+  const WebUiSettings({this.port = defaultPort, this.sameOrigin = false});
+
+  static const defaultPort = 5173;
+
+  /// Web UI port on the Hub host (ignored when [sameOrigin]).
+  final int port;
+
+  /// True when the Hub itself serves the built web UI (same host:port as the API).
+  final bool sameOrigin;
+
+  /// Resolve the web UI origin from the Hub (backend) base URL.
+  Uri originFor(String hubBaseUrl) {
+    final hub = Uri.parse(hubBaseUrl);
+    return Uri(
+      scheme: hub.scheme,
+      host: hub.host,
+      port: sameOrigin ? (hub.hasPort ? hub.port : null) : port,
+    );
+  }
+}
+
 /// Abstract secure credential store (iOS Keychain / Android Keystore in prod; in-memory in tests).
 abstract class AuthCredentialStorage {
   Future<String?> readBaseUrl();
   Future<String?> readAccessToken();
   Future<String?> readRefreshToken();
   Future<String?> readSessionId();
+  Future<WebUiSettings> readWebUiSettings();
+
+  Future<void> saveBaseUrl(String baseUrl);
+  Future<void> saveWebUiSettings(WebUiSettings settings);
 
   Future<void> saveSession({
     required String baseUrl,
@@ -28,6 +55,8 @@ class SecureAuthStorage implements AuthCredentialStorage {
   static const _kAccess = 'alberto_access_token';
   static const _kRefresh = 'alberto_refresh_token';
   static const _kSessionId = 'alberto_session_id';
+  static const _kWebUiPort = 'alberto_web_ui_port';
+  static const _kWebUiSameOrigin = 'alberto_web_ui_same_origin';
 
   final FlutterSecureStorage _storage;
 
@@ -42,6 +71,24 @@ class SecureAuthStorage implements AuthCredentialStorage {
 
   @override
   Future<String?> readSessionId() => _storage.read(key: _kSessionId);
+
+  @override
+  Future<WebUiSettings> readWebUiSettings() async {
+    final port = int.tryParse(await _storage.read(key: _kWebUiPort) ?? '');
+    final same = await _storage.read(key: _kWebUiSameOrigin) == 'true';
+    return WebUiSettings(port: port ?? WebUiSettings.defaultPort, sameOrigin: same);
+  }
+
+  @override
+  Future<void> saveBaseUrl(String baseUrl) => _storage.write(key: _kBaseUrl, value: baseUrl);
+
+  @override
+  Future<void> saveWebUiSettings(WebUiSettings settings) async {
+    await Future.wait([
+      _storage.write(key: _kWebUiPort, value: settings.port.toString()),
+      _storage.write(key: _kWebUiSameOrigin, value: settings.sameOrigin.toString()),
+    ]);
+  }
 
   @override
   Future<void> saveSession({
@@ -73,6 +120,7 @@ class InMemoryAuthStorage implements AuthCredentialStorage {
   String? _access;
   String? _refresh;
   String? _sessionId;
+  WebUiSettings _webUi = const WebUiSettings();
 
   @override
   Future<String?> readBaseUrl() async => _baseUrl;
@@ -85,6 +133,15 @@ class InMemoryAuthStorage implements AuthCredentialStorage {
 
   @override
   Future<String?> readSessionId() async => _sessionId;
+
+  @override
+  Future<WebUiSettings> readWebUiSettings() async => _webUi;
+
+  @override
+  Future<void> saveBaseUrl(String baseUrl) async => _baseUrl = baseUrl;
+
+  @override
+  Future<void> saveWebUiSettings(WebUiSettings settings) async => _webUi = settings;
 
   @override
   Future<void> saveSession({

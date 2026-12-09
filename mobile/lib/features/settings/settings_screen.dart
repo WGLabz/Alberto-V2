@@ -5,6 +5,7 @@ import '../../shared/providers/session_provider.dart';
 import '../../shared/theme.dart';
 import '../../shared/widgets/status_badge.dart';
 import '../../shared/widgets/surface_card.dart';
+import 'server_settings_card.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -38,23 +39,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final session = ref.watch(sessionProvider);
     final themeMode = ref.watch(themeModeProvider);
     final c = context.albertoColors;
 
     return ListView(
       padding: const EdgeInsets.all(AlbertoSpacing.s3),
       children: [
-        SurfaceCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('Connected Hub', style: TextStyle(fontWeight: FontWeight.w600)),
-              const SizedBox(height: 4),
-              Text(session.baseUrl, style: TextStyle(fontSize: 12, color: c.textSecondary)),
-            ],
-          ),
-        ),
+        const SurfaceCard(child: ServerSettingsCard()),
         const SizedBox(height: AlbertoSpacing.s2),
         SurfaceCard(
           child: Row(

@@ -156,6 +156,14 @@ class SessionController extends StateNotifier<AppSessionState> {
     }
   }
 
+  /// Change the Hub (backend) URL without re-pairing. Existing tokens are kept.
+  Future<void> updateServerUrl(String baseUrl) async {
+    final clean = baseUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    _api.setBaseUrl(clean);
+    await _storage.saveBaseUrl(clean);
+    state = state.copyWith(baseUrl: clean);
+  }
+
   /// 1-RTT startup & AppLifecycleState.resumed sync + fresh Village WS reconnect.
   Future<void> syncBootstrap() async {
     if (!state.authenticated) return;
