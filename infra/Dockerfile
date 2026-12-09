@@ -22,7 +22,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     ALBERTO_HOST=0.0.0.0 \
     ALBERTO_PORT=8000 \
     ALBERTO_DATA_DIR=/data \
-    ALBERTO_BACKUP_DIR=/data/backups
+    ALBERTO_BACKUP_DIR=/data/backups \
+    ALBERTO_LAUNCHER_SOCKET=/run/alberto/launcher.sock
 
 # Minimal system runtime deps + privilege drop utility (gosu) & curl for healthcheck
 RUN apt-get update && apt-get install -y --no-install-recommends \

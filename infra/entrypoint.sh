@@ -1,39 +1,64 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# infra/entrypoint.sh — Initialize bind-mounted /data volume & drop privileges
-# Ensures host-mounted ../data:/data has required subdirectories and Linux UID
-# isolation before exec-ing the Control Plane strictly as butler-control (1001).
+# infra/entrypoint.sh — Initialize bind-mounted /data boundaries & multi-UID broker
+# Sets strict Linux UID/GID ownership (0600/0700) on top-level ../data:/data dirs,
+# then execs PrivilegeBroker (alberto.launcher.priv_broker) which drops:
+#   alberto.hub -> 1001 (butler-control)
+#   memory-agent -> 1002 (butler-memory)
+#   specialist workers -> 1003 (butler-worker)
+# Per-bot & memory subdirs are created on demand with matching UID ownership.
 # ==============================================================================
 set -euo pipefail
 
 DATA_ROOT="${ALBERTO_DATA_DIR:-/data}"
+RUN_DIR="/run/alberto"
 
+if [ "$(id -u)" -ne 0 ]; then
+  # Non-root override (e.g. docker run --user 1001): run directly without broker
+  unset ALBERTO_LAUNCHER_SOCKET || true
+  exec "$@"
+fi
+
+# Only top-level UID-boundary directories; services create their own subdirs inside
 mkdir -p \
+  "${RUN_DIR}" \
   "${DATA_ROOT}/control" \
-  "${DATA_ROOT}/bots/browser-agent/profile" \
   "${DATA_ROOT}/helpers" \
   "${DATA_ROOT}/files" \
   "${DATA_ROOT}/backups" \
-  "${DATA_ROOT}/memory/markdown/global" \
-  "${DATA_ROOT}/memory/markdown/users" \
-  "${DATA_ROOT}/memory/markdown/projects" \
-  "${DATA_ROOT}/memory/markdown/agents" \
-  "${DATA_ROOT}/memory/markdown/knowledge" \
-  "${DATA_ROOT}/memory/markdown/decisions" \
-  "${DATA_ROOT}/memory/markdown/archive" \
-  "${DATA_ROOT}/memory/graph" \
-  "${DATA_ROOT}/memory/ops" \
-  "${DATA_ROOT}/memory/journal" \
-  "${DATA_ROOT}/memory/index/chroma" \
-  "${DATA_ROOT}/memory/staging/uploads" \
-  "${DATA_ROOT}/memory/staging/tmp_writes" \
-  "${DATA_ROOT}/memory/backups"
+  "${DATA_ROOT}/memory" \
+  "${DATA_ROOT}/bots"
 
-# Apply strict UID ownership & directory permissions on mounted volume
-chown -R butler-control:butler-control "${DATA_ROOT}/control" "${DATA_ROOT}/helpers" "${DATA_ROOT}/files" "${DATA_ROOT}/backups"
+# Runtime broker socket dir: root-owned, group-accessible only to butler-control (1001)
+chown root:butler-control "${RUN_DIR}"
+chmod 0750 "${RUN_DIR}"
+
+# 1001 butler-control: Control Plane DBs & Vault (0700 dir, 0600 files)
+chown -R butler-control:butler-control \
+  "${DATA_ROOT}/control" \
+  "${DATA_ROOT}/helpers" \
+  "${DATA_ROOT}/files" \
+  "${DATA_ROOT}/backups"
+chmod 0700 "${DATA_ROOT}/control" "${DATA_ROOT}/files" "${DATA_ROOT}/backups"
+chmod 0750 "${DATA_ROOT}/helpers"
+find "${DATA_ROOT}/control" -maxdepth 1 -type f \( -name '*.db' -o -name 'master.key' \) -exec chmod 0600 {} +
+
+# 1002 butler-memory: Memory Agent root (0700; agent creates subdirs inside)
 chown -R butler-memory:butler-memory "${DATA_ROOT}/memory"
-chown -R butler-worker:butler-worker "${DATA_ROOT}/bots"
+chmod 0700 "${DATA_ROOT}/memory"
 
-chmod 0700 "${DATA_ROOT}/control" "${DATA_ROOT}/memory" "${DATA_ROOT}/bots/browser-agent/profile"
+# Bot workspaces: parent 0755 for traversal; each existing bot subdir 0700 by UID
+chown root:root "${DATA_ROOT}/bots"
+chmod 0755 "${DATA_ROOT}/bots"
+for bot_dir in "${DATA_ROOT}/bots"/*; do
+  [ -d "${bot_dir}" ] || continue
+  if [ "$(basename "${bot_dir}")" = "memory-agent" ]; then
+    chown -R butler-memory:butler-memory "${bot_dir}"
+  else
+    chown -R butler-worker:butler-worker "${bot_dir}"
+  fi
+  chmod 0700 "${bot_dir}"
+done
 
-exec gosu butler-control "$@"
+# Exec minimal root-owned PrivilegeBroker; it spawns "$@" (alberto.hub) dropped to UID 1001
+exec python -m alberto.launcher.priv_broker "$@"

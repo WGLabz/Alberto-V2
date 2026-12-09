@@ -24,6 +24,7 @@ services:
       ALBERTO_PORT: ${ALBERTO_PORT:-8000}
       ALBERTO_DATA_DIR: /data
       ALBERTO_BACKUP_DIR: /data/backups
+      ALBERTO_LAUNCHER_SOCKET: /run/alberto/launcher.sock
       # Connects over LAN to dedicated Apple Silicon Mac mini 16GB running oMLX
       ALBERTO_DEFAULT_LLM_ENDPOINT_ID: ${ALBERTO_DEFAULT_LLM_ENDPOINT_ID:-omlx-mini}
       ALBERTO_DEFAULT_LLM_BASE_URL: ${ALBERTO_DEFAULT_LLM_BASE_URL:-http://192.168.1.50:8000/v1}
@@ -44,4 +45,6 @@ services:
       - SETGID
       - CHOWN
       - FOWNER
+      - DAC_OVERRIDE
+      - KILL
     shm_size: "256mb"
