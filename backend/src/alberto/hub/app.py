@@ -232,11 +232,14 @@ def create_hub_app(
                 f"Source Agent: {src_agent}\n"
                 f"User: {user_msg}\n"
                 f"Assistant: {bot_reply[:800]}\n\n"
-                "Evaluate if the User stated any NEW durable fact, entity, or preference. "
-                "If the User only asked a question or the Assistant only recalled existing "
-                "records, reply NO_MEMORY and do NOT call any tool. "
-                "If new durable info is worth storing in the Knowledge Graph, call "
-                "extract_to_graph(text). Use save_note only for substantial new notes."
+                "Evaluate if this turn contains ANY new durable personal fact, entity, "
+                "or preference — either stated by the User OR discovered by a specialist "
+                "bot (e.g., user's repositories, projects, accounts, contacts, devices, "
+                "or recurring commitments). "
+                "Reply NO_MEMORY (and call no tool) ONLY for ephemeral/generic lookups "
+                "(e.g., connectivity checks, general trivia, or recalling existing memory). "
+                "If new durable personal info is present, call extract_to_graph(text) with "
+                "the concise facts. Use save_note only for substantial new notes."
             )
             try:
                 await hub.ask_bot(
