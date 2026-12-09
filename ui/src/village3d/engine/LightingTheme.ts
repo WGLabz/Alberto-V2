@@ -56,19 +56,19 @@ export const ENVIRONMENT_PALETTES: Record<TimeOfDayPhase, EnvironmentColors> = {
     isDarkSky: false,
   },
   day: {
-    sky: 0xbfe0ff,
-    skyTop: '#60a5fa',
-    skyHorizon: '#e8f4ff',
-    fog: 0xdbeafe,
-    ground: 0x59b25e,
-    groundRim: 0x3e8444,
-    plaza: 0xdbe2ec,
-    road: 0xbac5d4,
-    hemiSky: 0xffffff,
-    hemiGround: 0x86a392,
-    hemiIntensity: 1.15,
-    sunColor: 0xfff7e6,
-    sunIntensity: 1.32,
+    sky: 0xb8dcfa,
+    skyTop: '#3b82d6',
+    skyHorizon: '#e4f1fe',
+    fog: 0xd6eafc,
+    ground: 0x52a15a,
+    groundRim: 0x3b7a42,
+    plaza: 0xd8e0ea,
+    road: 0xb4c0d0,
+    hemiSky: 0xf8fbff,
+    hemiGround: 0x7d9b8b,
+    hemiIntensity: 1.08,
+    sunColor: 0xfff4df,
+    sunIntensity: 1.42,
     lampEmissiveIntensity: 0.12,
     lampHaloOpacity: 0,
     windowOnEmissive: 0xffc857,
@@ -157,13 +157,13 @@ export function resolveTimeOfDay(
 }
 
 export function sunPositionForHour(hour: number): THREE.Vector3 {
-  // Daytime arc East (+X) -> High -> West (-X); Nighttime moon arc softly elevated
+  // Daytime arc East (+X) -> High -> West (-X); wide radius keeps East Bot Colony inside shadow frustum
   if (hour >= 5.5 && hour <= 19.5) {
     const t = (hour - 5.5) / 14.0; // 0 at sunrise, 0.5 at noon, 1 at sunset
     const angle = t * Math.PI;
-    return new THREE.Vector3(Math.cos(angle) * 28, Math.max(5, Math.sin(angle) * 26), -14);
+    return new THREE.Vector3(Math.cos(angle) * 56, Math.max(12, Math.sin(angle) * 34), -22);
   }
-  return new THREE.Vector3(-16, 20, -16);
+  return new THREE.Vector3(-24, 24, -22);
 }
 
 const glowCache = new Map<string, THREE.CanvasTexture>();
@@ -171,6 +171,7 @@ const skyCache = new Map<string, THREE.CanvasTexture>();
 let zzzCache: THREE.CanvasTexture | null = null;
 let plazaSealCache: THREE.CanvasTexture | null = null;
 const roadTexCache = new Map<string, THREE.CanvasTexture>();
+const asphaltTexCache = new Map<string, THREE.CanvasTexture>();
 const grassTexCache = new Map<string, THREE.CanvasTexture>();
 const surfaceTexCache = new Map<string, THREE.CanvasTexture>();
 
@@ -197,7 +198,10 @@ export function getRadialGlowTexture(
   if (ctx) {
     const grad = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
     grad.addColorStop(0, rgbaInner);
-    grad.addColorStop(0.52, rgbaInner.replace(/[\d.]+\)$/, '0.26)'));
+    const midStop = /^rgba\(/i.test(rgbaInner)
+      ? rgbaInner.replace(/[\d.]+\s*\)$/, '0.26)')
+      : rgbaInner;
+    grad.addColorStop(0.52, midStop);
     grad.addColorStop(1, rgbaOuter);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 64, 64);
@@ -218,10 +222,13 @@ export function getSkyGradientTexture(phase: TimeOfDayPhase): THREE.CanvasTextur
   canvas.height = 128;
   const ctx = canvas.getContext('2d');
   if (ctx) {
+    // 4-stop atmospheric scattering gradient (deep zenith -> mid sky -> horizon glow -> ground bounce)
     const grad = ctx.createLinearGradient(0, 0, 0, 128);
-    grad.addColorStop(0, p.skyTop);
-    grad.addColorStop(0.55, p.skyHorizon);
-    grad.addColorStop(1, p.skyTop);
+    grad.addColorStop(0.0, p.skyTop);
+    grad.addColorStop(0.36, p.skyTop);
+    grad.addColorStop(0.54, p.skyHorizon);
+    grad.addColorStop(0.68, p.skyHorizon);
+    grad.addColorStop(1.0, p.skyTop);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 4, 128);
   }
@@ -252,6 +259,7 @@ export function getZzzTexture(): THREE.CanvasTexture {
   }
   zzzCache = new THREE.CanvasTexture(canvas);
   zzzCache.minFilter = THREE.LinearFilter;
+  zzzCache.colorSpace = THREE.SRGBColorSpace;
   zzzCache.needsUpdate = true;
   return zzzCache;
 }
@@ -275,6 +283,7 @@ export function getPlazaSealTexture(): THREE.CanvasTexture {
   }
   plazaSealCache = new THREE.CanvasTexture(canvas);
   plazaSealCache.minFilter = THREE.LinearFilter;
+  plazaSealCache.colorSpace = THREE.SRGBColorSpace;
   plazaSealCache.needsUpdate = true;
   return plazaSealCache;
 }
@@ -326,6 +335,7 @@ export function createNameplateTexture(
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.minFilter = THREE.LinearFilter;
+  tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
 }
@@ -384,9 +394,63 @@ export function getCobblestoneRoadTexture(phase: TimeOfDayPhase): THREE.CanvasTe
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.ClampToEdgeWrapping;
   tex.repeat.set(10, 1);
+  tex.anisotropy = 4;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   roadTexCache.set(phase, tex);
+  return tex;
+}
+
+export function getAsphaltRoadTexture(phase: TimeOfDayPhase): THREE.CanvasTexture {
+  const cached = asphaltTexCache.get(phase);
+  if (cached) return cached;
+
+  const isDark = ENVIRONMENT_PALETTES[phase].isDarkSky;
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    // Deep bitumen black tarmac base
+    ctx.fillStyle = isDark ? '#10141a' : '#1b1f26';
+    ctx.fillRect(0, 0, 256, 128);
+
+    // Subtle dual-lane tire-wear sheen bands
+    ctx.fillStyle = isDark ? 'rgba(255, 255, 255, 0.025)' : 'rgba(255, 255, 255, 0.045)';
+    ctx.fillRect(0, 22, 256, 26);
+    ctx.fillRect(0, 80, 256, 26);
+
+    // Fine mineral aggregate bitumen grain
+    for (let i = 0; i < 650; i++) {
+      const x = (i * 73 + (i % 11) * 7) % 256;
+      const y = (i * 41 + (i % 7) * 13) % 128;
+      const v = isDark ? 26 + (i % 18) : 36 + (i % 26);
+      ctx.fillStyle = `rgba(${v}, ${v + 2}, ${v + 5}, 0.55)`;
+      ctx.fillRect(x, y, 2, 2);
+    }
+
+    // Crisp dark tar shoulder bevels along North & South curb edges
+    const topGrad = ctx.createLinearGradient(0, 0, 0, 10);
+    topGrad.addColorStop(0, 'rgba(5, 8, 12, 0.72)');
+    topGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = topGrad;
+    ctx.fillRect(0, 0, 256, 10);
+
+    const botGrad = ctx.createLinearGradient(0, 118, 0, 128);
+    botGrad.addColorStop(0, 'rgba(0,0,0,0)');
+    botGrad.addColorStop(1, 'rgba(5, 8, 12, 0.72)');
+    ctx.fillStyle = botGrad;
+    ctx.fillRect(0, 118, 256, 10);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.repeat.set(36, 1);
+  tex.anisotropy = 4;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  asphaltTexCache.set(phase, tex);
   return tex;
 }
 
@@ -431,6 +495,7 @@ export function getGrassTexture(phase: TimeOfDayPhase): THREE.CanvasTexture {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(24, 24);
+  tex.anisotropy = 4;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   grassTexCache.set(phase, tex);
@@ -448,8 +513,8 @@ export function getSurfaceTexture(kind: SurfaceTextureKind): THREE.CanvasTexture
 
   if (ctx) {
     if (kind === 'brick') {
-      // Staggered brick courses with mortar lines (grayscale so material color tints cleanly)
-      ctx.fillStyle = '#a8a8a8';
+      // Staggered brick courses with mortar lines & subtle top/bottom bevel relief
+      ctx.fillStyle = '#9a9a9a';
       ctx.fillRect(0, 0, 128, 128);
       const rows = 8;
       const rh = 128 / rows;
@@ -457,13 +522,21 @@ export function getSurfaceTexture(kind: SurfaceTextureKind): THREE.CanvasTexture
         const off = (r % 2) * 16;
         for (let x = -16; x < 144; x += 32) {
           const v = 212 + ((r * 19 + x * 7) & 31);
+          const bx = x + off + 2;
+          const by = r * rh + 2;
+          const bw = 28;
+          const bh = rh - 4;
           ctx.fillStyle = `rgb(${v},${v - 4},${v - 8})`;
-          ctx.fillRect(x + off + 2, r * rh + 2, 28, rh - 4);
+          ctx.fillRect(bx, by, bw, bh);
+          ctx.fillStyle = 'rgba(255,255,255,0.22)';
+          ctx.fillRect(bx, by, bw, 1.5);
+          ctx.fillStyle = 'rgba(60,60,60,0.22)';
+          ctx.fillRect(bx, by + bh - 1.5, bw, 1.5);
         }
       }
     } else if (kind === 'stone') {
-      // Cut ashlar stone blocks with recessed seams & subtle speckle
-      ctx.fillStyle = '#a4a4a4';
+      // Cut ashlar stone blocks with recessed seams, top bevel & subtle speckle
+      ctx.fillStyle = '#969696';
       ctx.fillRect(0, 0, 128, 128);
       const rows = 4;
       const rh = 128 / rows;
@@ -471,8 +544,16 @@ export function getSurfaceTexture(kind: SurfaceTextureKind): THREE.CanvasTexture
         const off = (r % 2) * 24;
         for (let x = -24; x < 152; x += 48) {
           const v = 210 + ((r * 23 + x * 11) & 31);
+          const bx = x + off + 2;
+          const by = r * rh + 2;
+          const bw = 44;
+          const bh = rh - 4;
           ctx.fillStyle = `rgb(${v},${v},${v})`;
-          ctx.fillRect(x + off + 2, r * rh + 2, 44, rh - 4);
+          ctx.fillRect(bx, by, bw, bh);
+          ctx.fillStyle = 'rgba(255,255,255,0.24)';
+          ctx.fillRect(bx, by, bw, 2);
+          ctx.fillStyle = 'rgba(55,55,55,0.2)';
+          ctx.fillRect(bx, by + bh - 2, bw, 2);
         }
       }
       for (let i = 0; i < 90; i++) {
@@ -495,8 +576,8 @@ export function getSurfaceTexture(kind: SurfaceTextureKind): THREE.CanvasTexture
         ctx.fill();
       }
     } else if (kind === 'shingles') {
-      // Overlapping roof shingles / slate tiles
-      ctx.fillStyle = '#9c9c9c';
+      // Overlapping roof shingles / slate tiles with drop-shadow lip
+      ctx.fillStyle = '#8f8f8f';
       ctx.fillRect(0, 0, 128, 128);
       const rows = 8;
       const rh = 128 / rows;
@@ -504,33 +585,46 @@ export function getSurfaceTexture(kind: SurfaceTextureKind): THREE.CanvasTexture
         const off = (r % 2) * 12;
         for (let x = -12; x < 140; x += 24) {
           const v = 205 + ((r * 29 + x * 13) & 35);
+          const bx = x + off + 1;
+          const by = r * rh + 1;
           ctx.fillStyle = `rgb(${v},${v},${v})`;
-          ctx.fillRect(x + off + 1, r * rh + 1, 22, rh - 3);
+          ctx.fillRect(bx, by, 22, rh - 3);
+          ctx.fillStyle = 'rgba(255,255,255,0.2)';
+          ctx.fillRect(bx, by, 22, 1.5);
+          ctx.fillStyle = 'rgba(40,40,40,0.28)';
+          ctx.fillRect(bx, by + rh - 4.5, 22, 1.5);
         }
       }
     } else if (kind === 'wood') {
-      // Horizontal timber siding planks with subtle woodgrain streaks
-      ctx.fillStyle = '#b4b4b4';
+      // Horizontal timber siding planks with bevel seams & subtle woodgrain streaks
+      ctx.fillStyle = '#a4a4a4';
       ctx.fillRect(0, 0, 128, 128);
       const planks = 8;
       const ph = 128 / planks;
       for (let p = 0; p < planks; p++) {
         const v = 216 + ((p * 17) & 27);
+        const py = p * ph + 1;
         ctx.fillStyle = `rgb(${v},${v - 2},${v - 5})`;
-        ctx.fillRect(0, p * ph + 1, 128, ph - 2);
-        ctx.fillStyle = 'rgba(120,120,120,0.16)';
-        ctx.fillRect(0, p * ph + Math.floor(ph * 0.45), 128, 1);
+        ctx.fillRect(0, py, 128, ph - 2);
+        ctx.fillStyle = 'rgba(255,255,255,0.2)';
+        ctx.fillRect(0, py, 128, 1.5);
+        ctx.fillStyle = 'rgba(90,70,50,0.2)';
+        ctx.fillRect(0, py + Math.floor(ph * 0.45), 128, 1);
       }
     } else {
-      // metal_panel: crisp tech/sci-fi ribbed cladding with subtle corner rivets
-      ctx.fillStyle = '#b8b8b8';
+      // metal_panel: crisp tech/sci-fi ribbed cladding with beveled edges & corner rivets
+      ctx.fillStyle = '#a8a8a8';
       ctx.fillRect(0, 0, 128, 128);
       for (let y = 0; y < 128; y += 32) {
         for (let x = 0; x < 128; x += 64) {
           const v = 224 + (((x + y) * 7) & 23);
           ctx.fillStyle = `rgb(${v},${v},${v})`;
           ctx.fillRect(x + 2, y + 2, 60, 28);
-          ctx.fillStyle = 'rgba(100,100,100,0.45)';
+          ctx.fillStyle = 'rgba(255,255,255,0.28)';
+          ctx.fillRect(x + 2, y + 2, 60, 2);
+          ctx.fillStyle = 'rgba(80,90,105,0.25)';
+          ctx.fillRect(x + 2, y + 28, 60, 2);
+          ctx.fillStyle = 'rgba(95,95,95,0.48)';
           ctx.fillRect(x + 5, y + 5, 3, 3);
           ctx.fillRect(x + 56, y + 5, 3, 3);
           ctx.fillRect(x + 5, y + 24, 3, 3);
@@ -544,6 +638,7 @@ export function getSurfaceTexture(kind: SurfaceTextureKind): THREE.CanvasTexture
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(2, 2);
+  tex.anisotropy = 4;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   surfaceTexCache.set(kind, tex);
@@ -557,6 +652,8 @@ export function disposeSharedTextures() {
   skyCache.clear();
   for (const tex of roadTexCache.values()) tex.dispose();
   roadTexCache.clear();
+  for (const tex of asphaltTexCache.values()) tex.dispose();
+  asphaltTexCache.clear();
   for (const tex of grassTexCache.values()) tex.dispose();
   grassTexCache.clear();
   for (const tex of surfaceTexCache.values()) tex.dispose();

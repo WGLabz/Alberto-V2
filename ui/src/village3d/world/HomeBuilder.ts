@@ -44,6 +44,68 @@ function accentColorFor(slot: BuildingSlot): number {
   }
 }
 
+interface SharedHomeGeos {
+  minionRing: THREE.TorusGeometry;
+  m0Pod: THREE.CylinderGeometry;
+  m0Dome: THREE.SphereGeometry;
+  m0Visor: THREE.BoxGeometry;
+  m1Hex: THREE.CylinderGeometry;
+  m1Cap: THREE.CylinderGeometry;
+  m1Ant: THREE.CylinderGeometry;
+  m1Visor: THREE.BoxGeometry;
+  m2Body: THREE.BoxGeometry;
+  m2Roof: THREE.ConeGeometry;
+  m2Port: THREE.CylinderGeometry;
+  botWall: THREE.BoxGeometry;
+  botRoof: THREE.ConeGeometry;
+  botAnt: THREE.CylinderGeometry;
+  botOrb: THREE.SphereGeometry;
+  botChim: THREE.BoxGeometry;
+  botDoor: THREE.BoxGeometry;
+  botStep: THREE.BoxGeometry;
+  botWin: THREE.BoxGeometry;
+  botSideWin: THREE.BoxGeometry;
+}
+
+let sharedHomeGeos: SharedHomeGeos | null = null;
+
+function getSharedHomeGeos(): SharedHomeGeos {
+  if (sharedHomeGeos) return sharedHomeGeos;
+  const m2Port = new THREE.CylinderGeometry(0.28, 0.28, 0.14, 12);
+  m2Port.rotateX(Math.PI / 2);
+  sharedHomeGeos = {
+    minionRing: new THREE.TorusGeometry(0.92, 0.04, 6, 18),
+    m0Pod: new THREE.CylinderGeometry(0.76, 0.88, 1.15, 12),
+    m0Dome: new THREE.SphereGeometry(0.76, 12, 7, 0, Math.PI * 2, 0, Math.PI / 2),
+    m0Visor: new THREE.BoxGeometry(0.85, 0.32, 0.25),
+    m1Hex: new THREE.CylinderGeometry(0.78, 0.86, 1.45, 6),
+    m1Cap: new THREE.CylinderGeometry(0.54, 0.82, 0.42, 6),
+    m1Ant: new THREE.CylinderGeometry(0.025, 0.03, 0.45, 5),
+    m1Visor: new THREE.BoxGeometry(0.76, 0.36, 0.18),
+    m2Body: new THREE.BoxGeometry(1.5, 1.12, 1.35),
+    m2Roof: new THREE.ConeGeometry(1.22, 0.88, 4),
+    m2Port,
+    botWall: new THREE.BoxGeometry(2.15, 1.48, 1.9),
+    botRoof: new THREE.ConeGeometry(1.78, 0.98, 4),
+    botAnt: new THREE.CylinderGeometry(0.03, 0.04, 0.5, 6),
+    botOrb: new THREE.SphereGeometry(0.11, 8, 8),
+    botChim: new THREE.BoxGeometry(0.24, 0.55, 0.24),
+    botDoor: new THREE.BoxGeometry(0.46, 0.78, 0.1),
+    botStep: new THREE.BoxGeometry(0.7, 0.1, 0.32),
+    botWin: new THREE.BoxGeometry(0.42, 0.42, 0.1),
+    botSideWin: new THREE.BoxGeometry(0.1, 0.42, 0.56),
+  };
+  return sharedHomeGeos;
+}
+
+export function disposeSharedHomeGeometries() {
+  if (!sharedHomeGeos) return;
+  for (const geo of Object.values(sharedHomeGeos)) {
+    (geo as THREE.BufferGeometry).dispose();
+  }
+  sharedHomeGeos = null;
+}
+
 export function createAgentHome(
   slot: BuildingSlot,
   label: string,
@@ -244,68 +306,54 @@ export function createAgentHome(
       map: getSurfaceTexture('metal_panel'),
     });
 
+    const geos = getSharedHomeGeos();
     // Base glowing energy ring
-    const ringGeo = new THREE.TorusGeometry(0.92, 0.04, 6, 18);
-    const ring = new THREE.Mesh(ringGeo, beaconMat);
+    const ring = new THREE.Mesh(geos.minionRing, beaconMat);
     ring.rotation.x = Math.PI / 2;
     ring.position.y = 0.08;
     group.add(ring);
 
     if (style === 0) {
       // Style 0: Geodesic Dome Pod + side fin
-      const podGeo = new THREE.CylinderGeometry(0.76, 0.88, 1.15, 12);
-      const pod = new THREE.Mesh(podGeo, podMat);
+      const pod = new THREE.Mesh(geos.m0Pod, podMat);
       pod.position.y = 0.58;
       pod.userData.hit = hit;
-      const domeGeo = new THREE.SphereGeometry(0.76, 12, 7, 0, Math.PI * 2, 0, Math.PI / 2);
-      const dome = new THREE.Mesh(domeGeo, domeMat);
+      const dome = new THREE.Mesh(geos.m0Dome, domeMat);
       dome.position.y = 1.15;
       dome.userData.hit = hit;
-      const visorGeo = new THREE.BoxGeometry(0.85, 0.32, 0.25);
-      const visor = new THREE.Mesh(visorGeo, windowMat);
+      const visor = new THREE.Mesh(geos.m0Visor, windowMat);
       visor.position.set(0, 0.78, 0.7);
       group.add(pod, dome, visor);
-      disposables.push(podGeo, domeGeo, visorGeo);
     } else if (style === 1) {
       // Style 1: Hexagonal Tech Tower Pod + twin antennae
-      const hexGeo = new THREE.CylinderGeometry(0.78, 0.86, 1.45, 6);
-      const hex = new THREE.Mesh(hexGeo, podMat);
+      const hex = new THREE.Mesh(geos.m1Hex, podMat);
       hex.position.y = 0.73;
       hex.userData.hit = hit;
-      const capGeo = new THREE.CylinderGeometry(0.54, 0.82, 0.42, 6);
-      const cap = new THREE.Mesh(capGeo, domeMat);
+      const cap = new THREE.Mesh(geos.m1Cap, domeMat);
       cap.position.y = 1.66;
       cap.userData.hit = hit;
-      const antGeo = new THREE.CylinderGeometry(0.025, 0.03, 0.45, 5);
-      const antL = new THREE.Mesh(antGeo, domeMat);
+      const antL = new THREE.Mesh(geos.m1Ant, domeMat);
       antL.position.set(-0.26, 2.02, 0);
-      const antR = new THREE.Mesh(antGeo, domeMat);
+      const antR = new THREE.Mesh(geos.m1Ant, domeMat);
       antR.position.set(0.26, 2.02, 0);
-      const visorGeo = new THREE.BoxGeometry(0.76, 0.36, 0.18);
-      const visor = new THREE.Mesh(visorGeo, windowMat);
+      const visor = new THREE.Mesh(geos.m1Visor, windowMat);
       visor.position.set(0, 0.86, 0.74);
       group.add(hex, cap, antL, antR, visor);
-      disposables.push(hexGeo, capGeo, antGeo, visorGeo);
     } else {
       // Style 2: A-Frame Tech Cabin + porthole window + sloped solar roof
-      const bodyGeo = new THREE.BoxGeometry(1.5, 1.12, 1.35);
-      const body = new THREE.Mesh(bodyGeo, podMat);
+      const body = new THREE.Mesh(geos.m2Body, podMat);
       body.position.y = 0.56;
       body.userData.hit = hit;
-      const roofGeo = new THREE.ConeGeometry(1.22, 0.88, 4);
-      const roof = new THREE.Mesh(roofGeo, domeMat);
+      const roof = new THREE.Mesh(geos.m2Roof, domeMat);
       roof.position.y = 1.56;
       roof.rotation.y = Math.PI / 4;
       roof.userData.hit = hit;
-      const portGeo = new THREE.CylinderGeometry(0.28, 0.28, 0.14, 12);
-      portGeo.rotateX(Math.PI / 2);
-      const port = new THREE.Mesh(portGeo, windowMat);
+      const port = new THREE.Mesh(geos.m2Port, windowMat);
       port.position.set(0, 0.72, 0.68);
       group.add(body, roof, port);
-      disposables.push(bodyGeo, roofGeo, portGeo);
     }
 
-    disposables.push(podMat, domeMat, ringGeo);
+    disposables.push(podMat, domeMat);
   } else if (slot.kind === 'helper') {
     // === HELPER MICRO-SHED (Workshop kiosk with awning & spark ring) ===
     zzzHeight = 1.6;
@@ -366,83 +414,61 @@ export function createAgentHome(
         : slot.kind === 'browser'
           ? 0x3d4d63
           : 0x454f63;
-    const wallGeo = new THREE.BoxGeometry(2.15, 1.48, 1.9);
+    const geos = getSharedHomeGeos();
     const wallMat = new THREE.MeshLambertMaterial({
       color: botWallColor,
       map: getSurfaceTexture(botTexKind),
     });
-    const walls = new THREE.Mesh(wallGeo, wallMat);
+    const walls = new THREE.Mesh(geos.botWall, wallMat);
     walls.position.y = 0.74;
     walls.userData.hit = hit;
     group.add(walls);
 
-    const roofGeo = new THREE.ConeGeometry(1.78, 0.98, 4);
     const roofMat = new THREE.MeshLambertMaterial({
       color: accent,
       map: getSurfaceTexture('shingles'),
     });
-    const roof = new THREE.Mesh(roofGeo, roofMat);
+    const roof = new THREE.Mesh(geos.botRoof, roofMat);
     roof.position.y = 1.96;
     roof.rotation.y = Math.PI / 4;
     roof.userData.hit = hit;
     group.add(roof);
 
     // Rooftop antenna + glowing status orb + cozy chimney
-    const antGeo = new THREE.CylinderGeometry(0.03, 0.04, 0.5, 6);
     const antMat = new THREE.MeshLambertMaterial({ color: 0xcbd5e1 });
-    const ant = new THREE.Mesh(antGeo, antMat);
+    const ant = new THREE.Mesh(geos.botAnt, antMat);
     ant.position.set(0, 2.65, 0);
-    const orbGeo = new THREE.SphereGeometry(0.11, 8, 8);
-    const orb = new THREE.Mesh(orbGeo, beaconMat);
+    const orb = new THREE.Mesh(geos.botOrb, beaconMat);
     orb.position.set(0, 2.94, 0);
-    const cChimGeo = new THREE.BoxGeometry(0.24, 0.55, 0.24);
     const cChimMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
-    const cChim = new THREE.Mesh(cChimGeo, cChimMat);
+    const cChim = new THREE.Mesh(geos.botChim, cChimMat);
     cChim.position.set(0.62, 1.98, -0.35);
     smokeBase = { x: 0.62, y: 2.3, z: -0.35 };
     group.add(ant, orb, cChim);
-    disposables.push(cChimGeo, cChimMat);
+    disposables.push(cChimMat);
 
     // Door + stone doorstep
-    const doorGeo = new THREE.BoxGeometry(0.46, 0.78, 0.1);
     const doorMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
-    const door = new THREE.Mesh(doorGeo, doorMat);
+    const door = new THREE.Mesh(geos.botDoor, doorMat);
     door.position.set(0, 0.39, 0.96);
-    const stepGeo = new THREE.BoxGeometry(0.7, 0.1, 0.32);
     const stepMat = new THREE.MeshLambertMaterial({ color: 0x64748b });
-    const step = new THREE.Mesh(stepGeo, stepMat);
+    const step = new THREE.Mesh(geos.botStep, stepMat);
     step.position.set(0, 0.05, 1.12);
     group.add(door, step);
 
-    const winGeo = new THREE.BoxGeometry(0.42, 0.42, 0.1);
-    const wLeft = new THREE.Mesh(winGeo, windowMat);
+    const wLeft = new THREE.Mesh(geos.botWin, windowMat);
     wLeft.position.set(-0.62, 0.85, 0.96);
-    const wRight = new THREE.Mesh(winGeo, windowMat);
+    const wRight = new THREE.Mesh(geos.botWin, windowMat);
     wRight.position.set(0.62, 0.85, 0.96);
     group.add(wLeft, wRight);
 
-    const sideWinGeo = new THREE.BoxGeometry(0.1, 0.42, 0.56);
-    const sLeft = new THREE.Mesh(sideWinGeo, windowMat);
+    const sLeft = new THREE.Mesh(geos.botSideWin, windowMat);
     sLeft.position.set(-1.08, 0.85, 0);
-    const sRight = new THREE.Mesh(sideWinGeo, windowMat);
+    const sRight = new THREE.Mesh(geos.botSideWin, windowMat);
     sRight.position.set(1.08, 0.85, 0);
     group.add(sLeft, sRight);
 
-    disposables.push(
-      wallGeo,
-      wallMat,
-      roofGeo,
-      roofMat,
-      antGeo,
-      antMat,
-      orbGeo,
-      doorGeo,
-      doorMat,
-      stepGeo,
-      stepMat,
-      winGeo,
-      sideWinGeo,
-    );
+    disposables.push(wallMat, roofMat, antMat, doorMat, stepMat);
   }
 
   // Cozy floating "zZZ" sprite visible when agent home is sleeping
@@ -480,8 +506,13 @@ export function createAgentHome(
   }
 
   let currentAwake = false;
+  let lastAwakeState: boolean | null = null;
+  let lastAwakePhase: TimeOfDayPhase | null = null;
 
   function setAwake(awake: boolean, phase: TimeOfDayPhase) {
+    if (lastAwakeState === awake && lastAwakePhase === phase) return;
+    lastAwakeState = awake;
+    lastAwakePhase = phase;
     currentAwake = awake;
     const tc = ENVIRONMENT_PALETTES[phase];
     if (awake) {
@@ -509,9 +540,9 @@ export function createAgentHome(
     if (sparkMat) {
       sparkMat.opacity = active ? 0.95 : 0;
     }
-    if (active && !currentAwake) {
-      windowMat.emissive.setHex(0x38bdf8);
-      windowMat.emissiveIntensity = 1.4;
+    if (!currentAwake) {
+      windowMat.emissive.setHex(active ? 0x38bdf8 : 0x000000);
+      windowMat.emissiveIntensity = active ? 1.4 : 0;
     }
   }
 

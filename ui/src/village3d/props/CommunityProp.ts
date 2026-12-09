@@ -91,6 +91,7 @@ export const BOOKSHOP_SPOTS: ReadonlyArray<VenueSpot> = [
 
 export const MOBILITY_DOCK_POS = { x: -2.5, y: 0, z: 2.25 } as const;
 export const MINION_TOWNSHIP_POS = { x: -2.0, y: 0, z: 17.5 } as const;
+export const BOT_COLONY_POS = { x: 38.0, y: 0, z: 18.5 } as const;
 
 // Shared roadside bench spots (used both by instanced bench geometry and AgentActor sitting visits!)
 export const ROADSIDE_BENCHES: ReadonlyArray<VenueSpot> = [
@@ -103,7 +104,7 @@ export const ROADSIDE_BENCHES: ReadonlyArray<VenueSpot> = [
   // Main Boulevard South curb (facing North toward road, yaw = Math.PI)
   { x: -16.2, y: 0.02, z: 2.02, facingAngle: Math.PI, sit: true, indoor: false },
   { x: 1.5, y: 0.02, z: 2.02, facingAngle: Math.PI, sit: true, indoor: false },
-  { x: 3.4, y: 0.02, z: 2.02, facingAngle: Math.PI, sit: true, indoor: false },
+  { x: 4.9, y: 0.02, z: 2.02, facingAngle: Math.PI, sit: true, indoor: false },
   { x: 25.4, y: 0.02, z: 2.02, facingAngle: Math.PI, sit: true, indoor: false },
   // Uptown Avenue South curb (facing North toward Uptown Ave, yaw = Math.PI)
   { x: -1.5, y: 0.02, z: -6.75, facingAngle: Math.PI, sit: true, indoor: false },
@@ -113,6 +114,11 @@ export const ROADSIDE_BENCHES: ReadonlyArray<VenueSpot> = [
   { x: 0.0, y: 0.08, z: 13.45, facingAngle: 0, sit: true, indoor: false },
   { x: -4.0, y: 0.08, z: 19.95, facingAngle: 0, sit: true, indoor: false },
   { x: 0.0, y: 0.08, z: 19.95, facingAngle: 0, sit: true, indoor: false },
+  // Bot Colony Central Garden benches
+  { x: 35.9, y: 0.08, z: 13.45, facingAngle: 0, sit: true, indoor: false },
+  { x: 40.1, y: 0.08, z: 13.45, facingAngle: 0, sit: true, indoor: false },
+  { x: 35.9, y: 0.08, z: 21.45, facingAngle: 0, sit: true, indoor: false },
+  { x: 40.1, y: 0.08, z: 21.45, facingAngle: 0, sit: true, indoor: false },
 ];
 
 function createShopSignTexture(
@@ -139,6 +145,7 @@ function createShopSignTexture(
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.minFilter = THREE.LinearFilter;
+  tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
 }
@@ -163,6 +170,7 @@ function createSpeechBubbleTexture(text: string): THREE.CanvasTexture {
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.minFilter = THREE.LinearFilter;
+  tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   return tex;
 }
@@ -178,12 +186,30 @@ export class CommunityProp implements VillageProp {
   private shopWinMats: THREE.MeshLambertMaterial[] = [];
   private shopSpillMats: THREE.MeshBasicMaterial[] = [];
   private fairyBulbMat: THREE.MeshLambertMaterial | null = null;
+  private clockFaceMat: THREE.MeshLambertMaterial | null = null;
+  private lastClockSec = -1;
   private swingLeft: THREE.Group | null = null;
   private swingRight: THREE.Group | null = null;
   private seesawBeam: THREE.Mesh | null = null;
   private clockHourPivot: THREE.Group | null = null;
   private clockMinutePivot: THREE.Group | null = null;
   private clockSecondPivot: THREE.Group | null = null;
+  private securityBarriers: Array<{
+    pivot: THREE.Group;
+    kind: 'minion' | 'bot';
+    gateX: number;
+    gateZ: number;
+    lift: number;
+  }> = [];
+  private gateOpenByKind: Record<'minion' | 'bot', boolean> = { minion: false, bot: false };
+  private fountainDrops: Array<{
+    mesh: THREE.Mesh;
+    angle: number;
+    phase: number;
+    baseY: number;
+    maxRadius: number;
+    peakH: number;
+  }> = [];
   private playgroundOccupied = false;
   private swingEnergy = 0;
   private townspeople: Array<{
@@ -222,6 +248,11 @@ export class CommunityProp implements VillageProp {
 
   setPlaygroundOccupied(occupied: boolean) {
     this.playgroundOccupied = occupied;
+  }
+
+  setSecurityGateOpen(minionOpen: boolean, botOpen: boolean) {
+    this.gateOpenByKind.minion = minionOpen;
+    this.gateOpenByKind.bot = botOpen;
   }
 
   mount(ctx: PropMountContext) {
@@ -263,6 +294,8 @@ export class CommunityProp implements VillageProp {
     this.mountMobilityDock();
     this.mountMarketStall(palette);
     this.mountMinionTownship(palette);
+    this.mountBotColony(palette);
+    this.mountTownSquareFountain(palette);
     this.mountCityBlocks(palette);
     this.mountFairyLights(palette);
     this.mountRoadsideBenches();
@@ -997,6 +1030,9 @@ export class CommunityProp implements VillageProp {
       { a: [-2.0, 1.95, 14.5], b: [7.5, 2.25, 13.4], sag: 0.3, count: 9 },
       { a: [-11.5, 2.25, 19.9], b: [-2.0, 1.85, 21.0], sag: 0.28, count: 9 },
       { a: [-2.0, 1.85, 21.0], b: [7.5, 2.25, 19.9], sag: 0.28, count: 9 },
+      // Bot Colony North gateway garlands
+      { a: [26.0, 0.85, 10.0], b: [36.15, 2.55, 10.0], sag: 0.3, count: 10 },
+      { a: [39.85, 2.55, 10.0], b: [50.0, 0.85, 10.0], sag: 0.3, count: 10 },
     ];
 
     const totalBulbs = strands.reduce((sum, s) => sum + s.count, 0);
@@ -1007,6 +1043,7 @@ export class CommunityProp implements VillageProp {
       emissiveIntensity: palette.isDarkSky ? 1.8 : 0.35,
     });
     const bulbs = new THREE.InstancedMesh(bulbGeo, this.fairyBulbMat, totalBulbs);
+    bulbs.userData.noShadowCast = true;
     const dummy = new THREE.Object3D();
     let idx = 0;
 
@@ -1024,7 +1061,7 @@ export class CommunityProp implements VillageProp {
     }
     bulbs.instanceMatrix.needsUpdate = true;
     this.group.add(bulbs);
-    this.disposables.push(bulbGeo, this.fairyBulbMat);
+    this.disposables.push(bulbGeo, this.fairyBulbMat, bulbs);
   }
 
   private mountCityBlocks(palette: (typeof ENVIRONMENT_PALETTES)[TimeOfDayPhase]) {
@@ -1275,7 +1312,6 @@ export class CommunityProp implements VillageProp {
     // Low glowing purple perimeter fence (North flanking wide entrance gate, East/West/South borders)
     const sideLenN = hw - 1.8;
     const railNWGeo = new THREE.BoxGeometry(sideLenN, 0.07, 0.07);
-    const railSGeo = new THREE.BoxGeometry(tw, 0.07, 0.07);
     const railVGeo = new THREE.BoxGeometry(0.07, 0.07, td);
     const postGeo = new THREE.BoxGeometry(0.16, 0.72, 0.16);
     const lampGeo = new THREE.SphereGeometry(0.12, 7, 7);
@@ -1288,9 +1324,12 @@ export class CommunityProp implements VillageProp {
     rW.position.set(-hw, 0.48, 0);
     const rE = new THREE.Mesh(railVGeo, trimMat);
     rE.position.set(hw, 0.48, 0);
-    const rS = new THREE.Mesh(railSGeo, trimMat);
-    rS.position.set(0, 0.48, hd);
-    mt.add(rNW, rNE, rW, rE, rS);
+    // Split south rail to leave a clean south expansion gate for >24 minions
+    const rSW = new THREE.Mesh(railNWGeo, trimMat);
+    rSW.position.set(-(1.8 + sideLenN / 2), 0.48, hd);
+    const rSE = new THREE.Mesh(railNWGeo, trimMat);
+    rSE.position.set(1.8 + sideLenN / 2, 0.48, hd);
+    mt.add(rNW, rNE, rW, rE, rSW, rSE);
 
     // 8 glowing purple perimeter lantern posts
     for (const [px, pz] of [
@@ -1327,51 +1366,46 @@ export class CommunityProp implements VillageProp {
     sign.position.set(0, 2.98, -hd);
     sign.userData.hit = hit;
     mt.add(gL, gR, gTop, sign);
+    this.addColonySecurityGate(mt, hd, trimMat, postMat, 'minion', MINION_TOWNSHIP_POS.x, MINION_TOWNSHIP_POS.z - hd);
 
-    // Central Minion Plaza roundabout planter & glowing purple spire at Avenue 1 intersection (world -2.0, 14.5)
-    const planterGeo = new THREE.CylinderGeometry(0.95, 1.08, 0.3, 12);
-    const planter = new THREE.Mesh(planterGeo, postMat);
-    planter.position.set(0, 0.22, -3.0);
-    const crystalGeo = new THREE.OctahedronGeometry(0.45, 0);
-    const crystal = new THREE.Mesh(crystalGeo, trimMat);
-    crystal.position.set(0, 0.94, -3.0);
-    mt.add(planter, crystal);
+    // Minion Township South Plaza Animated Water Fountain (open cul-de-sac south of Ave 2, clear of all pods & roads)
+    this.addWaterFountain(mt, 0, 0.09, 5.8, 0.82, palette, hit);
 
-    // Minion Township Mini-Playground (Central Park between Avenue 1 & Avenue 2, world x = -2.0, z = 17.5)
-    const sandGeo = new THREE.BoxGeometry(3.4, 0.08, 2.4);
+    // Minion Township Mini-Playground (East flank of Central Park so N-S spine stays clear)
+    const sandGeo = new THREE.BoxGeometry(1.8, 0.08, 2.2);
     const sandMat = new THREE.MeshLambertMaterial({ color: 0xd6b888 });
     const sand = new THREE.Mesh(sandGeo, sandMat);
-    sand.position.set(0, 0.09, 0.25);
+    sand.position.set(1.35, 0.09, 0.25);
     const slideMat = new THREE.MeshLambertMaterial({ color: 0xfacc15 });
     const frameMat = new THREE.MeshLambertMaterial({ color: 0x38bdf8 });
     const miniPostGeo = new THREE.CylinderGeometry(0.035, 0.035, 0.95, 6);
     const mp1 = new THREE.Mesh(miniPostGeo, frameMat);
-    mp1.position.set(-1.1, 0.56, -0.15);
+    mp1.position.set(0.75, 0.56, -0.15);
     const mp2 = new THREE.Mesh(miniPostGeo, frameMat);
-    mp2.position.set(-0.75, 0.56, -0.15);
+    mp2.position.set(1.1, 0.56, -0.15);
     const miniPlatGeo = new THREE.BoxGeometry(0.42, 0.06, 0.38);
     const mPlat = new THREE.Mesh(miniPlatGeo, trimMat);
-    mPlat.position.set(-0.92, 1.02, -0.15);
+    mPlat.position.set(0.92, 1.02, -0.15);
     const miniChuteGeo = new THREE.BoxGeometry(0.34, 0.05, 1.15);
     const mChute = new THREE.Mesh(miniChuteGeo, slideMat);
-    mChute.position.set(-0.92, 0.58, 0.45);
+    mChute.position.set(0.92, 0.58, 0.45);
     mChute.rotation.x = 0.72;
     const mFulcrumGeo = new THREE.ConeGeometry(0.14, 0.26, 4);
     const mFulcrum = new THREE.Mesh(mFulcrumGeo, frameMat);
-    mFulcrum.position.set(0.75, 0.22, 0.45);
-    const mBeamGeo = new THREE.BoxGeometry(1.15, 0.06, 0.18);
+    mFulcrum.position.set(1.72, 0.22, 0.45);
+    const mBeamGeo = new THREE.BoxGeometry(0.92, 0.06, 0.18);
     const mBeam = new THREE.Mesh(mBeamGeo, slideMat);
-    mBeam.position.set(0.75, 0.36, 0.45);
+    mBeam.position.set(1.72, 0.36, 0.45);
     mBeam.rotation.z = 0.16;
-    const mSwingBarGeo = new THREE.CylinderGeometry(0.035, 0.035, 1.1, 6);
+    const mSwingBarGeo = new THREE.CylinderGeometry(0.035, 0.035, 0.85, 6);
     const mSwingBar = new THREE.Mesh(mSwingBarGeo, trimMat);
     mSwingBar.rotation.z = Math.PI / 2;
-    mSwingBar.position.set(0.75, 1.24, -0.35);
+    mSwingBar.position.set(1.72, 1.24, -0.35);
     const mSwingLegGeo = new THREE.CylinderGeometry(0.03, 0.035, 1.22, 6);
     const ml1 = new THREE.Mesh(mSwingLegGeo, trimMat);
-    ml1.position.set(0.25, 0.65, -0.35);
+    ml1.position.set(1.35, 0.65, -0.35);
     const ml2 = new THREE.Mesh(mSwingLegGeo, trimMat);
-    ml2.position.set(1.25, 0.65, -0.35);
+    ml2.position.set(2.08, 0.65, -0.35);
     mt.add(sand, mp1, mp2, mPlat, mChute, mFulcrum, mBeam, mSwingBar, ml1, ml2);
 
     this.group.add(mt);
@@ -1386,7 +1420,6 @@ export class CommunityProp implements VillageProp {
       trimMat,
       postMat,
       railNWGeo,
-      railSGeo,
       railVGeo,
       postGeo,
       lampGeo,
@@ -1395,8 +1428,6 @@ export class CommunityProp implements VillageProp {
       signTex,
       signGeo,
       signMat,
-      planterGeo,
-      crystalGeo,
       sandGeo,
       sandMat,
       slideMat,
@@ -1408,6 +1439,408 @@ export class CommunityProp implements VillageProp {
       mBeamGeo,
       mSwingBarGeo,
       mSwingLegGeo,
+    );
+  }
+
+  private mountBotColony(palette: (typeof ENVIRONMENT_PALETTES)[TimeOfDayPhase]) {
+    // South-East Bot Colony Residential District (x ∈ [14.5, 38.5], z ∈ [10.0, 27.0])
+    // 24x17 stone-curbed suburb with 2 parallel East-West avenues (z = 14.5 & z = 22.5),
+    // central N-S spine (x = 26.5), 24 Bot Cottage plots, garden plaza & arched BOT COLONY gateway!
+    const bc = new THREE.Group();
+    bc.position.set(BOT_COLONY_POS.x, BOT_COLONY_POS.y, BOT_COLONY_POS.z);
+
+    const hit: RaycastHit = {
+      type: 'billboard',
+      id: 'bot-colony',
+      label: 'Bot Colony',
+      subtitle: 'Specialist Bots Residential District (20+ Plots)',
+    };
+
+    const cw = 24.0;
+    const cd = 17.0;
+    const hw = cw / 2;
+    const hd = cd / 2;
+
+    // Warm slate-stone residential terrace pad
+    const padGeo = new THREE.BoxGeometry(cw, 0.08, cd);
+    const padMat = new THREE.MeshLambertMaterial({
+      color: 0x243447,
+      map: getSurfaceTexture('stone'),
+    });
+    const pad = new THREE.Mesh(padGeo, padMat);
+    pad.position.y = 0.04;
+    pad.userData.hit = hit;
+    bc.add(pad);
+
+    // Subtle sky-blue evening plaza glow
+    const glowGeo = new THREE.PlaneGeometry(14.0, 10.5);
+    const glowMat = new THREE.MeshBasicMaterial({
+      map: getRadialGlowTexture('rgba(56, 189, 248, 0.48)'),
+      transparent: true,
+      opacity: palette.isDarkSky ? 0.5 : 0.14,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.shopSpillMats.push(glowMat);
+    const glow = new THREE.Mesh(glowGeo, glowMat);
+    glow.rotation.x = -Math.PI / 2;
+    glow.position.set(0, 0.1, -0.5);
+    bc.add(glow);
+
+    // 2 parallel East-West Bot Avenues (local z = -4.0 -> world 14.5, local z = +4.0 -> world 22.5) + central N-S spine
+    const aveMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+    const aveGeo = new THREE.BoxGeometry(cw - 1.4, 0.04, 1.9);
+    const aveN = new THREE.Mesh(aveGeo, aveMat);
+    aveN.position.set(0, 0.085, -4.0);
+    const aveS = new THREE.Mesh(aveGeo, aveMat);
+    aveS.position.set(0, 0.085, 4.0);
+    const spineGeo = new THREE.BoxGeometry(2.3, 0.04, cd - 1.2);
+    const spine = new THREE.Mesh(spineGeo, aveMat);
+    spine.position.set(0, 0.085, -0.4);
+    bc.add(aveN, aveS, spine);
+
+    // Sky-blue architectural perimeter trim + corner lantern posts
+    const trimMat = new THREE.MeshLambertMaterial({
+      color: 0x38bdf8,
+      emissive: 0x38bdf8,
+      emissiveIntensity: palette.isDarkSky ? 0.9 : 0.4,
+    });
+    const postMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
+    const sideLenN = hw - 1.85;
+    const railNWGeo = new THREE.BoxGeometry(sideLenN, 0.07, 0.07);
+    const railVGeo = new THREE.BoxGeometry(0.07, 0.07, cd);
+    const postGeo = new THREE.BoxGeometry(0.16, 0.72, 0.16);
+    const lampGeo = new THREE.SphereGeometry(0.12, 7, 7);
+
+    const rNW = new THREE.Mesh(railNWGeo, trimMat);
+    rNW.position.set(-(1.85 + sideLenN / 2), 0.48, -hd);
+    const rNE = new THREE.Mesh(railNWGeo, trimMat);
+    rNE.position.set(1.85 + sideLenN / 2, 0.48, -hd);
+    const rW = new THREE.Mesh(railVGeo, trimMat);
+    rW.position.set(-hw, 0.48, 0);
+    const rE = new THREE.Mesh(railVGeo, trimMat);
+    rE.position.set(hw, 0.48, 0);
+    // Split south rail to leave a clean south expansion gate for >24 bots
+    const rSW = new THREE.Mesh(railNWGeo, trimMat);
+    rSW.position.set(-(1.85 + sideLenN / 2), 0.48, hd);
+    const rSE = new THREE.Mesh(railNWGeo, trimMat);
+    rSE.position.set(1.85 + sideLenN / 2, 0.48, hd);
+    bc.add(rNW, rNE, rW, rE, rSW, rSE);
+
+    for (const [px, pz] of [
+      [-hw, -hd],
+      [hw, -hd],
+      [-hw, hd],
+      [hw, hd],
+      [-hw, -4.0],
+      [hw, -4.0],
+      [-hw, 4.0],
+      [hw, 4.0],
+    ]) {
+      const p = new THREE.Mesh(postGeo, postMat);
+      p.position.set(px, 0.36, pz);
+      const orb = new THREE.Mesh(lampGeo, trimMat);
+      orb.position.set(px, 0.8, pz);
+      bc.add(p, orb);
+    }
+
+    // Grand "BOT COLONY" entrance gateway facing North onto extended South Park Lane
+    const gatePillarGeo = new THREE.BoxGeometry(0.26, 2.55, 0.26);
+    const gL = new THREE.Mesh(gatePillarGeo, postMat);
+    gL.position.set(-1.85, 1.28, -hd);
+    const gR = new THREE.Mesh(gatePillarGeo, postMat);
+    gR.position.set(1.85, 1.28, -hd);
+    const gateBeamGeo = new THREE.BoxGeometry(4.1, 0.2, 0.3);
+    const gTop = new THREE.Mesh(gateBeamGeo, trimMat);
+    gTop.position.set(0, 2.55, -hd);
+
+    const signTex = createShopSignTexture('BOT COLONY', '#0B1F33', '#38BDF8', '#E0F2FE');
+    const signGeo = new THREE.PlaneGeometry(2.85, 0.6);
+    const signMat = new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide });
+    const sign = new THREE.Mesh(signGeo, signMat);
+    sign.position.set(0, 2.98, -hd);
+    sign.userData.hit = hit;
+    bc.add(gL, gR, gTop, sign);
+    this.addColonySecurityGate(bc, hd, trimMat, postMat, 'bot', BOT_COLONY_POS.x, BOT_COLONY_POS.z - hd);
+
+    // Bot Colony South Plaza Animated Water Fountain (open cul-de-sac south of Ave 2, clear of all cottages & roads)
+    this.addWaterFountain(bc, 0, 0.09, 6.6, 0.82, palette, hit);
+
+    // Bot Colony Mini-Playground (East flank of Central Park so N-S spine stays clear)
+    const bSandGeo = new THREE.BoxGeometry(1.5, 0.08, 2.2);
+    const bSandMat = new THREE.MeshLambertMaterial({ color: 0xd6b888 });
+    const bSand = new THREE.Mesh(bSandGeo, bSandMat);
+    bSand.position.set(1.25, 0.09, 0.2);
+    const bSlideMat = new THREE.MeshLambertMaterial({ color: 0xfacc15 });
+    const bFrameMat = new THREE.MeshLambertMaterial({ color: 0x0ea5e9 });
+    const bPostGeo = new THREE.CylinderGeometry(0.035, 0.035, 0.95, 6);
+    const bp1 = new THREE.Mesh(bPostGeo, bFrameMat);
+    bp1.position.set(0.72, 0.56, -0.2);
+    const bp2 = new THREE.Mesh(bPostGeo, bFrameMat);
+    bp2.position.set(1.04, 0.56, -0.2);
+    const bPlatGeo = new THREE.BoxGeometry(0.42, 0.06, 0.38);
+    const bPlat = new THREE.Mesh(bPlatGeo, trimMat);
+    bPlat.position.set(0.88, 1.02, -0.2);
+    const bChuteGeo = new THREE.BoxGeometry(0.34, 0.05, 1.12);
+    const bChute = new THREE.Mesh(bChuteGeo, bSlideMat);
+    bChute.position.set(0.88, 0.58, 0.38);
+    bChute.rotation.x = 0.72;
+    const bFulcrumGeo = new THREE.ConeGeometry(0.14, 0.26, 4);
+    const bFulcrum = new THREE.Mesh(bFulcrumGeo, bFrameMat);
+    bFulcrum.position.set(1.58, 0.22, 0.45);
+    const bBeamGeo = new THREE.BoxGeometry(0.82, 0.06, 0.18);
+    const bBeam = new THREE.Mesh(bBeamGeo, bSlideMat);
+    bBeam.position.set(1.58, 0.36, 0.45);
+    bBeam.rotation.z = -0.16;
+    const bSwingBarGeo = new THREE.CylinderGeometry(0.035, 0.035, 0.75, 6);
+    const bSwingBar = new THREE.Mesh(bSwingBarGeo, trimMat);
+    bSwingBar.rotation.z = Math.PI / 2;
+    bSwingBar.position.set(1.58, 1.24, -0.35);
+    const bSwingLegGeo = new THREE.CylinderGeometry(0.03, 0.035, 1.22, 6);
+    const bl1 = new THREE.Mesh(bSwingLegGeo, trimMat);
+    bl1.position.set(1.25, 0.65, -0.35);
+    const bl2 = new THREE.Mesh(bSwingLegGeo, trimMat);
+    bl2.position.set(1.9, 0.65, -0.35);
+    bc.add(bSand, bp1, bp2, bPlat, bChute, bFulcrum, bBeam, bSwingBar, bl1, bl2);
+
+    this.group.add(bc);
+    this.disposables.push(
+      padGeo,
+      padMat,
+      glowGeo,
+      glowMat,
+      aveMat,
+      aveGeo,
+      spineGeo,
+      trimMat,
+      postMat,
+      railNWGeo,
+      railVGeo,
+      postGeo,
+      lampGeo,
+      gatePillarGeo,
+      gateBeamGeo,
+      signTex,
+      signGeo,
+      signMat,
+      bSandGeo,
+      bSandMat,
+      bSlideMat,
+      bFrameMat,
+      bPostGeo,
+      bPlatGeo,
+      bChuteGeo,
+      bFulcrumGeo,
+      bBeamGeo,
+      bSwingBarGeo,
+      bSwingLegGeo,
+    );
+  }
+
+  private mountTownSquareFountain(palette: (typeof ENVIRONMENT_PALETTES)[TimeOfDayPhase]) {
+    // Grand Cyber City Central Plaza Water Fountain (x = 0.0, z = -4.3, centered between West & East Promenades)
+    const plaza = new THREE.Group();
+    plaza.position.set(0.0, 0, -4.3);
+    const hit: RaycastHit = {
+      type: 'billboard',
+      id: 'cyber-fountain',
+      label: 'Cyber City Grand Fountain',
+      subtitle: 'Central Town Square · Civic Landmark',
+    };
+    const stonePadGeo = new THREE.CylinderGeometry(2.35, 2.45, 0.08, 12);
+    const stonePadMat = new THREE.MeshLambertMaterial({
+      color: 0x94a3b8,
+      map: getSurfaceTexture('stone'),
+    });
+    const stonePad = new THREE.Mesh(stonePadGeo, stonePadMat);
+    stonePad.position.y = 0.04;
+    stonePad.userData.hit = hit;
+    plaza.add(stonePad);
+    this.addWaterFountain(plaza, 0, 0.08, 0, 1.32, palette, hit);
+    this.group.add(plaza);
+    this.disposables.push(stonePadGeo, stonePadMat);
+  }
+
+  private addWaterFountain(
+    parent: THREE.Group,
+    x: number,
+    y: number,
+    z: number,
+    scale: number,
+    palette: (typeof ENVIRONMENT_PALETTES)[TimeOfDayPhase],
+    hit?: RaycastHit,
+  ) {
+    const f = new THREE.Group();
+    f.position.set(x, y, z);
+    f.scale.setScalar(scale);
+
+    const stoneMat = new THREE.MeshLambertMaterial({
+      color: 0xcbd5e1,
+      map: getSurfaceTexture('stone'),
+    });
+    const waterMat = new THREE.MeshLambertMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0284c7,
+      emissiveIntensity: palette.isDarkSky ? 0.65 : 0.25,
+    });
+    const dropMat = new THREE.MeshLambertMaterial({
+      color: 0xe0f2fe,
+      emissive: 0x7dd3fc,
+      emissiveIntensity: 0.55,
+    });
+
+    const basinGeo = new THREE.CylinderGeometry(1.06, 1.16, 0.34, 12);
+    const basin = new THREE.Mesh(basinGeo, stoneMat);
+    basin.position.y = 0.17;
+    if (hit) basin.userData.hit = hit;
+
+    const rimGeo = new THREE.TorusGeometry(1.02, 0.09, 6, 12);
+    rimGeo.rotateX(Math.PI / 2);
+    const rim = new THREE.Mesh(rimGeo, stoneMat);
+    rim.position.y = 0.35;
+
+    const waterGeo = new THREE.CylinderGeometry(0.95, 0.95, 0.05, 12);
+    const water = new THREE.Mesh(waterGeo, waterMat);
+    water.position.y = 0.31;
+
+    const stemGeo = new THREE.CylinderGeometry(0.18, 0.26, 0.72, 10);
+    const stem = new THREE.Mesh(stemGeo, stoneMat);
+    stem.position.y = 0.62;
+
+    const bowlGeo = new THREE.CylinderGeometry(0.52, 0.26, 0.18, 10);
+    const bowl = new THREE.Mesh(bowlGeo, stoneMat);
+    bowl.position.y = 0.96;
+
+    const upperWaterGeo = new THREE.CylinderGeometry(0.45, 0.45, 0.04, 10);
+    const upperWater = new THREE.Mesh(upperWaterGeo, waterMat);
+    upperWater.position.y = 1.04;
+
+    const spireGeo = new THREE.CylinderGeometry(0.08, 0.13, 0.36, 8);
+    const spire = new THREE.Mesh(spireGeo, stoneMat);
+    spire.position.y = 1.2;
+
+    f.add(basin, rim, water, stem, bowl, upperWater, spire);
+
+    // 8 animated sparkling water droplets arcing outward from top nozzle into the basin
+    const dropGeo = new THREE.SphereGeometry(0.055, 6, 6);
+    for (let i = 0; i < 8; i++) {
+      const drop = new THREE.Mesh(dropGeo, dropMat);
+      drop.userData.noShadowCast = true;
+      const angle = (i / 8) * Math.PI * 2;
+      f.add(drop);
+      this.fountainDrops.push({
+        mesh: drop,
+        angle,
+        phase: (i % 4) * 0.25 + (i >= 4 ? 0.12 : 0),
+        baseY: 1.36,
+        maxRadius: 0.74,
+        peakH: 0.42,
+      });
+    }
+
+    parent.add(f);
+    this.disposables.push(
+      stoneMat,
+      waterMat,
+      dropMat,
+      basinGeo,
+      rimGeo,
+      waterGeo,
+      stemGeo,
+      bowlGeo,
+      upperWaterGeo,
+      spireGeo,
+      dropGeo,
+    );
+  }
+
+  private addColonySecurityGate(
+    parent: THREE.Group,
+    hd: number,
+    accentMat: THREE.MeshLambertMaterial,
+    postMat: THREE.MeshLambertMaterial,
+    kind: 'minion' | 'bot',
+    gateX: number,
+    gateZ: number,
+  ) {
+    // Glass-windowed security guard booth + officer + striped animated boom barrier INSIDE colony entrance
+    const booth = new THREE.Group();
+    booth.position.set(-1.55, 0, -hd + 0.72);
+
+    const wallMat = new THREE.MeshLambertMaterial({
+      color: 0x334155,
+      map: getSurfaceTexture('metal_panel'),
+    });
+    const glassMat = new THREE.MeshLambertMaterial({
+      color: 0x93c5fd,
+      transparent: true,
+      opacity: 0.45,
+    });
+    const redMat = new THREE.MeshLambertMaterial({ color: 0xef4444 });
+    const whiteMat = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
+    const uniformMat = new THREE.MeshLambertMaterial({ color: 0x1e3a8a });
+    const skinMat = new THREE.MeshLambertMaterial({ color: 0xf1c27d });
+
+    const baseGeo = new THREE.BoxGeometry(1.05, 0.72, 1.05);
+    const base = new THREE.Mesh(baseGeo, wallMat);
+    base.position.y = 0.4;
+    const winGeo = new THREE.BoxGeometry(0.95, 0.62, 0.95);
+    const win = new THREE.Mesh(winGeo, glassMat);
+    win.position.y = 1.06;
+    const roofGeo = new THREE.BoxGeometry(1.25, 0.16, 1.25);
+    const roof = new THREE.Mesh(roofGeo, postMat);
+    roof.position.y = 1.44;
+    const beaconGeo = new THREE.CylinderGeometry(0.11, 0.14, 0.16, 8);
+    const beacon = new THREE.Mesh(beaconGeo, accentMat);
+    beacon.position.y = 1.6;
+
+    // Security officer silhouette visible through booth glass
+    const gBodyGeo = new THREE.BoxGeometry(0.32, 0.36, 0.22);
+    const gBody = new THREE.Mesh(gBodyGeo, uniformMat);
+    gBody.position.y = 0.92;
+    const gHeadGeo = new THREE.BoxGeometry(0.22, 0.22, 0.22);
+    const gHead = new THREE.Mesh(gHeadGeo, skinMat);
+    gHead.position.y = 1.2;
+    const gCapGeo = new THREE.BoxGeometry(0.25, 0.07, 0.26);
+    const gCap = new THREE.Mesh(gCapGeo, uniformMat);
+    gCap.position.set(0, 1.33, 0.02);
+    booth.add(base, win, roof, beacon, gBody, gHead, gCap);
+    parent.add(booth);
+
+    // Striped red/white boom barrier pivoted on the right gate post
+    const housingGeo = new THREE.BoxGeometry(0.28, 0.78, 0.28);
+    const housing = new THREE.Mesh(housingGeo, wallMat);
+    housing.position.set(1.62, 0.42, -hd + 0.32);
+    parent.add(housing);
+
+    const armPivot = new THREE.Group();
+    armPivot.position.set(1.52, 0.72, -hd + 0.32);
+    const segGeo = new THREE.BoxGeometry(0.46, 0.075, 0.075);
+    for (let i = 0; i < 6; i++) {
+      const seg = new THREE.Mesh(segGeo, i % 2 === 0 ? redMat : whiteMat);
+      seg.position.x = -0.26 - i * 0.46;
+      armPivot.add(seg);
+    }
+    armPivot.rotation.z = 0; // Start closed; opens only when an agent/visitor approaches gate
+    parent.add(armPivot);
+    this.securityBarriers.push({ pivot: armPivot, kind, gateX, gateZ, lift: 0 });
+
+    this.disposables.push(
+      wallMat,
+      glassMat,
+      redMat,
+      whiteMat,
+      uniformMat,
+      skinMat,
+      baseGeo,
+      winGeo,
+      roofGeo,
+      beaconGeo,
+      gBodyGeo,
+      gHeadGeo,
+      gCapGeo,
+      housingGeo,
+      segGeo,
     );
   }
 
@@ -1441,11 +1874,13 @@ export class CommunityProp implements VillageProp {
       dummy.updateMatrix();
       seats.setMatrixAt(i, dummy.matrix);
 
-      // Backrest sits on the back edge (local lz = -0.16)
+      // Backrest sits on the back edge (local lz = -0.16) and leans backward regardless of yaw
       dummy.position.set(x - 0.16 * sin, 0.5, z - 0.16 * cos);
-      dummy.rotation.set(-0.14 * cos, yaw, 0);
+      dummy.rotation.order = 'YXZ';
+      dummy.rotation.set(-0.14, yaw, 0);
       dummy.updateMatrix();
       backs.setMatrixAt(i, dummy.matrix);
+      dummy.rotation.order = 'XYZ';
 
       // Left & right iron end legs (local lx = ±0.44)
       for (let s = 0; s < 2; s++) {
@@ -1461,7 +1896,7 @@ export class CommunityProp implements VillageProp {
       m.instanceMatrix.needsUpdate = true;
       this.group.add(m);
     }
-    this.disposables.push(woodMat, ironMat, seatGeo, backGeo, legGeo);
+    this.disposables.push(woodMat, ironMat, seatGeo, backGeo, legGeo, seats, backs, legs);
   }
 
   private mountCinema(palette: (typeof ENVIRONMENT_PALETTES)[TimeOfDayPhase]) {
@@ -1610,7 +2045,7 @@ export class CommunityProp implements VillageProp {
       emissive: palette.windowOnEmissive,
       emissiveIntensity: palette.windowOnIntensity * 0.65,
     });
-    this.shopWinMats.push(faceMat);
+    this.clockFaceMat = faceMat;
     const faceGeo = new THREE.CylinderGeometry(0.52, 0.52, 0.08, 20);
     faceGeo.rotateX(Math.PI / 2);
     const clockFace = new THREE.Mesh(faceGeo, faceMat);
@@ -1718,15 +2153,18 @@ export class CommunityProp implements VillageProp {
       scale: number;
       officeVisitor?: boolean;
     }> = [
-      { shirt: 0xe11d48, hair: 0x1e293b, laneZ: 1.28, minX: -20, maxX: 24, startX: -11, speed: 1.35, scale: 0.96 },
-      { shirt: 0x0d9488, hair: 0x78350f, laneZ: -1.28, minX: -18, maxX: 25, startX: 6, speed: 1.15, scale: 1.0 },
-      { shirt: 0xd97706, hair: 0x334155, laneZ: 1.25, minX: -14, maxX: 24, startX: 14, speed: 1.55, scale: 0.94 },
-      { shirt: 0x6366f1, hair: 0x451a03, laneZ: -1.25, minX: -22, maxX: 16, startX: -17, speed: 1.25, scale: 0.98 },
-      { shirt: 0x16a34a, hair: 0x111827, laneZ: 1.32, minX: -21, maxX: 10, startX: -3, speed: 1.65, scale: 0.82 },
-      // Minion Township residents & visitors strolling Avenue 1, Avenue 2 & South Park Lane
+      { shirt: 0xe11d48, hair: 0x1e293b, laneZ: 1.72, minX: -20, maxX: 24, startX: -11, speed: 1.35, scale: 0.96 },
+      { shirt: 0x0d9488, hair: 0x78350f, laneZ: -1.72, minX: -18, maxX: 25, startX: 6, speed: 1.15, scale: 1.0 },
+      { shirt: 0xd97706, hair: 0x334155, laneZ: 1.74, minX: -14, maxX: 24, startX: 14, speed: 1.55, scale: 0.94 },
+      { shirt: 0x6366f1, hair: 0x451a03, laneZ: -1.74, minX: -22, maxX: 16, startX: -17, speed: 1.25, scale: 0.98 },
+      { shirt: 0x16a34a, hair: 0x111827, laneZ: 1.76, minX: -21, maxX: 10, startX: -3, speed: 1.65, scale: 0.82 },
+      // Minion Township residents & visitors strolling Avenue 1, Avenue 2 & South Park Lane north footpath
       { shirt: 0xc084fc, hair: 0x1e293b, laneZ: 14.5, minX: -14.2, maxX: 10.2, startX: -8.5, speed: 1.15, scale: 0.92 },
       { shirt: 0x38bdf8, hair: 0x78350f, laneZ: 21.0, minX: -13.5, maxX: 9.5, startX: 4.0, speed: 1.1, scale: 0.9 },
-      { shirt: 0x10b981, hair: 0x451a03, laneZ: 8.6, minX: -12.5, maxX: 9.0, startX: -2.0, speed: 1.25, scale: 0.96 },
+      { shirt: 0x10b981, hair: 0x451a03, laneZ: 7.3, minX: -12.5, maxX: 9.0, startX: -2.0, speed: 1.25, scale: 0.96 },
+      // Bot Colony residents strolling Bot Avenue 1 & Bot Avenue 2
+      { shirt: 0x0ea5e9, hair: 0x1e293b, laneZ: 14.5, minX: 27.5, maxX: 48.5, startX: 32.5, speed: 1.2, scale: 0.96 },
+      { shirt: 0x14b8a6, hair: 0x78350f, laneZ: 22.5, minX: 27.5, maxX: 48.5, startX: 42.5, speed: 1.15, scale: 0.94 },
       // 2 Office Campus visitors walking in & out of the Office Campus gate and saying Hi!
       { shirt: 0x0284c7, hair: 0x1e293b, laneZ: OFFICE_DOOR_POS.z, minX: OFFICE_CENTER.x - 0.5, maxX: OFFICE_CENTER.x - 0.5, startX: OFFICE_CENTER.x - 0.5, speed: 1.25, scale: 0.98, officeVisitor: true },
       { shirt: 0x9333ea, hair: 0x451a03, laneZ: OFFICE_DOOR_POS.z, minX: OFFICE_CENTER.x + 0.5, maxX: OFFICE_CENTER.x + 0.5, startX: OFFICE_CENTER.x + 0.5, speed: 1.15, scale: 0.96, officeVisitor: true },
@@ -1842,8 +2280,8 @@ export class CommunityProp implements VillageProp {
       loopWaypoints?: ReadonlyArray<{ x: number; z: number }>;
       loopIdx?: number;
     }> = [
-      { color: 0xef4444, laneZ: 0.65, startX: -28, dir: 1, speed: 5.8, minX: -39.2, maxX: 39.2 },
-      { color: 0x3b82f6, laneZ: -0.65, startX: 22, dir: -1, speed: 6.4, minX: -39.2, maxX: 39.2 },
+      { color: 0xef4444, laneZ: 0.65, startX: -28, dir: 1, speed: 5.8, minX: -50, maxX: 58 },
+      { color: 0x3b82f6, laneZ: -0.65, startX: 22, dir: -1, speed: 6.4, minX: -50, maxX: 58 },
       {
         color: 0xf59e0b,
         laneZ: -8.2,
@@ -1891,8 +2329,8 @@ export class CommunityProp implements VillageProp {
     const helmetGeo = new THREE.SphereGeometry(0.14, 7, 7);
     this.disposables.push(motoBodyGeo, motoRiderGeo, helmetGeo);
     const motoConfigs: Array<{ color: number; laneZ: number; startX: number; dir: 1 | -1; speed: number; minX: number; maxX: number }> = [
-      { color: 0x10b981, laneZ: 0.68, startX: 12, dir: 1, speed: 7.4, minX: -39.2, maxX: 39.2 },
-      { color: 0xa855f7, laneZ: -0.68, startX: -14, dir: -1, speed: 7.1, minX: -39.2, maxX: 39.2 },
+      { color: 0x10b981, laneZ: 0.68, startX: 12, dir: 1, speed: 7.4, minX: -50, maxX: 58 },
+      { color: 0xa855f7, laneZ: -0.68, startX: -14, dir: -1, speed: 7.1, minX: -50, maxX: 58 },
     ];
     for (const mc of motoConfigs) {
       const moto = new THREE.Group();
@@ -1928,18 +2366,53 @@ export class CommunityProp implements VillageProp {
     for (const s of this.shopSpillMats) {
       s.opacity = p.isDarkSky ? 0.54 : 0.15;
     }
+    if (this.clockFaceMat) {
+      this.clockFaceMat.emissive.setHex(p.windowOnEmissive);
+      this.clockFaceMat.emissiveIntensity = p.windowOnIntensity * 0.65;
+    }
     if (this.fairyBulbMat) {
       this.fairyBulbMat.emissiveIntensity = p.isDarkSky ? 1.8 : 0.35;
     }
   }
 
   update(dt: number, elapsed: number) {
-    // Sync Watchtower analog clock hands to actual local time
-    if (this.clockHourPivot && this.clockMinutePivot && this.clockSecondPivot) {
+    // Sync Watchtower analog clock hands once per second (avoids per-frame Date allocation)
+    const secBucket = Math.floor(elapsed);
+    if (
+      secBucket !== this.lastClockSec &&
+      this.clockHourPivot &&
+      this.clockMinutePivot &&
+      this.clockSecondPivot
+    ) {
+      this.lastClockSec = secBucket;
       const angles = computeAnalogClockAngles(new Date());
       this.clockHourPivot.rotation.z = angles.hourZ;
       this.clockMinutePivot.rotation.z = angles.minuteZ;
       this.clockSecondPivot.rotation.z = angles.secondZ;
+    }
+
+    // Open colony security boom barriers ONLY when an agent or townsperson is crossing the gate
+    for (const b of this.securityBarriers) {
+      let someoneCrossing = this.gateOpenByKind[b.kind];
+      if (!someoneCrossing) {
+        for (const tp of this.townspeople) {
+          if (Math.hypot(tp.group.position.x - b.gateX, tp.group.position.z - b.gateZ) < 2.2) {
+            someoneCrossing = true;
+            break;
+          }
+        }
+      }
+      const targetLift = someoneCrossing ? 1 : 0;
+      b.lift += (targetLift - b.lift) * Math.min(1, dt * 6.5);
+      b.pivot.rotation.z = -b.lift * 1.22;
+    }
+
+    // Animate sparkling parabolic water arcs on all Cyber City water fountains
+    for (const d of this.fountainDrops) {
+      const t = (elapsed * 0.95 + d.phase) % 1.0;
+      const r = t * d.maxRadius;
+      const arcY = d.baseY + 4 * d.peakH * t * (1 - t) - t * t * 1.05;
+      d.mesh.position.set(Math.cos(d.angle) * r, Math.max(0.33, arcY), Math.sin(d.angle) * r);
     }
 
     // Swings & seesaw actively swing when an agent is playing at the Playground, smoothly damping to rest when empty!
@@ -1978,7 +2451,8 @@ export class CommunityProp implements VillageProp {
           p.zDir = -1;
           p.pauseSec = 1.5 + Math.random() * 4.0;
         }
-        p.group.position.set(p.x, 0.05 + Math.abs(Math.sin(elapsed * 9.5 + p.phase)) * 0.05, p.zPos);
+        const baseY = p.zPos < -2.2 ? 0.28 : 0.05;
+        p.group.position.set(p.x, baseY + Math.abs(Math.sin(elapsed * 9.5 + p.phase)) * 0.05, p.zPos);
         p.group.rotation.y = p.zDir > 0 ? 0 : Math.PI;
       } else {
         p.x += p.dir * p.speed * dt;
@@ -2056,5 +2530,11 @@ export class CommunityProp implements VillageProp {
 
   dispose() {
     for (const d of this.disposables) d.dispose();
+    this.disposables = [];
+    this.securityBarriers = [];
+    this.townspeople = [];
+    this.roadTraffic = [];
+    this.fountainDrops = [];
+    this.group.removeFromParent();
   }
 }

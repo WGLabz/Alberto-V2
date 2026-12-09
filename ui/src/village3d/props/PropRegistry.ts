@@ -10,6 +10,7 @@ export class PropRegistry {
   private ctx: PropMountContext | null = null;
 
   register(prop: VillageProp) {
+    if (this.props.some((p) => p.id === prop.id)) return;
     this.props.push(prop);
     if (this.ctx) {
       prop.mount(this.ctx);
@@ -17,6 +18,7 @@ export class PropRegistry {
   }
 
   mountAll(ctx: PropMountContext) {
+    if (this.ctx) return;
     this.ctx = ctx;
     for (const prop of this.props) {
       prop.mount(ctx);

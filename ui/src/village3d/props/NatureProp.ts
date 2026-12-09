@@ -142,17 +142,18 @@ export class NatureProp implements VillageProp {
       flatShading: true,
     });
 
-    // Soft organic rolling hills blending flat meadow into mountain foothills & flanks
+    // Soft organic rolling hills strictly OUTSIDE the expanded city perimeter (x ∈ [-44, +52], z ∈ [-16, +28])
     const hillSpecs: Array<[number, number, number, number, number]> = [
-      [-32, -22, 12, 3.2, 1.3],
-      [-18, -21, 10, 2.8, 1.1],
-      [-4, -22, 11, 3.0, 1.2],
-      [12, -21.5, 11, 2.9, 1.15],
-      [26, -21, 12, 3.3, 1.25],
-      [-36, -12.5, 9.0, 2.8, 1.3],
-      [36, -12.5, 9.0, 2.9, 1.3],
-      [-32, 14, 11, 2.2, 1.2],
-      [32, 14, 11, 2.3, 1.2],
+      [-40, -26, 10, 3.2, 1.3],
+      [-20, -25.5, 10, 2.9, 1.2],
+      [0, -26, 11, 3.1, 1.2],
+      [20, -25.5, 10, 3.0, 1.2],
+      [42, -26, 11, 3.3, 1.3],
+      [-56, -12, 9, 2.8, 1.2],
+      [64, -12, 9, 2.9, 1.2],
+      [-34, 36, 9, 2.4, 1.2],
+      [12, 37, 9, 2.4, 1.2],
+      [48, 36, 9, 2.5, 1.2],
     ];
     for (let i = 0; i < hillSpecs.length; i++) {
       const [hx, hz, rad, bh, stretch] = hillSpecs[i];
@@ -166,32 +167,34 @@ export class NatureProp implements VillageProp {
     }
     this.disposables.push(this.hillMat);
 
-    // Sweeping 16-peak sculpted alpine range (foreground ridges + tall snow-capped back peaks)
+    // Sweeping 18-peak sculpted alpine range cleanly North & beyond the expanded city flanks
     // [x, z, radius, height, hasSnow]
     const mountainSpecs: Array<[number, number, number, number, boolean]> = [
-      // Main North-West to North-East alpine range
-      [-42, -22, 10.5, 14.5, true],
-      [-31, -28, 12.0, 18.5, true],
-      [-20, -30, 11.5, 17.0, true],
-      [-9, -32, 13.0, 20.5, true],
-      [3, -33, 13.5, 22.0, true],
-      [15, -31, 12.2, 19.0, true],
-      [27, -29, 11.8, 17.5, true],
-      [39, -24, 11.0, 15.0, true],
-      // Secondary lower shoulder ridges (adds natural overlapping silhouettes)
-      [-46, -16, 8.5, 10.2, false],
-      [-25, -24, 8.2, 11.0, false],
-      [-13, -25, 8.6, 11.8, false],
-      [-1, -26, 9.0, 12.4, false],
-      [11, -25, 8.4, 11.5, false],
-      [23, -24, 8.2, 11.2, false],
-      [45, -16, 8.8, 10.6, false],
-      [0, -40, 15.0, 25.0, true],
+      [-52, -26, 11.0, 15.5, true],
+      [-38, -31, 12.0, 18.5, true],
+      [-24, -33, 11.5, 17.5, true],
+      [-10, -35, 13.0, 21.0, true],
+      [4, -36, 13.5, 22.5, true],
+      [18, -34, 12.2, 19.5, true],
+      [32, -32, 12.0, 18.5, true],
+      [46, -29, 11.5, 16.5, true],
+      [60, -25, 11.0, 15.0, true],
+      // Secondary lower shoulder ridges (strictly z <= -25 or |x| >= 58 so zero overlap with city/roads!)
+      [-58, -18, 8.5, 10.5, false],
+      [-30, -27, 8.2, 11.2, false],
+      [-16, -28, 8.6, 11.8, false],
+      [-2, -29, 9.0, 12.4, false],
+      [12, -28, 8.4, 11.5, false],
+      [26, -27, 8.2, 11.2, false],
+      [40, -27, 8.5, 11.4, false],
+      [66, -17, 8.8, 10.8, false],
+      [4, -43, 15.5, 25.5, true],
     ];
     for (let i = 0; i < mountainSpecs.length; i++) {
       const [mx, mz, rad, h, snow] = mountainSpecs[i];
       const peakGeo = createNaturalMountainGeometry(rad, h, i + 1.3, snow);
       const peak = new THREE.Mesh(peakGeo, this.mountainMat);
+      peak.userData.noShadowCast = true;
       peak.position.set(mx, -0.15, mz);
       this.group.add(peak);
       this.disposables.push(peakGeo);
@@ -208,7 +211,7 @@ export class NatureProp implements VillageProp {
       [-13.8, -11.8, 1.15],
       [-7.2, -12.2, 1.22],
       [4.5, -12.2, 1.05],
-      [11.2, -12.0, 1.18],
+      [13.8, -12.6, 1.18],
       [-19.5, -14.2, 1.28],
       [-10.2, -16.2, 1.2],
       [8.4, -16.0, 1.25],
@@ -223,31 +226,36 @@ export class NatureProp implements VillageProp {
       [16.2, -7.2, 1.1],
       [29.8, -6.5, 1.22],
       [25.8, 2.6, 1.15],
-      [24.5, 8.6, 1.25],
+      [24.5, 6.2, 1.25],
       [17.2, 10.4, 1.16],
-      // South park & woodland belt (clear of expanded Minion Township x ∈ [-16.5, +12.5], z ∈ [9.5, 25.5])
-      [14.8, 12.6, 1.15],
-      [14.2, 18.2, 1.22],
+      // South park & woodland belt (14u green forest buffer between Minion Township [-16, 12] & Bot Colony [26, 50])
+      [17.5, 13.5, 1.2],
+      [21.5, 18.8, 1.24],
       [-18.2, 13.8, 1.18],
       [-18.0, 20.2, 1.22],
       [-2.0, 27.4, 1.24],
-      [7.5, 27.2, 1.2],
+      [38.0, 29.5, 1.22],
     ];
 
-    // Procedurally extend deep oak woodland ring out to r = 52 (same single InstancedMesh draw call!)
-    for (let i = 0; i < 65; i++) {
+    // Procedurally extend deep oak woodland ring around the expanded city (r = 32..68)
+    for (let i = 0; i < 80; i++) {
       const ang = (i * 2.39996) % (Math.PI * 2); // Golden-angle natural forest distribution
-      const rad = 25.5 + ((i * 19) % 27);
-      const ox = Math.cos(ang) * rad;
-      const oz = Math.sin(ang) * rad - 2.0;
-      if (oz < -20.5) continue; // Keep clear of mountain cliffs
-      if (Math.abs(oz) < 3.0) continue; // Keep extended forest highway corridor clear!
-      if (Math.abs(oz + 8.2) < 2.2 && Math.abs(ox) < 27.0) continue; // Keep Uptown Ave clear
-      if (ox > -17.5 && ox < 13.5 && oz > 9.2 && oz < 26.5) continue; // Keep Expanded Minion Township clear
-      if (ox > 19.5 && ox < 29.5 && oz > -8.2 && oz < -0.5) continue; // Keep East Outskirts Office Campus clear
+      const rad = 30.0 + ((i * 19) % 38);
+      const ox = Math.cos(ang) * rad + 4.0;
+      const oz = Math.sin(ang) * rad + 2.0;
+      if (oz < -22.5) continue; // Keep clear of mountain cliffs
+      if (Math.abs(oz) < 3.2) continue; // Keep extended Boulevard highway corridor clear!
+      if (Math.abs(oz + 8.2) < 2.5 && ox > -34 && ox < 42) continue; // Keep expanded Uptown Ave clear
+      if (Math.abs(oz - 8.6) < 2.4 && ox > -16 && ox < 52) continue; // Keep extended South Park Lane clear
+      if (Math.abs(ox - 38.0) < 2.6 && oz > -10 && oz < 28) continue; // Keep Far-East Cross Street clear
+      if (ox > 19.5 && ox < 29.5 && oz > -8.2 && oz < -0.5) continue; // Keep Office Campus clear
       if (ox > 18.2 && ox < 24.2 && oz > 1.5 && oz < 7.8) continue; // Keep East Pool clear
       if (ox > -23.7 && ox < -17.0 && oz > 1.5 && oz < 8.0) continue; // Keep West Playground clear
+      if (ox > -17.5 && ox < 13.5 && oz > 9.2 && oz < 26.5) continue; // Keep Expanded Minion Township clear
+      if (ox > 24.8 && ox < 51.5 && oz > 9.2 && oz < 28.5) continue; // Keep Far South-East Bot Colony clear
       if (oz < -1.2 && oz > -7.2 && (Math.abs(ox + 18.2) < 3.4 || Math.abs(ox - 17.2) < 3.0)) continue; // Cinema & Clocktower
+      if (ox > 27.0 && ox < 33.0 && oz > 2.2 && oz < 7.5) continue; // Keep Lakeside Inn clear
+      if (ox > -29.0 && ox < -23.0 && oz > -7.2 && oz < -1.5) continue; // Keep West Terrace Lofts clear
       oakCoords.push([ox, oz, 1.05 + (i % 5) * 0.14]);
     }
 
@@ -292,7 +300,7 @@ export class NatureProp implements VillageProp {
     oakPuffs.instanceMatrix.needsUpdate = true;
     if (oakPuffs.instanceColor) oakPuffs.instanceColor.needsUpdate = true;
     this.group.add(oakTrunks, oakPuffs);
-    this.disposables.push(oakTrunkGeo, trunkMat, puffGeo, this.oakLeafMat);
+    this.disposables.push(oakTrunkGeo, trunkMat, puffGeo, this.oakLeafMat, oakTrunks, oakPuffs);
 
     // 2. 3-Tier Natural Pine Trees (Dense Mountain Foothills + East/West/South Forest)
     const pineCoords: Array<[number, number, number]> = [
@@ -311,41 +319,46 @@ export class NatureProp implements VillageProp {
       [-4.2, -12.5, 1.02],
       [7.6, -12.2, 1.18],
       [14.4, -12.0, 1.24],
-      [-21.8, -10.5, 1.25],
-      [21.8, -10.2, 1.25],
+      [-25.6, -11.4, 1.25],
+      [25.6, -11.4, 1.25],
       // West Playground Forest backdrop
       [-24.6, -2.8, 1.18],
       [-25.4, 5.2, 1.3],
       [-22.5, 11.4, 1.26],
       [-18.8, 12.2, 1.2],
-      // East Pool Forest backdrop (clear of Office Campus front steps & road)
+      // East Pool Forest backdrop & 14u green buffer between Minion Township and Far-East Bot Colony
       [29.6, -2.6, 1.2],
       [25.2, 5.4, 1.28],
-      [22.6, 11.2, 1.24],
-      [19.2, 12.0, 1.2],
-      // South woodland perimeter (clear of expanded Minion Township x ∈ [-16.5, +12.5], z ∈ [9.5, 25.5])
+      [19.5, 12.6, 1.24],
+      [16.8, 19.2, 1.2],
+      // South woodland perimeter
       [-18.2, 11.4, 1.15],
-      [15.6, 11.4, 1.12],
+      [52.0, 14.5, 1.18],
       [-18.5, 17.8, 1.28],
-      [15.4, 17.6, 1.26],
+      [45.0, 29.4, 1.24],
       [-9.5, 27.6, 1.24],
-      [5.5, 27.8, 1.22],
+      [30.5, 29.4, 1.22],
     ];
 
     // Procedurally extend deep alpine pine forest across foothills & 360° outskirts (zero extra draw calls!)
-    for (let i = 0; i < 130; i++) {
+    for (let i = 0; i < 150; i++) {
       const ang = (i * 2.39996 + 0.55) % (Math.PI * 2);
-      const rad = 24.0 + ((i * 23) % 34);
-      const px = Math.cos(ang) * rad;
-      const pz = Math.sin(ang) * rad - 3.5;
+      const rad = 28.0 + ((i * 23) % 44);
+      const px = Math.cos(ang) * rad + 4.0;
+      const pz = Math.sin(ang) * rad + 0.5;
       if (pz < -24.5) continue;
-      if (Math.abs(pz) < 3.0) continue; // Keep extended forest highway corridor clear!
-      if (Math.abs(pz + 8.2) < 2.2 && Math.abs(px) < 27.0) continue; // Keep Uptown Ave clear
+      if (Math.abs(pz) < 3.2) continue; // Keep extended Boulevard highway corridor clear!
+      if (Math.abs(pz + 8.2) < 2.5 && px > -34 && px < 42) continue; // Keep expanded Uptown Ave clear
+      if (Math.abs(pz - 8.6) < 2.4 && px > -16 && px < 52) continue; // Keep extended South Park Lane clear
+      if (Math.abs(px - 38.0) < 2.6 && pz > -10 && pz < 28) continue; // Keep Far-East Cross Street clear
       if (px > -17.5 && px < 13.5 && pz > 9.2 && pz < 26.5) continue; // Keep Expanded Minion Township clear
+      if (px > 24.8 && px < 51.5 && pz > 9.2 && pz < 28.5) continue; // Keep Far South-East Bot Colony clear
       if (px > 19.5 && px < 29.5 && pz > -8.2 && pz < -0.5) continue; // Keep Office Campus clear
       if (px > 18.2 && px < 24.2 && pz > 1.5 && pz < 7.8) continue;
       if (px > -23.7 && px < -17.0 && pz > 1.5 && pz < 8.0) continue;
       if (pz < -1.2 && pz > -7.2 && (Math.abs(px + 18.2) < 3.4 || Math.abs(px - 17.2) < 3.0)) continue;
+      if (px > 27.0 && px < 33.0 && pz > 2.2 && pz < 7.5) continue; // Keep Lakeside Inn clear
+      if (px > -29.0 && px < -23.0 && pz > -7.2 && pz < -1.5) continue; // Keep West Terrace Lofts clear
       pineCoords.push([px, pz, 1.08 + (i % 6) * 0.13]);
     }
 
@@ -393,7 +406,7 @@ export class NatureProp implements VillageProp {
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
       this.group.add(m);
     }
-    this.disposables.push(pineTrunkGeo, tier1Geo, tier2Geo, tier3Geo, this.pineLeafMat);
+    this.disposables.push(pineTrunkGeo, tier1Geo, tier2Geo, tier3Geo, this.pineLeafMat, pTrunks, t1, t2, t3);
 
     // 3. Low Bushes & Mossy Boulders grounding the trees & corners (2 instanced draw calls)
     const bushCoords: Array<[number, number, number]> = [
@@ -426,8 +439,8 @@ export class NatureProp implements VillageProp {
       [15.4, -10.2, 0.5],
       [-3.6, 6.2, 0.4],
       [4.3, 6.2, 0.38],
-      [-11.4, 10.3, 0.48],
-      [11.4, 10.3, 0.52],
+      [-11.4, 7.2, 0.48],
+      [11.4, 7.2, 0.52],
     ];
     const rockGeo = new THREE.DodecahedronGeometry(0.45, 0);
     const rockMat = new THREE.MeshLambertMaterial({ color: 0x64748b });
@@ -441,7 +454,7 @@ export class NatureProp implements VillageProp {
     });
     rocks.instanceMatrix.needsUpdate = true;
     this.group.add(rocks);
-    this.disposables.push(bushGeo, this.bushMat, rockGeo, rockMat);
+    this.disposables.push(bushGeo, this.bushMat, rockGeo, rockMat, bushes, rocks);
 
     // 3b. Instanced 3D Green Grass Tufts scattered across the valley lawn (1 draw call!)
     const tuftGeo = new THREE.ConeGeometry(0.11, 0.34, 4);
@@ -450,17 +463,24 @@ export class NatureProp implements VillageProp {
     for (let i = 0; i < 340 && tuftPositions.length < 180; i++) {
       const gx = -24.5 + ((i * 73) % 490) * 0.1;
       const gz = -16.5 + ((i * 119) % 290) * 0.1;
-      // Skip main boulevard road, Royal Avenue, Central HQ plaza + perimeter walkways, Fountain, East Pool, West Playground & venues
+      // Skip roads, plazas, fountains, pools, playgrounds, colonies, and civic/venue footprints
       if (Math.abs(gz) < 2.2) continue;
-      if (Math.abs(gx) < 1.5 && gz < 0 && gz > -10.5) continue;
-      if (Math.abs(gx) < 4.7 && gz > -7.0 && gz < -0.5) continue;
+      if (Math.abs(gz + 8.2) < 1.8) continue; // Uptown Ave
+      if (Math.abs(gz - 8.6) < 1.6) continue; // South Park Lane
+      if (gz > -9.0 && gz < 9.5 && (Math.abs(gx + 14.2) < 1.6 || Math.abs(gx - 13.2) < 1.6)) continue; // Cross Streets
+      if (gz >= 9.6) continue; // Minion Township / Bot Colony pads
+      if (Math.abs(gx) < 4.7 && gz > -7.0 && gz < -0.5) continue; // Central Plaza
+      if (gx > 7.8 && gx < 12.6 && gz > -14.2 && gz < -9.8) continue; // Master Manor
+      if (gx > 19.5 && gx < 29.5 && gz > -8.2 && gz < -0.5) continue; // Office Campus
       if (gx > -7.1 && gx < -4.1 && gz > -4.9 && gz < -1.9) continue; // Fountain clearance
-      if (gx > 18.2 && gx < 22.8 && gz > 1.8 && gz < 7.0) continue; // East Outskirts Pool + path
-      if (gx > -22.2 && gx < -16.8 && gz > 1.8 && gz < 7.6) continue; // West Outskirts Playground + path
-      if (gz > 1.6 && gz < 5.8 && (Math.abs(gx - 10.8) < 2.1 || Math.abs(gx - 15.0) < 1.8 || Math.abs(gx + 12.4) < 1.8 || Math.abs(gx - 5.6) < 2.0)) continue;
+      if (gx > 18.2 && gx < 23.6 && gz > 1.8 && gz < 7.2) continue; // East Outskirts Pool + path
+      if (gx > -23.4 && gx < -17.0 && gz > 1.8 && gz < 7.8) continue; // West Outskirts Playground + path
+      if (gz < -1.5 && gz > -7.0 && (Math.abs(gx + 18.2) < 3.2 || Math.abs(gx - 17.2) < 2.6)) continue; // Cinema & Clocktower
+      if (gz > 1.6 && gz < 6.0 && (Math.abs(gx - 9.4) < 2.3 || Math.abs(gx - 16.4) < 2.0 || Math.abs(gx + 11.0) < 2.0 || Math.abs(gx - 5.6) < 2.0)) continue;
       tuftPositions.push([gx, gz, 0.75 + (i % 5) * 0.14]);
     }
     const grassTufts = new THREE.InstancedMesh(tuftGeo, this.grassTuftMat, tuftPositions.length);
+    grassTufts.userData.noShadowCast = true;
     tuftPositions.forEach(([x, z, s], i) => {
       dummy.position.set(x, 0.14 * s, z);
       dummy.rotation.set(((i % 3) - 1) * 0.12, i * 1.1, (((i + 1) % 3) - 1) * 0.12);
@@ -474,7 +494,7 @@ export class NatureProp implements VillageProp {
     grassTufts.instanceMatrix.needsUpdate = true;
     if (grassTufts.instanceColor) grassTufts.instanceColor.needsUpdate = true;
     this.group.add(grassTufts);
-    this.disposables.push(tuftGeo, this.grassTuftMat);
+    this.disposables.push(tuftGeo, this.grassTuftMat, grassTufts);
 
     // 4. Plaza Crystal Fountain (West HQ shoulder — clean clearance from West Perimeter Walkway at x = -3.8)
     const fountain = new THREE.Group();
@@ -782,8 +802,8 @@ export class NatureProp implements VillageProp {
     const sBodyGeo = new THREE.BoxGeometry(0.42, 0.34, 0.56);
     const sHeadGeo = new THREE.BoxGeometry(0.22, 0.22, 0.24);
     const sheepPlots: Array<[number, number, number]> = [
-      [-15.5, 8.2, 0.0],
-      [16.2, 8.6, 2.1],
+      [-17.2, 7.2, 0.0],
+      [16.2, 6.8, 2.1],
     ];
     for (const [sx, sz, ph] of sheepPlots) {
       const sg = new THREE.Group();
@@ -806,15 +826,18 @@ export class NatureProp implements VillageProp {
       this.critters.push({ group: sg, kind: 'sheep', cx: sx, cz: sz, radius: 0.9, speed: 0.22, phase: ph });
     }
 
-    // Hopping Park Bunnies near Playground, South Meadow & Minion Township Playground!
+    // Hopping Park Bunnies near Playground, South Meadow, Minion Township & Bot Colony!
     const bunnyGeo = new THREE.BoxGeometry(0.18, 0.16, 0.24);
     const bunnyEarGeo = new THREE.BoxGeometry(0.05, 0.14, 0.05);
     const bunnyMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0 });
     const bunnyPlots: Array<[number, number, number]> = [
       [-16.8, 3.2, 0.7],
-      [6.2, 8.4, 3.1],
+      [6.2, 6.8, 3.1],
       [-3.1, 16.4, 1.4],
       [-0.8, 18.3, 4.2],
+      // Bot Colony bunnies near Central Playground & East Meadow
+      [36.6, 17.6, 1.1],
+      [39.4, 19.4, 3.7],
     ];
     for (const [bx, bz, ph] of bunnyPlots) {
       const bg = new THREE.Group();
@@ -843,6 +866,10 @@ export class NatureProp implements VillageProp {
       [-2.4, 16.5, 0.4, true],
       [-0.9, 17.1, 2.3, false],
       [-3.2, 18.4, 4.5, true],
+      // Bot Colony chickens pecking around Central Playground & garden walkways
+      [36.8, 19.2, 0.9, true],
+      [39.2, 17.8, 2.8, false],
+      [38.0, 20.6, 4.1, true],
     ];
     for (const [cx, cz, ph, isWhite] of chickenPlots) {
       const cg = new THREE.Group();
@@ -948,35 +975,29 @@ export class NatureProp implements VillageProp {
     // Side concrete retaining walls flanking road curbs (inner face at |z| = 1.82, clear of curbs at ±1.73)
     const sideWallGeo = new THREE.BoxGeometry(tunnelLen + 0.2, 1.25, 0.48);
     const portalPillarGeo = new THREE.BoxGeometry(0.55, 1.55, 0.62);
-    // Dark backplate deep inside the outer end of the tunnel so traffic disappears into darkness
-    const backWallGeo = new THREE.PlaneGeometry(4.4, 3.3);
-    backWallGeo.rotateY(Math.PI / 2);
 
-    // Curved grassy turf shell wrapping OVER the outer stone arch (never intrudes into inner tunnel bore)
+    // Curved grassy turf shell wrapping OVER the outer stone arch (openEnded=true so both tunnel mouths stay open!)
     const ridgeCapGeo = new THREE.CylinderGeometry(
       archRadius + 0.46,
       archRadius + 0.46,
       tunnelLen + 0.25,
       12,
       1,
-      false,
+      true,
       0,
       Math.PI,
     );
     ridgeCapGeo.rotateZ(Math.PI / 2);
     const flankHillGeo = new THREE.SphereGeometry(4.4, 9, 5, 0, Math.PI * 2, 0, Math.PI * 0.5);
     flankHillGeo.scale(1.35, 0.85, 0.9);
-    const backMoundGeo = new THREE.SphereGeometry(5.6, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.5);
-    backMoundGeo.scale(0.85, 0.95, 1.15);
 
     const lampGeo = new THREE.BoxGeometry(0.45, 0.08, 0.22);
     const beaconGeo = new THREE.SphereGeometry(0.11, 6, 6);
 
     const hillMat = this.hillMat ?? stoneMat;
 
-    for (const side of [-1, 1] as const) {
+    for (const centerX of [-48.5, 56.5]) {
       const tGroup = new THREE.Group();
-      const centerX = side * 37.5;
       tGroup.position.set(centerX, 0, 0);
 
       const barrel = new THREE.Mesh(barrelGeo, interiorMat);
@@ -992,35 +1013,29 @@ export class NatureProp implements VillageProp {
       wallS.position.set(0, 0.62, 2.06);
       tGroup.add(wallN, wallS);
 
-      // Town-facing stone portal arch + buttress pillars + glowing marker beacons
-      const mouthX = -side * (tunnelLen * 0.5);
-      const arch = new THREE.Mesh(portalArchGeo, trimStoneMat);
-      arch.position.set(mouthX, archBaseY, 0);
-      const pN = new THREE.Mesh(portalPillarGeo, trimStoneMat);
-      pN.position.set(mouthX, 0.78, -2.14);
-      const pS = new THREE.Mesh(portalPillarGeo, trimStoneMat);
-      pS.position.set(mouthX, 0.78, 2.14);
-      const bN = new THREE.Mesh(beaconGeo, this.tunnelLampMat);
-      bN.position.set(mouthX - side * 0.26, 1.62, -2.14);
-      const bS = new THREE.Mesh(beaconGeo, this.tunnelLampMat);
-      bS.position.set(mouthX - side * 0.26, 1.62, 2.14);
-      tGroup.add(arch, pN, pS, bN, bS);
-
-      // Dark back wall + mountain hillside capping the far end of the tunnel (behind farX = 4.1)
-      const farX = side * (tunnelLen * 0.5 - 0.1);
-      const backPlane = new THREE.Mesh(backWallGeo, interiorMat);
-      backPlane.position.set(farX, 1.6, 0);
-      const backMound = new THREE.Mesh(backMoundGeo, hillMat);
-      backMound.position.set(side * (tunnelLen * 0.5 + 4.9), -0.15, 0);
-      tGroup.add(backPlane, backMound);
+      // Open drive-through stone portal arches, buttress pillars & marker beacons on BOTH tunnel mouths!
+      for (const endDir of [-1, 1] as const) {
+        const portalX = endDir * (tunnelLen * 0.5);
+        const arch = new THREE.Mesh(portalArchGeo, trimStoneMat);
+        arch.position.set(portalX, archBaseY, 0);
+        const pN = new THREE.Mesh(portalPillarGeo, trimStoneMat);
+        pN.position.set(portalX, 0.78, -2.14);
+        const pS = new THREE.Mesh(portalPillarGeo, trimStoneMat);
+        pS.position.set(portalX, 0.78, 2.14);
+        const bN = new THREE.Mesh(beaconGeo, this.tunnelLampMat);
+        bN.position.set(portalX + endDir * 0.26, 1.62, -2.14);
+        const bS = new THREE.Mesh(beaconGeo, this.tunnelLampMat);
+        bS.position.set(portalX + endDir * 0.26, 1.62, 2.14);
+        tGroup.add(arch, pN, pS, bN, bS);
+      }
 
       // Grassy hillside flanking North & South + curved turf shell over tunnel arch
       const ridgeCap = new THREE.Mesh(ridgeCapGeo, hillMat);
-      ridgeCap.position.set(side * 0.15, archBaseY, 0);
+      ridgeCap.position.set(0, archBaseY, 0);
       const flankN = new THREE.Mesh(flankHillGeo, hillMat);
-      flankN.position.set(side * 0.4, -0.15, -6.1);
+      flankN.position.set(0, -0.15, -6.1);
       const flankS = new THREE.Mesh(flankHillGeo, hillMat);
-      flankS.position.set(side * 0.4, -0.15, 6.1);
+      flankS.position.set(0, -0.15, 6.1);
       tGroup.add(ridgeCap, flankN, flankS);
 
       // Warm ceiling lamps inside tunnel bore
@@ -1043,10 +1058,8 @@ export class NatureProp implements VillageProp {
       portalArchGeo,
       sideWallGeo,
       portalPillarGeo,
-      backWallGeo,
       ridgeCapGeo,
       flankHillGeo,
-      backMoundGeo,
       lampGeo,
       beaconGeo,
     );
@@ -1140,5 +1153,8 @@ export class NatureProp implements VillageProp {
 
   dispose() {
     for (const d of this.disposables) d.dispose();
+    this.disposables = [];
+    this.critters = [];
+    this.group.removeFromParent();
   }
 }

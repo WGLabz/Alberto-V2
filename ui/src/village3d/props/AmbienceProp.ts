@@ -36,15 +36,17 @@ export class AmbienceProp implements VillageProp {
     this.group.name = 'village-ambience';
     const palette = ENVIRONMENT_PALETTES[ctx.phase];
 
-    // 1. Gradient Sky Dome (expanded to enclose circular valley, mountains & outer forest)
-    const skyGeo = new THREE.SphereGeometry(118, 16, 12);
+    // 1. Gradient Sky Dome (expanded to enclose enlarged Cyber City valley, mountains & outer forest)
+    const skyGeo = new THREE.SphereGeometry(165, 16, 12);
     this.skyMat = new THREE.MeshBasicMaterial({
       map: getSkyGradientTexture(ctx.phase),
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
     });
-    this.group.add(new THREE.Mesh(skyGeo, this.skyMat));
+    const skyMesh = new THREE.Mesh(skyGeo, this.skyMat);
+    skyMesh.userData.noShadowCast = true;
+    this.group.add(skyMesh);
     this.disposables.push(skyGeo, this.skyMat);
 
     // 2. Celestial Sun / Moon Orb
@@ -54,6 +56,7 @@ export class AmbienceProp implements VillageProp {
       fog: false,
     });
     this.celestialMesh = new THREE.Mesh(celGeo, this.celestialMat);
+    this.celestialMesh.userData.noShadowCast = true;
     this.celestialMesh.position.copy(sunPositionForHour(ctx.hour));
     this.group.add(this.celestialMesh);
     this.disposables.push(celGeo, this.celestialMat);
@@ -116,11 +119,11 @@ export class AmbienceProp implements VillageProp {
     // [x, z, armYaw] where armYaw points the hanging lantern inward over the road
     const lampSpecs: Array<[number, number, number]> = [
       [-25.0, -1.82, 0],            // Far West Forest Highway lamp
-      [-18.0, -1.82, 0],            // West Outskirts North curb (lights Playground & Cinema road)
+      [-16.4, -1.82, 0],            // West Outskirts North curb (clear of Cinema walkway)
       [-12.5, -1.82, 0],            // North curb -> overhangs South (+Z)
       [-6.8, -1.82, 0],
       [6.8, -1.82, 0],
-      [12.5, -1.82, 0],
+      [11.6, -1.82, 0],             // Clear of East Cross Street asphalt
       [18.0, -1.82, 0],             // East Outskirts North curb (lights Clocktower & Pool road)
       [29.2, -1.82, 0],             // East Highway lamp (clear of Office Campus driveway at x=24.5)
       [-25.0, 1.82, Math.PI],
@@ -128,11 +131,11 @@ export class AmbienceProp implements VillageProp {
       [-10.2, 1.82, Math.PI],       // South curb -> overhangs North (-Z), clear of Bookshop path
       [-6.8, 1.82, Math.PI],
       [6.8, 1.82, Math.PI],
-      [12.5, 1.82, Math.PI],
+      [11.6, 1.82, Math.PI],        // Clear of East Cross Street asphalt
       [18.0, 1.82, Math.PI],        // East Outskirts South curb
       [29.2, 1.82, Math.PI],
-      [-1.72, -7.2, Math.PI / 2],   // Royal Ave West -> overhangs East (+X)
-      [1.72, -7.2, -Math.PI / 2],   // Royal Ave East -> overhangs West (-X)
+      [-1.72, -6.7, Math.PI],       // Uptown Ave South curb -> overhangs North (-Z)
+      [1.72, -6.7, Math.PI],        // Uptown Ave South curb -> overhangs North (-Z)
       // Minion Township Gateway & dual Minion Avenues streetlamps
       [-4.2, 9.6, 0],
       [0.2, 9.6, 0],
@@ -144,6 +147,17 @@ export class AmbienceProp implements VillageProp {
       [7.5, 19.9, 0],
       [-6.5, 22.1, Math.PI],
       [2.5, 22.1, Math.PI],
+      // Bot Colony Gateway & dual Bot Avenues streetlamps (Far East x ∈ [26, 50])
+      [35.7, 9.6, 0],
+      [40.3, 9.6, 0],
+      [30.0, 13.4, 0],
+      [46.0, 13.4, 0],
+      [34.0, 15.6, Math.PI],
+      [42.0, 15.6, Math.PI],
+      [30.0, 21.4, 0],
+      [46.0, 21.4, 0],
+      [34.0, 23.6, Math.PI],
+      [42.0, 23.6, Math.PI],
     ];
 
     const ironMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
@@ -254,6 +268,13 @@ export class AmbienceProp implements VillageProp {
       this.coneMat,
       haloGeo,
       this.haloMat,
+      plinths,
+      poles,
+      arms,
+      caps,
+      lanterns,
+      cones,
+      halos,
     );
 
     // 6. 28 Ambient Fireflies
@@ -322,7 +343,7 @@ export class AmbienceProp implements VillageProp {
     for (let i = 0; i < this.clouds.length; i++) {
       const c = this.clouds[i];
       c.position.x += dt * (0.28 + i * 0.06);
-      if (c.position.x > 48) c.position.x = -48;
+      if (c.position.x > 68) c.position.x = -68;
     }
 
     if (!this.fireflies || !this.basePositions) return;
@@ -342,5 +363,8 @@ export class AmbienceProp implements VillageProp {
 
   dispose() {
     for (const d of this.disposables) d.dispose();
+    this.disposables = [];
+    this.clouds = [];
+    this.group.removeFromParent();
   }
 }

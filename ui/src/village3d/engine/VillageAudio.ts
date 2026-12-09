@@ -44,21 +44,32 @@ export class VillageAudio {
     }
 
     if (!this.ctx) {
-      this.ctx = new AudioCtx();
-    }
-    if (this.ctx.state === 'suspended') {
-      void this.ctx.resume().catch(() => {});
+      try {
+        this.ctx = new AudioCtx();
+      } catch {
+        this.enabled = false;
+        return;
+      }
     }
 
-    // Soft welcome clocktower chime so user immediately hears audio is live
-    this.playBellChime(0.055);
+    const playWelcome = () => {
+      if (this.enabled && this.ctx && this.ctx.state === 'running') {
+        this.playBellChime(0.055);
+      }
+    };
+    if (this.ctx.state === 'suspended') {
+      void this.ctx.resume().then(playWelcome).catch(() => {});
+    } else {
+      playWelcome();
+    }
+
     this.startLoop();
   }
 
   private startLoop() {
     this.stopLoop();
     this.timer = setInterval(() => {
-      if (!this.enabled || !this.ctx || document.hidden) return;
+      if (!this.enabled || !this.ctx || this.ctx.state !== 'running' || document.hidden) return;
       const now = new Date();
       if (now.getMinutes() === 0 && now.getHours() !== this.lastChimeHour) {
         this.lastChimeHour = now.getHours();
@@ -101,6 +112,10 @@ export class VillageAudio {
 
       osc.connect(gain);
       gain.connect(this.ctx.destination);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
       osc.start(start);
       osc.stop(start + 0.12);
     }
@@ -124,6 +139,10 @@ export class VillageAudio {
 
       osc.connect(gain);
       gain.connect(this.ctx.destination);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
       osc.start(start);
       osc.stop(start + 0.06);
     }
@@ -149,6 +168,10 @@ export class VillageAudio {
 
       osc.connect(gain);
       gain.connect(this.ctx.destination);
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+      };
       osc.start(t0);
       osc.stop(t0 + 1.5);
     }

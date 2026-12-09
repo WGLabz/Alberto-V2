@@ -19,6 +19,7 @@ export class BillboardProp implements VillageProp {
   private screenMat: THREE.MeshBasicMaterial;
   private disposables: Array<{ dispose(): void }> = [];
   private lastDrawKey = '';
+  private lastSnapshot: VillageWorldSnapshot | null = null;
 
   constructor() {
     this.canvas = document.createElement('canvas');
@@ -26,6 +27,7 @@ export class BillboardProp implements VillageProp {
     this.canvas.height = 256;
     this.texture = new THREE.CanvasTexture(this.canvas);
     this.texture.minFilter = THREE.LinearFilter;
+    this.texture.colorSpace = THREE.SRGBColorSpace;
     this.screenMat = new THREE.MeshBasicMaterial({ map: this.texture });
   }
 
@@ -92,11 +94,18 @@ export class BillboardProp implements VillageProp {
   }
 
   onSnapshot(snapshot: VillageWorldSnapshot) {
+    this.lastSnapshot = snapshot;
     this.redraw(snapshot);
   }
 
-  onEnvironment(_phase: TimeOfDayPhase, _hour: number) {
+  onEnvironment(phase: TimeOfDayPhase) {
     this.lastDrawKey = '';
+    if (this.lastSnapshot) {
+      this.redraw({
+        ...this.lastSnapshot,
+        theme: phase === 'day' || phase === 'dawn' ? 'light' : 'dark',
+      });
+    }
   }
 
   private redraw(snapshot: VillageWorldSnapshot) {
@@ -178,5 +187,7 @@ export class BillboardProp implements VillageProp {
     this.texture.dispose();
     this.screenMat.dispose();
     for (const d of this.disposables) d.dispose();
+    this.disposables = [];
+    this.group.removeFromParent();
   }
 }
