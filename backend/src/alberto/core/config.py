@@ -50,6 +50,7 @@ class Settings(BaseSettings):
     default_task_timeout_sec: int = Field(default=120, ge=5, le=3600)
     worker_idle_reap_sec: int = Field(default=300, ge=0, le=86400)
     lazy_boot_specialists: bool = True
+    launcher_socket: str | None = None
 
     # Default local inference endpoint (Mac mini 16 GB oMLX)
     default_llm_endpoint_id: str = "omlx-mini"

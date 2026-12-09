@@ -22,6 +22,7 @@ from alberto.core.config import Settings, get_settings
 from alberto.core.ids import new_ulid
 from alberto.core.logging import get_logger, register_secret_for_redaction
 from alberto.core.vault import CredentialVault
+from alberto.launcher.priv_broker import BrokerProcessHandle, broker_rpc
 from alberto.models.domain.llm import LLMEndpointConfig, LLMProviderType, ModelRuntimeSpec
 from alberto.models.domain.mcp import MCPServerConfig, ToolPermission
 from alberto.models.domain.worker import AgentRole, WorkerBootBundle, WorkerRuntimeType
@@ -99,7 +100,7 @@ class ManagedWorker:
     port: int
     bearer_token: str
     hub_token: str
-    proc: subprocess.Popen[bytes]
+    proc: subprocess.Popen[bytes] | BrokerProcessHandle
     loaded_runtime_version: int
     loaded_prompt_version: int | None
     loaded_manifest_version: int | None
@@ -545,9 +546,18 @@ class WorkerLauncher:
                 bundle, bearer_token=bearer_token, hub_token=hub_token
             )
             stderr_log = self._settings.bot_dir(agent_id) / "worker.log"
-            proc = _spawn_subprocess(
-                [sys.executable, "-m", "alberto.worker"], env, stderr_log_path=stderr_log
-            )
+            proc: subprocess.Popen[bytes] | BrokerProcessHandle
+            if self._settings.launcher_socket:
+                resp = await asyncio.to_thread(
+                    broker_rpc,
+                    self._settings.launcher_socket,
+                    {"op": "spawn", "agent_id": agent_id, "env": env},
+                )
+                proc = BrokerProcessHandle(self._settings.launcher_socket, int(resp["pid"]))
+            else:
+                proc = _spawn_subprocess(
+                    [sys.executable, "-m", "alberto.worker"], env, stderr_log_path=stderr_log
+                )
             worker = ManagedWorker(
                 agent_id=agent_id,
                 worker_instance_id=new_ulid("wrk"),
@@ -582,7 +592,10 @@ class WorkerLauncher:
             return
         worker.status = "stopping"
         await self._upsert_runtime_state(worker)
-        await asyncio.to_thread(_terminate_tree, worker.proc.pid, grace_sec)
+        if isinstance(worker.proc, BrokerProcessHandle):
+            await asyncio.to_thread(worker.proc.terminate_via_broker, grace_sec=grace_sec)
+        else:
+            await asyncio.to_thread(_terminate_tree, worker.proc.pid, grace_sec)
         self._ports.release(worker.port)
         worker.status = "offline"
         await self._upsert_runtime_state(worker)
