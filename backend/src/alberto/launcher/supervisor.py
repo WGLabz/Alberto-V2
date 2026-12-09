@@ -25,6 +25,7 @@ from alberto.core.vault import CredentialVault
 from alberto.models.domain.llm import LLMEndpointConfig, LLMProviderType, ModelRuntimeSpec
 from alberto.models.domain.mcp import MCPServerConfig, ToolPermission
 from alberto.models.domain.worker import AgentRole, WorkerBootBundle, WorkerRuntimeType
+from alberto.provisioning.catalog import resolve_secret_placeholders
 from alberto.provisioning.prompts import assemble_three_layer_prompt
 from alberto.stores.control import upsert_worker_instance
 from alberto.stores.registry import fetch_agent_boot_records
@@ -304,9 +305,8 @@ class WorkerLauncher:
                     scoped_secrets = await self._vault.get_owner_secrets(
                         "integration_instance", str(int_id)
                     )
-                    merged_env = {**dict(cfg_data.get("env") or {}), **scoped_secrets}
-                    cfg_data["env"] = merged_env
-                    mcp_servers.append(MCPServerConfig.model_validate(cfg_data))
+                    base_cfg = MCPServerConfig.model_validate(cfg_data)
+                    mcp_servers.append(resolve_secret_placeholders(base_cfg, scoped_secrets))
             if records["tool_permissions"] is not None:
                 tool_permissions = [
                     ToolPermission(

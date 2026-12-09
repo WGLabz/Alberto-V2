@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 
@@ -41,6 +41,12 @@ from alberto.models.api.v1 import (
     LLMEndpointCreate,
     ScheduleCreateRequest,
     SchedulePatchRequest,
+)
+from alberto.provisioning.catalog import (
+    build_preset_server_config,
+    catalog_etag,
+    get_provider_preset,
+    list_provider_presets,
 )
 from alberto.provisioning.service import ProvisioningService
 from alberto.stores.control import (
@@ -421,6 +427,21 @@ def create_core_v1_router(
             ) from exc
 
     # --- Integrations & Provisioning ---
+    @router.get("/integrations/catalog")
+    async def get_integrations_catalog(
+        request: Request,
+        response: Response,
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> Any:
+        etag = catalog_etag()
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers={"ETag": etag})
+        response.headers["ETag"] = etag
+        return {
+            "items": [preset.model_dump(mode="json") for preset in list_provider_presets()],
+            "etag": etag,
+        }
+
     @router.get("/integrations")
     async def list_integrations(
         _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
@@ -432,12 +453,32 @@ def create_core_v1_router(
         body: IntegrationCreateRequest,
         _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
     ) -> dict[str, Any]:
+        server_cfg = body.server_cfg
+        if server_cfg is None:
+            preset = get_provider_preset(body.provider_id)
+            if preset is None:
+                raise _api_error(
+                    422,
+                    "INVALID_INTEGRATION_CONFIG",
+                    f"Unknown provider_id '{body.provider_id}' requires an explicit server_cfg",
+                )
+            try:
+                server_cfg = build_preset_server_config(
+                    preset,
+                    url_override=body.url_override,
+                    config_values=body.config_values,
+                )
+            except ValueError as exc:
+                raise _api_error(422, "INVALID_INTEGRATION_CONFIG", str(exc)) from exc
+
         result = await provisioning.provision_mcp_integration(
             provider_id=body.provider_id,
             display_label=body.display_label,
-            server_cfg=body.server_cfg,
+            server_cfg=server_cfg,
             llm_endpoint_id=body.llm_endpoint_id or settings.default_llm_endpoint_id,
             model_name=body.model_name or settings.default_llm_model,
+            secrets=body.secrets,
+            vault=vault,
         )
         return result.model_dump()
 
@@ -446,7 +487,10 @@ def create_core_v1_router(
         agent_id: str,
         _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
     ) -> dict[str, Any]:
-        await provisioning.activate_agent(agent_id)
+        try:
+            await provisioning.activate_agent(agent_id)
+        except KeyError as exc:
+            raise _api_error(404, "AGENT_NOT_FOUND", f"Agent '{agent_id}' not found") from exc
         spawned_port: int | None = None
         if launcher is not None:
             managed = await launcher.start_worker(agent_id)

@@ -256,11 +256,22 @@ async def upsert_llm_endpoint(
 
 
 async def list_integrations(settings: Settings | None = None) -> list[dict[str, Any]]:
-    """Return all connected integration_instances ordered newest first."""
+    """Return active/pending integration_instances joined with their 1:1 specialist agent."""
     cfg = settings or get_settings()
     async with open_sqlite(cfg.control_db_path("registry")) as conn:
         async with conn.execute(
-            "SELECT * FROM integration_instances ORDER BY created_at DESC"
+            """
+            SELECT
+                i.*,
+                a.id AS agent_id,
+                COALESCE(a.lifecycle_status, i.connection_status) AS status
+            FROM integration_instances i
+            LEFT JOIN agents a
+                ON a.integration_instance_id = i.id
+                AND a.lifecycle_status != 'archived'
+            WHERE i.connection_status != 'disconnected'
+            ORDER BY i.created_at DESC
+            """
         ) as cur:
             return [dict(r) for r in await cur.fetchall()]
 

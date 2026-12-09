@@ -33,6 +33,7 @@ async def stage_mcp_integration_atomic(
     trust_zone: str,
     llm_endpoint_id: str | None,
     model_name: str | None,
+    auth_method: str = "none",
 ) -> int:
     """Atomically stage integration, v1 manifest, tools, agent, prompt, runtime & permissions."""
     async with open_sqlite(reg_db) as conn:
@@ -44,13 +45,14 @@ async def stage_mcp_integration_atomic(
                     id, provider_id, display_label, integration_type,
                     auth_method, endpoint_config_json, connection_status,
                     active_manifest_version
-                ) VALUES (?, ?, ?, ?, 'none', ?, 'healthy', 1)
+                ) VALUES (?, ?, ?, ?, ?, ?, 'healthy', 1)
                 """,
                 (
                     integration_instance_id,
                     provider_id,
                     display_label,
                     integration_type,
+                    auth_method,
                     endpoint_cfg_json,
                 ),
             )

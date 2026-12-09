@@ -31,7 +31,10 @@ class LLMEndpointCreate(BaseModel):
 class IntegrationCreateRequest(BaseModel):
     provider_id: str = Field(default="custom_mcp", min_length=1)
     display_label: str = Field(..., min_length=1, max_length=80)
-    server_cfg: MCPServerConfig
+    server_cfg: MCPServerConfig | None = None
+    url_override: str | None = None
+    config_values: dict[str, str] = Field(default_factory=dict)
+    secrets: dict[str, str] = Field(default_factory=dict)
     llm_endpoint_id: str | None = None
     model_name: str | None = None
 

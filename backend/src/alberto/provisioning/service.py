@@ -22,6 +22,10 @@ from alberto.models.llm.provisioning import (
     ProvisioningResult,
     ToolPermissionClass,
 )
+from alberto.provisioning.catalog import (
+    get_provider_preset,
+    resolve_secret_placeholders,
+)
 from alberto.provisioning.prompts import (
     classify_tool_permission,
     compute_manifest_schema_hash,
@@ -203,15 +207,36 @@ class ProvisioningService:
         llm_endpoint_id: str | None = None,
         model_name: str | None = None,
         master_model: BaseChatModel | None = None,
-        category: AgentCategory = "utility",
+        category: AgentCategory | None = None,
         trust_zone: Literal[
             "trusted_local", "untrusted_input", "remote_untrusted"
-        ] = "trusted_local",
+        ]
+        | None = None,
+        auth_method: str | None = None,
+        secrets: dict[str, str] | None = None,
+        vault: CredentialVault | None = None,
         integration_instance_id: str | None = None,
         agent_id: str | None = None,
     ) -> ProvisioningResult:
         """Discover MCP tools, generate & clamp proposal, and stage everything atomically."""
-        discovered = await self.discover_mcp_tools(server_cfg)
+        preset = get_provider_preset(provider_id)
+        resolved_category: AgentCategory = (
+            category if category is not None else (preset.category if preset else "utility")
+        )
+        resolved_trust_zone: Literal[
+            "trusted_local", "untrusted_input", "remote_untrusted"
+        ] = (
+            trust_zone
+            if trust_zone is not None
+            else (preset.trust_zone if preset else "trusted_local")
+        )
+        resolved_auth_method = (
+            auth_method if auth_method is not None else (preset.auth_method if preset else "none")
+        )
+        clean_secrets = {k: v for k, v in (secrets or {}).items() if v}
+
+        discovery_cfg = resolve_secret_placeholders(server_cfg, clean_secrets)
+        discovered = await self.discover_mcp_tools(discovery_cfg)
         classes = {t.tool_name: classify_tool_permission(t) for t in discovered}
         schema_hash = compute_manifest_schema_hash(discovered, classes)
 
@@ -220,7 +245,7 @@ class ProvisioningService:
             tools=discovered,
             classes=classes,
             master_model=master_model,
-            category=category,
+            category=resolved_category,
         )
         clamped, clamped_policies = validate_and_clamp_proposal(
             proposal=raw_proposal,
@@ -232,6 +257,7 @@ class ProvisioningService:
         int_id = integration_instance_id or new_ulid("int")
         agt_id = agent_id or new_ulid("agt")
         integration_type = "mcp_stdio" if server_cfg.transport == "stdio" else "mcp_http"
+        # Persist ONLY sanitized server_cfg (placeholders intact, zero raw secrets in registry.db)
         endpoint_cfg_json = server_cfg.model_dump_json()
 
         manifest_id = await stage_mcp_integration_atomic(
@@ -247,10 +273,15 @@ class ProvisioningService:
             clamped=clamped,
             policy_by_name=policy_by_name,
             agent_id=agt_id,
-            trust_zone=trust_zone,
+            trust_zone=resolved_trust_zone,
             llm_endpoint_id=llm_endpoint_id,
             model_name=model_name,
+            auth_method=resolved_auth_method,
         )
+
+        if vault is not None and clean_secrets:
+            for secret_key, secret_val in clean_secrets.items():
+                await vault.put_secret("integration_instance", int_id, secret_key, secret_val)
 
         return ProvisioningResult(
             integration_instance_id=int_id,
