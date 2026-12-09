@@ -27,6 +27,7 @@ from alberto.agents.bots.memory import (
 from alberto.agents.helpers import JSHelperRunner, seed_builtin_helpers
 from alberto.agents.minions import GraphMinionService, seed_builtin_minions
 from alberto.api.internal.router import create_internal_router
+from alberto.api.v1.audio import create_audio_and_push_router
 from alberto.api.v1.auth import create_auth_router
 from alberto.api.v1.core import create_core_v1_router
 from alberto.api.v1.helpers import create_helpers_v1_router
@@ -39,6 +40,7 @@ from alberto.core.ids import new_ulid
 from alberto.core.logging import get_logger
 from alberto.core.vault import CredentialVault
 from alberto.events.bridge import EventBridge
+from alberto.events.push import PushNotificationService
 from alberto.events.scheduler import DeterministicScheduler
 from alberto.hub.auth import AuthService
 from alberto.hub.event_bus import AgentEvent, AgentEventBus
@@ -299,16 +301,29 @@ def create_hub_app(
             },
         )
 
+    push_service = PushNotificationService(cfg, http_client=http_client)
+
     async def _project_agent_alert(ev: AgentEvent) -> None:
+        severity = str(ev.payload.get("severity") or "info")
+        summary = str(ev.payload.get("summary") or "")
         village_bus.publish(
             "agent.alert",
             {
                 "agent_id": ev.publisher_id,
                 "correlation_id": ev.correlation_id,
-                "severity": str(ev.payload.get("severity") or "info"),
-                "summary": str(ev.payload.get("summary") or ""),
+                "severity": severity,
+                "summary": summary,
             },
         )
+        if push_service.enabled and summary:
+            prio = "urgent" if severity in ("critical", "error") else "default"
+            await push_service.send(
+                title=f"Alberto Alert ({ev.publisher_id})",
+                body=summary,
+                priority=prio,
+                tags=[severity],
+                data={"agent_id": ev.publisher_id, "severity": severity},
+            )
 
     event_bus.subscribe(
         "chat.turn_completed",
@@ -501,6 +516,14 @@ def create_hub_app(
         )
     )
     app.include_router(
+        create_audio_and_push_router(
+            settings=cfg,
+            auth=auth,
+            push=push_service,
+            http_client=http_client,
+        )
+    )
+    app.include_router(
         create_internal_router(
             hub,
             settings=cfg,
@@ -533,4 +556,5 @@ def create_hub_app(
     app.state.memory_synthesizer = synthesizer
     app.state.synthesis_minion = synthesizer
     app.state.memory_reranker = reranker
+    app.state.push_service = push_service
     return app

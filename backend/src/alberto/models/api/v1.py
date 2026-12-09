@@ -87,3 +87,17 @@ class HelperRunResult(BaseModel):
     duration_ms: float
     error: str | None = None
     timed_out: bool = False
+
+
+class PushTestRequest(BaseModel):
+    title: str = Field(default="Alberto v2", min_length=1, max_length=120)
+    body: str = Field(..., min_length=1, max_length=1000)
+    priority: Literal["low", "default", "high", "urgent"] = "default"
+    tags: list[str] = Field(default_factory=list)
+
+
+class SpeechSynthesisRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=4096)
+    model: str | None = None
+    voice: str | None = None
+    response_format: Literal["mp3", "wav", "opus", "aac"] = "mp3"

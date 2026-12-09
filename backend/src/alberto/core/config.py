@@ -84,6 +84,22 @@ class Settings(BaseSettings):
     webhook_secret: SecretStr = SecretStr("")
     house_timezone: str = "Asia/Kolkata"
 
+    # Optional mobile push notifications (ntfy / FCM, P4-03)
+    push_provider: Literal["none", "ntfy", "fcm"] = "none"
+    ntfy_base_url: str = "https://ntfy.sh"
+    ntfy_topic: str = ""
+    ntfy_token: SecretStr = SecretStr("")
+    fcm_server_url: str = ""
+    fcm_bearer_token: SecretStr = SecretStr("")
+    fcm_device_token: SecretStr = SecretStr("")
+
+    # Optional server-side audio STT/TTS (OpenAI-compatible Whisper/Kokoro, P4-03)
+    audio_base_url: str = ""
+    audio_api_key: SecretStr = SecretStr("")
+    audio_stt_model: str = "whisper-large-v3-turbo"
+    audio_tts_model: str = "kokoro"
+    audio_tts_voice: str = "alloy"
+
     @model_validator(mode="after")
     def _validate_and_resolve_paths(self) -> Settings:
         if self.worker_port_min > self.worker_port_max:
