@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createVehicleMesh, type VehicleKind, type VehicleRig } from './VehicleFactory';
+import { clampOutOfWater } from '../world/LayoutPlanner';
 import type { Vec3Tuple } from '../types';
 
 export type ParkingZone =
@@ -41,31 +42,42 @@ export const PARKING_ZONES: Record<Exclude<ParkingZone, 'in_use' | 'home'>, read
     { x: 7.6, y: 0.02, z: 2.0, rotationY: Math.PI },
     { x: 8.05, y: 0.02, z: 2.0, rotationY: Math.PI },
     { x: 10.85, y: 0.02, z: 2.0, rotationY: Math.PI },
+    { x: 11.3, y: 0.02, z: 2.0, rotationY: Math.PI },
   ],
   // Bakery curb parking (BAKERY_POS.x = 16.4)
   bakery: [
-    { x: 15.1, y: 0.02, z: 2.0, rotationY: Math.PI },
-    { x: 17.7, y: 0.02, z: 2.0, rotationY: Math.PI },
+    { x: 14.7, y: 0.02, z: 2.0, rotationY: Math.PI },
+    { x: 15.15, y: 0.02, z: 2.0, rotationY: Math.PI },
+    { x: 17.65, y: 0.02, z: 2.0, rotationY: Math.PI },
+    { x: 18.1, y: 0.02, z: 2.0, rotationY: Math.PI },
   ],
   // Bookshop curb parking (BOOKSHOP_POS.x = -11.0)
   bookshop: [
-    { x: -9.7, y: 0.02, z: 2.0, rotationY: Math.PI },
-    { x: -12.3, y: 0.02, z: 2.0, rotationY: Math.PI },
+    { x: -9.3, y: 0.02, z: 2.0, rotationY: Math.PI },
+    { x: -9.75, y: 0.02, z: 2.0, rotationY: Math.PI },
+    { x: -12.25, y: 0.02, z: 2.0, rotationY: Math.PI },
+    { x: -12.7, y: 0.02, z: 2.0, rotationY: Math.PI },
   ],
   // Playground north footpath edge in West Outskirts (PLAYGROUND_POS.x = -20.2)
   playground: [
-    { x: -21.3, y: 0.02, z: 3.85, rotationY: 0 },
-    { x: -19.1, y: 0.02, z: 3.85, rotationY: 0 },
+    { x: -21.75, y: 0.02, z: 3.85, rotationY: 0 },
+    { x: -21.2, y: 0.02, z: 3.85, rotationY: 0 },
+    { x: -19.2, y: 0.02, z: 3.85, rotationY: 0 },
+    { x: -18.65, y: 0.02, z: 3.85, rotationY: 0 },
   ],
   // East Outskirts Lakeside Pool parking (POOL_POS.x = 21.2)
   pool: [
-    { x: 19.9, y: 0.02, z: 2.15, rotationY: Math.PI },
-    { x: 22.5, y: 0.02, z: 2.15, rotationY: Math.PI },
+    { x: 19.45, y: 0.02, z: 2.15, rotationY: Math.PI },
+    { x: 19.95, y: 0.02, z: 2.15, rotationY: Math.PI },
+    { x: 22.45, y: 0.02, z: 2.15, rotationY: Math.PI },
+    { x: 22.95, y: 0.02, z: 2.15, rotationY: Math.PI },
   ],
   // North-West Cinema curb parking (CINEMA_POS.x = -18.2)
   cinema: [
-    { x: -19.8, y: 0.02, z: -1.9, rotationY: 0 },
-    { x: -16.6, y: 0.02, z: -1.9, rotationY: 0 },
+    { x: -20.25, y: 0.02, z: -1.9, rotationY: 0 },
+    { x: -19.75, y: 0.02, z: -1.9, rotationY: 0 },
+    { x: -16.65, y: 0.02, z: -1.9, rotationY: 0 },
+    { x: -16.15, y: 0.02, z: -1.9, rotationY: 0 },
   ],
 };
 
@@ -184,6 +196,12 @@ export class VehicleManager {
     if (!v) return false;
     if (v.riderId !== null && v.riderId !== agentId) return false;
     if (v.ownerAgentId !== null && v.ownerAgentId !== agentId) return false;
+    // Release any other parked vehicle previously owned by this agent so one agent never hoards two vehicles
+    for (const other of this.vehicles.values()) {
+      if (other.id !== vehicleId && other.ownerAgentId === agentId && other.riderId === null) {
+        other.ownerAgentId = null;
+      }
+    }
     v.ownerAgentId = agentId;
     return true;
   }
@@ -196,10 +214,22 @@ export class VehicleManager {
     }
   }
 
+  /** Dismounts an active rider cleanly without stranding riderId (e.g., on roster rebuild/dispose). */
+  releaseRider(vehicleId: string, agentId: string) {
+    const v = this.vehicles.get(vehicleId);
+    if (!v || v.riderId !== agentId) return;
+    v.riderId = null;
+    if (v.zone === 'in_use') {
+      v.zone = 'home';
+      v.slotIndex = -1;
+    }
+  }
+
   mount(vehicleId: string, agentId: string): boolean {
     const v = this.vehicles.get(vehicleId);
     if (!v) return false;
     if (v.riderId !== null && v.riderId !== agentId) return false;
+    if (v.ownerAgentId !== null && v.ownerAgentId !== agentId) return false;
     v.riderId = agentId;
     v.ownerAgentId = agentId;
     v.zone = 'in_use';
@@ -264,7 +294,8 @@ export class VehicleManager {
     if (zone === 'home') {
       v.zone = 'home';
       v.slotIndex = -1;
-      v.pos = { x: fallbackPos.x + 0.85, y: 0.02, z: fallbackPos.z };
+      const safe = clampOutOfWater({ x: fallbackPos.x + 0.85, y: 0.02, z: fallbackPos.z });
+      v.pos = { x: safe.x, y: 0.02, z: safe.z };
       v.rotationY = Math.PI / 2;
     } else {
       const { slotIndex, spec } = this.pickFreeSlot(zone, v.id);
@@ -295,8 +326,7 @@ export class VehicleManager {
         v.riderId = null;
         v.ownerAgentId = null;
         if (v.zone === 'in_use') {
-          v.zone = 'home';
-          v.slotIndex = -1;
+          this.park(v.id, 'dock', v.pos, false);
         }
       } else if (v.ownerAgentId !== null && !validAgentIds.has(v.ownerAgentId)) {
         v.ownerAgentId = null;
@@ -371,5 +401,6 @@ export class VehicleManager {
       v.rig.dispose();
     }
     this.vehicles.clear();
+    this.group.clear();
   }
 }

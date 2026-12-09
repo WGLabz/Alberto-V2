@@ -411,13 +411,16 @@ export function createCharacterMesh(
 
     hitlBeacon.visible = opts.hasHitl || opts.status === 'input_required';
 
-    const badge = opts.hasHitl
-      ? 'APPROVAL NEEDED'
-      : opts.status === 'working'
-        ? 'AT OFFICE · WORKING'
-        : opts.status === 'sleeping'
-          ? 'ZZZ · SLEEPING'
-          : opts.activityBadge ?? 'ROAMING · AWAKE';
+    const badge =
+      opts.hasHitl || opts.status === 'input_required'
+        ? 'APPROVAL NEEDED'
+        : opts.status === 'working'
+          ? 'AT OFFICE · WORKING'
+          : opts.status === 'sleeping'
+            ? opts.activityBadge ?? 'ZZZ · SLEEPING'
+            : opts.status === 'offline'
+              ? opts.activityBadge ?? 'OFFLINE'
+              : opts.activityBadge ?? 'ROAMING · AWAKE';
 
     const plateKey = `${opts.label}|${badge}|${accent}|${opts.theme}`;
     if (plateKey !== lastPlateKey) {
@@ -440,12 +443,13 @@ export function createCharacterMesh(
     elapsed: number,
     walking: boolean,
     working: boolean,
-    _speed = 2.0,
+    speed = 2.0,
     sitting = false,
     activity: SittingActivity = working ? 'working' : 'relaxing',
   ) {
     // Kids patter faster & bouncier; Master strides calmly; Bots walk steadily
-    const strideFreq = kind === 'minion' ? 13.5 : kind === 'master' ? 8.0 : 10.5;
+    const speedFactor = Math.max(0.75, Math.min(1.5, speed / 2.2));
+    const strideFreq = (kind === 'minion' ? 13.5 : kind === 'master' ? 8.0 : 10.5) * speedFactor;
     const bounceAmp = kind === 'minion' ? 0.11 : kind === 'master' ? 0.05 : 0.075;
 
     if (isRiding) {

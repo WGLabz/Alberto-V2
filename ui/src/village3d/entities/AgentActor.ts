@@ -3,6 +3,7 @@ import {
   BOULEVARD_Z,
   NORTH_PROMENADE_Z,
   OFFICE_EAST_WALK_X,
+  OFFICE_LOUNGE_SPOTS,
   OFFICE_WEST_WALK_X,
   buildRoadRoute,
   clampOutOfWater,
@@ -21,7 +22,16 @@ import { createCharacterMesh, type CharacterMeshRig } from './CharacterFactory';
 import type { ParkingZone, VehicleManager } from './VehicleManager';
 import type { BuildingSlot, TimeOfDayPhase, Vec3Tuple } from '../types';
 
-export type VenueKind = 'bistro' | 'playground' | 'bakery' | 'bookshop' | 'pool' | 'cinema' | 'bench' | 'home';
+export type VenueKind =
+  | 'bistro'
+  | 'playground'
+  | 'bakery'
+  | 'bookshop'
+  | 'pool'
+  | 'cinema'
+  | 'bench'
+  | 'home'
+  | 'office_lounge';
 
 export type ActorMode =
   | 'sleeping_inside'
@@ -32,6 +42,7 @@ export type ActorMode =
   | 'at_venue'
   | 'commuting_to_office'
   | 'working_office'
+  | 'office_standby'
   | 'commuting_home';
 
 export interface InterruptedActivity {
@@ -51,6 +62,7 @@ export interface AgentStorySnapshot {
   interruptedActivity: InterruptedActivity | null;
   returningToVenue: boolean;
   ridingVehicleId?: string | null;
+  pickupVehicleId?: string | null;
 }
 
 export interface BistroSeatRegistry {
@@ -84,6 +96,41 @@ function mealLabelForPhase(phase: TimeOfDayPhase, returning: boolean): string {
   return `${prefix}${returning ? 'DINNER' : 'AT DINNER'} · BISTRO`;
 }
 
+const activityBubbleTexCache = new Map<string, THREE.CanvasTexture>();
+
+function getActivityBubbleTexture(text: string): THREE.CanvasTexture {
+  const cached = activityBubbleTexCache.get(text);
+  if (cached) return cached;
+  const canvas = document.createElement('canvas');
+  canvas.width = 192;
+  canvas.height = 56;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, 192, 56);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+    ctx.strokeStyle = '#38BDF8';
+    ctx.lineWidth = 3;
+    ctx.fillRect(6, 6, 180, 40);
+    ctx.strokeRect(6, 6, 180, 40);
+    ctx.fillStyle = '#F8FAFC';
+    ctx.font = 'bold 20px ui-sans-serif, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, 96, 26);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.minFilter = THREE.LinearFilter;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  activityBubbleTexCache.set(text, tex);
+  return tex;
+}
+
+export function disposeActivityBubbleTextures() {
+  for (const tex of activityBubbleTexCache.values()) tex.dispose();
+  activityBubbleTexCache.clear();
+}
+
 export class AgentActor {
   readonly id: string;
   readonly slot: BuildingSlot;
@@ -100,6 +147,9 @@ export class AgentActor {
   // Shared physical vehicle state
   private ridingVehicleId: string | null = null;
   private pickupVehicleId: string | null = null;
+  private bubbleSprite: THREE.Sprite;
+  private bubbleMat: THREE.SpriteMaterial;
+  private bubbleTimer = 0;
   private pendingPostPickup: PendingTripStage | null = null;
   private pendingPostPark: PendingTripStage | null = null;
 
@@ -144,6 +194,24 @@ export class AgentActor {
     this.pos = new THREE.Vector3(slot.porchPos.x, 0, slot.porchPos.z);
     this.mesh.group.position.copy(this.pos);
     this.mesh.group.rotation.y = slot.facingAngle;
+
+    this.bubbleMat = new THREE.SpriteMaterial({
+      map: getActivityBubbleTexture('On it!'),
+      transparent: true,
+      depthTest: false,
+    });
+    this.bubbleSprite = new THREE.Sprite(this.bubbleMat);
+    this.bubbleSprite.position.set(0, slot.kind === 'minion' ? 1.95 : 2.38, 0);
+    this.bubbleSprite.scale.set(1.25, 0.36, 1);
+    this.bubbleSprite.visible = false;
+    this.mesh.group.add(this.bubbleSprite);
+  }
+
+  private showBubble(text: string, durationSec = 2.8) {
+    this.bubbleMat.map = getActivityBubbleTexture(text);
+    this.bubbleMat.needsUpdate = true;
+    this.bubbleSprite.visible = true;
+    this.bubbleTimer = durationSec;
   }
 
   get currentPosition(): THREE.Vector3 {
@@ -172,21 +240,23 @@ export class AgentActor {
 
   get isSeated(): boolean {
     if (this.waypoints.length > 0 || this.ridingVehicleId !== null) return false;
-    if (this.mode === 'working_office') return true;
+    if (this.mode === 'working_office' || this.mode === 'office_standby') return true;
     if (this.mode === 'at_venue') {
       if (this.activeVenue === 'bistro') return Boolean(this.activeSpot?.sit ?? true);
       if (this.activeVenue === 'playground') return Boolean(this.activeSpot?.sit ?? true);
       if (this.activeVenue === 'bench') return Boolean(this.activeSpot?.sit ?? true);
+      if (this.activeVenue === 'office_lounge') return Boolean(this.activeSpot?.sit ?? false);
     }
     return false;
   }
 
   get isCommuting(): boolean {
+    if (this.waypoints.length === 0) return false;
+    if (Math.abs(this.waypoints[0].y - this.pos.y) > 0.15) return true;
     return (
-      (this.mode === 'commuting_to_office' ||
-        this.mode === 'commuting_home' ||
-        this.mode === 'going_to_sleep') &&
-      this.waypoints.length > 0
+      this.mode === 'commuting_to_office' ||
+      this.mode === 'commuting_home' ||
+      this.mode === 'going_to_sleep'
     );
   }
 
@@ -266,6 +336,9 @@ export class AgentActor {
       );
       this.pendingPostPark = stage;
       this.setRoadWaypoints(parkPos);
+      if (this.waypoints.length === 0) {
+        this.finishAtParkTarget(stage);
+      }
       return;
     }
 
@@ -296,6 +369,9 @@ export class AgentActor {
             );
             this.pendingPostPark = stage;
             this.setRoadWaypoints(parkPos);
+            if (this.waypoints.length === 0) {
+              this.finishAtParkTarget(stage);
+            }
             return;
           }
         } else {
@@ -313,6 +389,25 @@ export class AgentActor {
     this.pendingPostPark = stage;
     this.setRoadWaypoints(stage.finalTarget);
     if (this.waypoints.length === 0) {
+      this.pendingPostPark = null;
+      this.completeStageArrival(stage);
+    }
+  }
+
+  private finishAtParkTarget(stage: PendingTripStage) {
+    this.parkActiveVehicle(stage.parkZone, stage.finalTarget, stage.keepVehicleOwner);
+    const walkDist = Math.hypot(
+      stage.finalTarget.x - this.pos.x,
+      stage.finalTarget.y - this.pos.y,
+      stage.finalTarget.z - this.pos.z,
+    );
+    if (walkDist > 0.25) {
+      this.setRoadWaypoints(stage.finalTarget);
+      if (this.waypoints.length === 0) {
+        this.pendingPostPark = null;
+        this.completeStageArrival(stage);
+      }
+    } else {
       this.pendingPostPark = null;
       this.completeStageArrival(stage);
     }
@@ -365,6 +460,13 @@ export class AgentActor {
           : (this.seed + this.venueStep) % ROADSIDE_BENCHES.length;
       return { spot: ROADSIDE_BENCHES[idx], seatIndex: idx };
     }
+    if (venue === 'office_lounge') {
+      const idx =
+        preferredSeat !== undefined && preferredSeat >= 0
+          ? preferredSeat % OFFICE_LOUNGE_SPOTS.length
+          : (this.seed + this.venueStep) % OFFICE_LOUNGE_SPOTS.length;
+      return { spot: OFFICE_LOUNGE_SPOTS[idx], seatIndex: idx };
+    }
     if (venue === 'home') {
       return {
         spot: {
@@ -405,9 +507,11 @@ export class AgentActor {
     const currentBadge =
       this.mode === 'going_to_sleep'
         ? 'HEADING HOME · SLEEP'
-        : this.mode === 'at_venue' || this.mode === 'heading_to_venue'
-          ? this.venueBadge(opts.phase)
-          : undefined;
+        : this.mode === 'office_standby'
+          ? 'AT OFFICE · STANDBY'
+          : this.mode === 'at_venue' || this.mode === 'heading_to_venue'
+            ? this.venueBadge(opts.phase)
+            : undefined;
     this.refreshPlate(currentBadge);
 
     if (sleeping) {
@@ -432,6 +536,7 @@ export class AgentActor {
         this.returningToVenue = false;
         this.releaseBistroSeat();
         this.refreshPlate('HEADING HOME · SLEEP');
+        this.showBubble('Heading home');
         this.planConnectedTrip(
           {
             finalTarget: { x: this.slot.porchPos.x, y: 0, z: this.slot.porchPos.z },
@@ -472,7 +577,11 @@ export class AgentActor {
 
     if (working) {
       this.idleSec = 0;
-      if (this.mode !== 'commuting_to_office' && this.mode !== 'working_office') {
+      if (this.mode === 'office_standby') {
+        // Already at office desk waiting for follow-up query -> start working immediately!
+        this.mode = 'working_office';
+        this.refreshPlate(undefined);
+      } else if (this.mode !== 'commuting_to_office' && this.mode !== 'working_office') {
         // Step out front door if currently relaxing inside home
         if (this.mode === 'at_home_inside') {
           this.pos.set(this.slot.porchPos.x, 0, this.slot.porchPos.z);
@@ -492,6 +601,7 @@ export class AgentActor {
         this.returningToVenue = false;
         this.mode = 'commuting_to_office';
         this.refreshPlate(undefined);
+        this.showBubble('On it!');
         this.planConnectedTrip(
           {
             finalTarget: {
@@ -514,6 +624,12 @@ export class AgentActor {
         const resume = this.interruptedActivity;
         this.interruptedActivity = null;
         this.dispatchToVenue(resume.venue, resume.remainingStaySec, resume.seatIndex, true);
+      } else if (this.mode === 'working_office') {
+        // Stay at office desk for a standby window in case user sends a follow-up query
+        this.mode = 'office_standby';
+        this.venueStaySec = randRange(24, 36);
+        this.refreshPlate('AT OFFICE · STANDBY');
+        this.showBubble('Standby');
       } else {
         this.mode = 'commuting_home';
         this.planConnectedTrip(
@@ -560,6 +676,10 @@ export class AgentActor {
     if (this.activeVenue === 'home') {
       return 'RELAXING · AT HOME';
     }
+    if (this.activeVenue === 'office_lounge') {
+      const loungeSpot = OFFICE_LOUNGE_SPOTS[Math.max(0, this.activeSeatIndex) % OFFICE_LOUNGE_SPOTS.length];
+      return loungeSpot.kind === 'play' ? 'OFFICE PLAY AREA' : 'OFFICE CAFÉ · BREAK';
+    }
     return mealLabelForPhase(phase, this.returningToVenue);
   }
 
@@ -581,20 +701,31 @@ export class AgentActor {
     this.mode = 'heading_to_venue';
     const { spot, seatIndex } = this.resolveVenueSpot(venue, preferredSeat);
     this.activeSpot = spot;
-    this.activeSeatIndex = venue === 'bistro' ? seatIndex : -1;
+    this.activeSeatIndex = venue === 'bistro' || venue === 'office_lounge' ? seatIndex : -1;
 
     this.planConnectedTrip(
       {
         finalTarget: { x: spot.x, y: spot.y, z: spot.z },
-        parkZone: venue === 'bench' ? 'home' : venue,
-        keepVehicleOwner: venue !== 'home', // Keep bike parked outside cafés/shops/benches; release at home curb
+        parkZone:
+          venue === 'bench'
+            ? 'home'
+            : venue === 'office_lounge'
+              ? 'office'
+              : venue,
+        keepVehicleOwner: venue !== 'home',
         onArriveMode: venue === 'home' ? 'at_home_inside' : 'at_venue',
         onArriveFacing: spot.facingAngle,
         onArriveStaySec: staySec,
       },
-      true,
+      venue !== 'office_lounge',
     );
     this.refreshPlate(this.venueBadge(this.lastPhase));
+    if (venue === 'office_lounge') {
+      const loungeSpot = OFFICE_LOUNGE_SPOTS[Math.max(0, this.activeSeatIndex) % OFFICE_LOUNGE_SPOTS.length];
+      this.showBubble(loungeSpot.kind === 'play' ? 'Ping-pong!' : 'Coffee break');
+    } else if (venue === 'bistro') {
+      this.showBubble('Bistro time');
+    }
   }
 
   private headToCommunityVenue() {
@@ -663,11 +794,13 @@ export class AgentActor {
 
     const spots: Array<[number, number]> = [
       [this.slot.porchPos.x, this.slot.porchPos.z],
-      [this.slot.porchPos.x, BOULEVARD_Z - 0.35],
-      [3.8, BOULEVARD_Z - 0.35],
-      [-3.8, BOULEVARD_Z - 0.35],
+      [38.0, 14.5],
+      [31.5, 14.5],
+      [44.5, 14.5],
+      [38.0, 22.5],
+      [38.0, 8.6],
       [9.4, BOULEVARD_Z + 0.35],
-      [-11.0, BOULEVARD_Z - 0.35],
+      [3.8, BOULEVARD_Z - 0.35],
     ];
     const [x, z] = pickSpot(spots);
     this.pendingPostPark = null;
@@ -730,6 +863,15 @@ export class AgentActor {
       });
       this.pos.set(safe.x, safe.y, safe.z);
       this.mesh.group.position.copy(this.pos);
+      if (this.ridingVehicleId && this.vehicles) {
+        this.vehicles.syncMounted(
+          this.ridingVehicleId,
+          { x: this.pos.x, y: this.pos.y, z: this.pos.z },
+          this.mesh.group.rotation.y,
+          0,
+          0,
+        );
+      }
     }
   }
 
@@ -753,7 +895,84 @@ export class AgentActor {
 
     if (!this.mesh.group.visible) return;
 
-    if (this.mode === 'roaming') {
+    // Watchdog: sleeping/offline agents must never roam outside or stall with empty waypoints
+    const isSleepingStatus = this.lastStatus === 'sleeping' || this.lastStatus === 'offline';
+    if (isSleepingStatus) {
+      if (this.mode !== 'going_to_sleep' && this.mode !== 'sleeping_inside') {
+        this.mode = 'going_to_sleep';
+        this.interruptedActivity = null;
+        this.returningToVenue = false;
+        this.releaseBistroSeat();
+        this.refreshPlate('HEADING HOME · SLEEP');
+        this.showBubble('Heading home');
+        this.planConnectedTrip(
+          {
+            finalTarget: { x: this.slot.porchPos.x, y: 0, z: this.slot.porchPos.z },
+            parkZone: 'home',
+            keepVehicleOwner: false,
+            onArriveMode: 'sleeping_inside',
+            onArriveFacing: this.slot.facingAngle,
+          },
+          true,
+        );
+      } else if (this.mode === 'going_to_sleep' && this.waypoints.length === 0) {
+        this.parkActiveVehicle('home', this.slot.porchPos, false);
+        this.vehicles?.releaseAgent(this.id, 'home', this.slot.porchPos);
+        this.mode = 'sleeping_inside';
+        this.pos.set(this.slot.homePos.x, 0, this.slot.homePos.z);
+        this.mesh.group.position.copy(this.pos);
+        this.mesh.group.visible = false;
+        this.refreshPlate(undefined);
+        return;
+      }
+    } else if (this.mode === 'commuting_to_office' && this.waypoints.length === 0) {
+      // Watchdog: working agents must never stall outside the Office
+      const dDesk = Math.hypot(
+        this.slot.officeDeskPos.x - this.pos.x,
+        this.slot.officeDeskPos.y - this.pos.y,
+        this.slot.officeDeskPos.z - this.pos.z,
+      );
+      if (dDesk <= 0.5) {
+        this.mode = 'working_office';
+        this.pos.set(this.slot.officeDeskPos.x, this.slot.officeDeskPos.y, this.slot.officeDeskPos.z);
+        this.mesh.group.position.copy(this.pos);
+        this.mesh.group.rotation.y = Math.PI;
+      } else {
+        this.planConnectedTrip(
+          {
+            finalTarget: { ...this.slot.officeDeskPos },
+            parkZone: 'office',
+            keepVehicleOwner: true,
+            onArriveMode: 'working_office',
+            onArriveFacing: Math.PI,
+          },
+          true,
+        );
+      }
+    }
+
+    if (this.mode === 'office_standby') {
+      this.venueStaySec -= dt;
+      if (this.venueStaySec <= 0) {
+        // After standby cooldown with no follow-up query, head to Floor 2 Office Café / Play Area (or home)
+        if (Math.random() < 0.7) {
+          this.dispatchToVenue('office_lounge', randRange(18, 28), undefined, false);
+        } else {
+          this.mode = 'commuting_home';
+          this.refreshPlate(undefined);
+          this.planConnectedTrip(
+            {
+              finalTarget: { x: this.slot.porchPos.x, y: 0, z: this.slot.porchPos.z },
+              parkZone: 'home',
+              keepVehicleOwner: false,
+              onArriveMode: 'roaming',
+              onArriveFacing: this.slot.facingAngle,
+            },
+            true,
+          );
+        }
+      }
+    } else if (this.mode === 'roaming') {
       this.idleSec += dt;
       if (this.idleSec >= this.idleThresholdSec) {
         this.headToCommunityVenue();
@@ -766,20 +985,38 @@ export class AgentActor {
     } else if (this.mode === 'at_venue') {
       this.venueStaySec -= dt;
       if (this.venueStaySec <= 0) {
+        const leavingOfficeLounge = this.activeVenue === 'office_lounge';
         this.releaseBistroSeat();
         this.activeSpot = null;
-        this.mode = 'roaming';
-        this.idleSec = 0;
-        this.idleThresholdSec = randRange(9, 22);
-        this.refreshPlate(undefined);
-        // If we parked a vehicle outside the venue, release soft ownership when strolling away
-        this.vehicles?.releaseAgent(this.id, 'dock', this.slot.porchPos);
-        this.pickNextRoamWaypoint();
+        if (leavingOfficeLounge) {
+          this.mode = 'commuting_home';
+          this.idleSec = 0;
+          this.refreshPlate(undefined);
+          this.planConnectedTrip(
+            {
+              finalTarget: { x: this.slot.porchPos.x, y: 0, z: this.slot.porchPos.z },
+              parkZone: 'home',
+              keepVehicleOwner: false,
+              onArriveMode: 'roaming',
+              onArriveFacing: this.slot.facingAngle,
+            },
+            true,
+          );
+        } else {
+          this.mode = 'roaming';
+          this.idleSec = 0;
+          this.idleThresholdSec = randRange(9, 22);
+          this.refreshPlate(undefined);
+          // If we parked a vehicle outside the venue, release soft ownership when strolling away
+          this.vehicles?.releaseAgent(this.id, 'dock', this.slot.porchPos);
+          this.pickNextRoamWaypoint();
+        }
       }
     }
 
     const walking = this.waypoints.length > 0;
     let currentSpeed = 0;
+    let ridingLift = false;
 
     if (walking) {
       const target = this.waypoints[0];
@@ -787,17 +1024,20 @@ export class AgentActor {
       const dy = target.y - this.pos.y;
       const dz = target.z - this.pos.z;
       const dist = Math.hypot(dx, dy, dz);
+      ridingLift = Math.abs(dy) > 0.15 && Math.hypot(dx, dz) < 0.25;
 
       const isUrgent = this.mode === 'commuting_to_office' || this.mode === 'commuting_home';
-      const baseSpeed = isUrgent
-        ? this.slot.kind === 'minion'
-          ? 6.4
-          : 5.4
-        : this.slot.kind === 'minion'
-          ? 2.4
-          : this.slot.kind === 'master'
-            ? 1.55
-            : 2.0;
+      const baseSpeed = ridingLift
+        ? 2.6
+        : isUrgent
+          ? this.slot.kind === 'minion'
+            ? 6.4
+            : 5.4
+          : this.slot.kind === 'minion'
+            ? 2.4
+            : this.slot.kind === 'master'
+              ? 1.55
+              : 2.0;
       currentSpeed = this.ridingVehicleId ? baseSpeed * 1.45 : baseSpeed;
 
       if (dist <= currentSpeed * dt + 0.08) {
@@ -818,26 +1058,21 @@ export class AgentActor {
               const parkPos = this.vehicles.getParkingTarget(stage.parkZone, stage.finalTarget, vid);
               this.pendingPostPark = stage;
               this.setRoadWaypoints(parkPos);
+              if (this.waypoints.length === 0) {
+                this.finishAtParkTarget(stage);
+              }
             } else {
               // Vehicle taken just before arrival -> walk the rest of the way
               this.pendingPostPark = stage;
               this.setRoadWaypoints(stage.finalTarget);
+              if (this.waypoints.length === 0) {
+                this.pendingPostPark = null;
+                this.completeStageArrival(stage);
+              }
             }
           } else if (this.ridingVehicleId && this.pendingPostPark && this.vehicles) {
             // Stage 2: Arrived at parking rack -> park physical vehicle outside, then walk inside!
-            const stage = this.pendingPostPark;
-            this.parkActiveVehicle(stage.parkZone, stage.finalTarget, stage.keepVehicleOwner);
-            const walkDist = Math.hypot(
-              stage.finalTarget.x - this.pos.x,
-              stage.finalTarget.y - this.pos.y,
-              stage.finalTarget.z - this.pos.z,
-            );
-            if (walkDist > 0.25) {
-              this.setRoadWaypoints(stage.finalTarget);
-            } else {
-              this.pendingPostPark = null;
-              this.completeStageArrival(stage);
-            }
+            this.finishAtParkTarget(this.pendingPostPark);
           } else if (this.pendingPostPark) {
             // Stage 3: Arrived on foot at final target (desk chair, cafe chair, porch, etc.)
             const stage = this.pendingPostPark;
@@ -847,14 +1082,31 @@ export class AgentActor {
             this.roamPauseSec = randRange(1.6, 5.4);
           }
         }
+      } else if (ridingLift) {
+        // Riding smoothly inside the vertical corner glass lift cabin
+        const ratio = (currentSpeed * dt) / dist;
+        this.pos.set(this.pos.x + dx * ratio, this.pos.y + dy * ratio, this.pos.z + dz * ratio);
+        this.mesh.group.rotation.y = 0;
       } else {
         const ratio = (currentSpeed * dt) / dist;
+        const prevX = this.pos.x;
+        const prevZ = this.pos.z;
         const safe = clampOutOfWater({
           x: this.pos.x + dx * ratio,
           y: this.pos.y + dy * ratio,
           z: this.pos.z + dz * ratio,
         });
-        this.pos.set(safe.x, safe.y, safe.z);
+        // If water clamp blocked forward motion, slide tangentially around the edge instead of sticking
+        if (Math.hypot(safe.x - prevX, safe.z - prevZ) < currentSpeed * dt * 0.15 && dist > 0.25) {
+          const slide = clampOutOfWater({
+            x: prevX + (-dz / dist) * currentSpeed * dt,
+            y: safe.y,
+            z: prevZ + (dx / dist) * currentSpeed * dt,
+          });
+          this.pos.set(slide.x, slide.y, slide.z);
+        } else {
+          this.pos.set(safe.x, safe.y, safe.z);
+        }
         this.mesh.group.rotation.y = Math.atan2(dx, dz);
       }
       this.mesh.group.position.copy(this.pos);
@@ -871,19 +1123,32 @@ export class AgentActor {
       );
     }
 
+    if (this.bubbleTimer > 0) {
+      this.bubbleTimer -= dt;
+      if (this.bubbleTimer <= 0) {
+        this.bubbleSprite.visible = false;
+      }
+    }
+
     const playingAtPark = this.mode === 'at_venue' && this.activeVenue === 'playground';
+    const officeLoungeSpot =
+      this.mode === 'at_venue' && this.activeVenue === 'office_lounge'
+        ? OFFICE_LOUNGE_SPOTS[Math.max(0, this.activeSeatIndex) % OFFICE_LOUNGE_SPOTS.length]
+        : null;
+    const playingInLounge = officeLoungeSpot?.kind === 'play' && !this.isSeated;
     const seated = this.isSeated;
     const sitActivity =
       this.mode === 'working_office'
         ? 'working'
-        : this.mode === 'at_venue' && this.activeVenue === 'bistro'
+        : this.mode === 'at_venue' &&
+            (this.activeVenue === 'bistro' || officeLoungeSpot?.kind === 'cafe')
           ? 'eating'
           : 'relaxing';
 
     this.mesh.animate(
       dt,
       elapsed,
-      walking || playingAtPark,
+      (walking && !ridingLift) || (playingAtPark && !seated) || playingInLounge,
       this.isWorking && !walking,
       currentSpeed,
       seated,
@@ -903,6 +1168,7 @@ export class AgentActor {
       interruptedActivity: this.interruptedActivity ? { ...this.interruptedActivity } : null,
       returningToVenue: this.returningToVenue,
       ridingVehicleId: this.ridingVehicleId,
+      pickupVehicleId: this.pickupVehicleId,
     };
   }
 
@@ -947,6 +1213,21 @@ export class AgentActor {
     if (saved.mode === 'sleeping_inside') {
       this.mode = 'sleeping_inside';
       this.mesh.group.visible = false;
+    } else if (saved.mode === 'going_to_sleep') {
+      this.hasInitialSync = true;
+      restoreMidRide();
+      this.mode = 'going_to_sleep';
+      this.refreshPlate('HEADING HOME · SLEEP');
+      this.planConnectedTrip(
+        {
+          finalTarget: { x: this.slot.porchPos.x, y: 0, z: this.slot.porchPos.z },
+          parkZone: 'home',
+          keepVehicleOwner: false,
+          onArriveMode: 'sleeping_inside',
+          onArriveFacing: this.slot.facingAngle,
+        },
+        true,
+      );
     } else if (saved.mode === 'at_home_inside') {
       this.mode = 'at_home_inside';
       this.pos.set(this.slot.homePos.x, 0, this.slot.homePos.z);
@@ -955,12 +1236,14 @@ export class AgentActor {
       this.venueStaySec = Math.max(4, saved.venueStaySec || 12);
     } else if (saved.mode === 'at_venue') {
       this.mode = 'at_venue';
+      this.venueStaySec = Math.max(4, this.venueStaySec || 12);
       const { spot, seatIndex } = this.resolveVenueSpot(
         this.activeVenue,
         saved.seatIndex >= 0 ? saved.seatIndex : undefined,
       );
       this.activeSpot = spot;
-      this.activeSeatIndex = this.activeVenue === 'bistro' ? seatIndex : -1;
+      this.activeSeatIndex =
+        this.activeVenue === 'bistro' || this.activeVenue === 'office_lounge' ? seatIndex : -1;
       this.pos.set(spot.x, spot.y, spot.z);
       this.mesh.group.position.copy(this.pos);
       this.mesh.group.rotation.y = spot.facingAngle;
@@ -1012,10 +1295,25 @@ export class AgentActor {
       );
       this.mesh.group.position.copy(this.pos);
       this.mesh.group.rotation.y = Math.PI;
+    } else if (saved.mode === 'office_standby') {
+      this.mode = 'office_standby';
+      this.venueStaySec = Math.max(6, saved.venueStaySec || 24);
+      this.pos.set(
+        this.slot.officeDeskPos.x,
+        this.slot.officeDeskPos.y,
+        this.slot.officeDeskPos.z,
+      );
+      this.mesh.group.position.copy(this.pos);
+      this.mesh.group.rotation.y = Math.PI;
+      this.refreshPlate('AT OFFICE · STANDBY');
     } else {
-      // Restore roaming at exact last position; release any orphaned mid-ride reservation
+      // Restore roaming at exact last position; release any orphaned mid-ride lock
       if (saved.ridingVehicleId && this.vehicles) {
+        this.vehicles.releaseRider(saved.ridingVehicleId, this.id);
         this.vehicles.releaseReservation(saved.ridingVehicleId, this.id);
+      }
+      if (saved.pickupVehicleId && this.vehicles) {
+        this.vehicles.releaseReservation(saved.pickupVehicleId, this.id);
       }
       this.mode = 'roaming';
       this.roamPauseSec = 1.5;
@@ -1023,7 +1321,16 @@ export class AgentActor {
   }
 
   dispose() {
+    if (this.pickupVehicleId && this.vehicles) {
+      this.vehicles.releaseReservation(this.pickupVehicleId, this.id);
+      this.pickupVehicleId = null;
+    }
+    if (this.ridingVehicleId && this.vehicles) {
+      this.vehicles.releaseRider(this.ridingVehicleId, this.id);
+      this.ridingVehicleId = null;
+    }
     this.releaseBistroSeat();
+    this.bubbleMat.dispose();
     this.mesh.dispose();
   }
 }
