@@ -23,7 +23,7 @@ watch(
 </script>
 
 <template>
-  <RouterView v-if="route.meta.public" />
+  <RouterView v-if="route.meta.public || route.meta.embed" />
   <AppShell
     v-else
     :hub-connected="ws.connected.value"

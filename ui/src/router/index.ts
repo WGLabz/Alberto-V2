@@ -17,6 +17,12 @@ const router = createRouter({
       meta: { title: 'Alberto HQ' },
     },
     {
+      path: '/embed/village',
+      name: 'embed-village',
+      component: () => import('@/views/VillageView.vue'),
+      meta: { title: 'Alberto Village', embed: true },
+    },
+    {
       path: '/chat',
       name: 'chat',
       redirect: (to) => ({ name: 'village', query: to.query }),

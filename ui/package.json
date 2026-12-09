@@ -5,7 +5,7 @@
   "description": "Alberto v2 Web App — Thin Vite + Vue 3 SPA, Global CSS Variables & Reusable 2D SVG Bot Village over /api/v1",
   "type": "module",
   "scripts": {
-    "dev": "vite --port 5173",
+    "dev": "vite --host --port 5173",
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview --port 4173",
     "lint": "eslint .",
