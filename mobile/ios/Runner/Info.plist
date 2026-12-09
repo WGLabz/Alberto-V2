@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDisplayName</key>
+  <string>Alberto Butler</string>
+  <key>CFBundleIdentifier</key>
+  <string>dev.alberto.mobile</string>
+  <key>CFBundleName</key>
+  <string>alberto_mobile</string>
+  <key>NSCameraUsageDescription</key>
+  <string>Scan the 60-second Alberto Web Console QR code to pair this device.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Dictate voice commands to your Alberto Butler.</string>
+  <!-- Allow plain HTTP strictly on private LAN / Home VPN (P6-02) -->
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key>
+    <true/>
+  </dict>
+</dict>
+</plist>

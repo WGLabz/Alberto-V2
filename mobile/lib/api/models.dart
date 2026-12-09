@@ -1,0 +1,300 @@
+// Typed Dart DTOs mirroring Alberto v2 `/api/v1/openapi.json` contract.
+
+class AuthTokens {
+  const AuthTokens({
+    required this.accessToken,
+    required this.refreshToken,
+    required this.sessionId,
+  });
+
+  final String accessToken;
+  final String refreshToken;
+  final String sessionId;
+
+  factory AuthTokens.fromJson(Map<String, dynamic> json) {
+    final session = json['session'] as Map<String, dynamic>?;
+    return AuthTokens(
+      accessToken: (json['access_token'] ?? '').toString(),
+      refreshToken: (json['refresh_token'] ?? '').toString(),
+      sessionId: (json['session_id'] ?? session?['id'] ?? '').toString(),
+    );
+  }
+}
+
+class QrPairPayload {
+  const QrPairPayload({
+    required this.baseUrl,
+    required this.pairCode,
+    this.lanVpnHint,
+  });
+
+  final String baseUrl;
+  final String pairCode;
+  final String? lanVpnHint;
+
+  factory QrPairPayload.fromJson(Map<String, dynamic> json) {
+    final rawUrl = (json['base_url'] ?? json['server_url'] ?? '').toString().trim();
+    final code = (json['pair_code'] ?? '').toString().trim();
+    if (rawUrl.isEmpty || code.isEmpty) {
+      throw const FormatException('Invalid Alberto QR pairing payload');
+    }
+    return QrPairPayload(
+      baseUrl: rawUrl.replaceAll(RegExp(r'/+$'), ''),
+      pairCode: code,
+      lanVpnHint: json['lan_vpn_hint']?.toString(),
+    );
+  }
+}
+
+class AgentSummary {
+  const AgentSummary({
+    required this.id,
+    required this.name,
+    required this.role,
+    required this.status,
+    this.category = 'utility',
+    this.summary = '',
+    this.llmEndpointId,
+    this.modelName,
+  });
+
+  final String id;
+  final String name;
+  final String role;
+  final String status;
+  final String category;
+  final String summary;
+  final String? llmEndpointId;
+  final String? modelName;
+
+  bool get isMinion => category == 'minion' || role == 'minion';
+
+  AgentSummary copyWith({
+    String? status,
+    String? llmEndpointId,
+    String? modelName,
+  }) {
+    return AgentSummary(
+      id: id,
+      name: name,
+      role: role,
+      status: status ?? this.status,
+      category: category,
+      summary: summary,
+      llmEndpointId: llmEndpointId ?? this.llmEndpointId,
+      modelName: modelName ?? this.modelName,
+    );
+  }
+
+  factory AgentSummary.fromJson(Map<String, dynamic> json) {
+    return AgentSummary(
+      id: (json['id'] ?? '').toString(),
+      name: (json['name'] ?? json['id'] ?? '').toString(),
+      role: (json['role'] ?? 'specialist').toString(),
+      status: (json['status'] ?? json['lifecycle_status'] ?? 'offline').toString(),
+      category: (json['category'] ?? 'utility').toString(),
+      summary: (json['summary'] ?? '').toString(),
+      llmEndpointId: json['llm_endpoint_id']?.toString(),
+      modelName: json['model_name']?.toString(),
+    );
+  }
+}
+
+class ApprovalItem {
+  const ApprovalItem({
+    required this.id,
+    required this.agentId,
+    required this.toolName,
+    required this.toolArgsHash,
+    required this.status,
+    required this.summary,
+    this.createdAt = '',
+  });
+
+  final String id;
+  final String agentId;
+  final String toolName;
+  final String toolArgsHash;
+  final String status;
+  final String summary;
+  final String createdAt;
+
+  factory ApprovalItem.fromJson(Map<String, dynamic> json) {
+    return ApprovalItem(
+      id: (json['id'] ?? '').toString(),
+      agentId: (json['agent_id'] ?? '').toString(),
+      toolName: (json['tool_name'] ?? '').toString(),
+      toolArgsHash: (json['tool_args_hash'] ?? '').toString(),
+      status: (json['status'] ?? 'pending').toString(),
+      summary: (json['summary'] ?? json['args_preview'] ?? '').toString(),
+      createdAt: (json['created_at'] ?? '').toString(),
+    );
+  }
+}
+
+class ScheduleItem {
+  const ScheduleItem({
+    required this.id,
+    required this.title,
+    required this.scheduleKind,
+    required this.status,
+    required this.promptOrMessage,
+    this.cronExpr,
+    this.runAt,
+  });
+
+  final String id;
+  final String title;
+  final String scheduleKind;
+  final String status;
+  final String promptOrMessage;
+  final String? cronExpr;
+  final String? runAt;
+
+  factory ScheduleItem.fromJson(Map<String, dynamic> json) {
+    return ScheduleItem(
+      id: (json['id'] ?? '').toString(),
+      title: (json['title'] ?? '').toString(),
+      scheduleKind: (json['schedule_kind'] ?? 'once').toString(),
+      status: (json['status'] ?? 'active').toString(),
+      promptOrMessage: (json['prompt_or_message'] ?? '').toString(),
+      cronExpr: json['cron_expr']?.toString(),
+      runAt: json['run_at']?.toString(),
+    );
+  }
+}
+
+class ChatMessageItem {
+  const ChatMessageItem({
+    required this.id,
+    required this.role,
+    required this.content,
+    this.createdAt = '',
+    this.streaming = false,
+  });
+
+  final String id;
+  final String role;
+  final String content;
+  final String createdAt;
+  final bool streaming;
+
+  ChatMessageItem copyWith({String? content, bool? streaming}) {
+    return ChatMessageItem(
+      id: id,
+      role: role,
+      content: content ?? this.content,
+      createdAt: createdAt,
+      streaming: streaming ?? this.streaming,
+    );
+  }
+
+  factory ChatMessageItem.fromJson(Map<String, dynamic> json) {
+    return ChatMessageItem(
+      id: (json['id'] ?? '').toString(),
+      role: (json['role'] ?? 'assistant').toString(),
+      content: (json['content'] ?? '').toString(),
+      createdAt: (json['created_at'] ?? '').toString(),
+    );
+  }
+}
+
+class LlmEndpointItem {
+  const LlmEndpointItem({
+    required this.id,
+    required this.displayName,
+    required this.providerType,
+    this.defaultModel,
+  });
+
+  final String id;
+  final String displayName;
+  final String providerType;
+  final String? defaultModel;
+
+  factory LlmEndpointItem.fromJson(Map<String, dynamic> json) {
+    return LlmEndpointItem(
+      id: (json['id'] ?? '').toString(),
+      displayName: (json['display_name'] ?? json['id'] ?? '').toString(),
+      providerType: (json['provider_type'] ?? 'openai_compatible').toString(),
+      defaultModel: json['default_model']?.toString(),
+    );
+  }
+}
+
+class MemoryDocumentSummary {
+  const MemoryDocumentSummary({
+    required this.docId,
+    required this.relPath,
+    required this.title,
+    required this.scope,
+    required this.contentHash,
+  });
+
+  final String docId;
+  final String relPath;
+  final String title;
+  final String scope;
+  final String contentHash;
+
+  factory MemoryDocumentSummary.fromJson(Map<String, dynamic> json) {
+    return MemoryDocumentSummary(
+      docId: (json['doc_id'] ?? '').toString(),
+      relPath: (json['rel_path'] ?? '').toString(),
+      title: (json['title'] ?? json['rel_path'] ?? '').toString(),
+      scope: (json['scope'] ?? 'global').toString(),
+      contentHash: (json['content_hash'] ?? '').toString(),
+    );
+  }
+}
+
+class MemoryDocumentDetail {
+  const MemoryDocumentDetail({
+    required this.docId,
+    required this.relPath,
+    required this.content,
+    required this.contentHash,
+  });
+
+  final String docId;
+  final String relPath;
+  final String content;
+  final String contentHash;
+
+  factory MemoryDocumentDetail.fromJson(Map<String, dynamic> json) {
+    return MemoryDocumentDetail(
+      docId: (json['doc_id'] ?? '').toString(),
+      relPath: (json['rel_path'] ?? '').toString(),
+      content: (json['content'] ?? json['body'] ?? '').toString(),
+      contentHash: (json['content_hash'] ?? '').toString(),
+    );
+  }
+}
+
+class BootstrapSnapshot {
+  const BootstrapSnapshot({
+    required this.agents,
+    required this.pendingApprovals,
+    required this.latestEventId,
+  });
+
+  final List<AgentSummary> agents;
+  final List<ApprovalItem> pendingApprovals;
+  final int latestEventId;
+
+  factory BootstrapSnapshot.fromJson(Map<String, dynamic> json) {
+    final rawAgents = (json['agents'] as List<dynamic>? ?? const []);
+    final rawApprovals = (json['pending_approvals'] as List<dynamic>? ?? const []);
+    return BootstrapSnapshot(
+      agents: rawAgents
+          .whereType<Map<String, dynamic>>()
+          .map(AgentSummary.fromJson)
+          .toList(),
+      pendingApprovals: rawApprovals
+          .whereType<Map<String, dynamic>>()
+          .map(ApprovalItem.fromJson)
+          .toList(),
+      latestEventId: (json['latest_event_id'] as num?)?.toInt() ?? 0,
+    );
+  }
+}

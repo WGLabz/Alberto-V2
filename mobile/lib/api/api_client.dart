@@ -1,0 +1,383 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:dio/dio.dart';
+
+import 'auth_storage.dart';
+import 'models.dart';
+
+/// Generates a unique Idempotency-Key for mutating POST requests (Wi-Fi <-> VPN retry safety).
+String generateIdempotencyKey() {
+  final rng = Random.secure();
+  final bytes = List<int>.generate(12, (_) => rng.nextInt(256));
+  final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  return 'mob_${DateTime.now().millisecondsSinceEpoch}_$hex';
+}
+
+/// Shared `/api/v1` HTTP + SSE client with Bearer auth, 401 refresh rotation, and Idempotency-Key.
+class AlbertoApiClient {
+  AlbertoApiClient({
+    required AuthCredentialStorage storage,
+    Dio? dio,
+    String? initialBaseUrl,
+  })  : _storage = storage,
+        _dio = dio ??
+            Dio(
+              BaseOptions(
+                baseUrl: initialBaseUrl ?? 'http://127.0.0.1:8000',
+                connectTimeout: const Duration(seconds: 6),
+                receiveTimeout: const Duration(seconds: 30),
+                headers: {'Accept': 'application/json'},
+              ),
+            ) {
+    _dio.interceptors.add(_buildAuthAndIdempotencyInterceptor());
+  }
+
+  final AuthCredentialStorage _storage;
+  final Dio _dio;
+  bool _refreshing = false;
+
+  String get baseUrl => _dio.options.baseUrl;
+
+  void setBaseUrl(String url) {
+    _dio.options.baseUrl = url.trim().replaceAll(RegExp(r'/+$'), '');
+  }
+
+  InterceptorsWrapper _buildAuthAndIdempotencyInterceptor() {
+    return InterceptorsWrapper(
+      onRequest: (options, handler) async {
+        final token = await _storage.readAccessToken();
+        if (token != null &&
+            token.isNotEmpty &&
+            !options.headers.containsKey('Authorization')) {
+          options.headers['Authorization'] = 'Bearer $token';
+        }
+        // Attach Idempotency-Key on mutating POSTs unless already present
+        if (options.method.toUpperCase() == 'POST' &&
+            !options.headers.containsKey('Idempotency-Key')) {
+          options.headers['Idempotency-Key'] = generateIdempotencyKey();
+        }
+        handler.next(options);
+      },
+      onError: (err, handler) async {
+        final status = err.response?.statusCode;
+        final isRefreshCall = err.requestOptions.path.contains('/auth/refresh') ||
+            err.requestOptions.path.contains('/auth/login');
+        if (status == 401 && !isRefreshCall && !_refreshing) {
+          _refreshing = true;
+          try {
+            final refreshed = await refreshTokens();
+            if (refreshed != null) {
+              final opts = err.requestOptions;
+              opts.headers['Authorization'] = 'Bearer ${refreshed.accessToken}';
+              final retryResp = await _dio.fetch<dynamic>(opts);
+              handler.resolve(retryResp);
+              return;
+            }
+          } finally {
+            _refreshing = false;
+          }
+        }
+        handler.next(err);
+      },
+    );
+  }
+
+  // --- Auth & Pairing ---
+
+  Future<bool> checkHealth() async {
+    try {
+      final resp = await _dio.get<Map<String, dynamic>>(
+        '/api/v1/health',
+        options: Options(receiveTimeout: const Duration(seconds: 2)),
+      );
+      return resp.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<AuthTokens> login({
+    required String baseUrl,
+    required String username,
+    required String password,
+    String deviceName = 'Alberto Mobile',
+    String platform = 'android',
+  }) async {
+    setBaseUrl(baseUrl);
+    final resp = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/auth/login',
+      data: {
+        'username': username,
+        'password': password,
+        'device_name': deviceName,
+        'platform': platform,
+      },
+    );
+    final tokens = AuthTokens.fromJson(resp.data ?? const {});
+    await _storage.saveSession(
+      baseUrl: baseUrl,
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+      sessionId: tokens.sessionId,
+    );
+    return tokens;
+  }
+
+  Future<AuthTokens> claimQrPairing({
+    required QrPairPayload qr,
+    String deviceName = 'Alberto Mobile',
+    String platform = 'android',
+  }) async {
+    setBaseUrl(qr.baseUrl);
+    final resp = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/auth/pair/claim',
+      data: {
+        'pair_code': qr.pairCode,
+        'device_name': deviceName,
+        'platform': platform,
+      },
+    );
+    final tokens = AuthTokens.fromJson(resp.data ?? const {});
+    await _storage.saveSession(
+      baseUrl: baseUrl,
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+      sessionId: tokens.sessionId,
+    );
+    return tokens;
+  }
+
+  Future<AuthTokens?> refreshTokens() async {
+    final rt = await _storage.readRefreshToken();
+    if (rt == null || rt.isEmpty) return null;
+    try {
+      final resp = await _dio.post<Map<String, dynamic>>(
+        '/api/v1/auth/refresh',
+        data: {'refresh_token': rt},
+      );
+      final tokens = AuthTokens.fromJson(resp.data ?? const {});
+      await _storage.saveSession(
+        baseUrl: baseUrl,
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+        sessionId: tokens.sessionId,
+      );
+      return tokens;
+    } catch (_) {
+      await _storage.clearSession();
+      return null;
+    }
+  }
+
+  Future<String> mintWsTicket() async {
+    final resp = await _dio.post<Map<String, dynamic>>('/api/v1/auth/ws-ticket');
+    return (resp.data?['ticket'] ?? '').toString();
+  }
+
+  Future<void> logout() async {
+    final sid = await _storage.readSessionId();
+    if (sid != null && sid.isNotEmpty) {
+      try {
+        await _dio.delete<void>('/api/v1/auth/sessions/$sid');
+      } catch (_) {}
+    }
+    await _storage.clearSession();
+  }
+
+  // --- Bootstrap & Agents ---
+
+  Future<BootstrapSnapshot> fetchBootstrap({int? sinceEventId}) async {
+    final resp = await _dio.get<Map<String, dynamic>>(
+      '/api/v1/bootstrap',
+      queryParameters: sinceEventId != null ? {'since_event_id': sinceEventId} : null,
+    );
+    return BootstrapSnapshot.fromJson(resp.data ?? const {});
+  }
+
+  Future<List<LlmEndpointItem>> listLlmEndpoints() async {
+    final resp = await _dio.get<Map<String, dynamic>>('/api/v1/llm-endpoints');
+    final items = (resp.data?['items'] as List<dynamic>? ?? const []);
+    return items.whereType<Map<String, dynamic>>().map(LlmEndpointItem.fromJson).toList();
+  }
+
+  Future<void> patchAgentRuntime({
+    required String agentId,
+    required String llmEndpointId,
+    required String modelName,
+  }) async {
+    await _dio.patch<Map<String, dynamic>>(
+      '/api/v1/agents/$agentId/runtime',
+      data: {'llm_endpoint_id': llmEndpointId, 'model_name': modelName},
+    );
+  }
+
+  Future<void> agentLifecycleAction(String agentId, String action) async {
+    await _dio.post<Map<String, dynamic>>(
+      '/api/v1/agents/$agentId/lifecycle',
+      data: {'action': action},
+    );
+  }
+
+  // --- Disconnect-Safe SSE Chat & Catch-up ---
+
+  Stream<Map<String, dynamic>> streamChat({
+    required String agentId,
+    required String message,
+    String? sessionId,
+    List<String> attachmentIds = const [],
+    String? idempotencyKey,
+  }) async* {
+    final resp = await _dio.post<ResponseBody>(
+      '/api/v1/chat/$agentId',
+      data: {
+        'message': message,
+        if (sessionId != null) 'session_id': sessionId,
+        'attachment_ids': attachmentIds,
+      },
+      options: Options(
+        responseType: ResponseType.stream,
+        headers: {
+          'Accept': 'text/event-stream',
+          if (idempotencyKey != null) 'Idempotency-Key': idempotencyKey,
+        },
+        receiveTimeout: const Duration(minutes: 5),
+      ),
+    );
+
+    final stream = resp.data?.stream;
+    if (stream == null) return;
+
+    var buffer = '';
+    await for (final chunk in stream) {
+      buffer += utf8.decode(chunk, allowMalformed: true);
+      final frames = buffer.split('\n\n');
+      buffer = frames.removeLast();
+      for (final frame in frames) {
+        final parsed = parseSseFrame(frame);
+        if (parsed != null) yield parsed;
+      }
+    }
+    if (buffer.trim().isNotEmpty) {
+      final parsed = parseSseFrame(buffer);
+      if (parsed != null) yield parsed;
+    }
+  }
+
+  /// Pure SSE frame parser (exported for contract unit tests).
+  static Map<String, dynamic>? parseSseFrame(String frame) {
+    String? eventName;
+    final dataLines = <String>[];
+    for (final rawLine in frame.split('\n')) {
+      final line = rawLine.trimRight();
+      if (line.startsWith('event:')) {
+        eventName = line.substring(6).trim();
+      } else if (line.startsWith('data:')) {
+        dataLines.add(line.substring(5).trim());
+      }
+    }
+    if (dataLines.isEmpty) return null;
+    final joined = dataLines.join('\n');
+    try {
+      final decoded = jsonDecode(joined);
+      if (decoded is Map<String, dynamic>) {
+        return {'event': eventName ?? 'message', ...decoded};
+      }
+      return {'event': eventName ?? 'message', 'text': decoded.toString()};
+    } catch (_) {
+      return {'event': eventName ?? 'message', 'text': joined};
+    }
+  }
+
+  Future<List<ChatMessageItem>> fetchSessionMessages({
+    required String sessionId,
+    String? afterId,
+    int limit = 50,
+  }) async {
+    final resp = await _dio.get<Map<String, dynamic>>(
+      '/api/v1/sessions/$sessionId/messages',
+      queryParameters: {
+        'limit': limit,
+        if (afterId != null && afterId.isNotEmpty) 'after_id': afterId,
+      },
+    );
+    final items = (resp.data?['items'] as List<dynamic>? ?? const []);
+    return items.whereType<Map<String, dynamic>>().map(ChatMessageItem.fromJson).toList();
+  }
+
+  Future<String> uploadFile({
+    required List<int> bytes,
+    required String filename,
+    String purpose = 'chat_attachment',
+  }) async {
+    final form = FormData.fromMap({
+      'file': MultipartFile.fromBytes(bytes, filename: filename),
+      'purpose': purpose,
+    });
+    final resp = await _dio.post<Map<String, dynamic>>('/api/v1/files', data: form);
+    return (resp.data?['file_id'] ?? '').toString();
+  }
+
+  // --- Approvals & Schedules ---
+
+  Future<List<ApprovalItem>> listApprovals({String status = 'pending'}) async {
+    final resp = await _dio.get<Map<String, dynamic>>(
+      '/api/v1/approvals',
+      queryParameters: {'status': status},
+    );
+    final items = (resp.data?['items'] as List<dynamic>? ?? const []);
+    return items.whereType<Map<String, dynamic>>().map(ApprovalItem.fromJson).toList();
+  }
+
+  Future<void> decideApproval({
+    required String approvalId,
+    required String decision,
+    required String toolArgsHash,
+  }) async {
+    await _dio.post<Map<String, dynamic>>(
+      '/api/v1/approvals/$approvalId/decision',
+      data: {'decision': decision, 'tool_args_hash': toolArgsHash},
+    );
+  }
+
+  Future<List<ScheduleItem>> listSchedules() async {
+    final resp = await _dio.get<Map<String, dynamic>>('/api/v1/schedules');
+    final items = (resp.data?['items'] as List<dynamic>? ?? const []);
+    return items.whereType<Map<String, dynamic>>().map(ScheduleItem.fromJson).toList();
+  }
+
+  // --- Memory ---
+
+  Future<List<MemoryDocumentSummary>> listMemoryDocuments() async {
+    final resp = await _dio.get<Map<String, dynamic>>('/api/v1/memory/documents');
+    final items = (resp.data?['items'] as List<dynamic>? ?? const []);
+    return items.whereType<Map<String, dynamic>>().map(MemoryDocumentSummary.fromJson).toList();
+  }
+
+  Future<MemoryDocumentDetail> fetchMemoryDocument(String relPath) async {
+    final resp = await _dio.get<Map<String, dynamic>>('/api/v1/memory/documents/$relPath');
+    return MemoryDocumentDetail.fromJson(resp.data ?? const {});
+  }
+
+  Future<void> saveMemoryDocument({
+    required String docId,
+    required String content,
+    required String ifMatchHash,
+  }) async {
+    await _dio.put<Map<String, dynamic>>(
+      '/api/v1/memory/documents/$docId',
+      data: {'content': content, 'if_match_hash': ifMatchHash},
+    );
+  }
+
+  Future<Map<String, dynamic>> fetchPushStatus() async {
+    final resp = await _dio.get<Map<String, dynamic>>('/api/v1/push/status');
+    return resp.data ?? const {};
+  }
+
+  Future<Map<String, dynamic>> fetchAudioStatus() async {
+    final resp = await _dio.get<Map<String, dynamic>>('/api/v1/audio/status');
+    return resp.data ?? const {};
+  }
+}

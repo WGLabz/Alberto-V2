@@ -1,0 +1,204 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../api/api_client.dart';
+import '../../api/auth_storage.dart';
+import '../../api/models.dart';
+import '../../api/village_ws.dart';
+
+final authStorageProvider = Provider<AuthCredentialStorage>(
+  (ref) => SecureAuthStorage(),
+);
+
+final apiClientProvider = Provider<AlbertoApiClient>(
+  (ref) => AlbertoApiClient(storage: ref.watch(authStorageProvider)),
+);
+
+final villageWsProvider = Provider<VillageWsClient>((ref) {
+  final ws = VillageWsClient(ref.watch(apiClientProvider));
+  ref.onDispose(ws.dispose);
+  return ws;
+});
+
+final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.dark);
+
+class AppSessionState {
+  const AppSessionState({
+    this.initialized = false,
+    this.authenticated = false,
+    this.loading = false,
+    this.baseUrl = 'http://192.168.1.50:8000',
+    this.agents = const [],
+    this.pendingApprovals = const [],
+    this.latestEventId = 0,
+    this.error,
+  });
+
+  final bool initialized;
+  final bool authenticated;
+  final bool loading;
+  final String baseUrl;
+  final List<AgentSummary> agents;
+  final List<ApprovalItem> pendingApprovals;
+  final int latestEventId;
+  final String? error;
+
+  AppSessionState copyWith({
+    bool? initialized,
+    bool? authenticated,
+    bool? loading,
+    String? baseUrl,
+    List<AgentSummary>? agents,
+    List<ApprovalItem>? pendingApprovals,
+    int? latestEventId,
+    String? error,
+    bool clearError = false,
+  }) {
+    return AppSessionState(
+      initialized: initialized ?? this.initialized,
+      authenticated: authenticated ?? this.authenticated,
+      loading: loading ?? this.loading,
+      baseUrl: baseUrl ?? this.baseUrl,
+      agents: agents ?? this.agents,
+      pendingApprovals: pendingApprovals ?? this.pendingApprovals,
+      latestEventId: latestEventId ?? this.latestEventId,
+      error: clearError ? null : (error ?? this.error),
+    );
+  }
+}
+
+class SessionController extends StateNotifier<AppSessionState> {
+  SessionController(this._storage, this._api, this._ws) : super(const AppSessionState()) {
+    _wsSub = _ws.events.listen(_onVillageEvent);
+  }
+
+  final AuthCredentialStorage _storage;
+  final AlbertoApiClient _api;
+  final VillageWsClient _ws;
+  StreamSubscription<Map<String, dynamic>>? _wsSub;
+
+  void _onVillageEvent(Map<String, dynamic> ev) {
+    final type = ev['type']?.toString() ?? ev['event']?.toString() ?? '';
+    final payload = ev['payload'] is Map<String, dynamic>
+        ? ev['payload'] as Map<String, dynamic>
+        : ev;
+    if (type == 'bot.status_changed') {
+      final agentId = payload['agent_id']?.toString();
+      final status = payload['status']?.toString();
+      if (agentId != null && status != null) {
+        state = state.copyWith(
+          agents: [
+            for (final a in state.agents)
+              if (a.id == agentId) a.copyWith(status: status) else a,
+          ],
+        );
+      }
+    } else if (type == 'approval.created' || type == 'approval.resolved') {
+      unawaited(syncBootstrap());
+    }
+  }
+
+  Future<void> initialize() async {
+    final savedUrl = await _storage.readBaseUrl();
+    final savedToken = await _storage.readAccessToken();
+    if (savedUrl != null && savedUrl.isNotEmpty) {
+      _api.setBaseUrl(savedUrl);
+    }
+    if (savedToken != null && savedToken.isNotEmpty) {
+      state = state.copyWith(
+        initialized: true,
+        authenticated: true,
+        baseUrl: savedUrl ?? state.baseUrl,
+      );
+      await syncBootstrap();
+    } else {
+      state = state.copyWith(
+        initialized: true,
+        authenticated: false,
+        baseUrl: savedUrl ?? state.baseUrl,
+      );
+    }
+  }
+
+  Future<void> login({
+    required String baseUrl,
+    required String username,
+    required String password,
+  }) async {
+    state = state.copyWith(loading: true, clearError: true);
+    try {
+      await _api.login(baseUrl: baseUrl, username: username, password: password);
+      state = state.copyWith(
+        authenticated: true,
+        loading: false,
+        baseUrl: _api.baseUrl,
+      );
+      await syncBootstrap();
+    } catch (err) {
+      state = state.copyWith(loading: false, error: err.toString());
+    }
+  }
+
+  Future<void> claimQr(QrPairPayload qr) async {
+    state = state.copyWith(loading: true, clearError: true);
+    try {
+      await _api.claimQrPairing(qr: qr);
+      state = state.copyWith(
+        authenticated: true,
+        loading: false,
+        baseUrl: _api.baseUrl,
+      );
+      await syncBootstrap();
+    } catch (err) {
+      state = state.copyWith(loading: false, error: err.toString());
+    }
+  }
+
+  /// 1-RTT startup & AppLifecycleState.resumed sync + fresh Village WS reconnect.
+  Future<void> syncBootstrap() async {
+    if (!state.authenticated) return;
+    try {
+      final snap = await _api.fetchBootstrap(
+        sinceEventId: state.latestEventId > 0 ? state.latestEventId : null,
+      );
+      state = state.copyWith(
+        agents: snap.agents,
+        pendingApprovals: snap.pendingApprovals,
+        latestEventId: snap.latestEventId,
+        clearError: true,
+      );
+      unawaited(_ws.connect(sinceEventId: snap.latestEventId));
+    } catch (err) {
+      state = state.copyWith(error: err.toString());
+    }
+  }
+
+  Future<void> logout() async {
+    await _ws.disconnect();
+    await _api.logout();
+    state = state.copyWith(
+      authenticated: false,
+      agents: const [],
+      pendingApprovals: const [],
+      latestEventId: 0,
+      clearError: true,
+    );
+  }
+
+  @override
+  void dispose() {
+    unawaited(_wsSub?.cancel());
+    super.dispose();
+  }
+}
+
+final sessionProvider =
+    StateNotifierProvider<SessionController, AppSessionState>((ref) {
+  return SessionController(
+    ref.watch(authStorageProvider),
+    ref.watch(apiClientProvider),
+    ref.watch(villageWsProvider),
+  );
+});
