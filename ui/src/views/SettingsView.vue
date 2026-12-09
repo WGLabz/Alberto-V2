@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import BaseBadge from '@/components/base/BaseBadge.vue';
 import BaseButton from '@/components/base/BaseButton.vue';
 import BaseCard from '@/components/base/BaseCard.vue';
@@ -13,6 +13,19 @@ interface EndpointRow {
   provider_type: string;
   base_url: string;
   default_model: string;
+  is_default_master?: number | boolean;
+  is_default_specialist?: number | boolean;
+}
+
+interface EndpointDraft {
+  id: string;
+  display_name: string;
+  base_url: string;
+  default_model: string;
+  api_key: string;
+  is_default_master: boolean;
+  is_default_specialist: boolean;
+  isNew: boolean;
 }
 
 interface VectorConfigState {
@@ -33,24 +46,221 @@ interface RerankerConfigState {
 const { request } = useApi();
 const ui = useUiStore();
 
+type TabId = 'models';
+const tabs: { id: TabId; label: string }[] = [{ id: 'models', label: 'Models' }];
+const activeTab = ref<TabId>('models');
+
+// ---- Models tab -------------------------------------------------------
 const endpoints = ref<EndpointRow[]>([]);
 const discoveredModels = ref<Record<string, string[]>>({});
-const busy = ref(false);
+const testing = ref<Record<string, boolean>>({});
+const saving = ref(false);
+const draft = ref<EndpointDraft | null>(null);
+const draftErrors = reactive<{ id?: string; base_url?: string; default_model?: string }>({});
 
-const epId = ref('');
-const epName = ref('');
-const epBaseUrl = ref('http://192.168.0.8:8000/v1');
-const epModel = ref('gemma-4-12B-it-qat-4bit');
-const epKey = ref('');
+const isMaster = (ep: EndpointRow) => Boolean(ep.is_default_master);
+const isSpecialist = (ep: EndpointRow) => Boolean(ep.is_default_specialist);
+const modelOptions = computed(() => {
+  const d = draft.value;
+  if (!d) return [];
+  const found = discoveredModels.value[d.id] ?? [];
+  return d.default_model && !found.includes(d.default_model) ? [d.default_model, ...found] : found;
+});
 
-// Memory Embeddings config
+function startAdd() {
+  clearErrors();
+  draft.value = {
+    id: '',
+    display_name: '',
+    base_url: '',
+    default_model: '',
+    api_key: '',
+    is_default_master: false,
+    is_default_specialist: false,
+    isNew: true,
+  };
+}
+
+function startEdit(ep: EndpointRow) {
+  clearErrors();
+  draft.value = {
+    id: ep.id,
+    display_name: ep.display_name,
+    base_url: ep.base_url,
+    default_model: ep.default_model,
+    api_key: '',
+    is_default_master: isMaster(ep),
+    is_default_specialist: isSpecialist(ep),
+    isNew: false,
+  };
+}
+
+function cancelEdit() {
+  draft.value = null;
+  clearErrors();
+}
+
+function clearErrors() {
+  draftErrors.id = undefined;
+  draftErrors.base_url = undefined;
+  draftErrors.default_model = undefined;
+}
+
+function validate(d: EndpointDraft): boolean {
+  clearErrors();
+  if (!d.id.trim()) draftErrors.id = 'Endpoint ID is required';
+  if (!/^https?:\/\/.+/i.test(d.base_url.trim())) {
+    draftErrors.base_url = 'Enter a full URL, e.g. http://192.168.0.8:8000/v1';
+  }
+  if (!d.default_model.trim()) draftErrors.default_model = 'Default model is required';
+  return !draftErrors.id && !draftErrors.base_url && !draftErrors.default_model;
+}
+
+async function postEndpoint(row: {
+  id: string;
+  display_name: string;
+  base_url: string;
+  default_model: string;
+  api_key?: string;
+  is_default_master: boolean;
+  is_default_specialist: boolean;
+}) {
+  await request('/api/v1/llm-endpoints', {
+    method: 'POST',
+    body: JSON.stringify({
+      id: row.id.trim(),
+      display_name: row.display_name.trim() || row.id.trim(),
+      provider_type: 'openai_compatible',
+      base_url: row.base_url.trim(),
+      default_model: row.default_model.trim(),
+      api_key: row.api_key?.trim() || undefined,
+      is_default_master: row.is_default_master,
+      is_default_specialist: row.is_default_specialist,
+    }),
+  });
+}
+
+async function saveDraft() {
+  const d = draft.value;
+  if (!d || !validate(d)) return;
+  saving.value = true;
+  try {
+    await postEndpoint(d);
+    ui.showToast(`Saved endpoint ${d.id}`, 'success');
+    draft.value = null;
+    await loadAll();
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function setDefault(ep: EndpointRow, role: 'master' | 'specialist') {
+  try {
+    await postEndpoint({
+      id: ep.id,
+      display_name: ep.display_name,
+      base_url: ep.base_url,
+      default_model: ep.default_model,
+      is_default_master: role === 'master' ? true : isMaster(ep),
+      is_default_specialist: role === 'specialist' ? true : isSpecialist(ep),
+    });
+    ui.showToast(`${ep.display_name} is now the default for ${role}`, 'success');
+    await loadAll();
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  }
+}
+
+async function testConnection(id: string) {
+  if (!id) return;
+  testing.value[id] = true;
+  try {
+    const res = await request<{ models: string[] }>(
+      `/api/v1/llm-endpoints/${encodeURIComponent(id)}/models`,
+    );
+    discoveredModels.value[id] = res.models;
+    ui.showToast(`Connected to ${id}: ${res.models.length} model(s) found`, 'success');
+  } catch (err) {
+    discoveredModels.value[id] = [];
+    ui.showToast(`Cannot reach ${id}: ${(err as Error).message}`, 'danger');
+  } finally {
+    testing.value[id] = false;
+  }
+}
+
+const applying = ref<Record<string, boolean>>({});
+
+interface AgentRow {
+  id: string;
+  category?: string;
+  status?: string;
+  llm_endpoint_id?: string | null;
+}
+
+/** Point every LLM-backed agent at this endpoint + its default model. */
+async function applyToAll(ep: EndpointRow) {
+  const ok = window.confirm(
+    `Set ${ep.display_name} / ${ep.default_model} as the model for ALL agents (Butler, bots, minions)?\nOnline bots will be restarted.`,
+  );
+  if (!ok) return;
+  applying.value[ep.id] = true;
+  try {
+    const { items } = await request<{ items: AgentRow[] }>('/api/v1/agents');
+    const llmAgents = items.filter((a) => a.llm_endpoint_id);
+    let updated = 0;
+    let restartFailed = 0;
+    for (const a of llmAgents) {
+      await request(`/api/v1/agents/${encodeURIComponent(a.id)}/runtime`, {
+        method: 'PATCH',
+        body: JSON.stringify({ llm_endpoint_id: ep.id, model_name: ep.default_model }),
+      });
+      updated += 1;
+      if (a.status === 'online' && a.category !== 'minion') {
+        try {
+          await request(`/api/v1/agents/${encodeURIComponent(a.id)}/restart`, { method: 'POST' });
+        } catch {
+          restartFailed += 1;
+        }
+      }
+    }
+    ui.showToast(
+      restartFailed
+        ? `Updated ${updated} agents; ${restartFailed} need a manual restart`
+        : `Applied ${ep.default_model} to ${updated} agents`,
+      restartFailed ? 'info' : 'success',
+    );
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    applying.value[ep.id] = false;
+  }
+}
+
+function pickModel(ep: EndpointRow, model: string) {
+  void postEndpoint({
+    id: ep.id,
+    display_name: ep.display_name,
+    base_url: ep.base_url,
+    default_model: model,
+    is_default_master: isMaster(ep),
+    is_default_specialist: isSpecialist(ep),
+  })
+    .then(() => {
+      ui.showToast(`${ep.display_name} now uses ${model}`, 'success');
+      return loadAll();
+    })
+    .catch((err: Error) => ui.showToast(err.message, 'danger'));
+}
+
+// ---- Memory tab -------------------------------------------------------
 const vectorState = ref<VectorConfigState | null>(null);
 const embBaseUrl = ref('');
 const embModel = ref('BAAI/bge-m3');
 const embDims = ref('1024');
 const savingEmb = ref(false);
 
-// Memory Neural Reranker config (BKL-02)
 const rerankState = ref<RerankerConfigState | null>(null);
 const rerankEnabled = ref(false);
 const rerankBaseUrl = ref('');
@@ -58,7 +268,7 @@ const rerankModel = ref('BAAI/bge-reranker-v2-m3');
 const rerankTopK = ref('20');
 const savingRerank = ref(false);
 
-async function loadEndpoints() {
+async function loadAll() {
   try {
     const [res, vec, rrk] = await Promise.all([
       request<{ items: EndpointRow[] }>('/api/v1/llm-endpoints'),
@@ -130,7 +340,7 @@ async function saveEmbeddingConfig(rebuild = false) {
     } else {
       ui.showToast(`Updated embedding model to ${updated.model_name}`, 'success');
     }
-    await loadEndpoints();
+    await loadAll();
   } catch (err) {
     ui.showToast((err as Error).message, 'danger');
   } finally {
@@ -138,164 +348,244 @@ async function saveEmbeddingConfig(rebuild = false) {
   }
 }
 
-async function saveEndpoint() {
-  if (!epId.value.trim()) return;
-  busy.value = true;
-  try {
-    await request('/api/v1/llm-endpoints', {
-      method: 'POST',
-      body: JSON.stringify({
-        id: epId.value.trim(),
-        display_name: epName.value.trim() || epId.value.trim(),
-        provider_type: 'openai_compatible',
-        base_url: epBaseUrl.value.trim(),
-        default_model: epModel.value.trim(),
-        api_key: epKey.value.trim() || undefined,
-      }),
-    });
-    ui.showToast(`Saved endpoint ${epId.value}`, 'success');
-    epId.value = '';
-    epName.value = '';
-    epKey.value = '';
-    await loadEndpoints();
-  } catch (err) {
-    ui.showToast((err as Error).message, 'danger');
-  } finally {
-    busy.value = false;
-  }
-}
-
-async function probeModels(id: string) {
-  try {
-    const res = await request<{ models: string[] }>(
-      `/api/v1/llm-endpoints/${encodeURIComponent(id)}/models`,
-    );
-    discoveredModels.value[id] = res.models;
-    ui.showToast(`Found ${res.models.length} models on ${id}`, 'success');
-  } catch (err) {
-    ui.showToast((err as Error).message, 'danger');
-  }
-}
-
-onMounted(() => void loadEndpoints());
+onMounted(() => void loadAll());
 </script>
 
 <template>
   <div class="stack">
     <div class="row-between">
       <div>
-        <h2>Settings — LLM Endpoints</h2>
-        <p class="muted">Configure local oMLX and cloud LLM providers available to Butler and specialist bots.</p>
+        <h2>Settings</h2>
+        <p class="muted">Models, memory and inference configuration for Butler and specialist bots.</p>
       </div>
-      <BaseBadge tone="neutral">{{ endpoints.length }} configured</BaseBadge>
     </div>
 
-    <div class="grid-2">
-      <div class="stack">
-        <BaseCard v-if="endpoints.length === 0">
-          <p class="muted">No LLM endpoints configured yet.</p>
-        </BaseCard>
-        <BaseCard v-for="ep in endpoints" :key="ep.id" class="stack">
+    <div class="tabs" role="tablist">
+      <button
+        v-for="t in tabs"
+        :key="t.id"
+        class="tab"
+        :class="{ active: activeTab === t.id }"
+        role="tab"
+        :aria-selected="activeTab === t.id"
+        :data-testid="`settings-tab-${t.id}`"
+        @click="activeTab = t.id"
+      >
+        {{ t.label }}
+      </button>
+    </div>
+
+    <!-- ===================== Models ===================== -->
+    <div v-if="activeTab === 'models'" class="stack">
+      <div class="row-between">
+        <div>
+          <h3 class="section-title">Chat models</h3>
+          <p class="muted" style="margin: 2px 0 0">
+            {{ endpoints.length }} endpoint{{ endpoints.length === 1 ? '' : 's' }} configured
+          </p>
+        </div>
+        <BaseButton v-if="!draft" variant="primary" size="sm" @click="startAdd">+ Add endpoint</BaseButton>
+      </div>
+
+      <BaseCard v-if="draft && draft.isNew" class="stack">
+        <strong>New LLM endpoint</strong>
+        <div class="grid-2">
+          <BaseInput v-model="draft.id" label="Endpoint ID" placeholder="mac-mini-omlx" monospace :error="draftErrors.id" />
+          <BaseInput v-model="draft.display_name" label="Display name" placeholder="Mac mini (oMLX)" />
+        </div>
+        <BaseInput v-model="draft.base_url" label="Base URL" placeholder="http://192.168.0.8:8000/v1" monospace :error="draftErrors.base_url" />
+        <div class="grid-2">
+          <BaseInput v-model="draft.default_model" label="Default model" monospace :error="draftErrors.default_model" />
+          <BaseInput v-model="draft.api_key" label="API key (stored encrypted in Vault)" type="password" />
+        </div>
+        <p class="muted" style="margin: 0">Save first, then use “Test connection” to pick a model from the server.</p>
+        <div class="row">
+          <BaseButton variant="primary" size="sm" :loading="saving" @click="saveDraft">Save endpoint</BaseButton>
+          <BaseButton size="sm" @click="cancelEdit">Cancel</BaseButton>
+        </div>
+      </BaseCard>
+
+      <BaseCard v-if="endpoints.length === 0 && !draft">
+        <p class="muted">No LLM endpoints yet. Add one to let Butler talk to a model.</p>
+      </BaseCard>
+
+      <BaseCard v-for="ep in endpoints" :key="ep.id" class="stack">
+        <!-- view mode -->
+        <template v-if="!draft || draft.isNew || draft.id !== ep.id">
           <div class="row-between">
-            <strong>{{ ep.display_name }}</strong>
-            <BaseBadge tone="online">{{ ep.provider_type }}</BaseBadge>
+            <div class="row" style="flex-wrap: wrap">
+              <strong>{{ ep.display_name }}</strong>
+              <BaseBadge tone="neutral">{{ ep.id }}</BaseBadge>
+              <BaseBadge v-if="isMaster(ep)" tone="online">Default · Butler</BaseBadge>
+              <BaseBadge v-if="isSpecialist(ep)" tone="working">Default · Bots</BaseBadge>
+            </div>
+            <BaseBadge tone="neutral">{{ ep.provider_type }}</BaseBadge>
           </div>
           <div class="mono muted">{{ ep.base_url }} · {{ ep.default_model }}</div>
+
+          <div v-if="discoveredModels[ep.id]?.length" class="row">
+            <label class="field-label">Model</label>
+            <select
+              class="model-select mono"
+              :value="ep.default_model"
+              @change="pickModel(ep, ($event.target as HTMLSelectElement).value)"
+            >
+              <option v-if="!discoveredModels[ep.id].includes(ep.default_model)" :value="ep.default_model">
+                {{ ep.default_model }} (not on server)
+              </option>
+              <option v-for="m in discoveredModels[ep.id]" :key="m" :value="m">{{ m }}</option>
+            </select>
+          </div>
+
+          <div class="row" style="flex-wrap: wrap">
+            <BaseButton size="sm" :loading="testing[ep.id]" @click="testConnection(ep.id)">Test connection</BaseButton>
+            <BaseButton size="sm" @click="startEdit(ep)">Edit</BaseButton>
+            <BaseButton size="sm" :loading="applying[ep.id]" @click="applyToAll(ep)">Apply to all agents</BaseButton>
+            <BaseButton v-if="!isMaster(ep)" size="sm" @click="setDefault(ep, 'master')">Set default for Butler</BaseButton>
+            <BaseButton v-if="!isSpecialist(ep)" size="sm" @click="setDefault(ep, 'specialist')">Set default for bots</BaseButton>
+          </div>
+        </template>
+
+        <!-- edit mode -->
+        <template v-else>
+          <strong>Edit {{ ep.display_name }}</strong>
+          <div class="grid-2">
+            <BaseInput v-model="draft.id" label="Endpoint ID" monospace disabled />
+            <BaseInput v-model="draft.display_name" label="Display name" />
+          </div>
+          <BaseInput v-model="draft.base_url" label="Base URL" monospace :error="draftErrors.base_url" />
+          <div class="grid-2">
+            <div class="stack" style="gap: var(--space-1)">
+              <span class="field-label">Default model</span>
+              <select
+                v-if="modelOptions.length"
+                v-model="draft.default_model"
+                class="model-select mono"
+              >
+                <option v-for="m in modelOptions" :key="m" :value="m">{{ m }}</option>
+              </select>
+              <BaseInput v-else v-model="draft.default_model" monospace :error="draftErrors.default_model" />
+            </div>
+            <BaseInput
+              v-model="draft.api_key"
+              label="API key"
+              type="password"
+              placeholder="Leave blank to keep current key"
+            />
+          </div>
+          <div class="row" style="flex-wrap: wrap">
+            <BaseButton size="sm" :loading="testing[draft.id]" @click="testConnection(draft.id)">Test connection &amp; load models</BaseButton>
+          </div>
           <div class="row">
-            <BaseButton size="sm" @click="probeModels(ep.id)">Discover /v1/models</BaseButton>
+            <BaseButton variant="primary" size="sm" :loading="saving" @click="saveDraft">Save changes</BaseButton>
+            <BaseButton size="sm" @click="cancelEdit">Cancel</BaseButton>
           </div>
-          <div v-if="discoveredModels[ep.id]?.length" class="row model-tags">
-            <BaseBadge v-for="m in discoveredModels[ep.id]" :key="m" tone="working">{{ m }}</BaseBadge>
-          </div>
-        </BaseCard>
+        </template>
+      </BaseCard>
+
+      <!-- Memory models (embeddings + reranker) -->
+      <div>
+        <h3 class="section-title">Memory models</h3>
+        <p class="muted" style="margin: 2px 0 0">Embedding and reranking models used by Memory search.</p>
       </div>
+      <BaseCard class="stack">
+        <div class="row-between">
+          <div>
+            <strong>Embeddings (vector index)</strong>
+            <p class="muted" style="margin: 2px 0 0">
+              Remote oMLX / OpenAI-compatible <code>/v1/embeddings</code> model used by Memory search.
+            </p>
+          </div>
+          <div v-if="vectorState" class="row">
+            <BaseBadge tone="online">{{ vectorState.model_name }}</BaseBadge>
+            <BaseBadge tone="neutral">{{ vectorState.dimensions }}d · {{ vectorState.total_vectors }} vectors</BaseBadge>
+          </div>
+        </div>
+        <div class="grid-3">
+          <BaseInput v-model="embBaseUrl" label="Base URL" placeholder="http://192.168.0.8:8000/v1" monospace />
+          <BaseInput v-model="embModel" label="Model" placeholder="BAAI/bge-m3" monospace />
+          <BaseInput v-model="embDims" label="Dimensions" placeholder="1024" monospace />
+        </div>
+        <div class="row">
+          <BaseButton variant="primary" size="sm" :loading="savingEmb" @click="saveEmbeddingConfig(false)">Save</BaseButton>
+          <BaseButton size="sm" :loading="savingEmb" @click="saveEmbeddingConfig(true)">Save &amp; rebuild vectors</BaseButton>
+        </div>
+      </BaseCard>
 
       <BaseCard class="stack">
-        <strong>Add / Update LLM Endpoint</strong>
-        <BaseInput v-model="epId" label="Endpoint ID" placeholder="mac-mini-omlx" monospace />
-        <BaseInput v-model="epName" label="Display Name" placeholder="Mac mini 16GB (oMLX)" />
-        <BaseInput v-model="epBaseUrl" label="Base URL" monospace />
-        <BaseInput v-model="epModel" label="Default Model" monospace />
-        <BaseInput v-model="epKey" label="API Key (stored encrypted in Vault)" type="password" />
-        <BaseButton variant="primary" :loading="busy" @click="saveEndpoint">Save Endpoint</BaseButton>
+        <div class="row-between">
+          <div>
+            <strong>Neural reranker (opt-in)</strong>
+            <p class="muted" style="margin: 2px 0 0">
+              Cross-encoder reranking via <code>POST /v1/rerank</code> over top-K hybrid hits. Falls back to RRF if unreachable.
+            </p>
+          </div>
+          <div v-if="rerankState" class="row">
+            <BaseBadge :tone="rerankState.enabled ? 'online' : 'offline'">
+              {{ rerankState.enabled ? 'Enabled' : 'Disabled' }}
+            </BaseBadge>
+            <BaseBadge tone="neutral">top-{{ rerankState.top_k }}</BaseBadge>
+          </div>
+        </div>
+        <label class="toggle-check">
+          <input v-model="rerankEnabled" type="checkbox" data-testid="reranker-enabled-toggle" />
+          <span>Enable neural reranking for Memory search</span>
+        </label>
+        <div class="grid-3">
+          <BaseInput v-model="rerankBaseUrl" label="Base URL" placeholder="http://192.168.0.8:8000/v1" monospace />
+          <BaseInput v-model="rerankModel" label="Model" placeholder="BAAI/bge-reranker-v2-m3" monospace />
+          <BaseInput v-model="rerankTopK" label="Top-K" placeholder="20" monospace />
+        </div>
+        <div class="row">
+          <BaseButton variant="primary" size="sm" :loading="savingRerank" data-testid="save-reranker-btn" @click="saveRerankerConfig">
+            Save
+          </BaseButton>
+        </div>
       </BaseCard>
     </div>
-
-    <BaseCard class="stack">
-      <div class="row-between">
-        <div>
-          <strong>Memory Embeddings (Vector Index)</strong>
-          <p class="muted" style="margin: 2px 0 0">
-            Configure the remote oMLX / OpenAI-compatible <code>/v1/embeddings</code> model used by Memory search.
-          </p>
-        </div>
-        <div v-if="vectorState" class="row">
-          <BaseBadge tone="online">{{ vectorState.model_name }}</BaseBadge>
-          <BaseBadge tone="neutral">{{ vectorState.dimensions }}d · {{ vectorState.total_vectors }} vectors</BaseBadge>
-        </div>
-      </div>
-
-      <div class="grid-3">
-        <BaseInput v-model="embBaseUrl" label="Embeddings Base URL" placeholder="http://192.168.1.50:8000/v1" monospace />
-        <BaseInput v-model="embModel" label="Embedding Model" placeholder="BAAI/bge-m3" monospace />
-        <BaseInput v-model="embDims" label="Dimensions" placeholder="1024" monospace />
-      </div>
-
-      <div class="row">
-        <BaseButton variant="primary" size="sm" :loading="savingEmb" @click="saveEmbeddingConfig(false)">
-          Save Embedding Config
-        </BaseButton>
-        <BaseButton variant="secondary" size="sm" :loading="savingEmb" @click="saveEmbeddingConfig(true)">
-          Save &amp; Rebuild Vectors
-        </BaseButton>
-      </div>
-    </BaseCard>
-
-    <BaseCard class="stack">
-      <div class="row-between">
-        <div>
-          <strong>Memory Neural Reranker (Opt-In)</strong>
-          <p class="muted" style="margin: 2px 0 0">
-            Optional cross-encoder reranking via Mac mini oMLX <code>POST /v1/rerank</code> over top-K hybrid RRF hits. Falls back to RRF if unreachable.
-          </p>
-        </div>
-        <div v-if="rerankState" class="row">
-          <BaseBadge :tone="rerankState.enabled ? 'online' : 'offline'">
-            {{ rerankState.enabled ? 'Enabled' : 'Disabled' }}
-          </BaseBadge>
-          <BaseBadge tone="neutral">top-{{ rerankState.top_k }}</BaseBadge>
-        </div>
-      </div>
-
-      <label class="toggle-check">
-        <input v-model="rerankEnabled" type="checkbox" data-testid="reranker-enabled-toggle" />
-        <span>Enable neural reranking for Memory search</span>
-      </label>
-
-      <div class="grid-3">
-        <BaseInput v-model="rerankBaseUrl" label="Reranker Base URL" placeholder="http://192.168.1.50:8000/v1" monospace />
-        <BaseInput v-model="rerankModel" label="Reranker Model" placeholder="BAAI/bge-reranker-v2-m3" monospace />
-        <BaseInput v-model="rerankTopK" label="Top-K" placeholder="20" monospace />
-      </div>
-
-      <div class="row">
-        <BaseButton
-          variant="primary"
-          size="sm"
-          :loading="savingRerank"
-          data-testid="save-reranker-btn"
-          @click="saveRerankerConfig"
-        >
-          Save Reranker Config
-        </BaseButton>
-      </div>
-    </BaseCard>
   </div>
 </template>
 
 <style scoped>
-.model-tags {
-  flex-wrap: wrap;
+.tabs {
+  display: flex;
+  gap: var(--space-1);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.tab {
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  padding: var(--space-2) var(--space-4);
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+.tab:hover {
+  color: var(--text-primary);
+}
+.tab.active {
+  color: var(--text-primary);
+  border-bottom-color: var(--accent-primary);
+  font-weight: 600;
+}
+.section-title {
+  margin: 0;
+  font-size: var(--text-md, 1rem);
+}
+.model-select {
+  min-width: 260px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: var(--text-sm);
+  transition: border-color var(--transition-fast);
+}
+.model-select:focus {
+  outline: none;
+  border-color: var(--accent-primary);
 }
 .toggle-check {
   display: inline-flex;
