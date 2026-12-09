@@ -1,9 +1,12 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest';
 import { mount } from '@vue/test-utils';
 import { createPinia, setActivePinia } from 'pinia';
 import {
   OFFICE_CENTER,
   OFFICE_DOOR_POS,
+  OFFICE_ELEVATOR_POS,
+  OFFICE_FLOORS,
+  OFFICE_FLOOR_HEIGHT,
   WATER_OBSTACLES,
   buildRoadRoute,
   clampOutOfWater,
@@ -14,7 +17,12 @@ import {
   isInsideOffice,
   segmentHitsWater,
 } from '../../../ui/src/village3d/world/LayoutPlanner';
-import { resolveTimeOfDay } from '../../../ui/src/village3d/engine/LightingTheme';
+import {
+  disposeSharedTextures,
+  getAsphaltRoadTexture,
+  resolveTimeOfDay,
+  sunPositionForHour,
+} from '../../../ui/src/village3d/engine/LightingTheme';
 import { VehicleManager } from '../../../ui/src/village3d/entities/VehicleManager';
 import { AgentActor } from '../../../ui/src/village3d/entities/AgentActor';
 import {
@@ -32,6 +40,10 @@ vi.mock('vue-router', () => ({
 }));
 
 describe('3D Agents Village (Linear Boulevard + Real-Time Sky + Eco Mode)', () => {
+  beforeAll(() => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  });
+
   beforeEach(() => {
     localStorage.clear();
     setActivePinia(createPinia());
@@ -55,13 +67,35 @@ describe('3D Agents Village (Linear Boulevard + Real-Time Sky + Eco Mode)', () =
     expect(master?.kind).toBe('master');
     expect(master?.homePos.z).toBeLessThan(-8); // Grand North estate
 
-    // Bots sit on the North Boulevard row (same z) alternating West/East
+    // Bots live in the dedicated Far South-East Bot Colony (x ∈ [26, 50], z > 10), far from Minion Township
     const mem = agentSlots.get('memory-agent');
     const brw = agentSlots.get('browser-agent');
     expect(classifyAgentKind({ id: 'memory-agent', role: 'specialist', category: 'memory' })).toBe('memory');
     expect(classifyAgentKind({ id: 'browser-agent', role: 'specialist', category: 'browser' })).toBe('browser');
-    expect(mem?.homePos.z).toBe(brw?.homePos.z);
-    expect(Math.sign(mem!.homePos.x)).toBe(-Math.sign(brw!.homePos.x));
+    expect(mem!.homePos.x).toBeGreaterThan(26);
+    expect(mem!.homePos.z).toBeGreaterThan(10);
+    expect(brw!.homePos.x).toBeGreaterThan(26);
+    expect(brw!.homePos.z).toBeGreaterThan(10);
+    expect(Math.hypot(mem!.homePos.x - brw!.homePos.x, mem!.homePos.z - brw!.homePos.z)).toBeGreaterThan(2.5);
+
+    // 20 Bots all receive unique, non-overlapping plots inside Far East Bot Colony
+    const twentyBots = Array.from({ length: 20 }, (_, i) => ({
+      id: `bot-${i}`,
+      name: `Bot ${i}`,
+      role: 'specialist',
+      status: 'online',
+    }));
+    const colonyLayout = computeVillageLayout(twentyBots);
+    const coords = twentyBots.map((b) => colonyLayout.agentSlots.get(b.id)!.homePos);
+    for (let i = 0; i < coords.length; i++) {
+      expect(coords[i].x).toBeGreaterThan(26);
+      expect(coords[i].x).toBeLessThan(50);
+      expect(coords[i].z).toBeGreaterThan(10);
+      expect(coords[i].z).toBeLessThan(27);
+      for (let j = i + 1; j < coords.length; j++) {
+        expect(Math.hypot(coords[i].x - coords[j].x, coords[i].z - coords[j].z)).toBeGreaterThan(2.2);
+      }
+    }
 
     // Minions sit in a linear South-West row; Workshop anchors the South-East boulevard
     const minion = agentSlots.get('graph-minion');
@@ -115,7 +149,7 @@ describe('3D Agents Village (Linear Boulevard + Real-Time Sky + Eco Mode)', () =
       },
     });
 
-    expect(wrapper.text()).toContain('ALBERTO HQ · 3D VILLAGE');
+    expect(wrapper.text()).toContain('ALBERTO HQ · CYBER CITY');
     expect(wrapper.text()).toContain('1 online');
     expect(wrapper.text()).toContain('1 office');
     expect(wrapper.text()).toContain('1 sleeping');
@@ -461,6 +495,10 @@ describe('3D Agents Village (Linear Boulevard + Real-Time Sky + Eco Mode)', () =
       restoredActor.update(0.1, i * 0.1);
       if (restoredActor.currentRidingVehicleId) break;
     }
+    // Ride a few ticks away from home parking spot so agent is genuinely mid-ride
+    for (let i = 0; i < 6; i++) {
+      restoredActor.update(0.1, i * 0.1);
+    }
     restoredActor.syncState({
       status: 'sleeping',
       isPacketActive: false,
@@ -513,5 +551,217 @@ describe('3D Agents Village (Linear Boulevard + Real-Time Sky + Eco Mode)', () =
     restoredActor.dispose();
     vehicles.dispose();
     restoredVehicles.dispose();
+  });
+
+  it('prevents vehicle hijacking/hoarding, preserves going_to_sleep across hydrate, and disposes asphalt cache', () => {
+    const { agentSlots } = computeVillageLayout([
+      { id: 'master', name: 'Butler Master', role: 'master', status: 'online' },
+      { id: 'bot-a', name: 'Bot A', role: 'specialist', status: 'online' },
+      { id: 'bot-b', name: 'Bot B', role: 'specialist', status: 'online' },
+    ]);
+    const vehicles = new VehicleManager();
+
+    // 1. mount() rejects hijacking a vehicle reserved by another agent
+    expect(vehicles.reserve('bike-1', 'bot-a')).toBe(true);
+    expect(vehicles.mount('bike-1', 'bot-b')).toBe(false);
+    expect(vehicles.mount('bike-1', 'bot-a')).toBe(true);
+
+    // 2. Reserving a second vehicle releases prior un-ridden ownership (no hoarding)
+    vehicles.park('bike-1', 'bistro', { x: 9.4, y: 0, z: 2.0 }, true);
+    expect(vehicles.reserve('bike-2', 'bot-a')).toBe(true);
+    expect(vehicles.getVehicle('bike-1')?.ownerAgentId).toBeNull();
+    expect(vehicles.getVehicle('bike-2')?.ownerAgentId).toBe('bot-a');
+
+    // 3. All 4 vehicles park at bakery/cinema/pool without stacking on slot 0
+    const allIds = ['bike-1', 'bike-2', 'scooter-1', 'scooter-2'];
+    allIds.forEach((id) => vehicles.park(id, 'bakery', { x: 16.4, y: 0, z: 2.0 }, false));
+    const bakerySlots = new Set(allIds.map((id) => vehicles.getVehicle(id)?.slotIndex));
+    expect(bakerySlots.size).toBe(4);
+
+    // 4. Prune returns a removed active rider's vehicle cleanly to dock
+    expect(vehicles.mount('bike-1', 'removed-bot')).toBe(true);
+    vehicles.pruneUnknownOwners(new Set(['master', 'bot-a', 'bot-b']));
+    expect(vehicles.getVehicle('bike-1')?.zone).toBe('dock');
+    expect(vehicles.getVehicle('bike-1')?.riderId).toBeNull();
+
+    // 5. going_to_sleep survives serialize -> dispose -> hydrate without stranding bike or teleporting
+    const actorA = new AgentActor(agentSlots.get('bot-a')!, 'Bot A', 'dark', vehicles);
+    actorA.syncState({
+      status: 'online',
+      isPacketActive: false,
+      hasHitl: false,
+      label: 'Bot A',
+      theme: 'dark',
+      phase: 'day',
+    });
+    actorA.dispatchToVenue('bistro', 12, 0, false);
+    for (let i = 0; i < 400; i++) {
+      actorA.update(0.1, i * 0.1);
+      if (actorA.currentRidingVehicleId) break;
+    }
+    const riddenId = actorA.currentRidingVehicleId!;
+    expect(riddenId).not.toBeNull();
+    actorA.syncState({
+      status: 'sleeping',
+      isPacketActive: false,
+      hasHitl: false,
+      label: 'Bot A',
+      theme: 'dark',
+      phase: 'night',
+    });
+    expect(actorA.currentMode).toBe('going_to_sleep');
+
+    const saved = actorA.serialize();
+    actorA.dispose();
+    expect(vehicles.getVehicle(riddenId)?.riderId).toBeNull();
+
+    const restoredA = new AgentActor(agentSlots.get('bot-a')!, 'Bot A', 'dark', vehicles);
+    restoredA.hydrate(saved);
+    expect(restoredA.currentMode).toBe('going_to_sleep');
+    restoredA.syncState({
+      status: 'sleeping',
+      isPacketActive: false,
+      hasHitl: false,
+      label: 'Bot A',
+      theme: 'dark',
+      phase: 'night',
+    });
+    expect(restoredA.currentMode).toBe('going_to_sleep');
+
+    // 6. disposeSharedTextures clears asphaltTexCache & dawn sun clears East Bot Colony
+    const tex1 = getAsphaltRoadTexture('day');
+    disposeSharedTextures();
+    const tex2 = getAsphaltRoadTexture('day');
+    expect(tex2).not.toBe(tex1);
+    expect(sunPositionForHour(5.5).x).toBeGreaterThan(50);
+
+    // 7. 3-story Office HQ puts Minions on Ground, Bots on First Floor, Master on Top Floor, riding glass lift
+    const fifteenAgents = [
+      ...Array.from({ length: 14 }, (_, i) => ({
+        id: i === 0 ? 'master' : `worker-${i}`,
+        name: `Worker ${i}`,
+        role: i === 0 ? 'master' : 'specialist',
+        status: 'working',
+      })),
+      { id: 'graph-minion', name: 'Graph Minion', role: 'specialist', category: 'minion', status: 'working' },
+    ];
+    const officeLayout = computeVillageLayout(fifteenAgents);
+    const masterDesk = officeLayout.agentSlots.get('master')!.officeDeskPos;
+    const minionDesk = officeLayout.agentSlots.get('graph-minion')!.officeDeskPos;
+    const firstBotDesk = officeLayout.agentSlots.get('worker-1')!.officeDeskPos;
+    const sixthBotDesk = officeLayout.agentSlots.get('worker-6')!.officeDeskPos;
+    expect(OFFICE_FLOORS).toBe(4);
+    expect(minionDesk.y).toBeCloseTo(0.28, 2);
+    expect(firstBotDesk.y).toBeCloseTo(0.28 + OFFICE_FLOOR_HEIGHT, 2);
+    expect(masterDesk.y).toBeCloseTo(0.28 + 3 * OFFICE_FLOOR_HEIGHT, 2);
+    expect(sixthBotDesk.y).toBeCloseTo(0.28 + 3 * OFFICE_FLOOR_HEIGHT, 2);
+    // Master rides lift up to top floor and down on exit
+    const upRoute = buildRoadRoute({ x: 10.2, y: 0, z: -9.8 }, masterDesk);
+    expect(
+      upRoute.some(
+        (p) =>
+          Math.abs(p.x - OFFICE_ELEVATOR_POS.x) < 0.1 &&
+          Math.abs(p.z - OFFICE_ELEVATOR_POS.z) < 0.1 &&
+          Math.abs(p.y - masterDesk.y) < 0.1,
+      ),
+    ).toBe(true);
+    const downRoute = buildRoadRoute(masterDesk, { x: 10.2, y: 0, z: -9.8 });
+    expect(
+      downRoute.some(
+        (p) =>
+          Math.abs(p.x - OFFICE_ELEVATOR_POS.x) < 0.1 &&
+          Math.abs(p.z - OFFICE_ELEVATOR_POS.z) < 0.1 &&
+          Math.abs(p.y - 0.28) < 0.1,
+      ),
+    ).toBe(true);
+
+    // 8. Water detour: route starting south of duck-pool to Office never crosses water, and Master reaches top-floor desk
+    const poolEscapeRoute = buildRoadRoute({ x: 21.2, y: 0, z: 7.2 }, masterDesk);
+    let prevPt = { x: 21.2, y: 0, z: 7.2 };
+    for (const wp of poolEscapeRoute) {
+      if (wp.y <= 0.5 && prevPt.y <= 0.5) {
+        expect(segmentHitsWater(prevPt, wp)).toBe(false);
+      }
+      prevPt = wp;
+    }
+
+    const masterActor = new AgentActor(officeLayout.agentSlots.get('master')!, 'Butler Master', 'dark', vehicles);
+    masterActor.syncState({
+      status: 'online',
+      isPacketActive: false,
+      hasHitl: false,
+      label: 'Butler Master',
+      theme: 'dark',
+      phase: 'day',
+    });
+    masterActor.dispatchToVenue('pool', 15, 0, false);
+    for (let i = 0; i < 600; i++) {
+      masterActor.update(0.1, i * 0.1);
+      if (masterActor.currentMode === 'at_venue') break;
+    }
+    expect(masterActor.currentMode).toBe('at_venue');
+    masterActor.syncState({
+      status: 'working',
+      isPacketActive: false,
+      hasHitl: false,
+      label: 'Butler Master',
+      theme: 'dark',
+      phase: 'day',
+    });
+    for (let i = 0; i < 800; i++) {
+      masterActor.update(0.1, i * 0.1);
+      if (masterActor.currentMode === 'working_office') break;
+    }
+    expect(masterActor.currentMode).toBe('working_office');
+    expect(masterActor.currentPosition.y).toBeCloseTo(masterDesk.y, 1);
+
+    // 9. Office standby + Floor 2 Office Café / Play Area via corner glass lift
+    const standbyBot = new AgentActor(officeLayout.agentSlots.get('worker-1')!, 'Worker 1', 'dark', vehicles);
+    standbyBot.syncState({
+      status: 'working',
+      isPacketActive: false,
+      hasHitl: false,
+      label: 'Worker 1',
+      theme: 'dark',
+      phase: 'day',
+    });
+    for (let i = 0; i < 800; i++) {
+      standbyBot.update(0.1, i * 0.1);
+      if (standbyBot.currentMode === 'working_office') break;
+    }
+    expect(standbyBot.currentMode).toBe('working_office');
+    // Work ends with no interrupted activity -> stays at office in standby for next query
+    standbyBot.syncState({
+      status: 'online',
+      isPacketActive: false,
+      hasHitl: false,
+      label: 'Worker 1',
+      theme: 'dark',
+      phase: 'day',
+    });
+    expect(standbyBot.currentMode).toBe('office_standby');
+
+    // Reload while in office_standby keeps agent seated at upper-floor desk (never mid-air roaming)
+    const savedStandby = standbyBot.serialize();
+    const restoredStandby = new AgentActor(officeLayout.agentSlots.get('worker-1')!, 'Worker 1', 'dark', vehicles);
+    restoredStandby.hydrate(savedStandby);
+    expect(restoredStandby.currentMode).toBe('office_standby');
+    expect(restoredStandby.isSeated).toBe(true);
+    expect(restoredStandby.currentPosition.y).toBeCloseTo(firstBotDesk.y, 1);
+    restoredStandby.dispose();
+
+    // Dispatch to Floor 2 Office Lounge (Café/Play Area) -> rides corner lift to y = 5.18
+    standbyBot.dispatchToVenue('office_lounge', 20, 0, false);
+    for (let i = 0; i < 400; i++) {
+      standbyBot.update(0.1, i * 0.1);
+      if (standbyBot.currentMode === 'at_venue') break;
+    }
+    expect(standbyBot.currentMode).toBe('at_venue');
+    expect(standbyBot.currentPosition.y).toBeCloseTo(5.18, 1);
+
+    standbyBot.dispose();
+    masterActor.dispose();
+    restoredA.dispose();
+    vehicles.dispose();
   });
 });
