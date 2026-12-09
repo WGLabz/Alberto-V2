@@ -12,4 +12,4 @@
 ## 4.2 Memory Phase `M4` & Extended Channels
 - [x] **`P4-M4-01` Interactive Knowledge Graph & Timeline Explorer:** Visual entity/relationship neighborhood & bi-temporal slider inside `ui/` and `mobile/`.
 - [x] **`P4-M4-02` Opt-In Deep Knowledge Synthesis:** `StateBackend`-locked `deep_agent` synthesis workflow inside `memory-agent` (`DeepKnowledgeSynthesizer`, `POST /api/v1/memory/synthesize`, `/internal/memory/synthesize`, `memory-mcp` `synthesize_knowledge` tool) for large cross-project research compaction.
-- [ ] **`P4-03` Additional Channels & Native Push/Voice (Optional):** WhatsApp non-LLM adapter (`/internal/channels/whatsapp/ingest`), optional FCM/ntfy background mobile push subscriber, and optional server-side `/api/v1/audio` (STT/TTS).
+- [x] **`P4-03` Additional Channels & Native Push/Voice (Optional):** Optional `ntfy`/FCM HTTP v1 background mobile push subscriber (`PushNotificationService`, `agent.alert` hook, `/api/v1/push/{status,test}`) and server-side `/api/v1/audio/{status,transcriptions,speech}` (OpenAI-compatible STT/TTS); WhatsApp adapter deferred until needed.

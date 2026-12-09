@@ -13,9 +13,9 @@
 | [phase-1-integrations-and-memory.md](./phase-1-integrations-and-memory.md) | Memory `M0`–`M2` (LadybugDB + Markdown + Chroma), Multi-Instance OAuth, `http-tool-proxy`, Deep Agents (`POC-2`) | **Complete (`15/15`)** | Dual-Gmail isolation + Chroma rebuild + `SIGKILL` saga recovery |
 | [phase-2-drift-hitl-events-telegram.md](./phase-2-drift-hitl-events-telegram.md) | 10-step Schema Drift, HITL Approvals, Telegram `/alias`, Event Bridge + Scheduler, Memory `M3` Watcher & Encrypted Backups | **Complete (`11/11`)** | TOCTOU approval check + tombstone restore non-resurrection |
 | [phase-3-web-ui.md](./phase-3-web-ui.md) | `ui/` Web App (Vite + Vue 3, Global CSS Variables, Compact Shell, 2D Bot Village) over `/api/v1` | **Complete (`9/9`)** | Live Village WS + Vitest/Playwright smoke tests |
-| [phase-4-advanced-and-demand-driven.md](./phase-4-advanced-and-demand-driven.md) | Deno `--allow-none` JS Helpers, Memory `M4` Graph Explorer/Deep Synthesis, WhatsApp & Server Voice (`P4-02` Remote A2A deferred post-Phase 8) | **In Progress (`3/4`)** | Demand-driven post-Phase 3 stability |
+| [phase-4-advanced-and-demand-driven.md](./phase-4-advanced-and-demand-driven.md) | Deno `--allow-none` JS Helpers, Memory `M4` Graph Explorer/Deep Synthesis, `ntfy`/FCM Push & `/api/v1/audio` STT/TTS (`P4-02` Remote A2A deferred post-Phase 8) | **Complete (`4/4` active)** | Demand-driven post-Phase 3 stability |
 | [phase-5-adhoc-buffer.md](./phase-5-adhoc-buffer.md) | Ad-hoc enhancements: 3D Agents Village (`P5-01`), Memory observer cold-wake fix (`P5-02`), & pre-Phase 6 buffer | **In Progress (`2/3`)** | Populated on demand |
-| [phase-6-flutter-mobile.md](./phase-6-flutter-mobile.md) | `mobile/` Flutter App (iOS & Android) over identical `/api/v1` + 1-scan QR pairing + lock-screen SSE resume | Planned | `flutter test` contract & reconnect suite |
+| [phase-6-flutter-mobile.md](./phase-6-flutter-mobile.md) | `mobile/` Flutter App (iOS & Android) over identical `/api/v1` + 1-scan QR pairing + lock-screen SSE resume | **Complete (`5/5`)** | `flutter test` contract & reconnect suite |
 | [backlog.md](./backlog.md) | Prioritized feature backlog, technical debt queue, deferred ideas & active risk/POC register | Living | Reviewed at each phase boundary |
 
 ---
