@@ -6,13 +6,23 @@ import {
   resolveTimeOfDay,
   sunPositionForHour,
 } from './LightingTheme';
-import { computeVillageLayout, OFFICE_CENTER } from '../world/LayoutPlanner';
+import {
+  BOT_GATE_X,
+  computeVillageLayout,
+  isInsideOffice,
+  MINION_GATE_X,
+  OFFICE_CENTER,
+  OFFICE_ELEVATOR_POS,
+  OFFICE_FLOOR_HEIGHT,
+  OFFICE_FLOORS,
+} from '../world/LayoutPlanner';
 import { createTerrain, type TerrainRig } from '../world/TerrainBuilder';
 import { createCentralOffice, type OfficeRig } from '../world/OfficeBuilder';
-import { createAgentHome, type HomeRig } from '../world/HomeBuilder';
+import { createAgentHome, disposeSharedHomeGeometries, type HomeRig } from '../world/HomeBuilder';
 import { createToolShedWorkshop, type WorkshopRig } from '../world/WorkshopBuilder';
 import {
   AgentActor,
+  disposeActivityBubbleTextures,
   type AgentStorySnapshot,
   type BistroSeatRegistry,
 } from '../entities/AgentActor';
@@ -23,7 +33,7 @@ import {
 import { PacketTrailSystem } from '../entities/PacketTrail';
 import { PropRegistry } from '../props/PropRegistry';
 import { BillboardProp } from '../props/BillboardProp';
-import { BISTRO_SEATS, CommunityProp, MINION_TOWNSHIP_POS } from '../props/CommunityProp';
+import { BISTRO_SEATS, BOT_COLONY_POS, CommunityProp, MINION_TOWNSHIP_POS } from '../props/CommunityProp';
 import { NatureProp } from '../props/NatureProp';
 import { AmbienceProp } from '../props/AmbienceProp';
 import { VillageAudio } from './VillageAudio';
@@ -79,10 +89,10 @@ export interface VillageEngineCallbacks {
 // Default & Reset: elevated panoramic vantage framing Office Campus HQ + Pool + East/Central Town & Mountains
 const DEFAULT_CAM_POS = new THREE.Vector3(OFFICE_CENTER.x - 3.5, 18.5, OFFICE_CENTER.z + 26.0);
 const DEFAULT_CAM_TARGET = new THREE.Vector3(OFFICE_CENTER.x - 7.0, 0.8, OFFICE_CENTER.z + 1.5);
-const OFFICE_CLOSE_POS = new THREE.Vector3(OFFICE_CENTER.x + 7.5, 8.8, OFFICE_CENTER.z + 12.5);
-const OFFICE_CLOSE_TARGET = new THREE.Vector3(OFFICE_CENTER.x, 1.0, OFFICE_CENTER.z);
-const CITY_OVERVIEW_POS = new THREE.Vector3(2.0, 22.0, 31.0);
-const CITY_OVERVIEW_TARGET = new THREE.Vector3(2.0, 0.8, -2.0);
+const OFFICE_CLOSE_POS = new THREE.Vector3(OFFICE_CENTER.x + 9.5, 12.2, OFFICE_CENTER.z + 17.5);
+const OFFICE_CLOSE_TARGET = new THREE.Vector3(OFFICE_CENTER.x, 4.4, OFFICE_CENTER.z);
+const CITY_OVERVIEW_POS = new THREE.Vector3(4.0, 26.0, 38.0);
+const CITY_OVERVIEW_TARGET = new THREE.Vector3(4.0, 0.8, 3.0);
 const MINION_TOWNSHIP_CAM_POS = new THREE.Vector3(
   MINION_TOWNSHIP_POS.x - 5.5,
   16.5,
@@ -92,6 +102,16 @@ const MINION_TOWNSHIP_CAM_TARGET = new THREE.Vector3(
   MINION_TOWNSHIP_POS.x,
   0.8,
   MINION_TOWNSHIP_POS.z,
+);
+const BOT_COLONY_CAM_POS = new THREE.Vector3(
+  BOT_COLONY_POS.x + 4.5,
+  16.8,
+  BOT_COLONY_POS.z + 19.5,
+);
+const BOT_COLONY_CAM_TARGET = new THREE.Vector3(
+  BOT_COLONY_POS.x,
+  0.8,
+  BOT_COLONY_POS.z,
 );
 
 interface CameraTransition {
@@ -109,11 +129,17 @@ function applyShadowFlags(root: THREE.Object3D, cast: boolean, receive: boolean)
       const mat = obj.material;
       const isTransparent =
         !Array.isArray(mat) && Boolean((mat as THREE.Material).transparent);
-      obj.castShadow = cast && !isTransparent;
-      obj.receiveShadow = receive;
+      const skipCast = Boolean(obj.userData?.noShadowCast);
+      obj.castShadow = cast && !isTransparent && !skipCast;
+      obj.receiveShadow = receive && !skipCast;
     }
   });
 }
+
+const WORLD_MIN_X = -54;
+const WORLD_MAX_X = 62;
+const WORLD_MIN_Z = -34;
+const WORLD_MAX_Z = 38;
 
 export class VillageEngine {
   private container: HTMLElement;
@@ -177,6 +203,9 @@ export class VillageEngine {
   private hoverRing: THREE.Mesh;
   private hoverRingGeo: THREE.RingGeometry;
   private hoverRingMat: THREE.MeshBasicMaterial;
+  private hoverRingBaseScale = 1;
+  private lastRebalanceTs = 0;
+  private contextLost = false;
   private dustGroup = new THREE.Group();
   private dustGeo: THREE.IcosahedronGeometry;
   private dustPuffs: Array<{
@@ -238,18 +267,18 @@ export class VillageEngine {
     this.currentHour = initialEnv.hour;
     const palette = ENVIRONMENT_PALETTES[this.currentPhase];
 
-    // 1. Scene & lightweight fog (extended horizon for mountains & outer forest)
+    // 1. Scene & smooth exponential atmospheric horizon haze
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(palette.sky);
-    this.scene.fog = new THREE.Fog(palette.fog, 44, 112);
+    this.scene.fog = new THREE.FogExp2(palette.fog, palette.isDarkSky ? 0.0088 : 0.0068);
 
-    // 2. Camera
+    // 2. Camera (extended far plane for enlarged Cyber City valley & distant alpine peaks)
     const width = Math.max(container.clientWidth, 320);
     const height = Math.max(container.clientHeight, 240);
-    this.camera = new THREE.PerspectiveCamera(40, width / height, 0.5, 185);
+    this.camera = new THREE.PerspectiveCamera(40, width / height, 0.5, 240);
     this.camera.position.copy(DEFAULT_CAM_POS);
 
-    // 3. Fast WebGLRenderer
+    // 3. Fast WebGLRenderer with Filmic ACES Tone Mapping for studio-grade color & highlight rolloff
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       alpha: false,
@@ -257,9 +286,11 @@ export class VillageEngine {
       stencil: false,
       preserveDrawingBuffer: false,
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(width, height);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = palette.isDarkSky ? 1.15 : 1.06;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
@@ -275,7 +306,7 @@ export class VillageEngine {
     this.controls.maxPolarAngle = Math.PI * 0.46;
     this.controls.minPolarAngle = 0.2;
     this.controls.minDistance = 4.5;
-    this.controls.maxDistance = 75;
+    this.controls.maxDistance = 96;
     this.controls.addEventListener('start', this.onOrbitStart);
     this.controls.addEventListener('change', this.onOrbitChange);
     this.controls.update();
@@ -289,16 +320,16 @@ export class VillageEngine {
     this.sunLight = new THREE.DirectionalLight(palette.sunColor, palette.sunIntensity);
     this.sunLight.position.copy(sunPositionForHour(this.currentHour));
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 2;
-    this.sunLight.shadow.camera.far = 96;
-    const d = 30;
+    this.sunLight.shadow.camera.far = 175;
+    const d = 66;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0008;
-    this.sunLight.shadow.normalBias = 0.03;
+    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.normalBias = 0.035;
     this.scene.add(this.hemiLight, this.sunLight);
 
     // 6. Tactile ground hover ring
@@ -413,6 +444,8 @@ export class VillageEngine {
     dom.addEventListener('pointermove', this.onPointerMove);
     dom.addEventListener('pointerleave', this.onPointerLeave);
     dom.addEventListener('dblclick', this.onDoubleClick);
+    dom.addEventListener('webglcontextlost', this.onContextLost);
+    dom.addEventListener('webglcontextrestored', this.onContextRestored);
 
     this.evaluateLoopState();
   }
@@ -477,9 +510,9 @@ export class VillageEngine {
 
   flyToWorldPoint(x: number, z: number) {
     const target = new THREE.Vector3(
-      Math.max(-48, Math.min(48, x)),
+      Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, x)),
       0.8,
-      Math.max(-32, Math.min(30, z)),
+      Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, z)),
     );
     const offset = this.camera.position.clone().sub(this.controls.target);
     const desiredDist = Math.min(Math.max(offset.length(), 10.0), 18.0);
@@ -539,8 +572,21 @@ export class VillageEngine {
     this.flyTo(OFFICE_CLOSE_POS, OFFICE_CLOSE_TARGET);
   }
 
+  focusOfficeFloor(floor: number) {
+    const f = Math.max(0, Math.min(OFFICE_FLOORS - 1, Math.floor(floor)));
+    const fy = 0.28 + f * OFFICE_FLOOR_HEIGHT + 1.0;
+    this.flyTo(
+      new THREE.Vector3(OFFICE_CENTER.x + 6.4, fy + 2.6, OFFICE_CENTER.z + 9.8),
+      new THREE.Vector3(OFFICE_CENTER.x, fy, OFFICE_CENTER.z),
+    );
+  }
+
   focusMinions() {
     this.flyTo(MINION_TOWNSHIP_CAM_POS, MINION_TOWNSHIP_CAM_TARGET);
+  }
+
+  focusBots() {
+    this.flyTo(BOT_COLONY_CAM_POS, BOT_COLONY_CAM_TARGET);
   }
 
   focusMaster() {
@@ -561,10 +607,18 @@ export class VillageEngine {
     this.currentPhase = phase;
     this.currentHour = hour;
     const p = ENVIRONMENT_PALETTES[phase];
-    this.scene.background = new THREE.Color(p.sky);
-    if (this.scene.fog instanceof THREE.Fog) {
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.setHex(p.sky);
+    } else {
+      this.scene.background = new THREE.Color(p.sky);
+    }
+    if (this.scene.fog instanceof THREE.FogExp2) {
+      this.scene.fog.color.setHex(p.fog);
+      this.scene.fog.density = p.isDarkSky ? 0.0088 : 0.0068;
+    } else if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.color.setHex(p.fog);
     }
+    this.renderer.toneMappingExposure = p.isDarkSky ? 1.15 : 1.06;
     this.hemiLight.color.setHex(p.hemiSky);
     this.hemiLight.groundColor.setHex(p.hemiGround);
     this.hemiLight.intensity = p.hemiIntensity;
@@ -578,13 +632,27 @@ export class VillageEngine {
     this.propRegistry.notifyEnvironment(phase, hour);
     this.audio.setPhase(phase);
 
-    // Refresh home window & glow spill intensities for the new sky phase
+    // Refresh home windows & actor nameplates/meal badges for the new sky phase
+    const plateTheme = p.isDarkSky ? 'dark' : 'light';
+    const activeIds = new Set<string>();
+    for (const pkt of Object.values(this.snapshot.activePackets)) {
+      activeIds.add(pkt.from);
+      activeIds.add(pkt.to);
+    }
     for (const agent of this.snapshot.agents) {
       const awake =
         agent.status === 'online' ||
         agent.status === 'working' ||
         agent.status === 'input_required';
       this.homes.get(agent.id)?.setAwake(awake, phase);
+      this.actors.get(agent.id)?.syncState({
+        status: agent.status,
+        isPacketActive: activeIds.has(agent.id),
+        hasHitl: this.snapshot.pendingAgentIds.has(agent.id),
+        label: agent.name,
+        theme: plateTheme,
+        phase,
+      });
     }
     this.renderSingleFrame();
   }
@@ -690,9 +758,21 @@ export class VillageEngine {
     this.persistStoryNow();
   };
 
+  private onContextLost = (ev: Event) => {
+    ev.preventDefault();
+    this.contextLost = true;
+    this.evaluateLoopState();
+  };
+
+  private onContextRestored = () => {
+    this.contextLost = false;
+    this.evaluateLoopState();
+    this.renderSingleFrame();
+  };
+
   private evaluateLoopState() {
     if (this.disposed) return;
-    const shouldRun = !this.paused && !document.hidden && this.inViewport;
+    const shouldRun = !this.paused && !this.contextLost && !document.hidden && this.inViewport;
     if (shouldRun && this.rafId === null) {
       this.lastFrameTs = performance.now();
       this.rafId = requestAnimationFrame(this.tick);
@@ -788,9 +868,9 @@ export class VillageEngine {
       this.lastOrbitTs = now;
     }
 
-    // Keep camera target cleanly inside valley bounds & above ground
-    this.controls.target.x = Math.max(-52, Math.min(52, this.controls.target.x));
-    this.controls.target.z = Math.max(-36, Math.min(34, this.controls.target.z));
+    // Keep camera target cleanly inside expanded valley bounds & above ground
+    this.controls.target.x = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, this.controls.target.x));
+    this.controls.target.z = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, this.controls.target.z));
     this.controls.target.y = Math.max(0.2, Math.min(6.0, this.controls.target.y));
 
     this.controls.update();
@@ -831,8 +911,13 @@ export class VillageEngine {
     this.workshop?.update(dt, this.elapsed);
 
     if (this.hoverRing.visible) {
-      const pulse = 1 + Math.sin(this.elapsed * 5.0) * 0.06;
+      const pulse = this.hoverRingBaseScale * (1 + Math.sin(this.elapsed * 5.0) * 0.06);
       this.hoverRing.scale.set(pulse, pulse, 1);
+    }
+
+    if (now - this.lastRebalanceTs > 5000) {
+      this.lastRebalanceTs = now;
+      this.vehicleManager.rebalanceIdleVehicles(this.elapsed);
     }
 
     this.packetTrails.update(this.elapsed, this.snapshot.activePackets, (id) => {
@@ -840,7 +925,49 @@ export class VillageEngine {
       return actor ? actor.currentPosition : null;
     });
 
-    this.office.update(dt, this.elapsed, workingCount, this.packetTrails.hasActivePackets);
+    const liftRiders: AgentActor[] = [];
+    let minionGateOpen = false;
+    let botGateOpen = false;
+    for (const actor of this.actors.values()) {
+      if (!actor.mesh.group.visible) continue;
+      const p = actor.currentPosition;
+      if (
+        Math.hypot(p.x - OFFICE_ELEVATOR_POS.x, p.z - OFFICE_ELEVATOR_POS.z) < 0.6 &&
+        p.y >= 0.24
+      ) {
+        liftRiders.push(actor);
+      }
+      if (!minionGateOpen && Math.hypot(p.x - MINION_GATE_X, p.z - 10.0) < 2.6) {
+        minionGateOpen = true;
+      }
+      if (!botGateOpen && Math.hypot(p.x - BOT_GATE_X, p.z - 10.0) < 2.6) {
+        botGateOpen = true;
+      }
+    }
+    let activeLiftY: number | null = null;
+    if (liftRiders.length > 0) {
+      const lead = liftRiders.find((r) => r.isMoving) ?? liftRiders[0];
+      activeLiftY = lead.currentPosition.y;
+      if (liftRiders.length > 1) {
+        liftRiders.forEach((rider, idx) => {
+          const offsetX = idx % 2 === 0 ? -0.16 : 0.16;
+          rider.mesh.group.position.set(
+            OFFICE_ELEVATOR_POS.x + offsetX,
+            activeLiftY!,
+            OFFICE_ELEVATOR_POS.z,
+          );
+        });
+      }
+    }
+    this.communityProp.setSecurityGateOpen(minionGateOpen, botGateOpen);
+
+    this.office.update(
+      dt,
+      this.elapsed,
+      workingCount,
+      this.packetTrails.hasActivePackets,
+      activeLiftY,
+    );
     this.propRegistry.update(dt, this.elapsed, this.snapshot);
 
     if (now - this.lastPersistTs > 3000) {
@@ -902,6 +1029,7 @@ export class VillageEngine {
     }
     if (hit.type === 'office') {
       this.hoverRing.position.set(OFFICE_CENTER.x, 0.16, OFFICE_CENTER.z);
+      this.hoverRingBaseScale = 3.2;
       this.hoverRing.scale.set(3.2, 3.2, 1);
       this.hoverRing.visible = true;
       return;
@@ -911,10 +1039,12 @@ export class VillageEngine {
       const home = this.homes.get(hit.id);
       if (actor && actor.mesh.group.visible) {
         this.hoverRing.position.set(actor.currentPosition.x, 0.09, actor.currentPosition.z);
+        this.hoverRingBaseScale = 0.85;
         this.hoverRing.scale.set(0.85, 0.85, 1);
         this.hoverRing.visible = true;
       } else if (home) {
         this.hoverRing.position.set(home.group.position.x, 0.09, home.group.position.z);
+        this.hoverRingBaseScale = 1.65;
         this.hoverRing.scale.set(1.65, 1.65, 1);
         this.hoverRing.visible = true;
       }
@@ -926,6 +1056,7 @@ export class VillageEngine {
         0.09,
         this.workshop.group.position.z,
       );
+      this.hoverRingBaseScale = 2.1;
       this.hoverRing.scale.set(2.1, 2.1, 1);
       this.hoverRing.visible = true;
       return;
@@ -951,7 +1082,23 @@ export class VillageEngine {
       let obj: THREE.Object3D | null = h.object;
       while (obj) {
         if (obj.userData?.hit) {
-          return obj.userData.hit as RaycastHit;
+          const hit = obj.userData.hit as RaycastHit;
+          if (hit.type === 'office') {
+            const counts = [0, 0, 0, 0];
+            for (const actor of this.actors.values()) {
+              if (!actor.mesh.group.visible) continue;
+              const p = actor.currentPosition;
+              if (isInsideOffice(p)) {
+                const fl = Math.max(0, Math.min(3, Math.round((p.y - 0.28) / OFFICE_FLOOR_HEIGHT)));
+                counts[fl]++;
+              }
+            }
+            return {
+              ...hit,
+              subtitle: `G:${counts[0]} Minions · 1F:${counts[1]} Bots · 2F:${counts[2]} Café/Play · 3F:${counts[3]} Master`,
+            };
+          }
+          return hit;
         }
         obj = obj.parent;
       }
@@ -1013,6 +1160,7 @@ export class VillageEngine {
   }
 
   private onKeyDown = (ev: KeyboardEvent) => {
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
     const tag = (ev.target as HTMLElement | null)?.tagName;
     if (tag === 'INPUT' || tag === 'TEXTAREA' || (ev.target as HTMLElement | null)?.isContentEditable) {
       return;
@@ -1054,9 +1202,9 @@ export class VillageEngine {
     const pt = this.pickGroundPoint(ev);
     if (pt) {
       const target = new THREE.Vector3(
-        Math.max(-48, Math.min(48, pt.x)),
+        Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, pt.x)),
         Math.max(0.6, Math.min(2.5, pt.y + 0.6)),
-        Math.max(-32, Math.min(30, pt.z)),
+        Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, pt.z)),
       );
       const offset = this.camera.position.clone().sub(this.controls.target);
       const desiredDist = Math.min(Math.max(offset.length(), 8.5), 14.5);
@@ -1115,6 +1263,8 @@ export class VillageEngine {
     dom.removeEventListener('pointermove', this.onPointerMove);
     dom.removeEventListener('pointerleave', this.onPointerLeave);
     dom.removeEventListener('dblclick', this.onDoubleClick);
+    dom.removeEventListener('webglcontextlost', this.onContextLost);
+    dom.removeEventListener('webglcontextrestored', this.onContextRestored);
 
     this.controls.removeEventListener('start', this.onOrbitStart);
     this.controls.removeEventListener('change', this.onOrbitChange);
@@ -1133,6 +1283,8 @@ export class VillageEngine {
     this.packetTrails.dispose();
     this.propRegistry.dispose();
     this.audio.dispose();
+    disposeSharedHomeGeometries();
+    disposeActivityBubbleTextures();
     disposeSharedTextures();
 
     this.renderer.dispose();

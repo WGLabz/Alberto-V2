@@ -44,10 +44,10 @@ const lastClickedAgentId = ref<string | null>(null);
 const soundEnabled = ref(false);
 const minimap = ref<MinimapState | null>(null);
 
-const MINIMAP_MIN_X = -42;
-const MINIMAP_MAX_X = 42;
-const MINIMAP_MIN_Z = -24;
-const MINIMAP_MAX_Z = 28;
+const MINIMAP_MIN_X = -52;
+const MINIMAP_MAX_X = 60;
+const MINIMAP_MIN_Z = -26;
+const MINIMAP_MAX_Z = 42;
 
 function mapX(x: number): number {
   return ((x - MINIMAP_MIN_X) / (MINIMAP_MAX_X - MINIMAP_MIN_X)) * 160;
@@ -80,7 +80,10 @@ let mountToken = 0;
 function isWebGLSupported(): boolean {
   try {
     const c = document.createElement('canvas');
-    return Boolean(c.getContext('webgl2') || c.getContext('webgl'));
+    const gl = c.getContext('webgl2') || c.getContext('webgl');
+    if (!gl) return false;
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return true;
   } catch {
     return false;
   }
@@ -116,6 +119,8 @@ function handleHitSelect(hit: RaycastHit) {
     engine?.focusOffice();
   } else if (hit.id === 'minion-township') {
     engine?.focusMinions();
+  } else if (hit.id === 'bot-colony') {
+    engine?.focusBots();
   }
 }
 
@@ -165,7 +170,17 @@ async function mountEngine() {
       onSelect: handleHitSelect,
       onDoubleClick: handleHitDoubleClick,
       onHover: (hit, x, y) => {
-        hoverTooltip.value = hit ? { hit, x, y } : null;
+        if (!hit || !canvasHost.value) {
+          hoverTooltip.value = null;
+          return;
+        }
+        const maxX = Math.max(12, canvasHost.value.clientWidth - 236);
+        const maxY = Math.max(48, canvasHost.value.clientHeight - 76);
+        hoverTooltip.value = {
+          hit,
+          x: Math.min(Math.max(0, x), maxX),
+          y: Math.min(Math.max(24, y), maxY),
+        };
       },
       onFollowChange: (id) => {
         followingAgentId.value = id;
@@ -219,8 +234,16 @@ function focusOffice() {
   engine?.focusOffice();
 }
 
+function focusOfficeFloor(floor: number) {
+  engine?.focusOfficeFloor(floor);
+}
+
 function focusMinions() {
   engine?.focusMinions();
+}
+
+function focusBots() {
+  engine?.focusBots();
 }
 
 function focusMaster() {
@@ -343,7 +366,7 @@ onUnmounted(() => {
     <!-- Top-Left HQ HUD Badge -->
     <div class="hud-badge mono" aria-hidden="true">
       <span class="hud-radar" :class="{ paused: !show3D || paused }" />
-      <span>ALBERTO HQ · 3D VILLAGE</span>
+      <span>ALBERTO HQ · CYBER CITY</span>
     </div>
 
     <!-- Top-Right Telemetry & On-Demand Controls -->
@@ -408,6 +431,15 @@ onUnmounted(() => {
       <button type="button" class="hud-btn" title="Focus Office Campus HQ (default)" @click="focusOffice">
         Office
       </button>
+      <span class="floor-group" aria-label="Office floor quick focus">
+        <button type="button" class="hud-btn floor-btn" title="Ground Floor · Minions" @click="focusOfficeFloor(0)">G</button>
+        <button type="button" class="hud-btn floor-btn" title="1st Floor · Bots" @click="focusOfficeFloor(1)">1F</button>
+        <button type="button" class="hud-btn floor-btn" title="2nd Floor · Office Café & Play" @click="focusOfficeFloor(2)">2F</button>
+        <button type="button" class="hud-btn floor-btn" title="3rd Floor · Master Penthouse" @click="focusOfficeFloor(3)">3F</button>
+      </span>
+      <button type="button" class="hud-btn" title="Focus South-East Bot Colony (20+ plots)" @click="focusBots">
+        Bots
+      </button>
       <button type="button" class="hud-btn" title="Focus Minion Township quarter" @click="focusMinions">
         Minions
       </button>
@@ -454,7 +486,7 @@ onUnmounted(() => {
       title="Click anywhere on radar to fly camera there"
     >
       <div class="minimap-head mono">
-        <span>TOWN RADAR</span>
+        <span>CYBER CITY RADAR</span>
         <span
           class="compass-n"
           :style="{ transform: `rotate(${(-minimap.cameraYaw * 180) / Math.PI}deg)` }"
@@ -467,32 +499,35 @@ onUnmounted(() => {
         class="minimap-svg"
         viewBox="0 0 160 100"
         role="img"
-        aria-label="Interactive village mini-map"
+        aria-label="Interactive Cyber City mini-map"
         @click="onMinimapClick"
       >
         <!-- Main roads -->
-        <line :x1="mapX(-40)" :y1="mapZ(0)" :x2="mapX(40)" :y2="mapZ(0)" class="mm-road" stroke-width="3.5" />
-        <line :x1="mapX(-26)" :y1="mapZ(-8.2)" :x2="mapX(26)" :y2="mapZ(-8.2)" class="mm-road" stroke-width="2" />
+        <line :x1="mapX(-50)" :y1="mapZ(0)" :x2="mapX(58)" :y2="mapZ(0)" class="mm-road" stroke-width="3.5" />
+        <line :x1="mapX(-32)" :y1="mapZ(-8.2)" :x2="mapX(40)" :y2="mapZ(-8.2)" class="mm-road" stroke-width="2" />
         <line :x1="mapX(-14.2)" :y1="mapZ(-8.2)" :x2="mapX(-14.2)" :y2="mapZ(8.6)" class="mm-road" stroke-width="2" />
         <line :x1="mapX(13.2)" :y1="mapZ(-8.2)" :x2="mapX(13.2)" :y2="mapZ(8.6)" class="mm-road" stroke-width="2" />
-        <line :x1="mapX(-14.2)" :y1="mapZ(8.6)" :x2="mapX(13.2)" :y2="mapZ(8.6)" class="mm-road" stroke-width="2" />
+        <line :x1="mapX(38.0)" :y1="mapZ(-8.2)" :x2="mapX(38.0)" :y2="mapZ(10.0)" class="mm-road" stroke-width="2" />
+        <line :x1="mapX(-14.2)" :y1="mapZ(8.6)" :x2="mapX(50.0)" :y2="mapZ(8.6)" class="mm-road" stroke-width="2" />
         <!-- Key zones -->
         <rect :x="mapX(21.0)" :y="mapZ(-6.8)" :width="mapX(28.0) - mapX(21.0)" :height="mapZ(-2.0) - mapZ(-6.8)" class="mm-office" rx="1.5" />
         <rect :x="mapX(-16.0)" :y="mapZ(10.0)" :width="mapX(12.0) - mapX(-16.0)" :height="mapZ(25.0) - mapZ(10.0)" class="mm-minions" rx="2" />
+        <rect :x="mapX(26.0)" :y="mapZ(10.0)" :width="mapX(50.0) - mapX(26.0)" :height="mapZ(27.0) - mapZ(10.0)" class="mm-bots" rx="2" />
         <circle :cx="mapX(9.4)" :cy="mapZ(4.4)" r="2.2" class="mm-venue" />
         <circle :cx="mapX(-20.2)" :cy="mapZ(5.6)" r="2.2" class="mm-venue" />
         <circle :cx="mapX(21.2)" :cy="mapZ(5.2)" r="2.2" class="mm-pool" />
-        <!-- Live agent dots -->
+        <!-- Live agent dots (click any dot to follow that agent) -->
         <circle
           v-for="a in minimap.agents"
           :key="a.id"
           :cx="mapX(a.x)"
           :cy="mapZ(a.z)"
-          :r="a.kind === 'master' ? 3.2 : 2.3"
+          :r="a.kind === 'master' ? 3.5 : 2.6"
           class="mm-agent"
-          :class="a.status"
+          :class="[a.status, { followed: followingAgentId === a.id }]"
+          @click.stop="toggleFollowAgent(a.id)"
         >
-          <title>{{ a.name }} ({{ a.status }})</title>
+          <title>{{ a.name }} ({{ a.status }}) · Click to follow</title>
         </circle>
         <!-- Current camera focus reticle -->
         <circle :cx="mapX(minimap.cameraTarget.x)" :cy="mapZ(minimap.cameraTarget.z)" r="4.5" class="mm-cam" />
@@ -650,7 +685,8 @@ onUnmounted(() => {
   gap: 2px;
   padding: 6px 10px;
   border-radius: var(--radius-sm);
-  background: var(--bg-surface);
+  background: color-mix(in srgb, var(--bg-surface) 88%, transparent);
+  backdrop-filter: blur(10px);
   border: 1px solid var(--accent-primary);
   box-shadow: var(--shadow-md);
   font-size: 12px;
@@ -745,18 +781,33 @@ onUnmounted(() => {
   padding: 3px 8px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
-  background: var(--bg-elevated);
+  background: color-mix(in srgb, var(--bg-elevated) 88%, transparent);
   color: var(--text-primary);
   font-size: 11px;
+  font-weight: 500;
   cursor: pointer;
+  transition: border-color var(--transition-fast), background var(--transition-fast), transform 120ms ease;
 }
 .hud-btn:hover {
   border-color: var(--accent-primary);
+  background: var(--bg-elevated);
+}
+.hud-btn:active {
+  transform: translateY(1px);
 }
 .hud-btn.primary {
   background: var(--accent-primary);
   border-color: var(--accent-primary);
-  color: #ffffff;
+  color: var(--bg-canvas);
+}
+.floor-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.floor-btn {
+  padding: 3px 5px;
+  font-size: 10px;
 }
 .tool-shed-hud {
   position: absolute;
@@ -769,7 +820,8 @@ onUnmounted(() => {
   padding: 6px 10px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
+  background: color-mix(in srgb, var(--bg-surface) 84%, transparent);
+  backdrop-filter: blur(10px);
   color: var(--text-secondary);
   font-size: 11px;
   text-decoration: none;
@@ -783,7 +835,7 @@ onUnmounted(() => {
 .tool-shed-hud.sparking {
   border-color: var(--status-working);
   color: var(--text-primary);
-  box-shadow: 0 0 14px rgba(56, 189, 248, 0.55);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--status-working) 55%, transparent);
 }
 .minimap-card {
   position: absolute;
@@ -791,11 +843,12 @@ onUnmounted(() => {
   right: var(--space-3);
   z-index: 10;
   width: 168px;
-  padding: 5px;
+  padding: 6px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-sm);
+  background: color-mix(in srgb, var(--bg-surface) 84%, transparent);
+  backdrop-filter: blur(10px);
+  box-shadow: var(--shadow-md);
 }
 .minimap-head {
   display: flex;
@@ -826,18 +879,24 @@ onUnmounted(() => {
   stroke-linecap: round;
 }
 .mm-office {
-  fill: rgba(56, 189, 248, 0.28);
+  fill: color-mix(in srgb, var(--status-working) 28%, transparent);
   stroke: var(--status-working);
   stroke-width: 1;
 }
 .mm-minions {
-  fill: rgba(168, 85, 247, 0.22);
-  stroke: #a855f7;
+  fill: color-mix(in srgb, var(--accent-secondary, var(--accent-primary)) 22%, transparent);
+  stroke: var(--accent-secondary, var(--accent-primary));
   stroke-width: 1;
 }
-.mm-venue { fill: #f59e0b; }
-.mm-pool { fill: #38bdf8; }
-.mm-agent { stroke: var(--bg-canvas); stroke-width: 0.8; }
+.mm-bots {
+  fill: color-mix(in srgb, var(--status-working) 20%, transparent);
+  stroke: var(--status-working);
+  stroke-width: 1;
+}
+.mm-venue { fill: var(--status-approval); }
+.mm-pool { fill: var(--status-working); }
+.mm-agent { stroke: var(--bg-canvas); stroke-width: 0.8; cursor: pointer; }
+.mm-agent.followed { stroke: var(--accent-primary); stroke-width: 1.5; }
 .mm-agent.online { fill: var(--status-online); }
 .mm-agent.working { fill: var(--status-working); }
 .mm-agent.input_required { fill: var(--status-approval); }
