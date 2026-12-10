@@ -30,9 +30,11 @@ abstract class AuthCredentialStorage {
   Future<String?> readRefreshToken();
   Future<String?> readSessionId();
   Future<WebUiSettings> readWebUiSettings();
+  Future<String?> readThemeMode();
 
   Future<void> saveBaseUrl(String baseUrl);
   Future<void> saveWebUiSettings(WebUiSettings settings);
+  Future<void> saveThemeMode(String mode);
 
   Future<void> saveSession({
     required String baseUrl,
@@ -57,6 +59,7 @@ class SecureAuthStorage implements AuthCredentialStorage {
   static const _kSessionId = 'alberto_session_id';
   static const _kWebUiPort = 'alberto_web_ui_port';
   static const _kWebUiSameOrigin = 'alberto_web_ui_same_origin';
+  static const _kThemeMode = 'alberto_theme_mode';
 
   final FlutterSecureStorage _storage;
 
@@ -80,6 +83,9 @@ class SecureAuthStorage implements AuthCredentialStorage {
   }
 
   @override
+  Future<String?> readThemeMode() => _storage.read(key: _kThemeMode);
+
+  @override
   Future<void> saveBaseUrl(String baseUrl) => _storage.write(key: _kBaseUrl, value: baseUrl);
 
   @override
@@ -89,6 +95,9 @@ class SecureAuthStorage implements AuthCredentialStorage {
       _storage.write(key: _kWebUiSameOrigin, value: settings.sameOrigin.toString()),
     ]);
   }
+
+  @override
+  Future<void> saveThemeMode(String mode) => _storage.write(key: _kThemeMode, value: mode);
 
   @override
   Future<void> saveSession({
@@ -121,6 +130,7 @@ class InMemoryAuthStorage implements AuthCredentialStorage {
   String? _refresh;
   String? _sessionId;
   WebUiSettings _webUi = const WebUiSettings();
+  String? _themeMode;
 
   @override
   Future<String?> readBaseUrl() async => _baseUrl;
@@ -138,10 +148,16 @@ class InMemoryAuthStorage implements AuthCredentialStorage {
   Future<WebUiSettings> readWebUiSettings() async => _webUi;
 
   @override
+  Future<String?> readThemeMode() async => _themeMode;
+
+  @override
   Future<void> saveBaseUrl(String baseUrl) async => _baseUrl = baseUrl;
 
   @override
   Future<void> saveWebUiSettings(WebUiSettings settings) async => _webUi = settings;
+
+  @override
+  Future<void> saveThemeMode(String mode) async => _themeMode = mode;
 
   @override
   Future<void> saveSession({

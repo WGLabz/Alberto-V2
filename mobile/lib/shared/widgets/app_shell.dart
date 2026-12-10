@@ -23,7 +23,6 @@ class AppShell extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final session = ref.watch(sessionProvider);
-    final themeMode = ref.watch(themeModeProvider);
     final c = context.albertoColors;
     final pendingCount = session.pendingApprovals.length;
 
@@ -33,19 +32,6 @@ class AppShell extends ConsumerWidget {
           'Alberto v2',
           style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
         ),
-        actions: [
-          IconButton(
-            tooltip: 'Toggle Light/Dark theme',
-            icon: Icon(
-              themeMode == ThemeMode.dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
-              size: 19,
-            ),
-            onPressed: () {
-              ref.read(themeModeProvider.notifier).state =
-                  themeMode == ThemeMode.dark ? ThemeMode.light : ThemeMode.dark;
-            },
-          ),
-        ],
       ),
       body: child,
       bottomNavigationBar: NavigationBar(

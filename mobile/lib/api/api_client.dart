@@ -196,6 +196,13 @@ class AlbertoApiClient {
     return BootstrapSnapshot.fromJson(resp.data ?? const {});
   }
 
+  /// Full agent roster (master + bots + minions) with live status & active model_name.
+  Future<List<AgentSummary>> fetchAgents() async {
+    final resp = await _dio.get<Map<String, dynamic>>('/api/v1/agents');
+    final items = (resp.data?['items'] as List<dynamic>? ?? const []);
+    return items.whereType<Map<String, dynamic>>().map(AgentSummary.fromJson).toList();
+  }
+
   Future<List<LlmEndpointItem>> listLlmEndpoints() async {
     final resp = await _dio.get<Map<String, dynamic>>('/api/v1/llm-endpoints');
     final items = (resp.data?['items'] as List<dynamic>? ?? const []);

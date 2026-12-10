@@ -22,7 +22,40 @@ final villageWsProvider = Provider<VillageWsClient>((ref) {
   return ws;
 });
 
-final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.dark);
+class ThemeModeNotifier extends StateNotifier<ThemeMode> {
+  ThemeModeNotifier(this._storage) : super(ThemeMode.system) {
+    _hydrate();
+  }
+
+  final AuthCredentialStorage _storage;
+
+  Future<void> _hydrate() async {
+    final saved = await _storage.readThemeMode();
+    if (!mounted) return;
+    switch (saved) {
+      case 'light':
+        state = ThemeMode.light;
+      case 'dark':
+        state = ThemeMode.dark;
+      default:
+        state = ThemeMode.system;
+    }
+  }
+
+  Future<void> setThemeMode(ThemeMode mode) async {
+    state = mode;
+    final raw = switch (mode) {
+      ThemeMode.light => 'light',
+      ThemeMode.dark => 'dark',
+      ThemeMode.system => 'system',
+    };
+    await _storage.saveThemeMode(raw);
+  }
+}
+
+final themeModeProvider = StateNotifierProvider<ThemeModeNotifier, ThemeMode>(
+  (ref) => ThemeModeNotifier(ref.watch(authStorageProvider)),
+);
 
 class AppSessionState {
   const AppSessionState({
@@ -171,8 +204,15 @@ class SessionController extends StateNotifier<AppSessionState> {
       final snap = await _api.fetchBootstrap(
         sinceEventId: state.latestEventId > 0 ? state.latestEventId : null,
       );
+      List<AgentSummary> agents = snap.agents;
+      try {
+        final full = await _api.fetchAgents();
+        if (full.isNotEmpty) agents = full;
+      } catch (_) {
+        // Fallback to bootstrap specialist list if /agents is unavailable.
+      }
       state = state.copyWith(
-        agents: snap.agents,
+        agents: agents,
         pendingApprovals: snap.pendingApprovals,
         latestEventId: snap.latestEventId,
         clearError: true,

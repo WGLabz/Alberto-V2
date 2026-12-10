@@ -57,6 +57,11 @@ class ChatController extends StateNotifier<ChatState> {
     state = ChatState(agentId: agentId);
   }
 
+  void newChat() {
+    if (state.streaming) return;
+    state = ChatState(agentId: state.agentId);
+  }
+
   Future<void> sendMessage(
     String text, {
     List<String> attachmentIds = const [],
@@ -64,16 +69,19 @@ class ChatController extends StateNotifier<ChatState> {
     final trimmed = text.trim();
     if (trimmed.isEmpty || state.streaming) return;
 
+    final now = DateTime.now();
     final userMsg = ChatMessageItem(
-      id: 'local_u_${DateTime.now().millisecondsSinceEpoch}',
+      id: 'local_u_${now.millisecondsSinceEpoch}',
       role: 'user',
       content: trimmed,
+      createdAt: now.toIso8601String(),
     );
-    final assistantId = 'local_a_${DateTime.now().millisecondsSinceEpoch}';
+    final assistantId = 'local_a_${now.millisecondsSinceEpoch}';
     final placeholder = ChatMessageItem(
       id: assistantId,
       role: 'assistant',
       content: '',
+      createdAt: now.toIso8601String(),
       streaming: true,
     );
 

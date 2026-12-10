@@ -48,17 +48,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         const SurfaceCard(child: ServerSettingsCard()),
         const SizedBox(height: AlbertoSpacing.s2),
         SurfaceCard(
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text('Appearance', style: TextStyle(fontWeight: FontWeight.w600)),
-              SegmentedButton<ThemeMode>(
-                segments: const [
-                  ButtonSegment(value: ThemeMode.dark, label: Text('Dark')),
-                  ButtonSegment(value: ThemeMode.light, label: Text('Light')),
-                ],
-                selected: {themeMode},
-                onSelectionChanged: (v) => ref.read(themeModeProvider.notifier).state = v.first,
+              const SizedBox(height: AlbertoSpacing.s2),
+              SizedBox(
+                width: double.infinity,
+                child: SegmentedButton<ThemeMode>(
+                  segments: const [
+                    ButtonSegment(value: ThemeMode.system, label: Text('System')),
+                    ButtonSegment(value: ThemeMode.light, label: Text('Light')),
+                    ButtonSegment(value: ThemeMode.dark, label: Text('Dark')),
+                  ],
+                  selected: {themeMode},
+                  onSelectionChanged: (v) =>
+                      ref.read(themeModeProvider.notifier).setThemeMode(v.first),
+                ),
               ),
             ],
           ),

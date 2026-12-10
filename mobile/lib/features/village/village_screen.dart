@@ -5,13 +5,29 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../../api/auth_storage.dart';
 import '../../shared/providers/session_provider.dart';
 import '../../shared/theme.dart';
+import '../chat/chat_screen.dart';
+
+/// Persists whether the 3D Village top pane and bottom Chat pane are visible across tab switches.
+final villageShow3dProvider = StateProvider<bool>((ref) => true);
+final villageShowChatProvider = StateProvider<bool>((ref) => true);
 
 /// The Village is rendered by the web app (`ui/src/village3d`, Three.js) inside a WebView,
 /// so mobile and web always show the exact same city with zero duplicated code.
 ///
 /// Where the web UI lives is configured in Settings ([WebUiSettings]).
 
-/// Builds `<web-ui-origin>/embed/village#access=...&refresh=...`.
+/// Web controls the phone doesn't need (native bottom pane covers chat; the rest is clutter on a
+/// small screen). Options: badge, legend, controls, camera, minimap, toolshed, chat.
+/// See `ui/src/embed/useEmbedOptions.ts`.
+const List<String> kVillageHiddenControls = [
+  'chat',
+  'badge',
+  'camera',
+  'minimap',
+  'toolshed',
+];
+
+/// Builds `<web-ui-origin>/embed/village?hide=...#access=...&refresh=...`.
 /// Tokens go in the fragment so they are never sent to the server or logged.
 Uri buildVillageEmbedUri({
   required String hubBaseUrl,
@@ -23,9 +39,15 @@ Uri buildVillageEmbedUri({
     'access': accessToken,
     if (refreshToken != null && refreshToken.isNotEmpty) 'refresh': refreshToken,
   }).query;
-  return webUi.originFor(hubBaseUrl).replace(path: '/embed/village', fragment: fragment);
+  return webUi.originFor(hubBaseUrl).replace(
+        path: '/embed/village',
+        queryParameters: {'hide': kVillageHiddenControls.join(',')},
+        fragment: fragment,
+      );
 }
 
+/// Split landing page: top half is the 3D Cyber City (collapsible/hideable to save GPU & space),
+/// bottom half is the native Butler/Bot chat.
 class VillageScreen extends ConsumerStatefulWidget {
   const VillageScreen({super.key});
 
@@ -42,7 +64,10 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _load();
+    // Theme.of(context) is not allowed inside initState; load after the first frame.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && ref.read(villageShow3dProvider)) _load();
+    });
   }
 
   @override
@@ -54,8 +79,38 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     // Lock-screen resume: reload so the web app reconnects its Village WebSocket.
-    if (state == AppLifecycleState.resumed && _controller != null) {
+    if (state == AppLifecycleState.resumed &&
+        ref.read(villageShow3dProvider) &&
+        _controller != null) {
       _controller!.reload();
+    }
+  }
+
+  void _toggle3d() {
+    final next = !ref.read(villageShow3dProvider);
+    ref.read(villageShow3dProvider.notifier).state = next;
+    if (next) {
+      _load();
+    } else {
+      // Never leave both panes hidden at once.
+      if (!ref.read(villageShowChatProvider)) {
+        ref.read(villageShowChatProvider.notifier).state = true;
+      }
+      setState(() {
+        _controller = null;
+        _loading = false;
+        _error = null;
+      });
+    }
+  }
+
+  void _toggleChat() {
+    final next = !ref.read(villageShowChatProvider);
+    ref.read(villageShowChatProvider.notifier).state = next;
+    // Never leave both panes hidden at once.
+    if (!next && !ref.read(villageShow3dProvider)) {
+      ref.read(villageShow3dProvider.notifier).state = true;
+      _load();
     }
   }
 
@@ -70,6 +125,7 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
     final access = await storage.readAccessToken();
     final refresh = await storage.readRefreshToken();
     final webUi = await storage.readWebUiSettings();
+    if (!mounted) return;
     if (base == null || access == null) {
       setState(() {
         _loading = false;
@@ -109,18 +165,21 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
     if (mounted) setState(() => _controller = controller);
   }
 
-  @override
-  Widget build(BuildContext context) {
+  Widget _buildVillagePane(AlbertoColors c) {
     if (_error != null) {
       return Center(
         child: Padding(
-          padding: const EdgeInsets.all(24),
+          padding: const EdgeInsets.all(16),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(_error!, textAlign: TextAlign.center),
-              const SizedBox(height: 16),
-              FilledButton(onPressed: _load, child: const Text('Retry')),
+              Text(
+                _error!,
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: c.textSecondary),
+              ),
+              const SizedBox(height: 10),
+              FilledButton.tonal(onPressed: _load, child: const Text('Retry')),
             ],
           ),
         ),
@@ -130,6 +189,98 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
       children: [
         if (_controller != null) WebViewWidget(controller: _controller!),
         if (_loading) const Center(child: CircularProgressIndicator()),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final show3d = ref.watch(villageShow3dProvider);
+    final showChat = ref.watch(villageShowChatProvider);
+    final c = context.albertoColors;
+
+    return Column(
+      children: [
+        if (show3d)
+          Expanded(
+            flex: 1,
+            child: _buildVillagePane(c),
+          ),
+        Container(
+          height: 34,
+          padding: const EdgeInsets.symmetric(horizontal: AlbertoSpacing.s3),
+          decoration: BoxDecoration(
+            color: c.bgSurface,
+            border: Border(
+              top: show3d ? BorderSide(color: c.borderSubtle) : BorderSide.none,
+              bottom: showChat ? BorderSide(color: c.borderSubtle) : BorderSide.none,
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                Icons.location_city_outlined,
+                size: 14,
+                color: c.textSecondary,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                show3d ? '3D Village' : '3D hidden',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: c.textSecondary,
+                ),
+              ),
+              const Spacer(),
+              if (show3d)
+                IconButton(
+                  tooltip: 'Reload 3D Village',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                  icon: Icon(Icons.refresh, size: 16, color: c.textSecondary),
+                  onPressed: _load,
+                ),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  minimumSize: const Size(0, 28),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: _toggle3d,
+                icon: Icon(
+                  show3d ? Icons.visibility_off_outlined : Icons.visibility_outlined,
+                  size: 14,
+                ),
+                label: Text(
+                  show3d ? 'Hide 3D' : 'Show 3D',
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+              ),
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  minimumSize: const Size(0, 28),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: _toggleChat,
+                icon: Icon(
+                  showChat ? Icons.chat_bubble_outline : Icons.chat_bubble,
+                  size: 14,
+                ),
+                label: Text(
+                  showChat ? 'Hide Chat' : 'Show Chat',
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (showChat)
+          const Expanded(
+            flex: 1,
+            child: ChatScreen(),
+          ),
       ],
     );
   }
