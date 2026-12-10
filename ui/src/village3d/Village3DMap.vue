@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { Box, Eye, EyeOff, Pause, Play, RotateCcw, Sun, Volume2, VolumeX, Wrench } from 'lucide-vue-next';
 import { useUiStore } from '@/stores/ui';
+import { embedHiddenParts } from '@/embed/useEmbedOptions';
 import { useVillageWs, type ActivePacket, type VillageAgent } from '@/composables/useVillageWs';
 import type { HelperSummary, RaycastHit, SkyMode, VillageWorldSnapshot } from './types';
 import type { MinimapState, VillageEngine } from './engine/VillageEngine';
@@ -290,10 +291,13 @@ onMounted(() => {
 onUnmounted(() => {
   teardownEngine();
 });
+
+// Optional controls hidden via ?hide=… (mobile WebView embed); empty on the normal dashboard.
+const embedHide = embedHiddenParts().join(' ');
 </script>
 
 <template>
-  <div class="village-3d-wrap">
+  <div class="village-3d-wrap" :data-hide="embedHide || undefined">
     <!-- 3D WebGL Canvas (only mounted & rendering when show3D is true) -->
     <div
       v-if="show3D && !webglError"
@@ -907,5 +911,14 @@ onUnmounted(() => {
   stroke: var(--accent-primary);
   stroke-width: 1.3;
   stroke-dasharray: 2 2;
+}
+/* Embed mode (?hide=...) — see src/embed/useEmbedOptions.ts */
+[data-hide~='badge'] .hud-badge,
+[data-hide~='legend'] .legend-bar .leg-item,
+[data-hide~='controls'] .legend-bar .hud-btn,
+[data-hide~='camera'] .cam-bar,
+[data-hide~='minimap'] .minimap-card,
+[data-hide~='toolshed'] .tool-shed-hud {
+  display: none !important;
 }
 </style>

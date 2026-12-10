@@ -10,6 +10,7 @@ import type { HelperSummary } from '@/village3d/types';
 import ChatView from '@/views/ChatView.vue';
 import { useApi } from '@/composables/useApi';
 import { useUiStore } from '@/stores/ui';
+import { embedHiddenParts } from '@/embed/useEmbedOptions';
 import { useVillageWs, type VillageAgent } from '@/composables/useVillageWs';
 
 interface LlmEndpoint {
@@ -23,6 +24,8 @@ const SPLIT_STORAGE_KEY = 'alberto_hq_split_pct_v1';
 const route = useRoute();
 const { request } = useApi();
 const ui = useUiStore();
+const hideChat = embedHiddenParts().includes('chat');
+const isEmbed = window.location.pathname.startsWith('/embed/');
 const ws = useVillageWs();
 
 const agents = ref<VillageAgent[]>([]);
@@ -230,10 +233,11 @@ onUnmounted(() => {
   <div
     ref="splitContainerEl"
     class="hq-split"
-    :class="{ dragging: draggingSplit }"
+    :class="{ dragging: draggingSplit, embed: isEmbed }"
   >
     <!-- Left Pane: Chat Workspace -->
     <div
+      v-if="!hideChat"
       class="pane chat-pane"
       :style="{ width: `${chatWidthPct}%`, flexShrink: 0 }"
     >
@@ -242,6 +246,7 @@ onUnmounted(() => {
 
     <!-- Sleek Draggable Splitter (double-click to reset) -->
     <div
+      v-if="!hideChat"
       class="splitter"
       title="Drag to resize (double-click to reset)"
       @mousedown.prevent="startDragSplit"
@@ -378,6 +383,10 @@ onUnmounted(() => {
   width: 100%;
   gap: 0;
   min-height: 0;
+}
+.hq-split.embed {
+  height: 100vh;
+  height: 100dvh;
 }
 .hq-split.dragging {
   user-select: none;
