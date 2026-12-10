@@ -408,6 +408,17 @@ const embedHide = embedHiddenParts().join(' ');
         v-if="show3D && !webglError"
         type="button"
         class="hud-btn"
+        title="Cycle sky time-of-day (Auto follows real local clock)"
+        @click="cycleSkyMode"
+      >
+        <Sun :size="12" />
+        <span>{{ skyMode === 'auto' ? 'Auto Sky' : skyMode.toUpperCase() }}</span>
+      </button>
+
+      <button
+        v-if="show3D && !webglError"
+        type="button"
+        class="hud-btn"
         title="Reset camera view"
         @click="resetCamera"
       >
@@ -417,7 +428,7 @@ const embedHide = embedHiddenParts().join(' ');
 
       <button
         type="button"
-        class="hud-btn"
+        class="hud-btn toggle-3d-btn"
         :title="show3D ? 'Hide 3D canvas (0% GPU eco mode)' : 'Show 3D Village'"
         @click="toggle3D"
       >
@@ -471,15 +482,6 @@ const embedHide = embedHiddenParts().join(' ');
               : `Follow ${activeFollowAgent.name}`
           }}
         </span>
-      </button>
-      <button
-        type="button"
-        class="hud-btn"
-        title="Cycle sky time-of-day (Auto follows real local clock)"
-        @click="cycleSkyMode"
-      >
-        <Sun :size="12" />
-        <span>{{ skyMode === 'auto' ? 'Auto Sky' : skyMode.toUpperCase() }}</span>
       </button>
     </div>
 
@@ -749,6 +751,7 @@ const embedHide = embedHiddenParts().join(' ');
   position: absolute;
   top: var(--space-3);
   right: var(--space-3);
+  max-width: calc(100% - var(--space-6));
   z-index: 10;
   display: flex;
   align-items: center;
@@ -913,6 +916,7 @@ const embedHide = embedHiddenParts().join(' ');
   stroke-dasharray: 2 2;
 }
 /* Embed mode (?hide=...) — see src/embed/useEmbedOptions.ts */
+[data-hide] .toggle-3d-btn,
 [data-hide~='badge'] .hud-badge,
 [data-hide~='legend'] .legend-bar .leg-item,
 [data-hide~='controls'] .legend-bar .hud-btn,
@@ -920,5 +924,22 @@ const embedHide = embedHiddenParts().join(' ');
 [data-hide~='minimap'] .minimap-card,
 [data-hide~='toolshed'] .tool-shed-hud {
   display: none !important;
+}
+@media (max-width: 540px) {
+  .legend-bar {
+    top: var(--space-2);
+    right: var(--space-2);
+    max-width: calc(100% - var(--space-4));
+    padding: 4px 6px;
+    gap: 4px;
+    justify-content: flex-end;
+  }
+  .legend-bar .hud-btn {
+    padding: 3px 6px;
+    font-size: 10.5px;
+  }
+  .legend-bar .leg-item {
+    font-size: 10px;
+  }
 }
 </style>
