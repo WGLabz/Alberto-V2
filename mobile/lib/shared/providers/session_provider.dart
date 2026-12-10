@@ -57,6 +57,31 @@ final themeModeProvider = StateNotifierProvider<ThemeModeNotifier, ThemeMode>(
   (ref) => ThemeModeNotifier(ref.watch(authStorageProvider)),
 );
 
+/// Persists preferred speech engine: `'device'` (default on-device STT/TTS) or `'hub'` (Whisper/Kokoro).
+class VoiceEngineNotifier extends StateNotifier<String> {
+  VoiceEngineNotifier(this._storage) : super('device') {
+    _hydrate();
+  }
+
+  final AuthCredentialStorage _storage;
+
+  Future<void> _hydrate() async {
+    final saved = await _storage.readVoiceEngine();
+    if (!mounted) return;
+    if (saved == 'hub' || saved == 'device') state = saved!;
+  }
+
+  Future<void> setEngine(String engine) async {
+    final clean = engine == 'hub' ? 'hub' : 'device';
+    state = clean;
+    await _storage.saveVoiceEngine(clean);
+  }
+}
+
+final voiceEngineProvider = StateNotifierProvider<VoiceEngineNotifier, String>(
+  (ref) => VoiceEngineNotifier(ref.watch(authStorageProvider)),
+);
+
 class AppSessionState {
   const AppSessionState({
     this.initialized = false,

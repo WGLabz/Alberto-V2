@@ -8,6 +8,8 @@ import 'package:intl/intl.dart';
 import '../../api/models.dart';
 import '../../shared/providers/session_provider.dart';
 import '../../shared/theme.dart';
+import '../voice/voice_orb_screen.dart';
+import '../voice/voice_service.dart';
 import 'chat_controller.dart';
 
 class _PendingFile {
@@ -33,6 +35,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   final _pendingAttachments = <_PendingFile>[];
   bool _hasText = false;
   bool _uploading = false;
+  bool _dictating = false;
+  String? _speakingMsgId;
 
   @override
   void initState() {
@@ -50,7 +54,92 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     _inputCtrl.removeListener(_onInputChanged);
     _inputCtrl.dispose();
     _scrollCtrl.dispose();
+    if (_dictating) {
+      ref.read(voiceServiceProvider).cancelListening();
+    }
+    if (_speakingMsgId != null) {
+      ref.read(voiceServiceProvider).stopSpeaking();
+    }
     super.dispose();
+  }
+
+  Future<void> _toggleDictation() async {
+    final voice = ref.read(voiceServiceProvider);
+    if (_dictating) {
+      await voice.stopListening();
+      if (mounted) setState(() => _dictating = false);
+      return;
+    }
+    final prefix = _inputCtrl.text.trim();
+    setState(() => _dictating = true);
+    final ok = await voice.startListening(
+      onResult: (text, isFinal) {
+        if (!mounted) return;
+        final combined = prefix.isEmpty ? text : '$prefix $text';
+        _inputCtrl.value = TextEditingValue(
+          text: combined,
+          selection: TextSelection.collapsed(offset: combined.length),
+        );
+        if (isFinal) setState(() => _dictating = false);
+      },
+      onError: (err) {
+        if (!mounted) return;
+        setState(() => _dictating = false);
+        if (!err.contains('no_match') && !err.contains('timeout')) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('Voice input error: $err')),
+          );
+        }
+      },
+      onStatus: (status) {
+        if (mounted && (status == 'notListening' || status == 'done')) {
+          setState(() => _dictating = false);
+        }
+      },
+    );
+    if (!ok && mounted) {
+      setState(() => _dictating = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Speech recognition unavailable on this device')),
+      );
+    }
+  }
+
+  Future<void> _toggleSpeakMessage(ChatMessageItem msg) async {
+    final voice = ref.read(voiceServiceProvider);
+    if (_speakingMsgId == msg.id) {
+      await voice.stopSpeaking();
+      if (mounted) setState(() => _speakingMsgId = null);
+      return;
+    }
+    setState(() => _speakingMsgId = msg.id);
+    await voice.speak(
+      msg.content,
+      onComplete: () {
+        if (mounted && _speakingMsgId == msg.id) {
+          setState(() => _speakingMsgId = null);
+        }
+      },
+    );
+  }
+
+  Future<void> _openVoiceOrb() async {
+    final voice = ref.read(voiceServiceProvider);
+    if (_dictating) {
+      await voice.cancelListening();
+      if (mounted) setState(() => _dictating = false);
+    }
+    if (_speakingMsgId != null) {
+      await voice.stopSpeaking();
+      if (mounted) setState(() => _speakingMsgId = null);
+    }
+    if (!mounted) return;
+    await Navigator.of(context, rootNavigator: true).push(
+      MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (_) => const VoiceOrbScreen(),
+      ),
+    );
   }
 
   void _onInputChanged() {
@@ -351,6 +440,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           ],
           const SizedBox(width: 2),
           IconButton(
+            tooltip: 'Hands-free Voice Mode',
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+            icon: Icon(Icons.graphic_eq_rounded, size: 18, color: c.accentPrimary),
+            onPressed: _openVoiceOrb,
+          ),
+          IconButton(
             tooltip: 'New chat',
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
@@ -569,6 +665,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       const SizedBox(width: 4),
                       InkWell(
                         borderRadius: BorderRadius.circular(4),
+                        onTap: () => _toggleSpeakMessage(msg),
+                        child: Padding(
+                          padding: const EdgeInsets.all(2),
+                          child: Icon(
+                            _speakingMsgId == msg.id
+                                ? Icons.stop_circle_outlined
+                                : Icons.volume_up_outlined,
+                            size: 13,
+                            color: _speakingMsgId == msg.id ? c.accentPrimary : c.textSecondary,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(4),
                         onTap: () {
                           Clipboard.setData(ClipboardData(text: msg.content));
                           ScaffoldMessenger.of(context).showSnackBar(
@@ -696,7 +807,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 onSubmitted: (_) => _send(),
               ),
             ),
-            const SizedBox(width: 4),
+            const SizedBox(width: 2),
+            IconButton(
+              tooltip: _dictating ? 'Stop dictation' : 'Voice dictation',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+              icon: Icon(
+                _dictating ? Icons.mic_rounded : Icons.mic_none_rounded,
+                size: 19,
+                color: _dictating ? c.statusDanger : c.textSecondary,
+              ),
+              onPressed: chat.streaming ? null : _toggleDictation,
+            ),
+            const SizedBox(width: 2),
             SizedBox(
               width: 34,
               height: 34,

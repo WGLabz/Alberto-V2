@@ -80,6 +80,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final themeMode = ref.watch(themeModeProvider);
+    final voiceEngine = ref.watch(voiceEngineProvider);
     final c = context.albertoColors;
     final pushProvider = (_pushStatus['provider'] ?? 'none').toString();
     final pushEnabled = _pushStatus['enabled'] == true;
@@ -208,48 +209,72 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 Divider(height: 1, color: c.borderSubtle),
                 Padding(
                   padding: const EdgeInsets.all(AlbertoSpacing.s3),
-                  child: Row(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Container(
-                        width: 28,
-                        height: 28,
-                        decoration: BoxDecoration(
-                          color: c.accentPrimary.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
-                        ),
-                        child: Icon(Icons.mic_none_outlined, size: 16, color: c.accentPrimary),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Voice Models',
-                              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+                      Row(
+                        children: [
+                          Container(
+                            width: 28,
+                            height: 28,
+                            decoration: BoxDecoration(
+                              color: c.accentPrimary.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
                             ),
-                            Text(
-                              'Speech-to-text & text-to-speech',
-                              style: TextStyle(fontSize: 11.5, color: c.textSecondary),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: c.bgElevated,
-                          borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
-                          border: Border.all(color: c.borderSubtle),
-                        ),
-                        child: Text(
-                          '$sttModel · $ttsModel',
-                          style: TextStyle(
-                            fontFamily: 'monospace',
-                            fontSize: 11,
-                            color: c.textSecondary,
+                            child: Icon(Icons.mic_none_outlined, size: 16, color: c.accentPrimary),
                           ),
-                        ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Voice Engine',
+                                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+                                ),
+                                Text(
+                                  voiceEngine == 'device'
+                                      ? 'On-device STT & TTS (instant)'
+                                      : 'Hub STT & TTS ($sttModel · $ttsModel)',
+                                  style: TextStyle(fontSize: 11.5, color: c.textSecondary),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: c.bgElevated,
+                              borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
+                              border: Border.all(color: c.borderSubtle),
+                            ),
+                            child: Text(
+                              '$sttModel · $ttsModel',
+                              style: TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 10.5,
+                                color: c.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: AlbertoSpacing.s3),
+                      AlbertoSegmentedControl<String>(
+                        value: voiceEngine,
+                        onChanged: (v) => ref.read(voiceEngineProvider.notifier).setEngine(v),
+                        options: const [
+                          SegmentOption(
+                            value: 'device',
+                            label: 'On-Device',
+                            icon: Icons.smartphone_outlined,
+                          ),
+                          SegmentOption(
+                            value: 'hub',
+                            label: 'Hub (Whisper/Kokoro)',
+                            icon: Icons.dns_outlined,
+                          ),
+                        ],
                       ),
                     ],
                   ),
