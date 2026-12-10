@@ -5,7 +5,7 @@ import 'package:go_router/go_router.dart';
 import '../providers/session_provider.dart';
 import '../theme.dart';
 
-/// Compact Mobile Shell: 48px Top App Bar + 5-tab Bottom Navigation (Village, Chat, Approvals, Memory, Settings).
+/// Compact Mobile Shell: 48px Top App Bar + 4-tab Bottom Navigation (Village, Chat, Approvals, Settings).
 class AppShell extends ConsumerWidget {
   const AppShell({super.key, required this.child, required this.location});
 
@@ -15,8 +15,7 @@ class AppShell extends ConsumerWidget {
   int get _currentIndex {
     if (location.startsWith('/chat')) return 1;
     if (location.startsWith('/approvals')) return 2;
-    if (location.startsWith('/memory')) return 3;
-    if (location.startsWith('/settings')) return 4;
+    if (location.startsWith('/settings')) return 3;
     return 0;
   }
 
@@ -48,8 +47,6 @@ class AppShell extends ConsumerWidget {
             case 2:
               context.go('/approvals');
             case 3:
-              context.go('/memory');
-            case 4:
               context.go('/settings');
           }
         },
@@ -69,10 +66,6 @@ class AppShell extends ConsumerWidget {
               child: const Icon(Icons.verified_user_outlined),
             ),
             label: 'Approvals',
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.memory_outlined),
-            label: 'Memory',
           ),
           const NavigationDestination(
             icon: Icon(Icons.settings_outlined),

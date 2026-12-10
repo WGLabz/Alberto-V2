@@ -5,7 +5,6 @@ import 'features/approvals/approvals_screen.dart';
 import 'features/auth/login_screen.dart';
 import 'features/auth/qr_pair_screen.dart';
 import 'features/chat/chat_screen.dart';
-import 'features/memory/memory_screen.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/village/village_screen.dart';
 import 'shared/providers/session_provider.dart';
@@ -44,7 +43,6 @@ final routerProvider = Provider<GoRouter>((ref) {
             ),
           ),
           GoRoute(path: '/approvals', builder: (_, __) => const ApprovalsScreen()),
-          GoRoute(path: '/memory', builder: (_, __) => const MemoryScreen()),
           GoRoute(path: '/settings', builder: (_, __) => const SettingsScreen()),
         ],
       ),

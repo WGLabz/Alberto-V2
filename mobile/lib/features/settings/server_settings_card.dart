@@ -18,7 +18,8 @@ class _ServerSettingsCardState extends ConsumerState<ServerSettingsCard> {
   final _serverCtl = TextEditingController();
   final _uiPortCtl = TextEditingController();
   bool _sameOrigin = false;
-  bool _busy = false;
+  bool _testing = false;
+  bool _saving = false;
   String? _backendResult;
   String? _uiResult;
   bool _loaded = false;
@@ -61,7 +62,7 @@ class _ServerSettingsCardState extends ConsumerState<ServerSettingsCard> {
     }
     if (!_sameOrigin) {
       final p = int.tryParse(_uiPortCtl.text.trim());
-      if (p == null || p < 1 || p > 65535) return 'Web UI port must be 1-65535';
+      if (p == null || p < 1 || p > 65535) return 'Web UI port must be 1–65535';
     }
     return null;
   }
@@ -80,7 +81,7 @@ class _ServerSettingsCardState extends ConsumerState<ServerSettingsCard> {
     } on DioException catch (e) {
       return 'Unreachable (${e.type.name})';
     } catch (e) {
-      return 'Failed: $e';
+      return 'Failed';
     }
   }
 
@@ -91,17 +92,19 @@ class _ServerSettingsCardState extends ConsumerState<ServerSettingsCard> {
       return;
     }
     setState(() {
-      _busy = true;
+      _testing = true;
       _backendResult = null;
       _uiResult = null;
     });
-    final backend = await _probe('$_serverUrl/api/v1/health');
-    final ui = await _probe(_webUi.originFor(_serverUrl).toString());
+    final results = await Future.wait([
+      _probe('$_serverUrl/api/v1/health'),
+      _probe(_webUi.originFor(_serverUrl).toString()),
+    ]);
     if (!mounted) return;
     setState(() {
-      _busy = false;
-      _backendResult = backend;
-      _uiResult = ui;
+      _testing = false;
+      _backendResult = results[0];
+      _uiResult = results[1];
     });
   }
 
@@ -111,28 +114,36 @@ class _ServerSettingsCardState extends ConsumerState<ServerSettingsCard> {
       _toast(err);
       return;
     }
-    setState(() => _busy = true);
+    setState(() => _saving = true);
     await ref.read(sessionProvider.notifier).updateServerUrl(_serverUrl);
     await ref.read(authStorageProvider).saveWebUiSettings(_webUi);
     if (!mounted) return;
-    setState(() => _busy = false);
+    setState(() => _saving = false);
     _toast('Server settings saved');
   }
 
   void _toast(String msg) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
 
-  Widget _result(String label, String? value, AlbertoColors c) {
-    if (value == null) return const SizedBox.shrink();
+  Widget _probePill(String label, String value, AlbertoColors c) {
     final ok = value == 'OK';
-    return Padding(
-      padding: const EdgeInsets.only(top: 4),
+    final color = ok ? c.statusOnline : c.statusDanger;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
       child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(ok ? Icons.check_circle : Icons.error,
-              size: 14, color: ok ? c.statusOnline : c.statusDanger),
-          const SizedBox(width: 6),
-          Text('$label: $value', style: TextStyle(fontSize: 12, color: c.textSecondary)),
+          Icon(ok ? Icons.check_circle_outline : Icons.error_outline, size: 13, color: color),
+          const SizedBox(width: 5),
+          Text(
+            '$label: $value',
+            style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w500, color: color),
+          ),
         ],
       ),
     );
@@ -142,51 +153,140 @@ class _ServerSettingsCardState extends ConsumerState<ServerSettingsCard> {
   Widget build(BuildContext context) {
     final c = context.albertoColors;
     if (!_loaded) return const SizedBox.shrink();
+    final busy = _testing || _saving;
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('Server', style: TextStyle(fontWeight: FontWeight.w600)),
-        const SizedBox(height: AlbertoSpacing.s2),
+        Row(
+          children: [
+            Container(
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                color: c.accentPrimary.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
+              ),
+              child: Icon(Icons.dns_outlined, size: 16, color: c.accentPrimary),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Hub & Village Server',
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                  ),
+                  Text(
+                    'API endpoint and 3D Village web host',
+                    style: TextStyle(fontSize: 11.5, color: c.textSecondary),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: AlbertoSpacing.s3),
         TextField(
           controller: _serverCtl,
           keyboardType: TextInputType.url,
           autocorrect: false,
+          style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
           decoration: const InputDecoration(
-            labelText: 'Backend URL (host and port)',
+            labelText: 'Backend URL',
             hintText: 'http://192.168.1.10:8000',
             isDense: true,
           ),
         ),
         const SizedBox(height: AlbertoSpacing.s2),
-        SwitchListTile(
-          dense: true,
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Hub serves the web UI', style: TextStyle(fontSize: 13)),
-          subtitle: Text(
-            'On: Village loads from the backend URL. Off: from a separate web UI port.',
-            style: TextStyle(fontSize: 11, color: c.textSecondary),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+          decoration: BoxDecoration(
+            color: c.bgElevated.withValues(alpha: 0.55),
+            borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
+            border: Border.all(color: c.borderSubtle),
           ),
-          value: _sameOrigin,
-          onChanged: (v) => setState(() => _sameOrigin = v),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Hub serves Web UI',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
+                    ),
+                    Text(
+                      _sameOrigin
+                          ? 'Village loads from the Backend URL'
+                          : 'Village loads from a separate port',
+                      style: TextStyle(fontSize: 11, color: c.textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+              Switch.adaptive(
+                value: _sameOrigin,
+                onChanged: (v) => setState(() => _sameOrigin = v),
+              ),
+            ],
+          ),
         ),
-        if (!_sameOrigin)
+        if (!_sameOrigin) ...[
+          const SizedBox(height: AlbertoSpacing.s2),
           TextField(
             controller: _uiPortCtl,
             keyboardType: TextInputType.number,
+            style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
             decoration: const InputDecoration(
               labelText: 'Web UI port',
               hintText: '5173',
               isDense: true,
             ),
           ),
-        _result('Backend', _backendResult, c),
-        _result('Web UI', _uiResult, c),
-        const SizedBox(height: AlbertoSpacing.s2),
+        ],
+        if (_backendResult != null || _uiResult != null) ...[
+          const SizedBox(height: AlbertoSpacing.s2),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              if (_backendResult != null) _probePill('Backend', _backendResult!, c),
+              if (_uiResult != null) _probePill('Web UI', _uiResult!, c),
+            ],
+          ),
+        ],
+        const SizedBox(height: AlbertoSpacing.s3),
         Row(
           children: [
-            OutlinedButton(onPressed: _busy ? null : _test, child: const Text('Test connection')),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: busy ? null : _test,
+                icon: _testing
+                    ? SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: c.textSecondary),
+                      )
+                    : const Icon(Icons.network_check_outlined, size: 16),
+                label: Text(_testing ? 'Testing…' : 'Test'),
+              ),
+            ),
             const SizedBox(width: AlbertoSpacing.s2),
-            FilledButton(onPressed: _busy ? null : _save, child: const Text('Save')),
+            Expanded(
+              child: FilledButton.icon(
+                onPressed: busy ? null : _save,
+                icon: _saving
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                      )
+                    : const Icon(Icons.check, size: 16),
+                label: const Text('Save'),
+              ),
+            ),
           ],
         ),
       ],
