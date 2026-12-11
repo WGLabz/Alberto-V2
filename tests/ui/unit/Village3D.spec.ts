@@ -88,10 +88,10 @@ describe('3D Agents Village (Linear Boulevard + Real-Time Sky + Eco Mode)', () =
     const colonyLayout = computeVillageLayout(twentyBots);
     const coords = twentyBots.map((b) => colonyLayout.agentSlots.get(b.id)!.homePos);
     for (let i = 0; i < coords.length; i++) {
-      expect(coords[i].x).toBeGreaterThan(26);
-      expect(coords[i].x).toBeLessThan(50);
-      expect(coords[i].z).toBeGreaterThan(10);
-      expect(coords[i].z).toBeLessThan(27);
+      expect(coords[i].x).toBeGreaterThan(44);
+      expect(coords[i].x).toBeLessThan(68);
+      expect(coords[i].z).toBeGreaterThan(22);
+      expect(coords[i].z).toBeLessThan(39);
       for (let j = i + 1; j < coords.length; j++) {
         expect(Math.hypot(coords[i].x - coords[j].x, coords[i].z - coords[j].z)).toBeGreaterThan(2.2);
       }
@@ -111,10 +111,10 @@ describe('3D Agents Village (Linear Boulevard + Real-Time Sky + Eco Mode)', () =
   });
 
   it('resolveTimeOfDay maps real local clock hours to dawn, day, dusk, and night', () => {
-    expect(resolveTimeOfDay('auto', new Date(2026, 0, 1, 6, 30)).phase).toBe('dawn');
-    expect(resolveTimeOfDay('auto', new Date(2026, 0, 1, 13, 0)).phase).toBe('day');
-    expect(resolveTimeOfDay('auto', new Date(2026, 0, 1, 18, 15)).phase).toBe('dusk');
-    expect(resolveTimeOfDay('auto', new Date(2026, 0, 1, 22, 30)).phase).toBe('night');
+    expect(resolveTimeOfDay('realtime', new Date(2026, 2, 21, 6, 30)).phase).toBe('dawn');
+    expect(resolveTimeOfDay('realtime', new Date(2026, 2, 21, 13, 0)).phase).toBe('day');
+    expect(resolveTimeOfDay('realtime', new Date(2026, 2, 21, 18, 15)).phase).toBe('dusk');
+    expect(resolveTimeOfDay('realtime', new Date(2026, 2, 21, 22, 30)).phase).toBe('night');
     expect(resolveTimeOfDay('dusk').phase).toBe('dusk');
 
     // Watchtower analog clock hand angles (clockwise negative Z rotation)
@@ -187,10 +187,10 @@ describe('3D Agents Village (Linear Boulevard + Real-Time Sky + Eco Mode)', () =
     );
     expect(usesBistroDoor).toBe(true);
 
-    // Minion leaving Avenue 2 (z = 22.0) routes via Avenue 2 (z = 21.0) -> Central Spine (x = -2.0) -> Gate
-    const minionAve2Route = buildRoadRoute({ x: -8.8, y: 0, z: 22.0 }, { x: 9.4, y: 0, z: 4.15 });
-    expect(minionAve2Route.some((p) => Math.abs(p.x - -2.0) < 0.1 && Math.abs(p.z - 21.0) < 0.1)).toBe(true);
-    expect(minionAve2Route.some((p) => Math.abs(p.x - -2.0) < 0.1 && Math.abs(p.z - 8.6) < 0.1)).toBe(true);
+    // Minion leaving Avenue 2 (z = 36.0) routes via Avenue 2 (z = 35.0) -> Central Spine (x = -20.0) -> Gate
+    const minionAve2Route = buildRoadRoute({ x: -26.8, y: 0, z: 36.0 }, { x: 9.4, y: 0, z: 4.15 });
+    expect(minionAve2Route.some((p) => Math.abs(p.x - -20.0) < 0.1 && Math.abs(p.z - 35.0) < 0.1)).toBe(true);
+    expect(minionAve2Route.some((p) => Math.abs(p.x - -20.0) < 0.1 && Math.abs(p.z - 8.6) < 0.1)).toBe(true);
   });
 
   it('connects full story: bicycle leaves dock, parks outside office, and resumes interrupted lunch inside cafe', () => {
@@ -361,9 +361,9 @@ describe('3D Agents Village (Linear Boulevard + Real-Time Sky + Eco Mode)', () =
     expect(isInWaterObstacle(actor.currentPosition)).toBe(false);
     expect(actor.currentPosition.x).toBeGreaterThan(18.5);
 
-    // 2. Sleep triggers -> agent does NOT teleport; walks/rides home first (going_to_sleep), then enters home!
+    // 2. Offline triggers -> agent does NOT teleport; walks/rides home first (going_to_sleep), then enters home!
     actor.syncState({
-      status: 'sleeping',
+      status: 'offline',
       isPacketActive: false,
       hasHitl: false,
       label: 'Memory Agent',
@@ -500,7 +500,7 @@ describe('3D Agents Village (Linear Boulevard + Real-Time Sky + Eco Mode)', () =
       restoredActor.update(0.1, i * 0.1);
     }
     restoredActor.syncState({
-      status: 'sleeping',
+      status: 'offline',
       isPacketActive: false,
       hasHitl: false,
       label: 'Browser Agent',
@@ -602,7 +602,7 @@ describe('3D Agents Village (Linear Boulevard + Real-Time Sky + Eco Mode)', () =
     const riddenId = actorA.currentRidingVehicleId!;
     expect(riddenId).not.toBeNull();
     actorA.syncState({
-      status: 'sleeping',
+      status: 'offline',
       isPacketActive: false,
       hasHitl: false,
       label: 'Bot A',
@@ -619,7 +619,7 @@ describe('3D Agents Village (Linear Boulevard + Real-Time Sky + Eco Mode)', () =
     restoredA.hydrate(saved);
     expect(restoredA.currentMode).toBe('going_to_sleep');
     restoredA.syncState({
-      status: 'sleeping',
+      status: 'offline',
       isPacketActive: false,
       hasHitl: false,
       label: 'Bot A',
