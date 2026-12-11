@@ -20,7 +20,7 @@ from alberto.worker import build_specialist_graph, create_worker_app
 
 
 class _StubRouterModel(BaseChatModel):
-    """Deterministic chat model returning a fixed RoutingPlan + synthesis text."""
+    """Deterministic chat model returning tool calls for delegation or direct/synthesis text."""
 
     plan: RoutingPlan
     synth_reply: str = "Synthesized reply"
@@ -38,13 +38,23 @@ class _StubRouterModel(BaseChatModel):
     ) -> ChatResult:
         return ChatResult(generations=[ChatGeneration(message=AIMessage(content=self.synth_reply))])
 
-    def with_structured_output(  # type: ignore[override]
-        self, schema: Any, **kwargs: Any
-    ) -> Runnable[Any, Any]:
-        return RunnableLambda(lambda _msgs: self.plan)
-
     def bind_tools(self, tools: Any, **kwargs: Any) -> Runnable[Any, Any]:
-        return self
+        if self.plan.action == "delegate" and self.plan.subtasks:
+            tool_msg = AIMessage(
+                content="",
+                tool_calls=[
+                    {
+                        "id": "call_delegate_1",
+                        "name": "delegate_to_specialists",
+                        "args": {
+                            "subtasks": [s.model_dump() for s in self.plan.subtasks],
+                        },
+                    }
+                ],
+            )
+            return RunnableLambda(lambda _msgs: tool_msg)
+        reply = self.plan.direct_response or self.synth_reply
+        return RunnableLambda(lambda _msgs: AIMessage(content=reply))
 
 
 async def test_master_graph_bounded_parallel_send_and_synthesis() -> None:
