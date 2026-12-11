@@ -12,9 +12,14 @@ IS_WINDOWS = os.name == "nt"
 
 def ensure_secure_dir(path: Path, mode: int = 0o700) -> Path:
     """Create directory (and parents) and apply strict POSIX permissions when not on Windows."""
+    existed = path.exists()
     path.mkdir(parents=True, exist_ok=True)
     if not IS_WINDOWS:
         try:
+            actual = stat.S_IMODE(path.stat().st_mode)
+            # Preserve intentional group-shared boundaries (e.g. 2770/0770 with zero world access)
+            if existed and mode == 0o700 and (actual & 0o007) == 0 and (actual & 0o070) != 0:
+                return path
             os.chmod(path, mode)
         except PermissionError:
             if (stat.S_IMODE(path.stat().st_mode) & 0o007) != 0:

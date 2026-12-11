@@ -503,11 +503,12 @@ class WorkerLauncher:
             while time.perf_counter() < deadline:
                 if worker.proc.poll() is not None:
                     err = ""
-                    if worker.stderr_log_path and worker.stderr_log_path.is_file():
+                    if worker.stderr_log_path:
                         try:
-                            err = worker.stderr_log_path.read_text(
-                                encoding="utf-8", errors="replace"
-                            )
+                            if worker.stderr_log_path.is_file():
+                                err = worker.stderr_log_path.read_text(
+                                    encoding="utf-8", errors="replace"
+                                )
                         except OSError as read_exc:
                             err = f"(stderr log unreadable: {read_exc})"
                     elif worker.proc.stderr:
