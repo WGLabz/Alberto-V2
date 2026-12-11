@@ -654,10 +654,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         color: c.textSecondary,
                       ),
                     ),
-                    if (time.isNotEmpty) ...[
+                    if (msg.streaming) ...[
                       const SizedBox(width: 6),
                       Text(
-                        time,
+                        msg.content.isEmpty
+                            ? 'thinking…'
+                            : 'typing…${msg.tokens != null ? ' · TTFT ${msg.ttftSec ?? 0}s · ${msg.tokens} tok · ${msg.tokensPerSec ?? 0} tok/s' : ''}',
+                        style: TextStyle(fontSize: 10.5, color: c.accentPrimary),
+                      ),
+                    ] else if (time.isNotEmpty || msg.tokens != null) ...[
+                      const SizedBox(width: 6),
+                      Text(
+                        [
+                          if (msg.ttftSec != null) 'TTFT ${msg.ttftSec}s',
+                          if (msg.tokens != null) '${msg.tokens} tok',
+                          if (msg.tokensPerSec != null) '${msg.tokensPerSec} tok/s',
+                          if (time.isNotEmpty) time,
+                        ].join(' · '),
                         style: TextStyle(fontSize: 10.5, color: c.textSecondary),
                       ),
                     ],

@@ -171,6 +171,9 @@ class ChatMessageItem {
     required this.content,
     this.createdAt = '',
     this.streaming = false,
+    this.ttftSec,
+    this.tokens,
+    this.tokensPerSec,
   });
 
   final String id;
@@ -178,14 +181,26 @@ class ChatMessageItem {
   final String content;
   final String createdAt;
   final bool streaming;
+  final double? ttftSec;
+  final int? tokens;
+  final double? tokensPerSec;
 
-  ChatMessageItem copyWith({String? content, bool? streaming}) {
+  ChatMessageItem copyWith({
+    String? content,
+    bool? streaming,
+    double? ttftSec,
+    int? tokens,
+    double? tokensPerSec,
+  }) {
     return ChatMessageItem(
       id: id,
       role: role,
       content: content ?? this.content,
       createdAt: createdAt,
       streaming: streaming ?? this.streaming,
+      ttftSec: ttftSec ?? this.ttftSec,
+      tokens: tokens ?? this.tokens,
+      tokensPerSec: tokensPerSec ?? this.tokensPerSec,
     );
   }
 

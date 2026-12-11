@@ -21,20 +21,47 @@ class _AgentDetailSheetState extends ConsumerState<AgentDetailSheet> {
   List<LlmEndpointItem> _endpoints = const [];
   String? _selectedEndpointId;
   late final TextEditingController _modelCtrl;
+  late final TextEditingController _soulCtrl;
   bool _saving = false;
+  bool _savingSoul = false;
 
   @override
   void initState() {
     super.initState();
     _selectedEndpointId = widget.agent.llmEndpointId;
     _modelCtrl = TextEditingController(text: widget.agent.modelName ?? '');
+    _soulCtrl = TextEditingController();
     _loadEndpoints();
+    _loadSoul();
   }
 
   @override
   void dispose() {
     _modelCtrl.dispose();
+    _soulCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadSoul() async {
+    try {
+      final text = await ref.read(apiClientProvider).getAgentSoul(widget.agent.id);
+      if (!mounted) return;
+      _soulCtrl.text = text;
+    } catch (_) {}
+  }
+
+  Future<void> _saveSoul() async {
+    setState(() => _savingSoul = true);
+    try {
+      await ref.read(apiClientProvider).updateAgentSoul(widget.agent.id, _soulCtrl.text);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Saved soul.md'), duration: Duration(seconds: 1)),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _savingSoul = false);
+    }
   }
 
   Future<void> _loadEndpoints() async {
@@ -125,6 +152,30 @@ class _AgentDetailSheetState extends ConsumerState<AgentDetailSheet> {
           TextField(
             controller: _modelCtrl,
             decoration: const InputDecoration(labelText: 'Model Name'),
+          ),
+          const SizedBox(height: AlbertoSpacing.s3),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: const Text('Soul (soul.md)', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+            children: [
+              TextField(
+                controller: _soulCtrl,
+                maxLines: 6,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5),
+                decoration: const InputDecoration(
+                  hintText: 'YAML traits + Markdown personality…',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: AlbertoSpacing.s2),
+              Align(
+                alignment: Alignment.centerRight,
+                child: FilledButton.tonal(
+                  onPressed: _savingSoul ? null : _saveSoul,
+                  child: Text(_savingSoul ? 'Saving…' : 'Save soul.md'),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: AlbertoSpacing.s4),
           Row(

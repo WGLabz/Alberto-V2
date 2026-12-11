@@ -227,6 +227,18 @@ class AlbertoApiClient {
     );
   }
 
+  Future<String> getAgentSoul(String agentId) async {
+    final resp = await _dio.get<Map<String, dynamic>>('/api/v1/agents/$agentId/files');
+    return (resp.data?['soul_md'] ?? '').toString();
+  }
+
+  Future<void> updateAgentSoul(String agentId, String soulMd) async {
+    await _dio.put<Map<String, dynamic>>(
+      '/api/v1/agents/$agentId/files',
+      data: {'soul_md': soulMd},
+    );
+  }
+
   // --- Disconnect-Safe SSE Chat & Catch-up ---
 
   Stream<Map<String, dynamic>> streamChat({

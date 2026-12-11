@@ -94,6 +94,20 @@ class ChatController extends StateNotifier<ChatState> {
     final idemKey = generateIdempotencyKey();
     var acc = '';
     String? discoveredSessionId = state.sessionId;
+    final sendStart = DateTime.now();
+    DateTime? firstTokenAt;
+
+    int estimateTokens(String s, Map<String, dynamic> ev) {
+      final raw = ev['completion_tokens'] ?? ev['tokens'];
+      if (raw is num && raw > 0) return raw.round();
+      return (s.trim().length / 4).round().clamp(1, 100000);
+    }
+
+    double computeTps(int tok) {
+      final ref = firstTokenAt ?? sendStart;
+      final sec = (DateTime.now().difference(ref).inMilliseconds / 1000.0).clamp(0.05, 3600.0);
+      return double.parse((tok / sec).toStringAsFixed(1));
+    }
 
     try {
       await for (final ev in _api.streamChat(
@@ -109,12 +123,25 @@ class ChatController extends StateNotifier<ChatState> {
         final delta = (ev['delta'] ?? ev['text'] ?? '').toString();
         final fullContent = (ev['content'] ?? '').toString();
         if (delta.isNotEmpty) {
+          firstTokenAt ??= DateTime.now();
+          final ttft = double.parse(
+            (firstTokenAt.difference(sendStart).inMilliseconds / 1000.0).toStringAsFixed(2),
+          );
           acc += delta;
+          final tok = estimateTokens(acc, ev);
           state = state.copyWith(
             sessionId: discoveredSessionId,
             messages: [
               for (final m in state.messages)
-                if (m.id == assistantId) m.copyWith(content: acc) else m,
+                if (m.id == assistantId)
+                  m.copyWith(
+                    content: acc,
+                    ttftSec: ttft,
+                    tokens: tok,
+                    tokensPerSec: computeTps(tok),
+                  )
+                else
+                  m,
             ],
           );
         } else if (fullContent.isNotEmpty) {
