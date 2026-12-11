@@ -159,12 +159,19 @@ def build_master_graph(
     async def route_and_plan(state: MasterGraphState) -> dict[str, Any]:
         user_text = _latest_user_text(state["messages"])
         roster_json = json.dumps(state.get("candidates") or [], sort_keys=True)
-        # Keep recent prior conversation turns (excluding the current user message at the end)
-        prior_msgs = [
-            m
-            for m in state["messages"][:-1][-8:]
-            if isinstance(m, (HumanMessage, AIMessage)) and _ai_text(m)
-        ]
+        # Keep recent prior conversation turns (strip injected memory blocks from earlier turns)
+        prior_msgs: list[BaseMessage] = []
+        for m in state["messages"][:-1][-8:]:
+            if not isinstance(m, (HumanMessage, AIMessage)):
+                continue
+            txt = _ai_text(m)
+            if not txt:
+                continue
+            if isinstance(m, HumanMessage) and "\n\n[User Message]\n" in txt:
+                txt = txt.split("\n\n[User Message]\n", 1)[1].strip()
+                prior_msgs.append(HumanMessage(content=txt))
+            else:
+                prior_msgs.append(m)
         ai_msg = await routed_model.ainvoke(
             [
                 SystemMessage(

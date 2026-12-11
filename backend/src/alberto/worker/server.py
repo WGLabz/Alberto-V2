@@ -48,6 +48,14 @@ from alberto.worker.usage import AsyncUsageCallback, UsageLedger
 logger = get_logger(__name__)
 
 _PUBLIC_PATHS = frozenset({"/health", "/.well-known/agent-card.json"})
+_USER_MSG_MARKER = "\n\n[User Message]\n"
+
+
+def _strip_injected_memory_context(text: str) -> str:
+    """Strip Hub-injected pre-turn memory block so only the user's actual message is displayed."""
+    if text.startswith("[Relevant Memory Context]\n") and _USER_MSG_MARKER in text:
+        return text.split(_USER_MSG_MARKER, 1)[1].strip()
+    return text
 
 
 class ResumeRequest(BaseModel):
@@ -143,14 +151,15 @@ class ButlerAgentExecutor(AgentExecutor):
         )
         await updater.start_work()
 
-        await self._sessions.ensure_session(context_id, title=user_text[:60])
+        display_user_text = _strip_injected_memory_context(user_text)
+        await self._sessions.ensure_session(context_id, title=display_user_text[:60])
         await self._sessions.set_session_status(
             context_id, "running", last_a2a_task_id=task_id
         )
         await self._sessions.append_message(
             session_id=context_id,
             role="user",
-            content=user_text,
+            content=display_user_text,
             a2a_task_id=task_id,
         )
 
@@ -517,14 +526,22 @@ def create_worker_app(
 
     @app.get("/internal/sessions")
     async def list_sessions(limit: int = 25) -> dict[str, Any]:
-        return {"items": await sessions.list_sessions(limit=limit)}
+        rows = await sessions.list_sessions(limit=limit)
+        for row in rows:
+            title = str(row.get("title") or "")
+            if title.startswith("[Relevant Memory Context]"):
+                cleaned = _strip_injected_memory_context(title)
+                row["title"] = cleaned if cleaned != title else "Chat"
+        return {"items": rows}
 
     @app.get("/internal/sessions/{session_id}/messages")
     async def list_messages(
         session_id: str, after_id: str | None = None, limit: int = 50
     ) -> dict[str, Any]:
-        return {
-            "items": await sessions.list_messages(session_id, after_id=after_id, limit=limit)
-        }
+        items = await sessions.list_messages(session_id, after_id=after_id, limit=limit)
+        for item in items:
+            if item.get("role") == "user" and isinstance(item.get("content"), str):
+                item["content"] = _strip_injected_memory_context(item["content"])
+        return {"items": items}
 
     return app
