@@ -6,8 +6,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from pydantic import ValidationError
-
 from alberto.core import (
     REDACTED,
     Settings,
@@ -19,7 +17,8 @@ from alberto.core import (
     register_secret_for_redaction,
     verify_secure_mode,
 )
-from alberto.core.logging import clear_registered_secrets, redact_secrets_processor
+from alberto.core.logging import clear_registered_secrets, get_logger, redact_secrets_processor
+from pydantic import ValidationError
 
 
 def test_settings_loads_alberto_env_and_ignores_vite(
@@ -119,3 +118,17 @@ def test_logging_redacts_keys_and_registered_secrets() -> None:
         assert "fernet-raw-secret-999" not in scrubbed["nested"]["leaked"]
     finally:
         clear_registered_secrets()
+
+
+def test_logging_writes_structlog_to_stderr(capsys: pytest.CaptureFixture[str]) -> None:
+    configure_logging(level="INFO", json_logs=False)
+    log = get_logger("test.stderr")
+    try:
+        raise RuntimeError("boom_detail")
+    except RuntimeError:
+        log.exception("worker_execute_failed", error_type="RuntimeError")
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "worker_execute_failed" in captured.err
+    assert "RuntimeError: boom_detail" in captured.err
