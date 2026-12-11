@@ -41,8 +41,9 @@ const promptMd = ref('');
 const skillsMd = ref('');
 const soulMd = ref('');
 const soulTraits = ref<SoulTraits | null>(null);
+const journalEntries = ref<string[]>([]);
 const filesDir = ref('');
-const fileTab = ref<'prompt' | 'skills' | 'soul'>('soul');
+const fileTab = ref<'prompt' | 'skills' | 'soul' | 'journal'>('soul');
 const loading = ref(true);
 const saving = ref(false);
 
@@ -149,11 +150,20 @@ async function loadBotFiles(agentId: string) {
     soulMd.value = res.soul_md ?? '';
     soulTraits.value = res.soul ?? null;
     filesDir.value = res.dir;
+    try {
+      const j = await request<{ entries?: string[] }>(
+        `/api/v1/agents/${encodeURIComponent(agentId)}/journal`,
+      );
+      journalEntries.value = j.entries ?? [];
+    } catch {
+      journalEntries.value = [];
+    }
   } catch {
     promptMd.value = '';
     skillsMd.value = '';
     soulMd.value = '';
     soulTraits.value = null;
+    journalEntries.value = [];
     filesDir.value = '';
   }
 }
@@ -370,6 +380,13 @@ onUnmounted(() => {
               >
                 skills.md
               </BaseButton>
+              <BaseButton
+                size="sm"
+                :variant="fileTab === 'journal' ? 'primary' : 'ghost'"
+                @click="fileTab = 'journal'"
+              >
+                Journal
+              </BaseButton>
             </div>
           </div>
           <div v-if="fileTab === 'soul' && soulTraits" class="row" style="gap: 6px; flex-wrap: wrap">
@@ -394,6 +411,20 @@ onUnmounted(() => {
               {{ v }}
             </BaseBadge>
           </div>
+          <div v-if="fileTab === 'journal'" class="stack" style="gap: 6px; max-height: 220px; overflow-y: auto">
+            <div v-if="journalEntries.length === 0" class="muted" style="font-size: 12px">
+              No daily reflections yet — SoulDirector records highlights here as this agent lives in the city.
+            </div>
+            <div
+              v-for="(line, i) in [...journalEntries].reverse()"
+              :key="i"
+              class="mono"
+              style="font-size: 11px; padding: 6px 8px; border-radius: 6px; background: var(--bg-subtle); border: 1px solid var(--border)"
+            >
+              {{ line.replace(/^- /, '') }}
+            </div>
+          </div>
+          <template v-else>
           <span class="mono muted" style="font-size: 11px; word-break: break-all">
             {{ filesDir || `data/bots/${selectedAgent.id}` }}/{{
               fileTab === 'soul' ? 'soul.md' : fileTab === 'prompt' ? 'prompt.md' : 'skills.md'
@@ -417,6 +448,7 @@ onUnmounted(() => {
             rows="8"
             class="md-area mono"
           />
+          </template>
           <div class="row">
             <BaseButton variant="primary" size="sm" :loading="saving" @click="saveBotFiles">
               Save Markdown

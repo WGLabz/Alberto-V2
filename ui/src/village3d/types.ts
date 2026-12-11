@@ -102,7 +102,17 @@ export interface VillageProp {
 }
 
 export interface RaycastHit {
-  type: 'agent' | 'helper' | 'office' | 'billboard' | 'approvals';
+  type:
+    | 'agent'
+    | 'helper'
+    | 'office'
+    | 'billboard'
+    | 'approvals'
+    | 'memory_vault'
+    | 'hub_spire'
+    | 'zoo'
+    | 'night_market'
+    | 'arcade';
   id: string;
   label: string;
   subtitle?: string;

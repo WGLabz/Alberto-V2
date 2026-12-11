@@ -716,7 +716,12 @@ export class AgentActor {
     const target = validVenues.includes(intent.target_venue as VenueKind)
       ? (intent.target_venue as VenueKind)
       : 'bistro';
-    this.dispatchToVenue(target, Math.max(14, Math.min(90, intent.stay_sec || 40)), undefined, false);
+    // Social Pairing Movement: when paired via social_with, claim adjacent facing seats (0 & 1)
+    let preferredSeat: number | undefined;
+    if (intent.social_with) {
+      preferredSeat = this.id < intent.social_with ? 0 : 1;
+    }
+    this.dispatchToVenue(target, Math.max(14, Math.min(90, intent.stay_sec || 40)), preferredSeat, false);
     if (intent.bubble && intent.bubble.trim()) {
       this.showBubble(intent.bubble.trim().slice(0, 44));
     }

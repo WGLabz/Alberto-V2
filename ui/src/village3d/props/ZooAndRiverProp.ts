@@ -4,6 +4,7 @@ import { resolveBlendedEnvironment } from '../engine/LightingTheme';
 import type { VenueSpot } from './CommunityProp';
 import type {
   PropMountContext,
+  RaycastHit,
   TimeOfDayPhase,
   VillageProp,
   VillageWorldSnapshot,
@@ -435,8 +436,15 @@ export class ZooAndRiverProp implements VillageProp {
       roughness: 0.35,
     });
     this.glowMats.push(bannerMat);
+    const zooHit: RaycastHit = {
+      type: 'zoo',
+      id: 'city-zoo',
+      label: 'Cyber City Zoo · Wildlife Sanctuary',
+      subtitle: 'Click to focus Giraffes, Elephants, Pandas & Lion Rock',
+    };
     const banner = new THREE.Mesh(new THREE.BoxGeometry(4.8, 1.1, 0.2), bannerMat);
     banner.position.set(0, 3.3, -8.4);
+    banner.userData.hit = zooHit;
     zoo.add(banner);
 
     // Habitat 1 (NW): Giraffe Savanna

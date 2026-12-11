@@ -190,6 +190,16 @@ function handleHitSelect(hit: RaycastHit) {
     engine?.focusOffice();
   } else if (hit.type === 'approvals') {
     void router.push('/approvals');
+  } else if (hit.type === 'memory_vault') {
+    void router.push('/memory');
+  } else if (hit.type === 'hub_spire') {
+    void router.push('/settings');
+  } else if (hit.type === 'zoo') {
+    focusZoo();
+  } else if (hit.type === 'night_market') {
+    focusNightMarket();
+  } else if (hit.type === 'arcade') {
+    engine?.flyToWorldPoint(-2.0, 14.5);
   } else if (hit.id === 'minion-township') {
     engine?.focusMinions();
   } else if (hit.id === 'bot-colony') {
@@ -696,20 +706,35 @@ const embedHide = embedHiddenParts().join(' ');
         aria-label="Interactive Cyber City mini-map"
         @click="onMinimapClick"
       >
-        <!-- Main roads -->
-        <line :x1="mapX(-50)" :y1="mapZ(0)" :x2="mapX(58)" :y2="mapZ(0)" class="mm-road" stroke-width="3.5" />
-        <line :x1="mapX(-32)" :y1="mapZ(-8.2)" :x2="mapX(40)" :y2="mapZ(-8.2)" class="mm-road" stroke-width="2" />
-        <line :x1="mapX(-14.2)" :y1="mapZ(-8.2)" :x2="mapX(-14.2)" :y2="mapZ(8.6)" class="mm-road" stroke-width="2" />
-        <line :x1="mapX(13.2)" :y1="mapZ(-8.2)" :x2="mapX(13.2)" :y2="mapZ(8.6)" class="mm-road" stroke-width="2" />
-        <line :x1="mapX(38.0)" :y1="mapZ(-8.2)" :x2="mapX(38.0)" :y2="mapZ(10.0)" class="mm-road" stroke-width="2" />
-        <line :x1="mapX(-14.2)" :y1="mapZ(8.6)" :x2="mapX(50.0)" :y2="mapZ(8.6)" class="mm-road" stroke-width="2" />
-        <!-- Key zones -->
+        <!-- Winding Cyber River -->
+        <path
+          :d="`M ${mapX(74)} ${mapZ(-48)} Q ${mapX(82)} ${mapZ(-22)} ${mapX(78)} ${mapZ(0)} T ${mapX(78)} ${mapZ(26.5)} Q ${mapX(76)} ${mapZ(48)} ${mapX(42)} ${mapZ(53)} T ${mapX(-36)} ${mapZ(53)} L ${mapX(-86)} ${mapZ(56)}`"
+          fill="none"
+          stroke="#38BDF8"
+          stroke-width="3.6"
+          stroke-opacity="0.65"
+        />
+        <!-- Main roads & bridges -->
+        <line :x1="mapX(-86)" :y1="mapZ(0)" :x2="mapX(116)" :y2="mapZ(0)" class="mm-road" stroke-width="2.6" />
+        <line :x1="mapX(-38)" :y1="mapZ(-8.2)" :x2="mapX(64)" :y2="mapZ(-8.2)" class="mm-road" stroke-width="1.6" />
+        <line :x1="mapX(-60)" :y1="mapZ(8.6)" :x2="mapX(108)" :y2="mapZ(8.6)" class="mm-road" stroke-width="1.6" />
+        <line :x1="mapX(-14.2)" :y1="mapZ(-8.2)" :x2="mapX(-14.2)" :y2="mapZ(8.6)" class="mm-road" stroke-width="1.4" />
+        <line :x1="mapX(13.2)" :y1="mapZ(-8.2)" :x2="mapX(13.2)" :y2="mapZ(8.6)" class="mm-road" stroke-width="1.4" />
+        <line :x1="mapX(56.0)" :y1="mapZ(-8.2)" :x2="mapX(56.0)" :y2="mapZ(24.0)" class="mm-road" stroke-width="1.4" />
+        <line :x1="mapX(-20.0)" :y1="mapZ(8.6)" :x2="mapX(-20.0)" :y2="mapZ(26.0)" class="mm-road" stroke-width="1.4" />
+        <!-- Key districts & landmarks -->
         <rect :x="mapX(21.0)" :y="mapZ(-6.8)" :width="mapX(28.0) - mapX(21.0)" :height="mapZ(-2.0) - mapZ(-6.8)" class="mm-office" rx="1.5" />
-        <rect :x="mapX(-16.0)" :y="mapZ(10.0)" :width="mapX(12.0) - mapX(-16.0)" :height="mapZ(25.0) - mapZ(10.0)" class="mm-minions" rx="2" />
-        <rect :x="mapX(26.0)" :y="mapZ(10.0)" :width="mapX(50.0) - mapX(26.0)" :height="mapZ(27.0) - mapZ(10.0)" class="mm-bots" rx="2" />
-        <circle :cx="mapX(9.4)" :cy="mapZ(4.4)" r="2.2" class="mm-venue" />
-        <circle :cx="mapX(-20.2)" :cy="mapZ(5.6)" r="2.2" class="mm-venue" />
-        <circle :cx="mapX(21.2)" :cy="mapZ(5.2)" r="2.2" class="mm-pool" />
+        <rect :x="mapX(-63.0)" :y="mapZ(-13.3)" :width="mapX(-45.0) - mapX(-63.0)" :height="mapZ(-3.7) - mapZ(-13.3)" fill="rgba(245, 158, 11, 0.35)" stroke="#F59E0B" stroke-width="0.7" rx="1.5" />
+        <rect :x="mapX(-34.0)" :y="mapZ(24.0)" :width="mapX(-6.0) - mapX(-34.0)" :height="mapZ(39.0) - mapZ(24.0)" class="mm-minions" rx="1.5" />
+        <rect :x="mapX(-64.0)" :y="mapZ(24.75)" :width="mapX(-44.0) - mapX(-64.0)" :height="mapZ(37.25) - mapZ(24.75)" class="mm-minions" rx="1.5" />
+        <rect :x="mapX(4.0)" :y="mapZ(25.0)" :width="mapX(32.0) - mapX(4.0)" :height="mapZ(42.0) - mapZ(25.0)" fill="rgba(34, 197, 94, 0.3)" stroke="#22C55E" stroke-width="0.7" rx="1.5" />
+        <rect :x="mapX(8.0)" :y="mapZ(10.75)" :width="mapX(28.0) - mapX(8.0)" :height="mapZ(21.25) - mapZ(10.75)" fill="rgba(74, 222, 128, 0.22)" rx="1.5" />
+        <rect :x="mapX(44.0)" :y="mapZ(22.0)" :width="mapX(68.0) - mapX(44.0)" :height="mapZ(39.0) - mapZ(22.0)" class="mm-bots" rx="1.5" />
+        <rect :x="mapX(88.0)" :y="mapZ(20.25)" :width="mapX(108.0) - mapX(88.0)" :height="mapZ(32.75) - mapZ(20.25)" class="mm-bots" rx="1.5" />
+        <text :x="mapX(18.0)" :y="mapZ(35.0)" font-size="5.5" fill="#86EFAC" text-anchor="middle" font-family="monospace">ZOO</text>
+        <text :x="mapX(24.5)" :y="mapZ(-8.5)" font-size="5" fill="#93C5FD" text-anchor="middle" font-family="monospace">HQ</text>
+        <text :x="mapX(-54.0)" :y="mapZ(-7.0)" font-size="4.8" fill="#FCD34D" text-anchor="middle" font-family="monospace">HELP</text>
+        <text :x="mapX(98.0)" :y="mapZ(28.0)" font-size="4.8" fill="#BAE6FD" text-anchor="middle" font-family="monospace">RIVER</text>
         <!-- Live agent dots (click any dot to follow that agent) -->
         <circle
           v-for="a in minimap.agents"

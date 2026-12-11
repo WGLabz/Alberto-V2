@@ -236,7 +236,24 @@ watch(
 watch(
   () => ws.events.value[0],
   (ev) => {
-    if (ev?.type === 'bot.status_changed') {
+    if (ev?.type === 'mesh.message_routed' && chat.streaming.value) {
+      const to = String(ev.data.to ?? '');
+      const phase = String(ev.data.phase ?? 'sent');
+      const corr = String(ev.data.correlation_id ?? to);
+      if (to && to !== 'master') {
+        const targetName = agents.value.find((a) => a.id === to)?.name ?? to;
+        chat.recordStep(
+          `mesh:${corr}`,
+          phase === 'replied' || phase === 'completed'
+            ? `Delegated to ${targetName}`
+            : `Delegating to ${targetName}…`,
+          phase === 'replied' || phase === 'completed' || phase === 'failed' ? 'done' : 'running',
+        );
+      }
+    } else if (ev?.type === 'helper.invoked' && chat.streaming.value) {
+      const hid = String(ev.data.helper_id ?? 'helper');
+      chat.recordStep(`helper:${hid}`, `Ran Helper · ${hid}`, 'done');
+    } else if (ev?.type === 'bot.status_changed') {
       const id = String(ev.data.agent_id ?? '');
       const status = String(ev.data.status ?? 'online');
       agents.value = agents.value.map((a) => (a.id === id ? { ...a, status } : a));
@@ -418,15 +435,25 @@ onUnmounted(() => {
                 v-if="chat.streaming.value && m.id === chat.streamingMessageId.value"
                 class="mono typing-label"
               >
-                typing…<template v-if="m.tokens"> · {{ m.tokens }} tok · {{ m.tokensPerSec }} tok/s</template>
+                typing…<template v-if="m.tokens"> · TTFT {{ m.ttftSec ?? 0 }}s · {{ m.tokens }} tok · {{ m.tokensPerSec }} tok/s</template>
               </span>
               <span v-else class="mono">
                 <template v-if="m.role === 'assistant' && m.tokens">
-                  {{ m.tokens }} tok · {{ m.tokensPerSec }} tok/s ·
+                  <template v-if="m.ttftSec !== undefined">TTFT {{ m.ttftSec }}s · </template>{{ m.tokens }} tok · {{ m.tokensPerSec }} tok/s ·
                 </template>
                 {{ formatTime(m.ts) }}
               </span>
             </div>
+            <details v-if="m.role === 'assistant' && m.steps && m.steps.length > 0" class="timeline-pill mono">
+              <summary>{{ m.steps.length }} tool / delegation {{ m.steps.length === 1 ? 'step' : 'steps' }}</summary>
+              <ul class="timeline-list">
+                <li v-for="st in m.steps" :key="st.id">
+                  <span>{{ st.status === 'done' ? '✓' : '⋯' }}</span>
+                  <span>{{ st.label }}</span>
+                  <span v-if="st.durationSec !== undefined" class="muted">({{ st.durationSec }}s)</span>
+                </li>
+              </ul>
+            </details>
             <div class="msg-bubble">
               <MarkdownViewer :content="m.content" />
             </div>
@@ -437,6 +464,13 @@ onUnmounted(() => {
             <div class="msg-meta">
               <span>{{ activeAgent?.name ?? activeAgentId }}</span>
               <span class="mono">thinking…</span>
+            </div>
+            <div v-if="chat.activeSteps.value.length > 0" class="timeline-pill mono">
+              <div v-for="st in chat.activeSteps.value" :key="st.id" class="timeline-live-row">
+                <span>{{ st.status === 'done' ? '✓' : '⋯' }}</span>
+                <span>{{ st.label }}</span>
+                <span v-if="st.durationSec !== undefined" class="muted">({{ st.durationSec }}s)</span>
+              </div>
             </div>
             <div class="msg-bubble typing-bubble">
               <span class="dot d1" />
@@ -837,6 +871,37 @@ onUnmounted(() => {
 
 .typing-label {
   color: var(--accent-primary, #38bdf8);
+}
+
+.timeline-pill {
+  margin-bottom: 4px;
+  padding: 4px 10px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.timeline-pill summary {
+  cursor: pointer;
+  user-select: none;
+}
+
+.timeline-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.timeline-list li,
+.timeline-live-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .typing-bubble {

@@ -94,9 +94,16 @@ export class CyberCityLandmarksProp implements VillageProp {
     spire.add(base);
 
     // Tall sleek central pylon
+    const spireHit: RaycastHit = {
+      type: 'hub_spire',
+      id: 'hub-spire',
+      label: 'Hub Spire · oMLX Core',
+      subtitle: 'Click to open System Settings & LLM Endpoints',
+    };
     const towerMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.65 });
     const pylon = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.95, 7.6, 8), towerMat);
     pylon.position.y = 4.5;
+    pylon.userData.hit = spireHit;
     spire.add(pylon);
 
     // Glowing inner core crystal
@@ -133,9 +140,16 @@ export class CyberCityLandmarksProp implements VillageProp {
     vault.position.set(MEMORY_VAULT_POS.x, 0, MEMORY_VAULT_POS.z);
 
     // Cozy stone-and-glass archive pavilion
+    const vaultHit: RaycastHit = {
+      type: 'memory_vault',
+      id: 'memory-vault',
+      label: 'Memory Vault · Holo-Library',
+      subtitle: 'Click to explore Knowledge Graph & Memories',
+    };
     const wallMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.55, metalness: 0.25 });
     const body = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.6, 2.8), wallMat);
     body.position.y = 1.3;
+    body.userData.hit = vaultHit;
     vault.add(body);
 
     const glassMat = new THREE.MeshStandardMaterial({
@@ -207,8 +221,15 @@ export class CyberCityLandmarksProp implements VillageProp {
     const woodMat = new THREE.MeshStandardMaterial({ color: 0x7c4a2d, roughness: 0.75 });
     const steelMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.5 });
 
+    const marketHit: RaycastHit = {
+      type: 'night_market',
+      id: 'night-market',
+      label: 'Cyber Night Market · Ramen Bar',
+      subtitle: 'Click to focus evening hangout',
+    };
     const backWall = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.5, 1.6), steelMat);
     backWall.position.set(0, 1.25, -0.4);
+    backWall.userData.hit = marketHit;
     market.add(backWall);
 
     // Warm serving counter facing South (+Z toward boulevard)
@@ -321,9 +342,16 @@ export class CyberCityLandmarksProp implements VillageProp {
     const arcade = new THREE.Group();
     arcade.position.set(CYBER_ARCADE_POS.x, 0, CYBER_ARCADE_POS.z);
 
+    const arcadeHit: RaycastHit = {
+      type: 'arcade',
+      id: 'midtown-arcade',
+      label: 'Midtown Cyber Arcade',
+      subtitle: 'Click to focus Midtown Lounge',
+    };
     const wallMat = new THREE.MeshStandardMaterial({ color: 0x1e1b4b, roughness: 0.45, metalness: 0.35 });
     const body = new THREE.Mesh(new THREE.BoxGeometry(5.2, 3.0, 3.4), wallMat);
     body.position.y = 1.5;
+    body.userData.hit = arcadeHit;
     arcade.add(body);
 
     const trimMat = new THREE.MeshStandardMaterial({
@@ -373,8 +401,9 @@ export class CyberCityLandmarksProp implements VillageProp {
     const railGroup = new THREE.Group();
     const railY = 6.2;
     const railZ = -16.8;
-    const startX = -92;
-    const endX = 124;
+    // Match Main Boulevard horizon span (-166..+194) so the elevated metro stretches seamlessly into the fog
+    const startX = -166;
+    const endX = 194;
     const totalLen = endX - startX;
     const midX = (startX + endX) / 2;
 
@@ -388,7 +417,7 @@ export class CyberCityLandmarksProp implements VillageProp {
     });
     this.skylineGlowMats.push(stripMat);
 
-    // Twin elevated guideways spanning continuously from West Terminal (-92) to East Terminal (+124)
+    // Twin elevated guideways spanning continuously from horizon to horizon (-166..+194)
     for (const dz of [-0.62, 0.62]) {
       const beam = new THREE.Mesh(new THREE.BoxGeometry(totalLen, 0.38, 0.68), trackMat);
       beam.position.set(midX, railY, railZ + dz);
@@ -398,20 +427,12 @@ export class CyberCityLandmarksProp implements VillageProp {
       railGroup.add(underStrip);
     }
 
-    // Support piers spaced every 16 units (skipping river channel at x = 70..84 so piers stay dry on banks!)
-    for (let x = startX + 4; x <= endX - 4; x += 16) {
+    // Support piers spaced every 16 units all the way to the horizon (skipping river channel at x = 69..85)
+    for (let x = startX + 6; x <= endX - 6; x += 16) {
       if (x > 69 && x < 85) continue;
       const pier = new THREE.Mesh(new THREE.BoxGeometry(0.65, railY, 1.95), pierMat);
       pier.position.set(x, railY / 2, railZ);
       railGroup.add(pier);
-    }
-
-    // Sleek elevated portal housings at both ends (-92 and +124) so trains emerge & vanish seamlessly
-    const portalMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.45, metalness: 0.5 });
-    for (const px of [startX, endX]) {
-      const portal = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.6, 3.0), portalMat);
-      portal.position.set(px, railY + 1.0, railZ);
-      railGroup.add(portal);
     }
 
     // Helper to build a sleek 3-car glowing cyber metro train
@@ -506,13 +527,13 @@ export class CyberCityLandmarksProp implements VillageProp {
   }
 
   update(dt: number, elapsed: number, snapshot: VillageWorldSnapshot): void {
-    // Continuous one-way twin-track metro trains emerging from portals at -92 and +124 (zero mid-air reversals!)
-    const span = 216;
+    // Continuous one-way twin-track metro trains gliding horizon-to-horizon (-166..+194) just like Main Boulevard
+    const span = 360;
     if (this.monorailTrainEast) {
-      this.monorailTrainEast.position.x = -92 + ((elapsed * 13.5) % span);
+      this.monorailTrainEast.position.x = -166 + ((elapsed * 16.0) % span);
     }
     if (this.monorailTrainWest) {
-      this.monorailTrainWest.position.x = 124 - (((elapsed * 13.5 + span * 0.5) % span));
+      this.monorailTrainWest.position.x = 194 - ((elapsed * 16.0 + span * 0.5) % span);
     }
     const packetCount = Object.keys(snapshot.activePackets).length;
     const spireBoost = (this.isDarkSky ? 1.35 : 0.65) + Math.min(1.6, packetCount * 0.55);

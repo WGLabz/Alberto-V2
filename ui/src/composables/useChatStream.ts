@@ -1,13 +1,23 @@
 import { ref } from 'vue';
 import { useApi } from './useApi';
 
+export interface ChatStep {
+  id: string;
+  label: string;
+  status: 'running' | 'done';
+  startedMs: number;
+  durationSec?: number;
+}
+
 export interface ChatMessage {
   id: string;
   role: 'user' | 'assistant' | 'system';
   content: string;
   ts: string;
+  ttftSec?: number;
   tokens?: number;
   tokensPerSec?: number;
+  steps?: ChatStep[];
 }
 
 export interface AgentSessionRow {
@@ -22,6 +32,7 @@ export function useChatStream() {
   const messages = ref<ChatMessage[]>([]);
   const streaming = ref(false);
   const streamingMessageId = ref<string | null>(null);
+  const activeSteps = ref<ChatStep[]>([]);
   const loadingHistory = ref(false);
   const currentTaskId = ref<string | null>(null);
   const sessionId = ref<string | null>(null);
@@ -35,7 +46,33 @@ export function useChatStream() {
     streamError.value = null;
     streaming.value = false;
     streamingMessageId.value = null;
+    activeSteps.value = [];
     currentTaskId.value = null;
+  }
+
+  function recordStep(id: string, label: string, status: 'running' | 'done') {
+    if (!streaming.value) return;
+    const now = performance.now();
+    const existing = activeSteps.value.find((s) => s.id === id);
+    if (existing) {
+      existing.label = label;
+      existing.status = status;
+      if (status === 'done') {
+        existing.durationSec = Number(((now - existing.startedMs) / 1000).toFixed(1));
+      }
+      activeSteps.value = [...activeSteps.value];
+    } else {
+      activeSteps.value = [
+        ...activeSteps.value,
+        {
+          id,
+          label,
+          status,
+          startedMs: now,
+          durationSec: status === 'done' ? 0.1 : undefined,
+        },
+      ];
+    }
   }
 
   async function loadSession(agentId: string, targetSessionId: string) {
@@ -72,6 +109,7 @@ export function useChatStream() {
     streamError.value = null;
     streaming.value = true;
     streamingMessageId.value = null;
+    activeSteps.value = [];
     messages.value.push({
       id: `u_${Date.now()}`,
       role: 'user',
@@ -136,6 +174,7 @@ export function useChatStream() {
               if (!chunk) continue;
               if (!streamingMsgId) {
                 firstTokenMs = performance.now();
+                const ttftSec = Number(((firstTokenMs - sendStartMs) / 1000).toFixed(2));
                 streamingMsgId = String(payload.task_id ?? `a_${Date.now()}`);
                 streamingMessageId.value = streamingMsgId;
                 const tok = estimateTokens(chunk, payload);
@@ -144,8 +183,10 @@ export function useChatStream() {
                   role: 'assistant',
                   content: chunk,
                   ts: new Date().toISOString(),
+                  ttftSec,
                   tokens: tok,
                   tokensPerSec: computeTps(tok),
+                  steps: activeSteps.value.length > 0 ? [...activeSteps.value] : undefined,
                 });
               } else {
                 const target = messages.value.find((m) => m.id === streamingMsgId);
@@ -154,6 +195,7 @@ export function useChatStream() {
                   const tok = estimateTokens(target.content, payload);
                   target.tokens = tok;
                   target.tokensPerSec = computeTps(tok);
+                  if (activeSteps.value.length > 0) target.steps = [...activeSteps.value];
                 }
               }
             } else if (eventType === 'message') {
@@ -165,19 +207,34 @@ export function useChatStream() {
                   const tok = estimateTokens(finalContent, payload);
                   target.tokens = tok;
                   target.tokensPerSec = computeTps(tok);
+                  if (activeSteps.value.length > 0) target.steps = [...activeSteps.value];
                 }
               } else {
                 const tok = estimateTokens(finalContent, payload);
+                const ttftSec = Number(((performance.now() - sendStartMs) / 1000).toFixed(2));
                 messages.value.push({
                   id: String(payload.task_id ?? `a_${Date.now()}`),
                   role: 'assistant',
                   content: finalContent,
                   ts: new Date().toISOString(),
+                  ttftSec,
                   tokens: tok,
                   tokensPerSec: computeTps(tok),
+                  steps: activeSteps.value.length > 0 ? [...activeSteps.value] : undefined,
                 });
               }
             } else if (eventType === 'done') {
+              if (streamingMsgId) {
+                const target = messages.value.find((m) => m.id === streamingMsgId);
+                if (target) {
+                  const explicitTok = estimateTokens(target.content, payload);
+                  target.tokens = explicitTok;
+                  target.tokensPerSec = computeTps(explicitTok);
+                  if (activeSteps.value.length > 0) {
+                    target.steps = activeSteps.value.map((s) => ({ ...s, status: 'done' as const }));
+                  }
+                }
+              }
               onDone?.();
             } else if (eventType === 'error') {
               streamError.value = String(payload.error ?? 'Stream error');
@@ -211,11 +268,13 @@ export function useChatStream() {
     messages,
     streaming,
     streamingMessageId,
+    activeSteps,
     loadingHistory,
     currentTaskId,
     sessionId,
     streamError,
     resetSession,
+    recordStep,
     loadSession,
     send,
     stop,
