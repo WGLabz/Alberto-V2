@@ -65,6 +65,10 @@ function handleLogout() {
       </div>
 
       <div class="row">
+        <BaseBadge v-if="auth.currentUser" tone="neutral" data-testid="user-badge">
+          {{ auth.currentUser.display_name }} · {{ auth.currentUser.role }}
+        </BaseBadge>
+
         <BaseBadge :tone="hubConnected ? 'online' : 'offline'">
           {{ hubConnected ? 'Hub Live' : 'Hub Sync' }}
         </BaseBadge>

@@ -5,6 +5,7 @@ import BaseButton from '@/components/base/BaseButton.vue';
 import BaseCard from '@/components/base/BaseCard.vue';
 import BaseInput from '@/components/base/BaseInput.vue';
 import { useApi } from '@/composables/useApi';
+import { useAuthStore, type UserInfo } from '@/stores/auth';
 import { useUiStore } from '@/stores/ui';
 
 interface EndpointRow {
@@ -44,10 +45,18 @@ interface RerankerConfigState {
 }
 
 const { request } = useApi();
+const auth = useAuthStore();
 const ui = useUiStore();
 
-type TabId = 'models';
-const tabs: { id: TabId; label: string }[] = [{ id: 'models', label: 'Models' }];
+type TabId = 'models' | 'people';
+const tabs = computed<{ id: TabId; label: string }[]>(() =>
+  auth.isOwner
+    ? [
+        { id: 'models', label: 'Models' },
+        { id: 'people', label: 'People' },
+      ]
+    : [{ id: 'models', label: 'Models' }],
+);
 const activeTab = ref<TabId>('models');
 
 // ---- Models tab -------------------------------------------------------
@@ -268,25 +277,103 @@ const rerankModel = ref('BAAI/bge-reranker-v2-m3');
 const rerankTopK = ref('20');
 const savingRerank = ref(false);
 
+// ---- People tab (Owner-only) ------------------------------------------
+const users = ref<UserInfo[]>([]);
+const newUser = reactive({
+  display_name: '',
+  username: '',
+  password: '',
+  role: 'adult' as 'adult' | 'child',
+});
+const creatingUser = ref(false);
+const pairPreview = ref<{ display_name: string; pair_code: string; base_url: string } | null>(null);
+
+async function loadUsers() {
+  if (!auth.isOwner) return;
+  try {
+    const res = await request<{ items: UserInfo[] }>('/api/v1/users');
+    users.value = res.items;
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  }
+}
+
+async function createUser() {
+  if (!newUser.username.trim() || !newUser.display_name.trim() || !newUser.password) return;
+  creatingUser.value = true;
+  try {
+    await request<UserInfo>('/api/v1/users', {
+      method: 'POST',
+      body: JSON.stringify({
+        username: newUser.username.trim(),
+        display_name: newUser.display_name.trim(),
+        password: newUser.password,
+        role: newUser.role,
+      }),
+    });
+    ui.showToast(`Added ${newUser.display_name} (${newUser.role})`, 'success');
+    newUser.display_name = '';
+    newUser.username = '';
+    newUser.password = '';
+    await loadUsers();
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    creatingUser.value = false;
+  }
+}
+
+async function toggleUserActive(u: UserInfo) {
+  try {
+    await request<UserInfo>(`/api/v1/users/${encodeURIComponent(u.id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ is_active: !u.is_active }),
+    });
+    ui.showToast(`${u.display_name} ${u.is_active ? 'deactivated' : 'reactivated'}`, 'info');
+    await loadUsers();
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  }
+}
+
+async function generateUserQr(u: UserInfo) {
+  try {
+    const res = await request<{ pair_code: string; base_url: string }>('/api/v1/auth/pair/qr', {
+      method: 'POST',
+      body: JSON.stringify({ target_user_id: u.id }),
+    });
+    pairPreview.value = {
+      display_name: u.display_name,
+      pair_code: res.pair_code,
+      base_url: res.base_url,
+    };
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  }
+}
+
 async function loadAll() {
   try {
-    const [res, vec, rrk] = await Promise.all([
-      request<{ items: EndpointRow[] }>('/api/v1/llm-endpoints'),
-      request<VectorConfigState>('/api/v1/memory/vectors?limit=1'),
-      request<RerankerConfigState>('/api/v1/memory/reranker/config'),
-    ]);
-    endpoints.value = res.items;
-    vectorState.value = vec;
-    embModel.value = vec.model_name;
-    embDims.value = String(vec.dimensions);
-    if (!embBaseUrl.value && res.items.length > 0) {
-      embBaseUrl.value = res.items[0].base_url;
+    const epRes = await request<{ items: EndpointRow[] }>('/api/v1/llm-endpoints');
+    endpoints.value = epRes.items;
+    if (auth.isOwner) {
+      const [vec, rrk] = await Promise.all([
+        request<VectorConfigState>('/api/v1/memory/vectors?limit=1'),
+        request<RerankerConfigState>('/api/v1/memory/reranker/config'),
+      ]);
+      vectorState.value = vec;
+      embModel.value = vec.model_name;
+      embDims.value = String(vec.dimensions);
+      if (!embBaseUrl.value && epRes.items.length > 0) {
+        embBaseUrl.value = epRes.items[0].base_url;
+      }
+      rerankState.value = rrk;
+      rerankEnabled.value = rrk.enabled;
+      rerankBaseUrl.value = rrk.base_url || embBaseUrl.value;
+      rerankModel.value = rrk.model_name || 'BAAI/bge-reranker-v2-m3';
+      rerankTopK.value = String(rrk.top_k || 20);
+      await loadUsers();
     }
-    rerankState.value = rrk;
-    rerankEnabled.value = rrk.enabled;
-    rerankBaseUrl.value = rrk.base_url || embBaseUrl.value;
-    rerankModel.value = rrk.model_name || 'BAAI/bge-reranker-v2-m3';
-    rerankTopK.value = String(rrk.top_k || 20);
   } catch (err) {
     ui.showToast((err as Error).message, 'danger');
   }
@@ -539,6 +626,72 @@ onMounted(() => void loadAll());
         <div class="row">
           <BaseButton variant="primary" size="sm" :loading="savingRerank" data-testid="save-reranker-btn" @click="saveRerankerConfig">
             Save
+          </BaseButton>
+        </div>
+      </BaseCard>
+    </div>
+
+    <div v-else-if="activeTab === 'people' && auth.isOwner" class="stack" data-testid="people-panel">
+      <BaseCard class="stack">
+        <div>
+          <h3 class="section-title">Household Person Accounts</h3>
+          <p class="muted">
+            Adults see all shared and adult data; Children see only shared family data and their own.
+          </p>
+        </div>
+
+        <div class="stack" data-testid="people-list">
+          <div v-for="u in users" :key="u.id" class="row-between" style="padding: 8px 0; border-bottom: 1px solid var(--border-subtle)">
+            <div class="row">
+              <strong>{{ u.display_name }}</strong>
+              <code class="muted">@{{ u.username }}</code>
+              <BaseBadge :tone="u.role === 'owner' ? 'online' : u.role === 'adult' ? 'neutral' : 'approval'">
+                {{ u.role }}
+              </BaseBadge>
+              <BaseBadge v-if="!u.is_active" tone="offline">inactive</BaseBadge>
+            </div>
+            <div class="row">
+              <BaseButton v-if="u.is_active" variant="ghost" size="sm" @click="generateUserQr(u)">
+                Pair Device
+              </BaseButton>
+              <BaseButton
+                v-if="u.id !== 'usr_primary'"
+                variant="ghost"
+                size="sm"
+                @click="toggleUserActive(u)"
+              >
+                {{ u.is_active ? 'Deactivate' : 'Activate' }}
+              </BaseButton>
+            </div>
+          </div>
+        </div>
+
+        <div v-if="pairPreview" class="stack" style="padding: 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm)">
+          <div class="row-between">
+            <strong>Device Pairing Code for {{ pairPreview.display_name }} (60s)</strong>
+            <BaseButton variant="ghost" size="sm" @click="pairPreview = null">Dismiss</BaseButton>
+          </div>
+          <code style="word-break: break-all">{{ JSON.stringify({ base_url: pairPreview.base_url, pair_code: pairPreview.pair_code }) }}</code>
+        </div>
+      </BaseCard>
+
+      <BaseCard class="stack">
+        <h3 class="section-title">Add Person</h3>
+        <div class="grid-3">
+          <BaseInput v-model="newUser.display_name" label="Display Name" placeholder="Sam" />
+          <BaseInput v-model="newUser.username" label="Username" placeholder="sam" monospace />
+          <BaseInput v-model="newUser.password" label="Password" type="password" placeholder="••••••" />
+        </div>
+        <div class="row-between">
+          <label class="row">
+            <span class="muted">Role</span>
+            <select v-model="newUser.role" class="model-select">
+              <option value="adult">Adult (sees all household data)</option>
+              <option value="child">Child (shared + own data only)</option>
+            </select>
+          </label>
+          <BaseButton variant="primary" size="sm" :loading="creatingUser" @click="createUser">
+            Create Account
           </BaseButton>
         </div>
       </BaseCard>

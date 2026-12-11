@@ -1,8 +1,20 @@
 import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
 
+export type UserRole = 'owner' | 'adult' | 'child';
+
+export interface UserInfo {
+  id: string;
+  username: string;
+  display_name: string;
+  role: UserRole;
+  is_active: boolean;
+}
+
 export interface SessionInfo {
   id: string;
+  user_id?: string;
+  user?: UserInfo | null;
   device_name: string;
   platform: string;
   last_seen_at: string;
@@ -35,6 +47,9 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   const isAuthenticated = computed(() => Boolean(accessToken.value));
+  const currentUser = computed<UserInfo | null>(() => session.value?.user ?? null);
+  const isOwner = computed(() => (currentUser.value?.role ?? 'owner') === 'owner');
+  const isChild = computed(() => currentUser.value?.role === 'child');
 
   function setTokens(tokens: {
     access_token: string;
@@ -61,5 +76,15 @@ export const useAuthStore = defineStore('auth', () => {
     localStorage.removeItem(STORAGE_KEY);
   }
 
-  return { accessToken, refreshToken, session, isAuthenticated, setTokens, clear };
+  return {
+    accessToken,
+    refreshToken,
+    session,
+    isAuthenticated,
+    currentUser,
+    isOwner,
+    isChild,
+    setTokens,
+    clear,
+  };
 });
