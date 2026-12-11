@@ -414,15 +414,26 @@ onUnmounted(() => {
           >
             <div class="msg-meta">
               <span>{{ m.role === 'user' ? 'You' : activeAgent?.name ?? activeAgentId }}</span>
-              <span class="mono">{{ formatTime(m.ts) }}</span>
+              <span
+                v-if="chat.streaming.value && m.id === chat.streamingMessageId.value"
+                class="mono typing-label"
+              >
+                typing…<template v-if="m.tokens"> · {{ m.tokens }} tok · {{ m.tokensPerSec }} tok/s</template>
+              </span>
+              <span v-else class="mono">
+                <template v-if="m.role === 'assistant' && m.tokens">
+                  {{ m.tokens }} tok · {{ m.tokensPerSec }} tok/s ·
+                </template>
+                {{ formatTime(m.ts) }}
+              </span>
             </div>
             <div class="msg-bubble">
               <MarkdownViewer :content="m.content" />
             </div>
           </div>
 
-          <!-- Animated Thinking Indicator -->
-          <div v-if="chat.streaming.value" class="msg-row role-assistant">
+          <!-- Animated Thinking Indicator (shown only before first token arrives) -->
+          <div v-if="chat.streaming.value && !chat.streamingMessageId.value" class="msg-row role-assistant">
             <div class="msg-meta">
               <span>{{ activeAgent?.name ?? activeAgentId }}</span>
               <span class="mono">thinking…</span>
@@ -822,6 +833,10 @@ onUnmounted(() => {
 .role-user .msg-bubble {
   background: var(--bg-elevated);
   border-color: var(--accent-primary);
+}
+
+.typing-label {
+  color: var(--accent-primary, #38bdf8);
 }
 
 .typing-bubble {

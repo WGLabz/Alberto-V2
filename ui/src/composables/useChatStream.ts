@@ -6,6 +6,8 @@ export interface ChatMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;
   ts: string;
+  tokens?: number;
+  tokensPerSec?: number;
 }
 
 export interface AgentSessionRow {
@@ -19,6 +21,7 @@ export function useChatStream() {
   const { request, authorizedFetch } = useApi();
   const messages = ref<ChatMessage[]>([]);
   const streaming = ref(false);
+  const streamingMessageId = ref<string | null>(null);
   const loadingHistory = ref(false);
   const currentTaskId = ref<string | null>(null);
   const sessionId = ref<string | null>(null);
@@ -31,6 +34,7 @@ export function useChatStream() {
     sessionId.value = null;
     streamError.value = null;
     streaming.value = false;
+    streamingMessageId.value = null;
     currentTaskId.value = null;
   }
 
@@ -67,6 +71,7 @@ export function useChatStream() {
 
     streamError.value = null;
     streaming.value = true;
+    streamingMessageId.value = null;
     messages.value.push({
       id: `u_${Date.now()}`,
       role: 'user',
@@ -93,6 +98,22 @@ export function useChatStream() {
       let buffer = '';
       let eventType = 'message';
       let streamingMsgId: string | null = null;
+      const sendStartMs = performance.now();
+      let firstTokenMs = 0;
+
+      const estimateTokens = (text: string, payload?: Record<string, unknown>): number => {
+        const usage = payload?.usage as Record<string, unknown> | undefined;
+        const explicit =
+          Number(payload?.completion_tokens ?? payload?.tokens ?? usage?.completion_tokens ?? 0);
+        if (Number.isFinite(explicit) && explicit > 0) return Math.round(explicit);
+        return Math.max(1, Math.round(text.trim().length / 4));
+      };
+
+      const computeTps = (tokens: number): number => {
+        const refMs = firstTokenMs > 0 ? firstTokenMs : sendStartMs;
+        const elapsedSec = Math.max(0.05, (performance.now() - refMs) / 1000);
+        return Number((tokens / elapsedSec).toFixed(1));
+      };
 
       while (true) {
         const { done, value } = await reader.read();
@@ -114,17 +135,25 @@ export function useChatStream() {
               const chunk = String(payload.delta ?? '');
               if (!chunk) continue;
               if (!streamingMsgId) {
+                firstTokenMs = performance.now();
                 streamingMsgId = String(payload.task_id ?? `a_${Date.now()}`);
+                streamingMessageId.value = streamingMsgId;
+                const tok = estimateTokens(chunk, payload);
                 messages.value.push({
                   id: streamingMsgId,
                   role: 'assistant',
                   content: chunk,
                   ts: new Date().toISOString(),
+                  tokens: tok,
+                  tokensPerSec: computeTps(tok),
                 });
               } else {
                 const target = messages.value.find((m) => m.id === streamingMsgId);
                 if (target) {
                   target.content += chunk;
+                  const tok = estimateTokens(target.content, payload);
+                  target.tokens = tok;
+                  target.tokensPerSec = computeTps(tok);
                 }
               }
             } else if (eventType === 'message') {
@@ -133,13 +162,19 @@ export function useChatStream() {
                 const target = messages.value.find((m) => m.id === streamingMsgId);
                 if (target && finalContent) {
                   target.content = finalContent;
+                  const tok = estimateTokens(finalContent, payload);
+                  target.tokens = tok;
+                  target.tokensPerSec = computeTps(tok);
                 }
               } else {
+                const tok = estimateTokens(finalContent, payload);
                 messages.value.push({
                   id: String(payload.task_id ?? `a_${Date.now()}`),
                   role: 'assistant',
                   content: finalContent,
                   ts: new Date().toISOString(),
+                  tokens: tok,
+                  tokensPerSec: computeTps(tok),
                 });
               }
             } else if (eventType === 'done') {
@@ -156,6 +191,7 @@ export function useChatStream() {
       }
     } finally {
       streaming.value = false;
+      streamingMessageId.value = null;
       currentTaskId.value = null;
       abortCtrl = null;
     }
@@ -174,6 +210,7 @@ export function useChatStream() {
   return {
     messages,
     streaming,
+    streamingMessageId,
     loadingHistory,
     currentTaskId,
     sessionId,
