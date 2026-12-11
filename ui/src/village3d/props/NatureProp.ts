@@ -210,8 +210,10 @@ export class NatureProp implements VillageProp {
       if (Math.abs(z) < 3.6) return true; // Main Boulevard highway
       if (Math.abs(z + 8.2) < 2.6 && x > -68 && x < 112) return true; // Uptown Ave
       if (Math.abs(z - 8.6) < 2.6 && x > -68 && x < 112) return true; // South Park Lane
-      if (Math.abs(x - 78.0) < 6.5 && z > -60 && z < 60) return true; // East River channel & banks
-      if (Math.abs(z - 52.0) < 6.5 && x > -92 && x < 88) return true; // South Valley River & banks
+      if (Math.abs(x - 78.0) < 7.0 && z > -60 && z < 60) return true; // East River channel & banks
+      if (z <= -60 && Math.abs(x - (74.0 - Math.min(12, (-56 - z) * 0.065))) < 7.0) return true; // NE River extension
+      if (Math.abs(z - 52.0) < 7.0 && x > -92 && x < 88) return true; // South Valley River & banks
+      if (x <= -92 && Math.abs(z - (56.0 + Math.min(22, (-92 - x) * 0.14))) < 7.0) return true; // SW River extension
       if (x > 6.5 && x < 29.5 && z > 10.0 && z < 22.5) return true; // Midtown Grand Central Park
       if (x > 2.5 && x < 33.5 && z > 23.5 && z < 44.0) return true; // City Zoo & Wildlife Sanctuary
       if (x > -64.0 && x < -40.0 && z > -18.0 && z < -3.0) return true; // Helper Artisan Quarter
@@ -219,12 +221,17 @@ export class NatureProp implements VillageProp {
       if (Math.abs(x + 54.0) < 2.8 && z > 7.5 && z < 26.0) return true; // Minion West Expressway
       if (x > 86.0 && x < 110.0 && z > 18.0 && z < 35.0) return true; // Riverside Bot Township
       if (x > 86.0 && x < 110.0 && z > -18.5 && z < -2.5) return true; // Harbor Heights Satellite Township
+      if (x > 30.0 && x < 66.0 && z > 56.0 && z < 69.0) return true; // South-East Riverbend Farmstead
+      if (x > 85.0 && x < 116.0 && z > 38.0 && z < 58.0) return true; // East Bank Pastures & Orchard
+      if (x > -36.0 && x < -8.0 && z > 56.0 && z < 69.0) return true; // South-West Valley Crop Fields
       if (z < -21.5 && z > -39.5 && x > -64 && x < 112) return true; // Tall Uptown Cyber Skyline
       if (z > -10 && z < 10 && (Math.abs(x + 14.2) < 2.4 || Math.abs(x - 13.2) < 2.4 || Math.abs(x - 56.0) < 2.8)) return true; // Cross streets
       if (Math.abs(x + 20.0) < 2.8 && z > 7.5 && z < 26.0) return true; // Minion Valley Expressway
       if (Math.abs(x - 56.0) < 2.8 && z > 7.5 && z < 24.0) return true; // Bot Heights Parkway
+      if (Math.abs(x - 98.0) < 2.8 && z > -14.0 && z < 45.0) return true; // East-Bank Satellite Avenue
+      if (Math.abs(z - 26.5) < 2.5 && x > 76.0 && x < 98.0) return true; // Riverside Bot Bridge Approach
       if (Math.abs(x) < 5.0 && z > -7.2 && z < -0.5) return true; // Central Plaza
-      if (x > -3.5 && x < 3.5 && z > -14.8 && z < -8.5) return true; // Hub Spire
+      if (x > 1.6 && x < 7.6 && z > -15.0 && z < -9.0) return true; // Hub Spire (x=4.6, z=-12.0)
       if (x > -13.8 && x < -7.2 && z > -14.0 && z < -7.5) return true; // Memory Vault
       if (x > 7.4 && x < 13.2 && z > -15.0 && z < -8.2) return true; // Master Manor
       if (x > 19.0 && x < 30.0 && z > -8.6 && z < -0.5) return true; // Office Campus + Approvals Beacon
@@ -238,17 +245,28 @@ export class NatureProp implements VillageProp {
       if (x > -6.0 && x < 2.2 && z > 10.5 && z < 17.8) return true; // Midtown Cyber Arcade
       if (x > -36.5 && x < -3.5 && z > 22.0 && z < 43.0) return true; // Minion Valley Colony
       if (x > 42.0 && x < 70.5 && z > 20.0 && z < 43.0) return true; // Bot Residential Heights
-      if (Math.abs(z + 16.8) < 2.2 && x > -50 && x < 66) return true; // Elevated Monorail corridor
-      if (z < -21.5 && z > -36.5 && x > -48 && x < 68) return true; // Uptown Cyber Skyline
+      if (Math.abs(z + 16.8) < 2.6 && x > -170 && x < 198) return true; // Elevated Monorail corridor
+      if (Math.abs(z) < 5.8 && (Math.abs(x + 92.0) < 9.0 || Math.abs(x - 124.0) < 9.0)) return true; // Highway Tunnels
       return false;
     };
 
-    // 1. Broadleaf Organic Oak Trees (Curated parks + Extended 360° Deep Woodland Ring)
+    // Deterministic organic woodland density field: creates natural dense groves & open meadow clearings
+    const groveNoise = (x: number, z: number): number => {
+      const a = Math.sin(x * 0.055 + z * 0.032) * Math.cos(z * 0.062 - x * 0.028);
+      const b = Math.sin(x * 0.13 - z * 0.11 + 1.4) * 0.5;
+      return a + b;
+    };
+    const hash01 = (n: number): number => {
+      const s = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+      return s - Math.floor(s);
+    };
+
+    // 1. Broadleaf Organic Oak Trees (Curated parks + Clustered Natural Woodland Groves)
     const oakCoords: Array<[number, number, number]> = (
       [
         // North foothills & behind Master Manor
         [-16.2, -12.4, 1.15],
-        [4.5, -12.2, 1.05],
+        [-0.4, -12.4, 1.08],
         [15.2, -12.6, 1.18],
         [-21.5, -13.2, 1.24],
         [20.8, -13.0, 1.22],
@@ -269,15 +287,37 @@ export class NatureProp implements VillageProp {
       ] as Array<[number, number, number]>
     ).filter(([x, z]) => !isInsideCityClearance(x, z));
 
-    // Procedurally extend deep oak woodland ring strictly outside the expanded city
-    for (let i = 0; i < 95; i++) {
-      const ang = (i * 2.39996) % (Math.PI * 2);
-      const rad = 46.0 + ((i * 19) % 44);
-      const ox = Math.cos(ang) * rad + 10.0;
-      const oz = Math.sin(ang) * rad + 6.0;
-      if (oz < -38.0) continue;
+    // Collect outer woodland undergrowth & fallen logs alongside clustered groves
+    const outerBushCoords: Array<[number, number, number]> = [];
+    const outerRockCoords: Array<[number, number, number]> = [];
+    const fallenLogCoords: Array<[number, number, number, number]> = [];
+
+    // Procedurally scatter clustered broadleaf oak groves in outer valley meadows (r = 44..160)
+    for (let i = 0; i < 620; i++) {
+      const ang = hash01(i * 3 + 1) * Math.PI * 2;
+      const rad = 44.0 + Math.pow(hash01(i * 3 + 2), 0.85) * 116.0;
+      const ox = Math.cos(ang) * rad + 12.0;
+      const oz = Math.sin(ang) * rad + 8.0;
+      if (oz < -36.0 || oz > 86.0) continue; // Alpine pines dominate north of z = -36
+      if (groveNoise(ox, oz) < -0.18) continue; // Preserve natural open meadow clearings
       if (isInsideCityClearance(ox, oz)) continue;
-      oakCoords.push([ox, oz, 1.05 + (i % 5) * 0.14]);
+      const scale = 0.92 + hash01(i * 3 + 3) * 0.72;
+      oakCoords.push([ox, oz, scale]);
+      if (i % 4 === 0) {
+        const bx = ox + (hash01(i * 7 + 1) - 0.5) * 2.2;
+        const bz = oz + (hash01(i * 7 + 2) - 0.5) * 2.2;
+        if (!isInsideCityClearance(bx, bz)) {
+          outerBushCoords.push([bx, bz, 0.55 + hash01(i * 7 + 3) * 0.45]);
+        }
+      }
+      if (i % 19 === 0) {
+        fallenLogCoords.push([
+          ox + 1.4,
+          oz + 0.8,
+          0.85 + hash01(i * 11) * 0.55,
+          hash01(i * 13) * Math.PI,
+        ]);
+      }
     }
 
     const oakTrunkGeo = new THREE.CylinderGeometry(0.11, 0.22, 1.25, 7);
@@ -339,15 +379,26 @@ export class NatureProp implements VillageProp {
       ] as Array<[number, number, number]>
     ).filter(([x, z]) => !isInsideCityClearance(x, z));
 
-    // Procedurally extend deep alpine pine forest across outer ring (r = 44..92)
-    for (let i = 0; i < 160; i++) {
-      const ang = (i * 2.39996 + 0.55) % (Math.PI * 2);
-      const rad = 44.0 + ((i * 23) % 48);
-      const px = Math.cos(ang) * rad + 10.0;
+    // Procedurally extend dense alpine pine forest across outer foothills & northern ridges (r = 42..164)
+    for (let i = 0; i < 880; i++) {
+      const ang = hash01(i * 5 + 17) * Math.PI * 2;
+      const rad = 42.0 + Math.pow(hash01(i * 5 + 19), 0.88) * 122.0;
+      const px = Math.cos(ang) * rad + 12.0;
       const pz = Math.sin(ang) * rad + 6.0;
-      if (pz < -40.0) continue;
+      if (pz < -52.0 || pz > 90.0) continue; // Keep clear of steep alpine peaks (z <= -60)
+      // Denser in northern foothills (pz < -12), clustered in groves elsewhere
+      const threshold = pz < -12.0 ? -0.35 : -0.05;
+      if (groveNoise(px + 18.0, pz - 12.0) < threshold) continue;
       if (isInsideCityClearance(px, pz)) continue;
-      pineCoords.push([px, pz, 1.08 + (i % 6) * 0.13]);
+      const scale = 0.95 + hash01(i * 5 + 23) * 0.92;
+      pineCoords.push([px, pz, scale]);
+      if (i % 9 === 0) {
+        const rx = px + (hash01(i * 9 + 1) - 0.5) * 2.8;
+        const rz = pz + (hash01(i * 9 + 2) - 0.5) * 2.8;
+        if (!isInsideCityClearance(rx, rz)) {
+          outerRockCoords.push([rx, rz, 0.48 + hash01(i * 9 + 3) * 0.65]);
+        }
+      }
     }
 
     const pineTrunkGeo = new THREE.CylinderGeometry(0.1, 0.18, 0.95, 6);
@@ -396,7 +447,7 @@ export class NatureProp implements VillageProp {
     }
     this.disposables.push(pineTrunkGeo, tier1Geo, tier2Geo, tier3Geo, this.pineLeafMat, pTrunks, t1, t2, t3);
 
-    // 3. Low Bushes & Mossy Boulders grounding the trees & corners (2 instanced draw calls)
+    // 3. Low Bushes, Mossy Boulders & Fallen Logs grounding the trees & outer forest (3 instanced draw calls)
     const bushCoords: Array<[number, number, number]> = [
       [-12.2, -10.8, 0.65],
       [-5.6, -11.2, 0.58],
@@ -408,6 +459,7 @@ export class NatureProp implements VillageProp {
       [11.4, 6.9, 0.6],
       [-8.5, 7.1, 0.54],
       [8.5, 7.1, 0.52],
+      ...outerBushCoords,
     ];
     const bushGeo = new THREE.DodecahedronGeometry(0.55, 0);
     this.bushMat = new THREE.MeshLambertMaterial({ color: palette.treeColor });
@@ -418,8 +470,12 @@ export class NatureProp implements VillageProp {
       dummy.scale.set(s * 1.25, s * 0.72, s);
       dummy.updateMatrix();
       bushes.setMatrixAt(i, dummy.matrix);
+      const bShade = 0.84 + (i % 5) * 0.06;
+      color.setRGB(bShade * 0.92, Math.min(1.1, bShade * 1.04), bShade * 0.88);
+      bushes.setColorAt(i, color);
     });
     bushes.instanceMatrix.needsUpdate = true;
+    if (bushes.instanceColor) bushes.instanceColor.needsUpdate = true;
     this.group.add(bushes);
 
     const rockCoords: Array<[number, number, number]> = [
@@ -429,6 +485,7 @@ export class NatureProp implements VillageProp {
       [4.3, 6.2, 0.38],
       [-11.4, 7.2, 0.48],
       [11.4, 7.2, 0.52],
+      ...outerRockCoords,
     ];
     const rockGeo = new THREE.DodecahedronGeometry(0.45, 0);
     const rockMat = new THREE.MeshLambertMaterial({ color: 0x64748b });
@@ -443,6 +500,22 @@ export class NatureProp implements VillageProp {
     rocks.instanceMatrix.needsUpdate = true;
     this.group.add(rocks);
     this.disposables.push(bushGeo, this.bushMat, rockGeo, rockMat, bushes, rocks);
+
+    if (fallenLogCoords.length > 0) {
+      const logGeo = new THREE.CylinderGeometry(0.14, 0.18, 1.9, 6);
+      logGeo.rotateZ(Math.PI / 2);
+      const logs = new THREE.InstancedMesh(logGeo, trunkMat, fallenLogCoords.length);
+      fallenLogCoords.forEach(([lx, lz, ls, lyaw], i) => {
+        dummy.position.set(lx, 0.14 * ls, lz);
+        dummy.rotation.set(0, lyaw, 0);
+        dummy.scale.set(ls, ls, ls);
+        dummy.updateMatrix();
+        logs.setMatrixAt(i, dummy.matrix);
+      });
+      logs.instanceMatrix.needsUpdate = true;
+      this.group.add(logs);
+      this.disposables.push(logGeo, logs);
+    }
 
     // 3b. Instanced 3D Green Grass Tufts scattered across the valley lawn (1 draw call!)
     const tuftGeo = new THREE.ConeGeometry(0.11, 0.34, 4);

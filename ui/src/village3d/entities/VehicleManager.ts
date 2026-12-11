@@ -12,6 +12,9 @@ export type ParkingZone =
   | 'playground'
   | 'pool'
   | 'cinema'
+  | 'night_market'
+  | 'zoo'
+  | 'arcade'
   | 'home'
   | 'in_use';
 
@@ -82,6 +85,27 @@ export const PARKING_ZONES: Record<Exclude<ParkingZone, 'in_use' | 'home'>, read
     { x: -19.75, y: 0.02, z: -1.9, rotationY: 0 },
     { x: -16.65, y: 0.02, z: -1.9, rotationY: 0 },
     { x: -16.15, y: 0.02, z: -1.9, rotationY: 0 },
+  ],
+  // North-West Cyber Night Market curb parking (NIGHT_MARKET_POS.x = -33.2)
+  night_market: [
+    { x: -35.1, y: 0.02, z: -1.9, rotationY: 0 },
+    { x: -34.6, y: 0.02, z: -1.9, rotationY: 0 },
+    { x: -31.8, y: 0.02, z: -1.9, rotationY: 0 },
+    { x: -31.3, y: 0.02, z: -1.9, rotationY: 0 },
+  ],
+  // City Zoo North Gate parking (ZOO_GATE_POS = (18.0, 0, 24.5))
+  zoo: [
+    { x: 16.3, y: 0.02, z: 24.3, rotationY: Math.PI },
+    { x: 16.8, y: 0.02, z: 24.3, rotationY: Math.PI },
+    { x: 19.2, y: 0.02, z: 24.3, rotationY: Math.PI },
+    { x: 19.7, y: 0.02, z: 24.3, rotationY: Math.PI },
+  ],
+  // Midtown Cyber Arcade South Park Lane curb parking (CYBER_ARCADE_POS.x = -2.0)
+  arcade: [
+    { x: -3.5, y: 0.02, z: 9.8, rotationY: Math.PI },
+    { x: -3.0, y: 0.02, z: 9.8, rotationY: Math.PI },
+    { x: -1.0, y: 0.02, z: 9.8, rotationY: Math.PI },
+    { x: -0.5, y: 0.02, z: 9.8, rotationY: Math.PI },
   ],
 };
 

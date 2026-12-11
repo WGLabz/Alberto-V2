@@ -114,6 +114,8 @@ export class ZooAndRiverProp implements VillageProp {
   private riverTex: THREE.CanvasTexture | null = null;
   private riverCurve: THREE.CatmullRomCurve3 | null = null;
   private riverVessels: Array<{ group: THREE.Group; offset: number; speed: number; lateral: number }> = [];
+  private farmSpinners: Array<{ obj: THREE.Object3D; axis: 'x' | 'z'; speed: number }> = [];
+  private farmSheep: Array<{ group: THREE.Group; baseX: number; baseZ: number; phase: number }> = [];
   private glowMats: THREE.MeshStandardMaterial[] = [];
   private textures: THREE.Texture[] = [];
 
@@ -122,6 +124,7 @@ export class ZooAndRiverProp implements VillageProp {
     this.buildGrandCentralPark();
     this.buildCityZoo();
     this.buildOuterTownships();
+    this.buildRiverFarmlands();
     this.onEnvironment(ctx.phase, ctx.hour);
     ctx.root.add(this.group);
   }
@@ -148,7 +151,7 @@ export class ZooAndRiverProp implements VillageProp {
       positions.push(pt.x - nx * halfWidth, y, pt.z - nz * halfWidth);
       positions.push(pt.x + nx * halfWidth, y, pt.z + nz * halfWidth);
       normals.push(0, 1, 0, 0, 1, 0);
-      uvs.push(0, t * 12, 1, t * 12);
+      uvs.push(0, t * 28, 1, t * 28);
 
       if (i < segments) {
         const base = i * 2;
@@ -189,8 +192,10 @@ export class ZooAndRiverProp implements VillageProp {
     });
     this.glowMats.push(railNeonMat);
 
-    // Organic meandering S-curve river flowing from North-East alpine pass, curving past Bot Heights & Zoo to South-West
+    // Organic meandering S-curve river flowing from North-East alpine horizon, curving past Bot Heights & Zoo to South-West horizon
     const riverCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(62, 0, -240),
+      new THREE.Vector3(68, 0, -140),
       new THREE.Vector3(74, 0, -56),
       new THREE.Vector3(81, 0, -34),
       new THREE.Vector3(76, 0, -16),
@@ -206,16 +211,18 @@ export class ZooAndRiverProp implements VillageProp {
       new THREE.Vector3(-36, 0, 54),
       new THREE.Vector3(-64, 0, 50),
       new THREE.Vector3(-92, 0, 56),
+      new THREE.Vector3(-155, 0, 64),
+      new THREE.Vector3(-240, 0, 78),
     ]);
     this.riverCurve = riverCurve;
 
     // Soft curved sandy/pebble riverbank bed slightly wider & lower than water ribbon
-    const bankGeo = this.buildRibbonFromCurve(riverCurve, 4.9, 0.015, 96);
+    const bankGeo = this.buildRibbonFromCurve(riverCurve, 4.9, 0.015, 180);
     const bankMesh = new THREE.Mesh(bankGeo, bankMat);
     this.group.add(bankMesh);
 
     // Shimmering curved water ribbon cleanly on top of riverbed
-    const waterGeo = this.buildRibbonFromCurve(riverCurve, 3.6, 0.045, 96);
+    const waterGeo = this.buildRibbonFromCurve(riverCurve, 3.6, 0.045, 180);
     const waterMesh = new THREE.Mesh(waterGeo, waterMat);
     this.group.add(waterMesh);
 
@@ -610,21 +617,22 @@ export class ZooAndRiverProp implements VillageProp {
 
   private buildOuterTownships(): void {
     // 1. Dedicated Helper Colony — Artisan Quarter (West District, x = -54, z = -8.5, completely clear of Uptown Ave & Monorail)
-    this.buildColonyCluster(-54, -8.5, 'ARTISAN QUARTER', 'HELPER COLONY', '#F59E0B', 6, 0x92400e, 18, 9.6);
+    this.buildColonyCluster(-54, -8.5, 'artisan-quarter', 'ARTISAN QUARTER', 'HELPER COLONY', '#F59E0B', 6, 0x92400e, 18, 9.6);
 
     // 2. Minion Tech Park — Far-West Secondary Minion Colony (x = -54, z = 31)
-    this.buildColonyCluster(-54, 31.0, 'MINION TECH PARK', 'WEST COLONY #2', '#EC4899', 6, 0x3b0764);
+    this.buildColonyCluster(-54, 31.0, 'minion-tech-park', 'MINION TECH PARK', 'WEST COLONY #2', '#EC4899', 6, 0x3b0764);
 
     // 3. Riverside Bot Township — East of River Bridge (x = 98, z = 26.5)
-    this.buildColonyCluster(98, 26.5, 'RIVERSIDE BOT TOWN', 'EAST COLONY #2', '#38BDF8', 8, 0x0f172a);
+    this.buildColonyCluster(98, 26.5, 'riverside-bot-town', 'RIVERSIDE BOT TOWN', 'EAST COLONY #2', '#38BDF8', 8, 0x0f172a);
 
     // 4. North-East Satellite Harbor Township (x = 98, z = -9.5)
-    this.buildColonyCluster(98, -9.5, 'HARBOR HEIGHTS', 'SATELLITE TOWNSHIP', '#10B981', 6, 0x1e293b, 18, 9.6);
+    this.buildColonyCluster(98, -9.5, 'harbor-heights', 'HARBOR HEIGHTS', 'SATELLITE TOWNSHIP', '#10B981', 6, 0x1e293b, 18, 9.6);
   }
 
   private buildColonyCluster(
     cx: number,
     cz: number,
+    id: string,
     title: string,
     subtitle: string,
     accentHex: string,
@@ -635,6 +643,12 @@ export class ZooAndRiverProp implements VillageProp {
   ): void {
     const cluster = new THREE.Group();
     cluster.position.set(cx, 0, cz);
+    const hit: RaycastHit = {
+      type: 'district',
+      id,
+      label: title,
+      subtitle: `${subtitle} · Click to focus`,
+    };
 
     // Neighborhood paved pad & central street
     const pad = new THREE.Mesh(
@@ -642,6 +656,7 @@ export class ZooAndRiverProp implements VillageProp {
       new THREE.MeshLambertMaterial({ color: 0x475569 }),
     );
     pad.position.y = 0.02;
+    pad.userData.hit = hit;
     cluster.add(pad);
 
     // Archway sign
@@ -657,6 +672,7 @@ export class ZooAndRiverProp implements VillageProp {
     this.glowMats.push(signMat);
     const sign = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.0, 0.16), signMat);
     sign.position.set(0, 3.0, -(padD * 0.46));
+    sign.userData.hit = hit;
     cluster.add(sign);
 
     const wallMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.65 });
@@ -680,9 +696,11 @@ export class ZooAndRiverProp implements VillageProp {
       h.position.set(hx, 0.06, hz);
       const body = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.9, 2.2), wallMat);
       body.position.y = 0.95;
+      body.userData.hit = hit;
       const roof = new THREE.Mesh(new THREE.ConeGeometry(2.1, 1.1, 4), roofMat);
       roof.rotation.y = Math.PI / 4;
       roof.position.y = 2.42;
+      roof.userData.hit = hit;
       const win = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.6, 0.1), winMat);
       win.position.set(0, 1.05, row === 0 ? 1.12 : -1.12);
       h.add(body, roof, win);
@@ -692,8 +710,218 @@ export class ZooAndRiverProp implements VillageProp {
     this.group.add(cluster);
   }
 
-  onEnvironment(_phase: TimeOfDayPhase, hour: number): void {
-    const clock = resolveCityClock('auto');
+  private buildRiverFarmlands(): void {
+    const farms = new THREE.Group();
+    const hit: RaycastHit = {
+      type: 'district',
+      id: 'river-farmlands',
+      label: 'RIVERSIDE FARMLANDS',
+      subtitle: 'South Valley Farms, Windmill & Orchard · Click to focus',
+    };
+
+    const soilMat = new THREE.MeshLambertMaterial({ color: 0x6b4423 });
+    const wheatMat = new THREE.MeshLambertMaterial({ color: 0xeab308 });
+    const cropGreenMat = new THREE.MeshLambertMaterial({ color: 0x22c55e });
+    const cropDarkMat = new THREE.MeshLambertMaterial({ color: 0x15803d });
+    const hayMat = new THREE.MeshLambertMaterial({ color: 0xfacc15 });
+    const fenceMat = new THREE.MeshLambertMaterial({ color: 0x92400e });
+    const dirtRoadMat = new THREE.MeshLambertMaterial({ color: 0xa16207 });
+    const barnRedMat = new THREE.MeshLambertMaterial({ color: 0xb91c1c });
+    const whiteMat = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
+    const siloMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.4, metalness: 0.35 });
+    const roofDarkMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+
+    // Helper to build a fenced crop plot with ploughed soil & crop rows
+    const addCropPlot = (
+      cx: number,
+      cz: number,
+      w: number,
+      d: number,
+      cropMat: THREE.MeshLambertMaterial,
+      rows = 6,
+    ) => {
+      const plot = new THREE.Group();
+      plot.position.set(cx, 0, cz);
+      const bed = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, d), soilMat);
+      bed.position.y = 0.03;
+      bed.userData.hit = hit;
+      plot.add(bed);
+
+      const rowSpacing = (d - 1.0) / Math.max(1, rows - 1);
+      for (let r = 0; r < rows; r++) {
+        const rz = -d / 2 + 0.5 + r * rowSpacing;
+        const rowMesh = new THREE.Mesh(new THREE.BoxGeometry(w - 0.9, 0.28, 0.42), cropMat);
+        rowMesh.position.set(0, 0.18, rz);
+        rowMesh.userData.hit = hit;
+        plot.add(rowMesh);
+      }
+
+      // Perimeter split-rail wooden fence posts
+      const postGeo = new THREE.BoxGeometry(0.14, 0.52, 0.14);
+      for (let x = -w / 2; x <= w / 2; x += 2.4) {
+        for (const z of [-d / 2, d / 2]) {
+          const post = new THREE.Mesh(postGeo, fenceMat);
+          post.position.set(x, 0.26, z);
+          plot.add(post);
+        }
+      }
+      const railN = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, 0.08), fenceMat);
+      railN.position.set(0, 0.38, -d / 2);
+      const railS = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, 0.08), fenceMat);
+      railS.position.set(0, 0.38, d / 2);
+      plot.add(railN, railS);
+      farms.add(plot);
+    };
+
+    // 1. Dirt farm lane connecting Zoo South Bridge (18, 52) to South-East Farmstead (46, 61)
+    const bridgeRoad = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.05, 5.5), dirtRoadMat);
+    bridgeRoad.position.set(18, 0.02, 59.5);
+    const eastFarmLane = new THREE.Mesh(new THREE.BoxGeometry(30, 0.05, 2.2), dirtRoadMat);
+    eastFarmLane.position.set(32, 0.02, 60.5);
+    farms.add(bridgeRoad, eastFarmLane);
+
+    // 2. South-East Riverbend Farmstead (x = 34..62, z = 56..68): Barn, Silo, Windmill & Wheat/Veg Fields
+    const farmstead = new THREE.Group();
+    farmstead.position.set(48, 0, 62.5);
+
+    // Classic Red Barn
+    const barn = new THREE.Mesh(new THREE.BoxGeometry(4.4, 2.8, 3.6), barnRedMat);
+    barn.position.set(0, 1.4, 0);
+    barn.userData.hit = hit;
+    const barnRoof = new THREE.Mesh(new THREE.ConeGeometry(3.4, 1.7, 4), roofDarkMat);
+    barnRoof.rotation.y = Math.PI / 4;
+    barnRoof.position.set(0, 3.6, 0);
+    barnRoof.userData.hit = hit;
+    const barnDoor = new THREE.Mesh(new THREE.BoxGeometry(1.4, 1.8, 0.14), whiteMat);
+    barnDoor.position.set(0, 0.9, -1.82);
+    farmstead.add(barn, barnRoof, barnDoor);
+
+    // Grain Silo next to Barn
+    const silo = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.95, 4.4, 12), siloMat);
+    silo.position.set(3.2, 2.2, 0.2);
+    silo.userData.hit = hit;
+    const siloCap = new THREE.Mesh(new THREE.SphereGeometry(0.95, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2), barnRedMat);
+    siloCap.position.set(3.2, 4.4, 0.2);
+    farmstead.add(silo, siloCap);
+
+    // Spinning Timber Windmill
+    const millTower = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.85, 5.2, 6), whiteMat);
+    millTower.position.set(-4.0, 2.6, -0.4);
+    millTower.userData.hit = hit;
+    const millRoof = new THREE.Mesh(new THREE.ConeGeometry(0.7, 0.85, 6), barnRedMat);
+    millRoof.position.set(-4.0, 5.55, -0.4);
+    const bladeHub = new THREE.Group();
+    bladeHub.position.set(-4.0, 4.6, -1.0);
+    for (let b = 0; b < 4; b++) {
+      const arm = new THREE.Group();
+      arm.rotation.z = (b * Math.PI) / 2;
+      const sail = new THREE.Mesh(new THREE.BoxGeometry(0.38, 1.85, 0.06), fenceMat);
+      sail.position.y = 1.05;
+      arm.add(sail);
+      bladeHub.add(arm);
+    }
+    this.farmSpinners.push({ obj: bladeHub, axis: 'z', speed: 1.15 });
+    farmstead.add(millTower, millRoof, bladeHub);
+
+    // Farm Signboard
+    const signTex = makeBannerTexture('RIVERSIDE FARMS', 'SOUTH VALLEY', '#14532D', '#FACC15');
+    this.textures.push(signTex);
+    const signMat = new THREE.MeshStandardMaterial({
+      map: signTex,
+      emissive: 0xfacc15,
+      emissiveMap: signTex,
+      emissiveIntensity: 0.4,
+      roughness: 0.35,
+    });
+    this.glowMats.push(signMat);
+    const farmSign = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.9, 0.14), signMat);
+    farmSign.position.set(0, 2.2, -3.4);
+    farmSign.userData.hit = hit;
+    farmstead.add(farmSign);
+
+    farms.add(farmstead);
+    addCropPlot(37.5, 62.5, 8.5, 6.2, wheatMat, 6);
+    addCropPlot(59.0, 62.5, 9.0, 6.2, cropGreenMat, 6);
+
+    // 3. East Bank Pastures & Irrigation Waterwheel (x = 88..116, z = 40..56)
+    addCropPlot(96.0, 44.0, 11.0, 6.5, wheatMat, 6);
+    addCropPlot(96.0, 52.5, 11.0, 6.5, cropDarkMat, 6);
+
+    // Hay bales & Apple Orchard on East Bank
+    for (const [hx, hz] of [[104.5, 42.5], [106.2, 43.4], [105.0, 45.0]] as Array<[number, number]>) {
+      const bale = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.45, 0.85, 10), hayMat);
+      bale.rotation.z = Math.PI / 2;
+      bale.position.set(hx, 0.45, hz);
+      farms.add(bale);
+    }
+    const trunkMat = new THREE.MeshLambertMaterial({ color: 0x78350f });
+    for (let i = 0; i < 6; i++) {
+      const tx = 106.0 + (i % 3) * 3.8;
+      const tz = 48.0 + Math.floor(i / 3) * 4.0;
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 1.4, 6), trunkMat);
+      trunk.position.set(tx, 0.7, tz);
+      const canopy = new THREE.Mesh(new THREE.DodecahedronGeometry(1.05, 0), cropDarkMat);
+      canopy.position.set(tx, 2.0, tz);
+      canopy.userData.hit = hit;
+      farms.add(trunk, canopy);
+    }
+
+    // Farm Tractor parked beside East Bank fields
+    const tractor = new THREE.Group();
+    tractor.position.set(88.5, 0, 48.2);
+    const tBody = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.75, 0.9), barnRedMat);
+    tBody.position.y = 0.65;
+    const tCab = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.75, 0.82), whiteMat);
+    tCab.position.set(-0.25, 1.25, 0);
+    const wheelGeo = new THREE.CylinderGeometry(0.42, 0.42, 0.24, 10);
+    wheelGeo.rotateX(Math.PI / 2);
+    for (const [wx, wz] of [[-0.45, 0.52], [-0.45, -0.52], [0.48, 0.48], [0.48, -0.48]] as Array<[number, number]>) {
+      const w = new THREE.Mesh(wheelGeo, roofDarkMat);
+      w.position.set(wx, 0.42, wz);
+      tractor.add(w);
+    }
+    tractor.add(tBody, tCab);
+    farms.add(tractor);
+
+    // Irrigation Waterwheel turning on East River bank (x = 81.4, z = 44.0)
+    const wheelHub = new THREE.Group();
+    wheelHub.position.set(81.4, 1.25, 44.0);
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.12, 6, 16), fenceMat);
+    rim.rotation.y = Math.PI / 2;
+    wheelHub.add(rim);
+    for (let s = 0; s < 6; s++) {
+      const spoke = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.25, 0.24), fenceMat);
+      spoke.rotation.x = (s * Math.PI) / 6;
+      wheelHub.add(spoke);
+    }
+    this.farmSpinners.push({ obj: wheelHub, axis: 'x', speed: 1.4 });
+    farms.add(wheelHub);
+
+    // Grazing Sheep on East Pasture
+    for (let s = 0; s < 4; s++) {
+      const sg = new THREE.Group();
+      const wool = new THREE.Mesh(new THREE.SphereGeometry(0.36, 8, 6), whiteMat);
+      wool.scale.set(1.2, 0.9, 0.95);
+      wool.position.y = 0.42;
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.22, 0.22), roofDarkMat);
+      head.position.set(0.38, 0.52, 0);
+      sg.add(wool, head);
+      const bx = 104.5 + (s % 2) * 3.2;
+      const bz = 53.0 + Math.floor(s / 2) * 2.6;
+      sg.position.set(bx, 0, bz);
+      farms.add(sg);
+      this.farmSheep.push({ group: sg, baseX: bx, baseZ: bz, phase: s * 1.4 });
+    }
+
+    // 4. South-West Valley Crop Fields (x = -34..-12, z = 60..67)
+    addCropPlot(-28.0, 62.5, 11.0, 6.2, wheatMat, 6);
+    addCropPlot(-15.5, 62.5, 10.0, 6.2, cropGreenMat, 6);
+
+    this.group.add(farms);
+  }
+
+  onEnvironment(_phase: TimeOfDayPhase, hour: number, dramaticSeasons = false): void {
+    const clock = resolveCityClock('auto', new Date(), { dramaticSeasons });
     const blended = resolveBlendedEnvironment(hour, clock.season, clock.sunriseHour, clock.sunsetHour);
     const nightGlow = Math.max(0, Math.min(1, (blended.lampEmissiveIntensity - 0.12) / 1.8));
     for (const m of this.glowMats) m.emissiveIntensity = 0.28 + nightGlow * 1.15;
@@ -720,6 +948,16 @@ export class ZooAndRiverProp implements VillageProp {
         );
         v.group.rotation.y = Math.atan2(tan.x, tan.z);
       }
+    }
+    for (const sp of this.farmSpinners) {
+      if (sp.axis === 'z') sp.obj.rotation.z = elapsed * sp.speed;
+      else sp.obj.rotation.x = elapsed * sp.speed;
+    }
+    for (const sh of this.farmSheep) {
+      const t = elapsed * 0.75 + sh.phase;
+      sh.group.position.x = sh.baseX + Math.sin(t) * 0.55;
+      sh.group.position.y = Math.abs(Math.sin(t * 2.4)) * 0.08;
+      sh.group.rotation.y = Math.cos(t) >= 0 ? 0 : Math.PI;
     }
     for (const a of this.animals) {
       const t = elapsed + a.phase;

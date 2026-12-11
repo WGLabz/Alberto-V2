@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from alberto.hub import create_hub_app, seed_default_control_records
 from alberto.api.v1.village_ws import VillageEventBus
 from alberto.core.bot_files import (
     OOB_AGENT_DIRS,
@@ -19,14 +20,12 @@ from alberto.core.bot_files import (
 )
 from alberto.core.config import Settings
 from alberto.core.db import migrate_control_databases
-from alberto.hub import create_hub_app
 from alberto.hub.soul_director import SoulDirector
 from alberto.models.soul import (
     SoulDirectorConfig,
     format_soul_prompt_block,
     parse_soul_md,
 )
-from alberto.stores.registry import seed_default_control_records
 from alberto.stores.worker import UsageLedger
 from alberto.worker.usage import AsyncUsageCallback
 
@@ -36,8 +35,8 @@ def _make_settings(tmp_path: Path) -> Settings:
         env="test",
         data_dir=tmp_path / "data",
         master_encryption_key="a" * 64,
-        owner_username="owner",
-        owner_password="test-password-123",
+        auth_username="owner",
+        auth_password="test-password-123",
     )
 
 

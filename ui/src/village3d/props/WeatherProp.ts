@@ -38,6 +38,9 @@ export class WeatherProp implements VillageProp {
   private rainMat: THREE.PointsMaterial | null = null;
   private snowMat: THREE.PointsMaterial | null = null;
   private activeWeather: ActiveWeather = 'clear';
+  private lastWeatherCheckMs = 0;
+  private lastWeatherMode: WeatherMode | undefined = undefined;
+  private lastDramaticSeasons = false;
   private disposables: Array<{ dispose(): void }> = [];
 
   mount(ctx: PropMountContext): void {
@@ -91,11 +94,18 @@ export class WeatherProp implements VillageProp {
   }
 
   update(dt: number, elapsed: number, snapshot: VillageWorldSnapshot): void {
-    this.activeWeather = resolveActiveWeather(
-      snapshot.weatherMode,
-      new Date(),
-      Boolean(snapshot.dramaticSeasons),
-    );
+    const nowMs = Date.now();
+    const dramatic = Boolean(snapshot.dramaticSeasons);
+    if (
+      snapshot.weatherMode !== this.lastWeatherMode ||
+      dramatic !== this.lastDramaticSeasons ||
+      nowMs - this.lastWeatherCheckMs >= 1000
+    ) {
+      this.lastWeatherMode = snapshot.weatherMode;
+      this.lastDramaticSeasons = dramatic;
+      this.lastWeatherCheckMs = nowMs;
+      this.activeWeather = resolveActiveWeather(snapshot.weatherMode, new Date(nowMs), dramatic);
+    }
     if (this.rainPoints) this.rainPoints.visible = this.activeWeather === 'rain';
     if (this.snowPoints) this.snowPoints.visible = this.activeWeather === 'snow';
 

@@ -37,7 +37,7 @@ import { BillboardProp } from '../props/BillboardProp';
 import { BISTRO_SEATS, BOT_COLONY_POS, CommunityProp, MINION_TOWNSHIP_POS } from '../props/CommunityProp';
 import { CyberCityLandmarksProp } from '../props/CyberCityLandmarksProp';
 import { ZooAndRiverProp } from '../props/ZooAndRiverProp';
-import { WeatherProp, resolveActiveWeather } from '../props/WeatherProp';
+import { WeatherProp, resolveActiveWeather, type ActiveWeather } from '../props/WeatherProp';
 import { HelperCommuterProp } from '../props/HelperCommuterProp';
 import { NatureProp } from '../props/NatureProp';
 import { AmbienceProp } from '../props/AmbienceProp';
@@ -234,6 +234,10 @@ export class VillageEngine {
   private currentPhase: TimeOfDayPhase;
   private currentHour: number;
   private snapshot: VillageWorldSnapshot;
+  private cachedWeather: ActiveWeather = 'clear';
+  private lastWeatherCheckMs = 0;
+  private lastWeatherMode: VillageWorldSnapshot['weatherMode'] = undefined;
+  private lastWeatherDramatic = false;
 
   // Performance & adaptive loop state
   private rafId: number | null = null;
@@ -419,6 +423,7 @@ export class VillageEngine {
       root: this.propsRoot,
       phase: this.currentPhase,
       hour: this.currentHour,
+      dramaticSeasons: Boolean(initialSnapshot.dramaticSeasons),
     });
     applyShadowFlags(this.propsRoot, true, true);
 
@@ -635,6 +640,10 @@ export class VillageEngine {
     this.flyTo(new THREE.Vector3(98.0, 18.0, 46.0), new THREE.Vector3(98.0, 1.0, 26.5));
   }
 
+  focusFarmlands() {
+    this.flyTo(new THREE.Vector3(48.0, 18.0, 82.0), new THREE.Vector3(48.0, 1.2, 62.5));
+  }
+
   setAutoTour(enabled: boolean) {
     this.autoTourEnabled = enabled;
     this.autoTourTimer = 0;
@@ -655,6 +664,7 @@ export class VillageEngine {
       () => this.focusMinions(),
       () => this.focusBots(),
       () => this.focusRiversideBots(),
+      () => this.focusFarmlands(),
     ];
     stops[this.autoTourIdx % stops.length]();
     this.autoTourIdx = (this.autoTourIdx + 1) % stops.length;
@@ -712,7 +722,7 @@ export class VillageEngine {
       this.workshop?.setEnvironment(phase);
       this.audio.setPhase(phase);
     }
-    this.propRegistry.notifyEnvironment(phase, hour);
+    this.propRegistry.notifyEnvironment(phase, hour, Boolean(this.snapshot.dramaticSeasons));
 
     if (!phaseChanged) {
       this.renderSingleFrame();
@@ -800,7 +810,7 @@ export class VillageEngine {
       if (!slot) continue;
       allSlots.push(slot);
 
-      const home = createAgentHome(slot, agent.name, this.currentPhase);
+      const home = createAgentHome(slot, agent.name, this.currentPhase, agent.soul?.home_style);
       this.homes.set(agent.id, home);
       this.homesRoot.add(home.group);
 
@@ -982,12 +992,19 @@ export class VillageEngine {
     for (const a of this.snapshot.agents) {
       if (a.status === 'working') workingCount++;
     }
-    const activeWeather = resolveActiveWeather(
-      this.snapshot.weatherMode,
-      new Date(),
-      Boolean(this.snapshot.dramaticSeasons),
-    );
-    const isRaining = activeWeather === 'rain';
+    const nowMs = Date.now();
+    const dramatic = Boolean(this.snapshot.dramaticSeasons);
+    if (
+      this.snapshot.weatherMode !== this.lastWeatherMode ||
+      dramatic !== this.lastWeatherDramatic ||
+      nowMs - this.lastWeatherCheckMs >= 1000
+    ) {
+      this.lastWeatherMode = this.snapshot.weatherMode;
+      this.lastWeatherDramatic = dramatic;
+      this.lastWeatherCheckMs = nowMs;
+      this.cachedWeather = resolveActiveWeather(this.snapshot.weatherMode, new Date(nowMs), dramatic);
+    }
+    const isRaining = this.cachedWeather === 'rain';
 
     for (const home of this.homes.values()) {
       home.update(this.elapsed);

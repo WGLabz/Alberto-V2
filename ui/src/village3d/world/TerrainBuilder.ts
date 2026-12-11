@@ -88,13 +88,28 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   const southLaneEastGeo = new THREE.BoxGeometry(27.0, 0.072, 2.1);
   const southLaneEast = new THREE.Mesh(southLaneEastGeo, roadMat);
   southLaneEast.position.set(95.0, 0.024, SOUTH_PARK_LANE_Z);
-  disposables.push(southLaneEastGeo);
-  group.add(southLaneEast);
+  // East-Bank Satellite Avenue (x = 98: Harbor Heights <-> Main Blvd <-> South Park Lane <-> Riverside Bot Town <-> Farmlands)
+  const eastBankAveGeo = new THREE.BoxGeometry(2.2, 0.07, 48.0);
+  const eastBankAve = new THREE.Mesh(eastBankAveGeo, roadMat);
+  eastBankAve.position.set(98.0, 0.018, 18.5);
+  // Bridge approach road connecting East River Bridge (x = 78, z = 26.5) to Riverside Bot Town (x = 88, z = 26.5)
+  const riverBotBridgeApproachGeo = new THREE.BoxGeometry(8.0, 0.072, 2.1);
+  const riverBotBridgeApproach = new THREE.Mesh(riverBotBridgeApproachGeo, roadMat);
+  riverBotBridgeApproach.position.set(86.0, 0.024, 26.5);
+  disposables.push(southLaneEastGeo, eastBankAveGeo, riverBotBridgeApproachGeo);
+  group.add(southLaneEast, eastBankAve, riverBotBridgeApproach);
 
   // Master Manor Estate Driveway connecting porch (10.2, -9.8) directly onto Uptown Avenue (-8.2)
   const manorDriveGeo = new THREE.BoxGeometry(2.1, 0.07, 2.4);
   const manorDrive = new THREE.Mesh(manorDriveGeo, roadMat);
   manorDrive.position.set(10.2, 0.018, -9.4);
+
+  // Uptown Cyber Landmark Walkways: Memory Vault (-10.5, -11.8) & Hub Spire (4.6, -12.0) -> Uptown Ave (-8.2)
+  const memoryVaultWalk = new THREE.Mesh(manorDriveGeo, walkMat);
+  memoryVaultWalk.position.set(-10.5, 0.014, -9.7);
+  const hubSpireWalk = new THREE.Mesh(manorDriveGeo, walkMat);
+  hubSpireWalk.position.set(4.6, 0.014, -9.7);
+  group.add(memoryVaultWalk, hubSpireWalk);
 
   // Office Campus Entrance Road connecting East Outskirts Office Gate (24.5, -1.65) to Main Boulevard
   const officeDriveGeo = new THREE.BoxGeometry(2.4, 0.07, 2.2);

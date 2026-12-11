@@ -24,15 +24,28 @@ const TIMEZONE_LATITUDE_HINTS: Array<[RegExp, number]> = [
 const SOUTHERN_TZ_RE =
   /Australia|Auckland|Buenos_Aires|Santiago|Sao_Paulo|Johannesburg|Cape_Town|Lima|Montevideo|Antarctica/i;
 
+let cachedTimezoneLat: number | null = null;
+let cachedTimezoneName: string | null = null;
+
 export function estimateLatitudeFromTimezone(): number {
   try {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+    if (cachedTimezoneLat !== null && cachedTimezoneName === tz) {
+      return cachedTimezoneLat;
+    }
+    let resolved = 38;
+    let matched = false;
     for (const [pattern, lat] of TIMEZONE_LATITUDE_HINTS) {
       if (pattern.test(tz)) {
-        return SOUTHERN_TZ_RE.test(tz) ? -Math.abs(lat) : lat;
+        resolved = SOUTHERN_TZ_RE.test(tz) ? -Math.abs(lat) : lat;
+        matched = true;
+        break;
       }
     }
-    if (SOUTHERN_TZ_RE.test(tz)) return -34;
+    if (!matched && SOUTHERN_TZ_RE.test(tz)) resolved = -34;
+    cachedTimezoneName = tz;
+    cachedTimezoneLat = resolved;
+    return resolved;
   } catch {
     // Fallback when Intl timezone is unavailable
   }

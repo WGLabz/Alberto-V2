@@ -28,6 +28,7 @@ KNOWN_VENUES: tuple[str, ...] = (
     "bench",
     "office_lounge",
     "night_market",
+    "arcade",
     "zoo",
     "home",
 )

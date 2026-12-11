@@ -529,7 +529,7 @@ export function computeVillageLayout(
       homePos,
       porchPos: { x: 10.2, y: 0, z: -9.8 },
       facingAngle: 0, // Facing South onto Uptown Avenue
-      // Master sits at Top Floor executive center desk (slot 10, y = 5.18) and rides glass lift
+      // Master sits at Top Floor executive center desk (slot 10, y = 7.63) and rides glass lift
       officeDeskPos: OFFICE_DESK_SLOTS[10],
     });
   }

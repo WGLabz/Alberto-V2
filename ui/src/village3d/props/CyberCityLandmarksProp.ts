@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { resolveCityClock } from '../engine/CityClock';
 import { resolveBlendedEnvironment } from '../engine/LightingTheme';
-import { NIGHT_MARKET_POS, NIGHT_MARKET_SPOTS } from './CommunityProp';
+import { NIGHT_MARKET_POS, NIGHT_MARKET_SPOTS, type VenueSpot } from './CommunityProp';
 import type {
   PropMountContext,
   RaycastHit,
@@ -14,6 +14,11 @@ export const HUB_SPIRE_POS = { x: 4.6, y: 0, z: -12.0 } as const;
 export const MEMORY_VAULT_POS = { x: -10.5, y: 0, z: -11.8 } as const;
 export const APPROVALS_BEACON_POS = { x: 20.8, y: 0, z: -2.45 } as const;
 export const CYBER_ARCADE_POS = { x: -2.0, y: 0, z: 14.5 } as const;
+export const ARCADE_SPOTS: ReadonlyArray<VenueSpot> = [
+  { x: -3.5, y: 0.02, z: 12.25, facingAngle: 0, sit: false, indoor: false },
+  { x: -2.0, y: 0.02, z: 12.25, facingAngle: 0, sit: false, indoor: false },
+  { x: -0.5, y: 0.02, z: 12.25, facingAngle: 0, sit: false, indoor: false },
+];
 
 function makeNeonSignTexture(title: string, subtitle: string, accent: string): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -69,9 +74,11 @@ export class CyberCityLandmarksProp implements VillageProp {
   private skylineGlowMats: THREE.MeshStandardMaterial[] = [];
   private textures: THREE.Texture[] = [];
   private isDarkSky = false;
+  private dramaticSeasons = false;
 
   mount(ctx: PropMountContext): void {
     this.isDarkSky = ctx.phase === 'night' || ctx.phase === 'dusk';
+    this.dramaticSeasons = Boolean(ctx.dramaticSeasons);
     this.buildHubSpire();
     this.buildMemoryVault();
     this.buildNightMarket();
@@ -79,7 +86,7 @@ export class CyberCityLandmarksProp implements VillageProp {
     this.buildMidtownArcade();
     this.buildElevatedMonorail();
     this.buildUptownSkyline();
-    this.onEnvironment(ctx.phase, ctx.hour);
+    this.onEnvironment(ctx.phase, ctx.hour, this.dramaticSeasons);
     ctx.root.add(this.group);
   }
 
@@ -514,9 +521,10 @@ export class CyberCityLandmarksProp implements VillageProp {
     this.group.add(skyline);
   }
 
-  onEnvironment(phase: TimeOfDayPhase, hour: number): void {
+  onEnvironment(phase: TimeOfDayPhase, hour: number, dramaticSeasons = this.dramaticSeasons): void {
     this.isDarkSky = phase === 'night' || phase === 'dusk';
-    const clock = resolveCityClock('auto');
+    this.dramaticSeasons = dramaticSeasons;
+    const clock = resolveCityClock('auto', new Date(), { dramaticSeasons });
     const blended = resolveBlendedEnvironment(hour, clock.season, clock.sunriseHour, clock.sunsetHour);
     // Smooth 0..1 night-glow factor derived continuously from lampEmissiveIntensity
     const nightGlow = Math.max(0, Math.min(1, (blended.lampEmissiveIntensity - 0.12) / 1.8));

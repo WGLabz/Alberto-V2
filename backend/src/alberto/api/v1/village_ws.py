@@ -5,16 +5,17 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from alberto.core.bot_files import read_bot_soul
 from alberto.core.config import Settings
-from alberto.hub.approvals import ApprovalService
-from alberto.hub.auth import AuthError, AuthService
-from alberto.hub.mesh import MeshHub
 from alberto.stores.registry import list_agents as repo_list_agents
+
+if TYPE_CHECKING:
+    from alberto.hub.auth import AuthService
+    from alberto.hub.mesh import MeshHub
 
 VillageEventType = Literal[
     "village.snapshot",
@@ -109,6 +110,9 @@ def create_village_ws_router(
     soul_director: Any = None,
 ) -> APIRouter:
     """Create WS /api/v1/ws/village router with single-use ws-ticket auth."""
+    from alberto.hub.approvals import ApprovalService
+    from alberto.hub.auth import AuthError
+
     router = APIRouter(prefix="/api/v1", tags=["village-ws"])
 
     @router.websocket("/ws/village")
@@ -128,7 +132,11 @@ def create_village_ws_router(
 
         await websocket.accept()
         queue = bus.subscribe()
+        from alberto.hub.approvals import ApprovalService
+
         approvals_svc = ApprovalService.from_settings(settings)
+        read_task: asyncio.Task[None] | None = None
+        write_task: asyncio.Task[None] | None = None
         try:
             agent_rows = await repo_list_agents(settings)
             await hub.resolve_all_agent_states(
@@ -202,9 +210,12 @@ def create_village_ws_router(
             for t in pending:
                 t.cancel()
             await asyncio.gather(*pending, return_exceptions=True)
-        except WebSocketDisconnect:
+        except (WebSocketDisconnect, asyncio.CancelledError):
             pass
         finally:
+            for t in (read_task, write_task):
+                if t is not None and not t.done():
+                    t.cancel()
             bus.unsubscribe(queue)
 
     return router

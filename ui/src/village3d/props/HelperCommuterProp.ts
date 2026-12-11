@@ -34,11 +34,12 @@ export class HelperCommuterProp implements VillageProp {
   private lastSparkTs = 0;
   private sharedBodyGeo = new THREE.BoxGeometry(0.36, 0.38, 0.32);
   private sharedHeadGeo = new THREE.BoxGeometry(0.28, 0.24, 0.26);
+  private sharedVisorGeo = new THREE.BoxGeometry(0.22, 0.08, 0.04);
   private sharedSparkGeo = new THREE.TorusGeometry(0.38, 0.05, 6, 14);
   private disposables: Array<{ dispose(): void }> = [];
 
   mount(ctx: PropMountContext): void {
-    this.disposables.push(this.sharedBodyGeo, this.sharedHeadGeo, this.sharedSparkGeo);
+    this.disposables.push(this.sharedBodyGeo, this.sharedHeadGeo, this.sharedVisorGeo, this.sharedSparkGeo);
     ctx.root.add(this.group);
   }
 
@@ -73,7 +74,7 @@ export class HelperCommuterProp implements VillageProp {
       body.position.y = 0.26;
       const head = new THREE.Mesh(this.sharedHeadGeo, bodyMat);
       head.position.y = 0.58;
-      const visor = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.08, 0.04), visorMat);
+      const visor = new THREE.Mesh(this.sharedVisorGeo, visorMat);
       visor.position.set(0, 0.59, 0.14);
       const sparkRing = new THREE.Mesh(this.sharedSparkGeo, sparkMat);
       sparkRing.rotation.x = Math.PI / 2;

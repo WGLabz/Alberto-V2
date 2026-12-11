@@ -153,28 +153,33 @@ export class AmbienceProp implements VillageProp {
       [29.2, 1.82, Math.PI],
       [-1.72, -6.7, Math.PI],       // Uptown Ave South curb -> overhangs North (-Z)
       [1.72, -6.7, Math.PI],        // Uptown Ave South curb -> overhangs North (-Z)
-      // Minion Township Gateway & dual Minion Avenues streetlamps
-      [-4.2, 9.6, 0],
-      [0.2, 9.6, 0],
-      [-11.5, 13.4, 0],
-      [7.5, 13.4, 0],
-      [-6.5, 15.6, Math.PI],
-      [2.5, 15.6, Math.PI],
-      [-11.5, 19.9, 0],
-      [7.5, 19.9, 0],
-      [-6.5, 22.1, Math.PI],
-      [2.5, 22.1, Math.PI],
-      // Bot Colony Gateway & dual Bot Avenues streetlamps (Far East x ∈ [26, 50])
-      [35.7, 9.6, 0],
-      [40.3, 9.6, 0],
-      [30.0, 13.4, 0],
-      [46.0, 13.4, 0],
-      [34.0, 15.6, Math.PI],
-      [42.0, 15.6, Math.PI],
-      [30.0, 21.4, 0],
-      [46.0, 21.4, 0],
-      [34.0, 23.6, Math.PI],
-      [42.0, 23.6, Math.PI],
+      // Midtown Cyber Arcade & Grand Central Park North curb along South Park Lane
+      [-5.0, 9.8, Math.PI],
+      [1.0, 9.8, Math.PI],
+      [10.5, 9.8, Math.PI],
+      [25.5, 9.8, Math.PI],
+      // Minion Valley Expressway (x = -20) & dual Minion Avenues (z = 28.5, 35.0)
+      [-21.4, 13.5, Math.PI / 2],
+      [-18.6, 20.5, -Math.PI / 2],
+      [-28.0, 26.8, 0],
+      [-12.0, 26.8, 0],
+      [-28.0, 30.2, Math.PI],
+      [-12.0, 30.2, Math.PI],
+      [-28.0, 33.3, 0],
+      [-12.0, 33.3, 0],
+      [-28.0, 36.7, Math.PI],
+      [-12.0, 36.7, Math.PI],
+      // Bot Heights Parkway (x = 56) & dual Bot Avenues (z = 26.5, 34.5)
+      [54.6, 13.5, Math.PI / 2],
+      [57.4, 19.5, -Math.PI / 2],
+      [48.0, 24.8, 0],
+      [64.0, 24.8, 0],
+      [48.0, 28.2, Math.PI],
+      [64.0, 28.2, Math.PI],
+      [48.0, 32.8, 0],
+      [64.0, 32.8, 0],
+      [48.0, 36.2, Math.PI],
+      [64.0, 36.2, Math.PI],
     ];
 
     const ironMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
@@ -294,14 +299,23 @@ export class AmbienceProp implements VillageProp {
       halos,
     );
 
-    // 6. 28 Ambient Fireflies
-    const COUNT = 28;
+    // 6. 44 Ambient Fireflies across Central Park, Zoo, Riverbanks & Woodland glades
+    const COUNT = 44;
     const positions = new Float32Array(COUNT * 3);
     this.basePositions = new Float32Array(COUNT * 3);
+    const ffZones: Array<[number, number, number, number]> = [
+      [8.5, 27.5, 11.0, 21.0],   // Grand Central Park
+      [6.5, 30.0, 25.0, 40.0],   // City Zoo
+      [71.0, 84.0, -24.0, 42.0], // East Riverbanks
+      [-58.0, 48.0, -14.0, 24.0], // Central & Woodland glades
+    ];
     for (let i = 0; i < COUNT; i++) {
-      const x = -14 + (i / (COUNT - 1)) * 28;
-      const y = 1.1 + ((i * 13) % 22) * 0.1;
-      const z = -8 + ((i * 17) % 16);
+      const [xMin, xMax, zMin, zMax] = ffZones[i % ffZones.length];
+      const u = ((i * 37 + 13) % 97) / 97;
+      const v = ((i * 53 + 29) % 89) / 89;
+      const x = xMin + u * (xMax - xMin);
+      const y = 1.0 + ((i * 13) % 22) * 0.1;
+      const z = zMin + v * (zMax - zMin);
       positions[i * 3] = x;
       positions[i * 3 + 1] = y;
       positions[i * 3 + 2] = z;
@@ -327,8 +341,8 @@ export class AmbienceProp implements VillageProp {
     ctx.root.add(this.group);
   }
 
-  onEnvironment(phase: TimeOfDayPhase, hour: number) {
-    const clock = resolveCityClock('auto');
+  onEnvironment(phase: TimeOfDayPhase, hour: number, dramaticSeasons = false) {
+    const clock = resolveCityClock('auto', new Date(), { dramaticSeasons });
     const palette = resolveBlendedEnvironment(hour, clock.season, clock.sunriseHour, clock.sunsetHour);
     if (this.skyCanvas && this.skyTex) {
       paintSkyGradientCanvas(this.skyCanvas, palette.skyTop, palette.skyHorizon);

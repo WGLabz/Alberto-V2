@@ -31,9 +31,9 @@ export class PropRegistry {
     }
   }
 
-  notifyEnvironment(phase: TimeOfDayPhase, hour: number) {
+  notifyEnvironment(phase: TimeOfDayPhase, hour: number, dramaticSeasons = false) {
     for (const prop of this.props) {
-      prop.onEnvironment?.(phase, hour);
+      prop.onEnvironment?.(phase, hour, dramaticSeasons);
     }
   }
 

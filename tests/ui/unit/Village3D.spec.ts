@@ -764,4 +764,93 @@ describe('3D Agents Village (Linear Boulevard + Real-Time Sky + Eco Mode)', () =
     restoredA.dispose();
     vehicles.dispose();
   });
+
+  it('supports Midtown Cyber Arcade visits and distinct social_with seating at Night Market & Arcade', () => {
+    const layout = computeVillageLayout([
+      { id: 'alpha-bot', name: 'Alpha Bot', role: 'specialist', category: 'browser', status: 'online' },
+      { id: 'beta-bot', name: 'Beta Bot', role: 'specialist', category: 'memory', status: 'online' },
+    ]);
+    const vehicles = new VehicleManager();
+    const a = new AgentActor(layout.agentSlots.get('alpha-bot')!, 'Alpha Bot', 'dark', vehicles);
+    const b = new AgentActor(layout.agentSlots.get('beta-bot')!, 'Beta Bot', 'dark', vehicles);
+
+    a.syncState({
+      status: 'online',
+      isPacketActive: false,
+      hasHitl: false,
+      label: 'Alpha Bot',
+      theme: 'dark',
+      phase: 'night',
+      soulIntent: {
+        agent_id: 'alpha-bot',
+        mood: 'playful',
+        target_venue: 'arcade',
+        bubble: 'High score run!',
+        social_with: 'beta-bot',
+        stay_sec: 30,
+        ts: 1000,
+      },
+    });
+    b.syncState({
+      status: 'online',
+      isPacketActive: false,
+      hasHitl: false,
+      label: 'Beta Bot',
+      theme: 'dark',
+      phase: 'night',
+      soulIntent: {
+        agent_id: 'beta-bot',
+        mood: 'playful',
+        target_venue: 'arcade',
+        bubble: 'Player 2 ready!',
+        social_with: 'alpha-bot',
+        stay_sec: 30,
+        ts: 1000,
+      },
+    });
+
+    for (let i = 0; i < 600; i++) {
+      a.update(0.1, i * 0.1);
+      b.update(0.1, i * 0.1);
+      if (a.currentMode === 'at_venue' && b.currentMode === 'at_venue') break;
+    }
+
+    expect(a.currentMode).toBe('at_venue');
+    expect(b.currentMode).toBe('at_venue');
+    expect(Math.hypot(a.currentPosition.x - b.currentPosition.x, a.currentPosition.z - b.currentPosition.z)).toBeGreaterThan(1.0);
+
+    // Pair at Night Market -> distinct adjacent ramen stools
+    a.applySoulIntent({
+      agent_id: 'alpha-bot',
+      mood: 'calm',
+      target_venue: 'night_market',
+      bubble: 'Midnight ramen!',
+      social_with: 'beta-bot',
+      stay_sec: 30,
+      ts: 2000,
+    });
+    b.applySoulIntent({
+      agent_id: 'beta-bot',
+      mood: 'calm',
+      target_venue: 'night_market',
+      bubble: 'Extra broth!',
+      social_with: 'alpha-bot',
+      stay_sec: 30,
+      ts: 2000,
+    });
+
+    for (let i = 0; i < 600; i++) {
+      a.update(0.1, i * 0.1);
+      b.update(0.1, i * 0.1);
+      if (a.currentMode === 'at_venue' && b.currentMode === 'at_venue') break;
+    }
+
+    expect(a.currentMode).toBe('at_venue');
+    expect(b.currentMode).toBe('at_venue');
+    expect(Math.hypot(a.currentPosition.x - b.currentPosition.x, a.currentPosition.z - b.currentPosition.z)).toBeGreaterThan(0.5);
+
+    a.dispose();
+    b.dispose();
+    vehicles.dispose();
+  });
 });

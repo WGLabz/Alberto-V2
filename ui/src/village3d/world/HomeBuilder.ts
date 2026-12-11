@@ -5,7 +5,7 @@ import {
   getSurfaceTexture,
   getZzzTexture,
 } from '../engine/LightingTheme';
-import type { BuildingSlot, RaycastHit, TimeOfDayPhase } from '../types';
+import type { BuildingSlot, RaycastHit, SoulTraits, TimeOfDayPhase } from '../types';
 
 export interface HomeRig {
   id: string;
@@ -111,6 +111,7 @@ export function createAgentHome(
   slot: BuildingSlot,
   label: string,
   initialPhase: TimeOfDayPhase,
+  homeStyle?: SoulTraits['home_style'],
 ): HomeRig {
   const group = new THREE.Group();
   group.name = `home-${slot.id}`;
@@ -296,7 +297,14 @@ export function createAgentHome(
   } else if (slot.kind === 'minion') {
     // === MINION PODS: 3 distinct futuristic silhouettes + textured tech cladding + unique accent per minion ===
     zzzHeight = 2.45;
-    const style = hashString(slot.id) % 3;
+    const style =
+      homeStyle === 'minimal_pod'
+        ? 0
+        : homeStyle === 'neon_loft'
+          ? 1
+          : homeStyle === 'archivist_cottage' || homeStyle === 'cyber_townhouse'
+            ? 2
+            : hashString(slot.id) % 3;
     const hullColors = [0x3b3355, 0x2a3b4f, 0x3d354b];
     const podMat = new THREE.MeshLambertMaterial({
       color: hullColors[style],
@@ -404,17 +412,33 @@ export function createAgentHome(
     zzzHeight = 3.1;
     const botTexOrder = ['stucco', 'wood', 'brick'] as const;
     const botTexKind =
-      slot.kind === 'memory'
+      homeStyle === 'archivist_cottage'
         ? 'wood'
-        : slot.kind === 'browser'
+        : homeStyle === 'neon_loft'
           ? 'stucco'
-          : botTexOrder[hashString(slot.id) % botTexOrder.length];
+          : homeStyle === 'minimal_pod'
+            ? 'metal_panel'
+            : homeStyle === 'cyber_townhouse'
+              ? 'brick'
+              : slot.kind === 'memory'
+                ? 'wood'
+                : slot.kind === 'browser'
+                  ? 'stucco'
+                  : botTexOrder[hashString(slot.id) % botTexOrder.length];
     const botWallColor =
-      slot.kind === 'memory'
+      homeStyle === 'archivist_cottage'
         ? 0x3b4f45
-        : slot.kind === 'browser'
-          ? 0x3d4d63
-          : 0x454f63;
+        : homeStyle === 'neon_loft'
+          ? 0x28354d
+          : homeStyle === 'minimal_pod'
+            ? 0x334155
+            : homeStyle === 'cyber_townhouse'
+              ? 0x3d4d63
+              : slot.kind === 'memory'
+                ? 0x3b4f45
+                : slot.kind === 'browser'
+                  ? 0x3d4d63
+                  : 0x454f63;
     const geos = getSharedHomeGeos();
     const wallMat = new THREE.MeshLambertMaterial({
       color: botWallColor,

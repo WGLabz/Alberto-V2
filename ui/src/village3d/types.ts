@@ -90,6 +90,7 @@ export interface PropMountContext {
   root: THREE.Group;
   phase: TimeOfDayPhase;
   hour: number;
+  dramaticSeasons?: boolean;
 }
 
 export interface VillageProp {
@@ -97,7 +98,7 @@ export interface VillageProp {
   mount(ctx: PropMountContext): void;
   update?(dt: number, elapsed: number, snapshot: VillageWorldSnapshot): void;
   onSnapshot?(snapshot: VillageWorldSnapshot): void;
-  onEnvironment?(phase: TimeOfDayPhase, hour: number): void;
+  onEnvironment?(phase: TimeOfDayPhase, hour: number, dramaticSeasons?: boolean): void;
   dispose(): void;
 }
 
@@ -112,7 +113,8 @@ export interface RaycastHit {
     | 'hub_spire'
     | 'zoo'
     | 'night_market'
-    | 'arcade';
+    | 'arcade'
+    | 'district';
   id: string;
   label: string;
   subtitle?: string;

@@ -200,6 +200,12 @@ function handleHitSelect(hit: RaycastHit) {
     focusNightMarket();
   } else if (hit.type === 'arcade') {
     engine?.flyToWorldPoint(-2.0, 14.5);
+  } else if (hit.type === 'district') {
+    if (hit.id === 'artisan-quarter') engine?.focusArtisanQuarter();
+    else if (hit.id === 'riverside-bot-town') engine?.focusRiversideBots();
+    else if (hit.id === 'minion-tech-park') engine?.flyToWorldPoint(-54.0, 31.0);
+    else if (hit.id === 'harbor-heights') engine?.flyToWorldPoint(98.0, -9.5);
+    else if (hit.id === 'river-farmlands') engine?.focusFarmlands();
   } else if (hit.id === 'minion-township') {
     engine?.focusMinions();
   } else if (hit.id === 'bot-colony') {

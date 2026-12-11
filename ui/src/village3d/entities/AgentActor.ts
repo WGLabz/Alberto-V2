@@ -20,6 +20,7 @@ import {
   type VenueSpot,
 } from '../props/CommunityProp';
 import { ZOO_SPOTS } from '../props/ZooAndRiverProp';
+import { ARCADE_SPOTS } from '../props/CyberCityLandmarksProp';
 import { createCharacterMesh, type CharacterMeshRig } from './CharacterFactory';
 import type { ParkingZone, VehicleManager } from './VehicleManager';
 import type { BuildingSlot, SoulIntent, SoulTraits, TimeOfDayPhase, Vec3Tuple } from '../types';
@@ -32,6 +33,7 @@ export type VenueKind =
   | 'pool'
   | 'cinema'
   | 'night_market'
+  | 'arcade'
   | 'zoo'
   | 'bench'
   | 'home'
@@ -172,6 +174,7 @@ export class AgentActor {
   private seed: number;
   private soulTraits: SoulTraits | null = null;
   private lastSoulIntentTs = 0;
+  private currentMood: string | null = null;
 
   private lastStatus = 'online';
   private lastHasHitl = false;
@@ -434,51 +437,53 @@ export class AgentActor {
     }
   }
 
+  private pickSpotIndex(length: number, preferredSeat?: number): number {
+    return preferredSeat !== undefined && preferredSeat >= 0
+      ? preferredSeat % length
+      : (this.seed + this.venueStep) % length;
+  }
+
   private resolveVenueSpot(venue: VenueKind, preferredSeat?: number): { spot: VenueSpot; seatIndex: number } {
     if (venue === 'bistro') {
       const seatIdx = this.seatRegistry
         ? this.seatRegistry.claimSeat(this.id, preferredSeat)
-        : (preferredSeat !== undefined && preferredSeat >= 0
-            ? preferredSeat % BISTRO_SEATS.length
-            : (this.seed + this.venueStep) % BISTRO_SEATS.length);
+        : this.pickSpotIndex(BISTRO_SEATS.length, preferredSeat);
       return { spot: BISTRO_SEATS[seatIdx], seatIndex: seatIdx };
     }
     if (venue === 'playground') {
-      const idx = (this.seed + this.venueStep) % PLAYGROUND_SPOTS.length;
+      const idx = this.pickSpotIndex(PLAYGROUND_SPOTS.length, preferredSeat);
       return { spot: PLAYGROUND_SPOTS[idx], seatIndex: idx };
     }
     if (venue === 'bakery') {
-      const idx = (this.seed + this.venueStep) % BAKERY_SPOTS.length;
+      const idx = this.pickSpotIndex(BAKERY_SPOTS.length, preferredSeat);
       return { spot: BAKERY_SPOTS[idx], seatIndex: idx };
     }
     if (venue === 'pool') {
-      const idx = (this.seed + this.venueStep) % POOL_VIEW_SPOTS.length;
+      const idx = this.pickSpotIndex(POOL_VIEW_SPOTS.length, preferredSeat);
       return { spot: POOL_VIEW_SPOTS[idx], seatIndex: idx };
     }
     if (venue === 'cinema') {
-      const idx = (this.seed + this.venueStep) % CINEMA_SPOTS.length;
+      const idx = this.pickSpotIndex(CINEMA_SPOTS.length, preferredSeat);
       return { spot: CINEMA_SPOTS[idx], seatIndex: idx };
     }
     if (venue === 'night_market') {
-      const idx = (this.seed + this.venueStep) % NIGHT_MARKET_SPOTS.length;
+      const idx = this.pickSpotIndex(NIGHT_MARKET_SPOTS.length, preferredSeat);
       return { spot: NIGHT_MARKET_SPOTS[idx], seatIndex: idx };
     }
+    if (venue === 'arcade') {
+      const idx = this.pickSpotIndex(ARCADE_SPOTS.length, preferredSeat);
+      return { spot: ARCADE_SPOTS[idx], seatIndex: idx };
+    }
     if (venue === 'zoo') {
-      const idx = (this.seed + this.venueStep) % ZOO_SPOTS.length;
+      const idx = this.pickSpotIndex(ZOO_SPOTS.length, preferredSeat);
       return { spot: ZOO_SPOTS[idx], seatIndex: idx };
     }
     if (venue === 'bench') {
-      const idx =
-        preferredSeat !== undefined && preferredSeat >= 0
-          ? preferredSeat % ROADSIDE_BENCHES.length
-          : (this.seed + this.venueStep) % ROADSIDE_BENCHES.length;
+      const idx = this.pickSpotIndex(ROADSIDE_BENCHES.length, preferredSeat);
       return { spot: ROADSIDE_BENCHES[idx], seatIndex: idx };
     }
     if (venue === 'office_lounge') {
-      const idx =
-        preferredSeat !== undefined && preferredSeat >= 0
-          ? preferredSeat % OFFICE_LOUNGE_SPOTS.length
-          : (this.seed + this.venueStep) % OFFICE_LOUNGE_SPOTS.length;
+      const idx = this.pickSpotIndex(OFFICE_LOUNGE_SPOTS.length, preferredSeat);
       return { spot: OFFICE_LOUNGE_SPOTS[idx], seatIndex: idx };
     }
     if (venue === 'home') {
@@ -494,7 +499,7 @@ export class AgentActor {
         seatIndex: -1,
       };
     }
-    const idx = (this.seed + this.venueStep) % BOOKSHOP_SPOTS.length;
+    const idx = this.pickSpotIndex(BOOKSHOP_SPOTS.length, preferredSeat);
     return { spot: BOOKSHOP_SPOTS[idx], seatIndex: idx };
   }
 
@@ -536,6 +541,7 @@ export class AgentActor {
     this.refreshPlate(currentBadge);
 
     if (sleeping) {
+      this.currentMood = null;
       if (this.mode === 'sleeping_inside') return;
       // On initial page load when already sleeping, or already relaxing inside own home, sleep immediately
       if (isInitial || this.mode === 'at_home_inside') {
@@ -597,6 +603,7 @@ export class AgentActor {
     }
 
     if (working) {
+      this.currentMood = null;
       this.idleSec = 0;
       if (this.mode === 'office_standby') {
         // Already at office desk waiting for follow-up query -> start working immediately!
@@ -700,6 +707,7 @@ export class AgentActor {
       return;
     }
     this.lastSoulIntentTs = intent.ts ?? Date.now();
+    this.currentMood = intent.mood ? intent.mood.trim().toLowerCase() : null;
     const validVenues: ReadonlyArray<VenueKind> = [
       'bistro',
       'playground',
@@ -708,6 +716,7 @@ export class AgentActor {
       'pool',
       'cinema',
       'night_market',
+      'arcade',
       'zoo',
       'bench',
       'home',
@@ -724,42 +733,48 @@ export class AgentActor {
     this.dispatchToVenue(target, Math.max(14, Math.min(90, intent.stay_sec || 40)), preferredSeat, false);
     if (intent.bubble && intent.bubble.trim()) {
       this.showBubble(intent.bubble.trim().slice(0, 44));
+    } else if (this.currentMood) {
+      this.showBubble(`Feeling ${this.currentMood}`);
     }
   }
 
   private venueBadge(phase: TimeOfDayPhase): string {
+    const moodTag = this.currentMood ? ` · ${this.currentMood.toUpperCase()}` : '';
     if (this.activeVenue === 'playground') {
-      return this.returningToVenue ? 'BACK TO PLAYGROUND' : 'PLAYING · PLAYGROUND';
+      return `${this.returningToVenue ? 'BACK TO PLAYGROUND' : 'PLAYING · PLAYGROUND'}${moodTag}`;
     }
     if (this.activeVenue === 'bakery') {
-      return this.returningToVenue ? 'BACK TO BAKERY' : 'AT BAKERY · TREATS';
+      return `${this.returningToVenue ? 'BACK TO BAKERY' : 'AT BAKERY · TREATS'}${moodTag}`;
     }
     if (this.activeVenue === 'bookshop') {
-      return this.returningToVenue ? 'BACK TO BOOKSHOP' : 'BROWSING · BOOKSHOP';
+      return `${this.returningToVenue ? 'BACK TO BOOKSHOP' : 'BROWSING · BOOKSHOP'}${moodTag}`;
     }
     if (this.activeVenue === 'pool') {
-      return this.returningToVenue ? 'BACK TO POOL' : 'RELAXING · POOL';
+      return `${this.returningToVenue ? 'BACK TO POOL' : 'RELAXING · POOL'}${moodTag}`;
     }
     if (this.activeVenue === 'cinema') {
-      return this.returningToVenue ? 'BACK TO CINEMA' : 'AT CINEMA · MOVIE';
+      return `${this.returningToVenue ? 'BACK TO CINEMA' : 'AT CINEMA · MOVIE'}${moodTag}`;
     }
     if (this.activeVenue === 'night_market') {
-      return this.returningToVenue ? 'BACK TO NIGHT MARKET' : 'NIGHT MARKET · RAMEN';
+      return `${this.returningToVenue ? 'BACK TO NIGHT MARKET' : 'NIGHT MARKET · RAMEN'}${moodTag}`;
+    }
+    if (this.activeVenue === 'arcade') {
+      return `${this.returningToVenue ? 'BACK TO ARCADE' : 'GAMING · CYBER ARCADE'}${moodTag}`;
     }
     if (this.activeVenue === 'zoo') {
-      return this.returningToVenue ? 'BACK TO ZOO' : 'VISITING · CITY ZOO';
+      return `${this.returningToVenue ? 'BACK TO ZOO' : 'VISITING · CITY ZOO'}${moodTag}`;
     }
     if (this.activeVenue === 'bench') {
-      return this.returningToVenue ? 'BACK TO BENCH' : 'RELAXING · BENCH';
+      return `${this.returningToVenue ? 'BACK TO BENCH' : 'RELAXING · BENCH'}${moodTag}`;
     }
     if (this.activeVenue === 'home') {
-      return 'RELAXING · AT HOME';
+      return `RELAXING · AT HOME${moodTag}`;
     }
     if (this.activeVenue === 'office_lounge') {
       const loungeSpot = OFFICE_LOUNGE_SPOTS[Math.max(0, this.activeSeatIndex) % OFFICE_LOUNGE_SPOTS.length];
-      return loungeSpot.kind === 'play' ? 'OFFICE PLAY AREA' : 'OFFICE CAFÉ · BREAK';
+      return `${loungeSpot.kind === 'play' ? 'OFFICE PLAY AREA' : 'OFFICE CAFÉ · BREAK'}${moodTag}`;
     }
-    return mealLabelForPhase(phase, this.returningToVenue);
+    return `${mealLabelForPhase(phase, this.returningToVenue)}${moodTag}`;
   }
 
   /** Public helper (also useful for tests/story triggers) to dispatch agent to a venue. */
@@ -790,11 +805,7 @@ export class AgentActor {
             ? 'home'
             : venue === 'office_lounge'
               ? 'office'
-              : venue === 'night_market'
-                ? 'cinema'
-                : venue === 'zoo'
-                  ? 'bistro'
-                  : venue,
+              : venue,
         keepVehicleOwner: venue !== 'home',
         onArriveMode: venue === 'home' ? 'at_home_inside' : 'at_venue',
         onArriveFacing: spot.facingAngle,
@@ -812,21 +823,22 @@ export class AgentActor {
   }
 
   private headToCommunityVenue() {
+    this.currentMood = null;
     this.venueStep++;
     // Time-of-day weighted random venue pool (never repeats exact same venue twice in a row)
     const isEvening = this.lastPhase === 'dusk' || this.lastPhase === 'night';
     const basePool: VenueKind[] =
       this.slot.kind === 'minion'
         ? isEvening
-          ? ['night_market', 'home', 'bench', 'cinema', 'bistro', 'bakery']
-          : ['zoo', 'playground', 'bench', 'bakery', 'pool', 'bistro', 'home', 'cinema']
+          ? ['night_market', 'arcade', 'home', 'bench', 'cinema', 'bistro', 'bakery']
+          : ['zoo', 'arcade', 'playground', 'bench', 'bakery', 'pool', 'bistro', 'home', 'cinema']
         : this.slot.kind === 'master'
           ? isEvening
             ? ['bistro', 'night_market', 'bench', 'cinema', 'home', 'bookshop']
             : ['zoo', 'bistro', 'bench', 'bookshop', 'pool', 'bakery', 'home', 'cinema']
           : isEvening
-            ? ['night_market', 'bistro', 'bench', 'cinema', 'home', 'bookshop', 'bakery']
-            : ['zoo', 'bistro', 'bench', 'pool', 'bookshop', 'bakery', 'playground', 'home', 'cinema'];
+            ? ['night_market', 'arcade', 'bistro', 'bench', 'cinema', 'home', 'bookshop', 'bakery']
+            : ['zoo', 'arcade', 'bistro', 'bench', 'pool', 'bookshop', 'bakery', 'playground', 'home', 'cinema'];
 
     // Weight strongly toward soul.md favorite_venues & chronotype
     const weightedPool: VenueKind[] = [...basePool];
@@ -839,6 +851,8 @@ export class AgentActor {
         'pool',
         'cinema',
         'night_market',
+        'arcade',
+        'zoo',
         'bench',
         'home',
         'office_lounge',
