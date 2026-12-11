@@ -92,6 +92,7 @@ export function useChatStream() {
       const decoder = new TextDecoder();
       let buffer = '';
       let eventType = 'message';
+      let streamingMsgId: string | null = null;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -109,13 +110,38 @@ export function useChatStream() {
             if (eventType === 'task_started') {
               currentTaskId.value = String(payload.task_id ?? '');
               sessionId.value = String(payload.session_id ?? sessionId.value ?? '');
+            } else if (eventType === 'delta') {
+              const chunk = String(payload.delta ?? '');
+              if (!chunk) continue;
+              if (!streamingMsgId) {
+                streamingMsgId = String(payload.task_id ?? `a_${Date.now()}`);
+                messages.value.push({
+                  id: streamingMsgId,
+                  role: 'assistant',
+                  content: chunk,
+                  ts: new Date().toISOString(),
+                });
+              } else {
+                const target = messages.value.find((m) => m.id === streamingMsgId);
+                if (target) {
+                  target.content += chunk;
+                }
+              }
             } else if (eventType === 'message') {
-              messages.value.push({
-                id: String(payload.task_id ?? `a_${Date.now()}`),
-                role: 'assistant',
-                content: String(payload.content ?? ''),
-                ts: new Date().toISOString(),
-              });
+              const finalContent = String(payload.content ?? '');
+              if (streamingMsgId) {
+                const target = messages.value.find((m) => m.id === streamingMsgId);
+                if (target && finalContent) {
+                  target.content = finalContent;
+                }
+              } else {
+                messages.value.push({
+                  id: String(payload.task_id ?? `a_${Date.now()}`),
+                  role: 'assistant',
+                  content: finalContent,
+                  ts: new Date().toISOString(),
+                });
+              }
             } else if (eventType === 'done') {
               onDone?.();
             } else if (eventType === 'error') {
