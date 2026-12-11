@@ -106,9 +106,19 @@ class ChatController extends StateNotifier<ChatState> {
         if (ev['session_id'] != null) {
           discoveredSessionId = ev['session_id'].toString();
         }
-        final delta = (ev['delta'] ?? ev['text'] ?? ev['content'] ?? '').toString();
+        final delta = (ev['delta'] ?? ev['text'] ?? '').toString();
+        final fullContent = (ev['content'] ?? '').toString();
         if (delta.isNotEmpty) {
           acc += delta;
+          state = state.copyWith(
+            sessionId: discoveredSessionId,
+            messages: [
+              for (final m in state.messages)
+                if (m.id == assistantId) m.copyWith(content: acc) else m,
+            ],
+          );
+        } else if (fullContent.isNotEmpty) {
+          acc = fullContent;
           state = state.copyWith(
             sessionId: discoveredSessionId,
             messages: [
