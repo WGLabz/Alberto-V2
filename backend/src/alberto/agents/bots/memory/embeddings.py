@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import time
 from abc import ABC, abstractmethod
 from collections.abc import Sequence
 
@@ -72,7 +73,9 @@ class OmlxEmbeddingProvider(EmbeddingProvider):
         model: str = "BAAI/bge-m3",
         dimensions: int = 1024,
         fallback: EmbeddingProvider | None = None,
-        timeout_sec: float = 15.0,
+        timeout_sec: float = 3.0,
+        cooldown_sec: float = 60.0,
+        http_client: httpx.AsyncClient | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._api_key = api_key
@@ -80,6 +83,9 @@ class OmlxEmbeddingProvider(EmbeddingProvider):
         self._dims = dimensions
         self._fallback = fallback
         self._timeout_sec = timeout_sec
+        self._cooldown_sec = max(0.0, cooldown_sec)
+        self._http_client = http_client
+        self._cooldown_until: float = 0.0
 
     @property
     def model_name(self) -> str:
@@ -110,21 +116,41 @@ class OmlxEmbeddingProvider(EmbeddingProvider):
             self._model = model
         if dimensions is not None:
             self._dims = int(dimensions)
+        self._cooldown_until = 0.0
 
     async def embed_texts(self, texts: Sequence[str]) -> list[list[float]]:
         if not texts:
             return []
+        if (
+            self._fallback is not None
+            and self._cooldown_until > 0.0
+            and time.monotonic() < self._cooldown_until
+        ):
+            return await self._fallback.embed_texts(texts)
+        headers = {"Authorization": f"Bearer {self._api_key}"} if self._api_key else {}
+        payload = {"model": self._model, "input": list(texts)}
         try:
-            async with httpx.AsyncClient(timeout=self._timeout_sec) as cli:
-                resp = await cli.post(
+            if self._http_client is not None:
+                resp = await self._http_client.post(
                     f"{self._base_url}/embeddings",
-                    headers={"Authorization": f"Bearer {self._api_key}"},
-                    json={"model": self._model, "input": list(texts)},
+                    headers=headers,
+                    json=payload,
+                    timeout=self._timeout_sec,
                 )
-                resp.raise_for_status()
-                items = resp.json().get("data", [])
-                return [list(map(float, it["embedding"])) for it in items]
+            else:
+                async with httpx.AsyncClient(timeout=self._timeout_sec) as cli:
+                    resp = await cli.post(
+                        f"{self._base_url}/embeddings",
+                        headers=headers,
+                        json=payload,
+                    )
+            resp.raise_for_status()
+            items = resp.json().get("data", [])
+            self._cooldown_until = 0.0
+            return [list(map(float, it["embedding"])) for it in items]
         except httpx.HTTPError:
             if self._fallback is not None:
+                if self._cooldown_sec > 0.0:
+                    self._cooldown_until = time.monotonic() + self._cooldown_sec
                 return await self._fallback.embed_texts(texts)
             raise

@@ -2,9 +2,9 @@
 
 Nodes:
   1. discover_candidates : fetches lightweight specialist metadata (never full tool schemas)
-  2. route_and_plan      : emits RoutingPlan via .with_structured_output(..., method='json_schema')
+  2. route_and_plan      : unconstrained streaming LLM + delegate_to_specialists tool
   3. delegate_worker     : bounded Send() fan-out (max_parallel_delegations=2) calling ask_bot
-  4. synthesize          : aggregates delegation results or passes through single/direct reply
+  4. synthesize          : aggregates delegation results or passes through single reply
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Send
+from pydantic import BaseModel, Field, ValidationError
 
 from alberto.models.domain.worker import CandidateAgentMeta
 from alberto.models.llm.routing import DelegationSubtask, RoutingPlan
@@ -30,13 +31,12 @@ AskBotFn = Callable[[str, str], Awaitable[str]]
 MASTER_LAYER1_PROMPT = (
     "You are Butler, the Master Orchestrator of Alberto v2. "
     "You have ZERO direct external tools or credentials. "
-    "Inspect ONLY the lightweight specialist roster provided to decide:\n"
-    "- action='direct_reply': answer general questions yourself with direct_response.\n"
-    "- action='delegate': delegate 1+ concrete subtasks to ONLINE or SLEEPING specialists "
-    "(sleeping specialists wake automatically on demand).\n"
-    "- action='clarify': ask a concise clarification_question when multiple accounts match.\n"
-    "- action='unavailable': explain politely when the needed specialist is offline, "
-    "unconfigured, or detached.\n"
+    "Inspect ONLY the lightweight specialist roster provided:\n"
+    "- Answer general questions, conversation, and clarifications directly in plain text.\n"
+    "- When a specialist is needed, call `delegate_to_specialists` with 1+ concrete subtasks "
+    "targeting ONLINE or SLEEPING specialists (sleeping bots wake automatically on demand).\n"
+    "- If the needed specialist is offline, unconfigured, or detached, explain that politely "
+    "without calling `delegate_to_specialists`.\n"
     "Never invent agent_ids not present in the roster."
 )
 
@@ -45,6 +45,29 @@ MASTER_SYNTHESIS_PROMPT = (
     "one concise, accurate answer for the user. Preserve exact facts and note any specialist "
     "that was offline or failed."
 )
+
+
+class _DelegateToSpecialistsArgs(BaseModel):
+    """Delegate concrete subtasks to one or more online or sleeping specialist bots."""
+
+    subtasks: list[DelegationSubtask] = Field(
+        ...,
+        min_length=1,
+        description="Specialist subtasks (agent_id from roster + self-contained instruction).",
+    )
+
+
+_DELEGATE_TOOL_SCHEMA: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "delegate_to_specialists",
+        "description": (
+            "Delegate one or more concrete subtasks to online or sleeping specialist bots "
+            "present in the available specialists roster."
+        ),
+        "parameters": _DelegateToSpecialistsArgs.model_json_schema(),
+    },
+}
 
 
 class DelegationResult(TypedDict):
@@ -72,6 +95,46 @@ def _latest_user_text(messages: list[BaseMessage]) -> str:
     return str(messages[-1].content) if messages else ""
 
 
+def _ai_text(msg: BaseMessage) -> str:
+    content = getattr(msg, "content", "")
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, str) and item.strip():
+                parts.append(item.strip())
+            elif isinstance(item, dict) and item.get("text"):
+                parts.append(str(item["text"]).strip())
+        return "\n".join(parts)
+    return str(content).strip() if content else ""
+
+
+def _extract_delegation_subtasks(msg: BaseMessage) -> list[DelegationSubtask]:
+    tool_calls = getattr(msg, "tool_calls", None) or []
+    subtasks: list[DelegationSubtask] = []
+    for tc in tool_calls:
+        if not isinstance(tc, dict):
+            continue
+        name = str(tc.get("name") or "")
+        if name != "delegate_to_specialists":
+            continue
+        raw_args = tc.get("args") or {}
+        if isinstance(raw_args, str):
+            try:
+                raw_args = json.loads(raw_args)
+            except json.JSONDecodeError:
+                continue
+        if not isinstance(raw_args, dict):
+            continue
+        for item in raw_args.get("subtasks") or []:
+            try:
+                subtasks.append(DelegationSubtask.model_validate(item))
+            except ValidationError:  # noqa: S112
+                continue
+    return subtasks
+
+
 def build_master_graph(
     *,
     model: BaseChatModel,
@@ -81,13 +144,13 @@ def build_master_graph(
     system_prompt: str = "",
     checkpointer: Any = None,
 ) -> CompiledStateGraph[Any, Any, Any, Any]:
-    """Compile the 4-node metadata-driven Butler master_graph."""
+    """Compile the 4-node metadata-driven Butler master_graph with native streaming."""
     routing_system = (
         f"{MASTER_LAYER1_PROMPT}\n\n{system_prompt}".strip()
         if system_prompt
         else MASTER_LAYER1_PROMPT
     )
-    structured_router = model.with_structured_output(RoutingPlan, method="json_schema")
+    routed_model = model.bind_tools([_DELEGATE_TOOL_SCHEMA])
 
     async def discover_candidates(_state: MasterGraphState) -> dict[str, Any]:
         roster = await discover_agents()
@@ -96,32 +159,50 @@ def build_master_graph(
     async def route_and_plan(state: MasterGraphState) -> dict[str, Any]:
         user_text = _latest_user_text(state["messages"])
         roster_json = json.dumps(state.get("candidates") or [], sort_keys=True)
-        plan_raw = await structured_router.ainvoke(
+        # Keep recent prior conversation turns (excluding the current user message at the end)
+        prior_msgs = [
+            m
+            for m in state["messages"][:-1][-8:]
+            if isinstance(m, (HumanMessage, AIMessage)) and _ai_text(m)
+        ]
+        ai_msg = await routed_model.ainvoke(
             [
-                SystemMessage(content=routing_system),
-                HumanMessage(
+                SystemMessage(
                     content=(
-                        f"Available specialists (metadata only):\n{roster_json}\n\n"
-                        f"User request:\n{user_text}"
+                        f"{routing_system}\n\n"
+                        f"Available specialists (metadata only):\n{roster_json}"
                     )
                 ),
+                *prior_msgs,
+                HumanMessage(content=user_text),
             ]
         )
-        if isinstance(plan_raw, RoutingPlan):
-            plan = plan_raw
-        elif isinstance(plan_raw, dict):
-            plan = RoutingPlan.model_validate(plan_raw)
-        else:
+
+        subtasks = _extract_delegation_subtasks(ai_msg)
+        if subtasks:
             plan = RoutingPlan(
-                action="direct_reply",
-                direct_response=str(plan_raw),
-                rationale="Fallback direct reply",
+                action="delegate",
+                subtasks=subtasks,
+                rationale="Native tool delegation",
             )
-        return {"routing_plan": plan.model_dump()}
+            return {"routing_plan": plan.model_dump()}
+
+        reply_text = _ai_text(ai_msg) or "I can help with that."
+        plan = RoutingPlan(
+            action="direct_reply",
+            direct_response=reply_text,
+            rationale="Direct streaming reply",
+        )
+        return {
+            "routing_plan": plan.model_dump(),
+            "messages": [AIMessage(content=reply_text)],
+        }
 
     def fan_out_or_synthesize(state: MasterGraphState) -> list[Send] | str:
         plan_dict = state.get("routing_plan") or {}
         plan = RoutingPlan.model_validate(plan_dict)
+        if plan.action == "direct_reply":
+            return END
         if plan.action != "delegate" or not plan.subtasks:
             return "synthesize"
 
@@ -169,10 +250,6 @@ def build_master_graph(
         plan = RoutingPlan.model_validate(plan_dict)
         results = state.get("delegation_results") or []
 
-        if plan.action == "direct_reply":
-            text = plan.direct_response or "I can help with that."
-            return {"messages": [AIMessage(content=text)]}
-
         if plan.action == "clarify":
             text = plan.clarification_question or "Could you clarify which account or bot you mean?"
             return {"messages": [AIMessage(content=text)]}
@@ -188,7 +265,7 @@ def build_master_graph(
         if len(results) == 1:
             return {"messages": [AIMessage(content=results[0]["response"])]}
 
-        # Multi-specialist aggregation via Master LLM
+        # Multi-specialist aggregation via Master LLM (streams token-by-token)
         user_text = _latest_user_text(state["messages"])
         summary_blob = json.dumps(results, indent=2)
         final_msg = await model.ainvoke(
@@ -215,7 +292,7 @@ def build_master_graph(
     builder.add_conditional_edges(
         "route_and_plan",
         fan_out_or_synthesize,
-        ["delegate_worker", "synthesize"],
+        ["delegate_worker", "synthesize", END],
     )
     builder.add_edge("delegate_worker", "synthesize")
     builder.add_edge("synthesize", END)

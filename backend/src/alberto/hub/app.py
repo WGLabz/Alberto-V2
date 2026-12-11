@@ -219,56 +219,76 @@ def create_hub_app(
         on_event=lambda ev_type, data: village_bus.publish(ev_type, data),  # type: ignore[arg-type]
     )
 
+    chat_idle_event = asyncio.Event()
+    chat_idle_event.set()
+    active_chat_count = {"n": 0}
+    observer_lock = asyncio.Lock()
+
+    def _on_chat_turn_start() -> None:
+        active_chat_count["n"] += 1
+        chat_idle_event.clear()
+
+    def _on_chat_turn_end() -> None:
+        active_chat_count["n"] = max(0, active_chat_count["n"] - 1)
+        if active_chat_count["n"] == 0:
+            chat_idle_event.set()
+
     async def _on_chat_turn_completed(ev: AgentEvent) -> None:
         src_agent = str(ev.payload.get("agent_id") or "master")
         user_msg = str(ev.payload.get("user_msg") or "")
         bot_reply = str(ev.payload.get("bot_reply") or "")
         sess_id = str(ev.payload.get("session_id") or "default")
         cleaned_user = user_msg.strip()
-        if src_agent == "memory-agent" or len(cleaned_user) < 4:
+        if src_agent == "memory-agent" or len(cleaned_user) < 8:
             return
-        mem_state = await hub.resolve_agent_state("memory-agent")
-        if mem_state in ("online", "sleeping"):
-            obs_prompt = (
-                "[Conversation Observer]\n"
-                f"Source Agent: {src_agent}\n"
-                f"User: {user_msg}\n"
-                f"Assistant: {bot_reply[:800]}\n\n"
-                "Evaluate if this turn contains ANY new durable personal fact, entity, "
-                "or preference — either stated by the User OR discovered by a specialist "
-                "bot (e.g., user's repositories, projects, accounts, contacts, devices, "
-                "or recurring commitments). "
-                "Reply NO_MEMORY (and call no tool) ONLY for ephemeral/generic lookups "
-                "(e.g., connectivity checks, general trivia, or recalling existing memory). "
-                "If new durable personal info is present, call extract_to_graph(text) with "
-                "the concise facts. Use save_note only for substantial new notes."
-            )
-            try:
-                await hub.ask_bot(
-                    target_agent_id="memory-agent",
-                    instruction=obs_prompt,
-                    caller_agent_id="master",
-                    caller_role="master",
-                    hop_count=0,
-                    context_id=f"obs_{sess_id}",
+        # Defer background memory extraction briefly so back-to-back user turns don't fight oMLX
+        if cfg.env != "test":
+            await asyncio.sleep(4.0)
+        await chat_idle_event.wait()
+        async with observer_lock:
+            await chat_idle_event.wait()
+            mem_state = await hub.resolve_agent_state("memory-agent")
+            if mem_state in ("online", "sleeping"):
+                obs_prompt = (
+                    "[Conversation Observer]\n"
+                    f"Source Agent: {src_agent}\n"
+                    f"User: {user_msg}\n"
+                    f"Assistant: {bot_reply[:800]}\n\n"
+                    "Evaluate if this turn contains ANY new durable personal fact, entity, "
+                    "or preference — either stated by the User OR discovered by a specialist "
+                    "bot (e.g., user's repositories, projects, accounts, contacts, devices, "
+                    "or recurring commitments). "
+                    "Reply NO_MEMORY (and call no tool) ONLY for ephemeral/generic lookups "
+                    "(e.g., connectivity checks, general trivia, or recalling existing memory). "
+                    "If new durable personal info is present, call extract_to_graph(text) with "
+                    "the concise facts. Use save_note only for substantial new notes."
                 )
-            except httpx.ConnectError:
-                # Stale/crashed worker socket: mark offline so event_bus retry re-wakes cleanly
-                stale = hub.get_registered("memory-agent")
-                if stale is not None:
-                    stale.status = "offline"
-                raise
-        else:
-            event_bus.publish(
-                "memory.graph_requested",
-                publisher_id="hub",
-                correlation_id=ev.correlation_id,
-                causation_id=ev.event_id,
-                payload={
-                    "text": f"User: {user_msg}\nAssistant ({src_agent}): {bot_reply[:800]}",
-                    "source_agent": src_agent,
-                },
-            )
+                try:
+                    await hub.ask_bot(
+                        target_agent_id="memory-agent",
+                        instruction=obs_prompt,
+                        caller_agent_id="master",
+                        caller_role="master",
+                        hop_count=0,
+                        context_id=f"obs_{sess_id}",
+                    )
+                except httpx.ConnectError:
+                    # Stale/crashed worker socket: mark offline so event_bus retry re-wakes cleanly
+                    stale = hub.get_registered("memory-agent")
+                    if stale is not None:
+                        stale.status = "offline"
+                    raise
+            else:
+                event_bus.publish(
+                    "memory.graph_requested",
+                    publisher_id="hub",
+                    correlation_id=ev.correlation_id,
+                    causation_id=ev.event_id,
+                    payload={
+                        "text": f"User: {user_msg}\nAssistant ({src_agent}): {bot_reply[:800]}",
+                        "source_agent": src_agent,
+                    },
+                )
 
     async def _on_graph_requested(ev: AgentEvent) -> None:
         text = str(ev.payload.get("text") or "").strip()
@@ -483,6 +503,8 @@ def create_hub_app(
             graph_minion=graph_minion,
             minions={"graph-minion": graph_minion, "synthesis-minion": synthesizer},
             event_bus=event_bus,
+            on_chat_turn_start=_on_chat_turn_start,
+            on_chat_turn_end=_on_chat_turn_end,
         )
     )
     app.include_router(

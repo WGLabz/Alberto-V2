@@ -30,7 +30,7 @@ from a2a.types.a2a_pb2 import (
 )
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
-from langchain_core.messages import AIMessage, HumanMessage
+from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.types import Command
 from pydantic import BaseModel
@@ -71,6 +71,24 @@ def _content_to_text(content: Any, extra: dict[str, Any] | None = None) -> str:
         reasoning = extra.get("reasoning_content")
         if isinstance(reasoning, str) and reasoning.strip():
             return reasoning.strip()
+    return ""
+
+
+def _chunk_text_delta(msg: Any) -> str:
+    """Extract user-visible text delta from a streaming LLM chunk (excludes reasoning)."""
+    if not isinstance(msg, (AIMessageChunk, AIMessage)):
+        return ""
+    content = getattr(msg, "content", None)
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict) and item.get("type", "text") == "text" and item.get("text"):
+                parts.append(str(item["text"]))
+        return "".join(parts)
     return ""
 
 
@@ -144,6 +162,8 @@ class ButlerAgentExecutor(AgentExecutor):
             model_name=self._bundle.model_spec.primary.model_name,
         )
 
+        streamed_chunks: list[str] = []
+
         async def _run_graph() -> Any:
             graph = await self._get_graph()
             cfg: dict[str, Any] = {
@@ -151,10 +171,32 @@ class ButlerAgentExecutor(AgentExecutor):
                 "callbacks": [usage_cb],
                 "recursion_limit": max(self._bundle.max_iterations * 3, 15),
             }
-            return await graph.ainvoke(
-                {"messages": [HumanMessage(content=user_text)]},
-                config=cfg,
-            )
+            inp = {"messages": [HumanMessage(content=user_text)]}
+            if hasattr(graph, "astream"):
+                try:
+                    last_values: Any = None
+                    async for mode, chunk in graph.astream(
+                        inp,
+                        config=cfg,
+                        stream_mode=["messages", "values"],
+                    ):
+                        if mode == "messages" and isinstance(chunk, tuple) and len(chunk) >= 2:
+                            msg_chunk = chunk[0]
+                            delta = _chunk_text_delta(msg_chunk)
+                            if delta:
+                                streamed_chunks.append(delta)
+                                await updater.update_status(
+                                    TaskState.TASK_STATE_WORKING,
+                                    message=updater.new_agent_message([Part(text=delta)]),
+                                )
+                        elif mode == "values":
+                            last_values = chunk
+                    if last_values is not None:
+                        return last_values
+                except TypeError:
+                    # Fallback for custom/mock graph overrides without multi-mode astream
+                    pass
+            return await graph.ainvoke(inp, config=cfg)
 
         run_task = asyncio.create_task(_run_graph())
         self._active_tasks[task_id] = run_task
@@ -187,7 +229,7 @@ class ButlerAgentExecutor(AgentExecutor):
                 )
                 return
 
-            reply = _extract_reply_text(result)
+            reply = _extract_reply_text(result) or "".join(streamed_chunks).strip()
             await self._sessions.append_message(
                 session_id=context_id,
                 role="assistant",
@@ -214,7 +256,12 @@ class ButlerAgentExecutor(AgentExecutor):
                 )
             )
         except Exception as exc:  # noqa: BLE001
-            logger.exception("worker_execute_failed", agent_id=self._bundle.agent_id)
+            logger.exception(
+                "worker_execute_failed",
+                agent_id=self._bundle.agent_id,
+                error_type=type(exc).__name__,
+                error_detail=str(exc)[:300],
+            )
             await self._sessions.set_session_status(
                 context_id, "failed", last_a2a_task_id=task_id
             )

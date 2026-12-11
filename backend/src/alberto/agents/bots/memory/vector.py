@@ -225,11 +225,13 @@ class VectorRepository:
     ) -> list[VectorHit]:
         if not authorized_scope_keys:
             return []
-        q_vec = (await self._embedder.embed_texts([query_text]))[0]
         rows = self._conn.execute(
             "SELECT * FROM vector_entries WHERE collection_name = ?",
             (self._active_collection,),
         ).fetchall()
+        if not rows:
+            return []
+        q_vec = (await self._embedder.embed_texts([query_text]))[0]
 
         hits: list[VectorHit] = []
         for r in rows:

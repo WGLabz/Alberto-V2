@@ -92,7 +92,7 @@ class ModelFactory:
                 "model": config.model_name,
                 "stream_usage": True,
                 "timeout": timeout,
-                "max_retries": 0,  # retries handled explicitly by ModelFactory / LangGraph
+                "max_retries": 2,
                 **params,
             }
             if config.base_url:

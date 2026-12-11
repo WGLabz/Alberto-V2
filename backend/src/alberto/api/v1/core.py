@@ -5,7 +5,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-from collections.abc import AsyncIterator
+import time
+from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
 
@@ -110,6 +111,8 @@ def create_core_v1_router(
     graph_minion: GraphMinionService | None = None,
     minions: dict[str, Any] | None = None,
     event_bus: AgentEventBus | None = None,
+    on_chat_turn_start: Callable[[], None] | None = None,
+    on_chat_turn_end: Callable[[], None] | None = None,
 ) -> APIRouter:
     """Create shared /api/v1 core router."""
     router = APIRouter(prefix="/api/v1", tags=["v1"])
@@ -177,14 +180,39 @@ def create_core_v1_router(
             )
         hub.touch_activity(agent_id)
 
-        async def _execute_worker_turn() -> dict[str, Any]:
+        stream_q: asyncio.Queue[tuple[str, dict[str, Any]] | None] = asyncio.Queue()
+
+        def _extract_a2a_parts_text(status_obj: dict[str, Any]) -> str:
+            parts = status_obj.get("message", {}).get("parts", [])
+            return "".join(str(p.get("text", "")) for p in parts if p.get("text"))
+
+        async def _execute_worker_turn() -> None:
+            if on_chat_turn_start is not None:
+                on_chat_turn_start()
+            t_start = time.perf_counter()
+            t_mem_ms = 0
+            t_first_token_ms: int | None = None
             if village_bus is not None:
                 village_bus.publish(
                     "bot.status_changed", {"agent_id": agent_id, "status": "working"}
                 )
             outbound_text = body.message
-            # Pre-turn memory recall for Butler Master (silent in-Hub index read)
-            if agent_id == "master" and retrieval is not None:
+            # Pre-turn memory recall for Butler Master (skip trivial greetings/short pings)
+            _trivial = body.message.strip().lower().rstrip("!.?")
+            _skip_recall = len(_trivial) < 8 or _trivial in {
+                "hi",
+                "hello",
+                "hey",
+                "yo",
+                "ping",
+                "test",
+                "thanks",
+                "thank you",
+                "ok",
+                "okay",
+            }
+            if agent_id == "master" and retrieval is not None and not _skip_recall:
+                t_mem0 = time.perf_counter()
                 try:
                     owner_tok = default_owner_scope_token("master")
                     mem = await retrieval.retrieve(owner_tok, query=body.message, max_tokens=400)
@@ -202,11 +230,13 @@ def create_core_v1_router(
                         )
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("pre_turn_memory_recall_failed", error=type(exc).__name__)
+                finally:
+                    t_mem_ms = int(round((time.perf_counter() - t_mem0) * 1000.0))
 
             payload = {
                 "jsonrpc": "2.0",
                 "id": task_id,
-                "method": "SendMessage",
+                "method": "SendStreamingMessage",
                 "params": {
                     "message": {
                         "messageId": new_ulid("msg"),
@@ -220,23 +250,102 @@ def create_core_v1_router(
                 "A2A-Version": "1.0",
                 "Authorization": f"Bearer {reg.worker_bearer_token}",
             }
+
+            streamed_parts: list[str] = []
+            final_reply = ""
+            final_state: str | None = None
+
+            async def _consume_worker_stream(cli: httpx.AsyncClient) -> None:
+                nonlocal final_reply, final_state, t_first_token_ms
+                async with cli.stream(
+                    "POST", f"{reg.base_url}/", json=payload, headers=headers
+                ) as resp:
+                    resp.raise_for_status()
+                    ctype = resp.headers.get("content-type", "")
+                    if "text/event-stream" not in ctype:
+                        raw_body = await resp.aread()
+                        res_json = json.loads(raw_body.decode("utf-8"))
+                        task_obj = res_json.get("result", {}).get("task", {})
+                        status_obj = task_obj.get("status", {})
+                        final_state = status_obj.get("state")
+                        final_reply = _extract_a2a_parts_text(status_obj)
+                        return
+
+                    async for raw_line in resp.aiter_lines():
+                        line = raw_line.strip()
+                        if not line.startswith("data:"):
+                            continue
+                        data_str = line[5:].strip()
+                        if not data_str:
+                            continue
+                        try:
+                            ev = json.loads(data_str)
+                        except json.JSONDecodeError:
+                            continue
+                        res_obj = ev.get("result")
+                        if not isinstance(res_obj, dict):
+                            continue
+                        status_update = (
+                            res_obj.get("statusUpdate")
+                            or res_obj.get("status_update")
+                            or (res_obj.get("task") or {})
+                        )
+                        status_obj = (
+                            status_update.get("status", {})
+                            if isinstance(status_update, dict)
+                            else {}
+                        )
+                        if not isinstance(status_obj, dict):
+                            continue
+                        state = status_obj.get("state")
+                        text = _extract_a2a_parts_text(status_obj)
+                        if state == "TASK_STATE_WORKING" and text:
+                            if t_first_token_ms is None:
+                                t_first_token_ms = int(
+                                    round((time.perf_counter() - t_start) * 1000.0)
+                                )
+                            streamed_parts.append(text)
+                            stream_q.put_nowait(
+                                (
+                                    "delta",
+                                    {
+                                        "task_id": task_id,
+                                        "session_id": session_id,
+                                        "delta": text,
+                                    },
+                                )
+                            )
+                        elif state in (
+                            "TASK_STATE_COMPLETED",
+                            "TASK_STATE_INPUT_REQUIRED",
+                            "TASK_STATE_FAILED",
+                            "TASK_STATE_CANCELED",
+                        ):
+                            final_state = state
+                            if text:
+                                final_reply = text
+
             try:
                 if http_client is not None:
-                    resp = await http_client.post(
-                        f"{reg.base_url}/", json=payload, headers=headers
-                    )
+                    await _consume_worker_stream(http_client)
                 else:
                     async with httpx.AsyncClient(
                         timeout=settings.default_task_timeout_sec
                     ) as cli:
-                        resp = await cli.post(f"{reg.base_url}/", json=payload, headers=headers)
-                resp.raise_for_status()
-                res_json = dict(resp.json())
+                        await _consume_worker_stream(cli)
+
+                reply_text = final_reply or "".join(streamed_parts)
+                total_ms = int(round((time.perf_counter() - t_start) * 1000.0))
+                logger.info(
+                    "chat_turn_timing",
+                    agent_id=agent_id,
+                    memory_recall_ms=t_mem_ms,
+                    ttft_ms=t_first_token_ms if t_first_token_ms is not None else total_ms,
+                    total_ms=total_ms,
+                    streamed_chunks=len(streamed_parts),
+                )
 
                 # Publish turn completion on shared Hub EventBus for reactive subscribers
-                task_obj = res_json.get("result", {}).get("task", {})
-                parts = task_obj.get("status", {}).get("message", {}).get("parts", [])
-                reply_text = "\n".join(str(p.get("text", "")) for p in parts if p.get("text"))
                 if reply_text and event_bus is not None:
                     event_bus.publish(
                         "chat.turn_completed",
@@ -249,8 +358,31 @@ def create_core_v1_router(
                         },
                     )
 
-                return res_json
+                stream_q.put_nowait(
+                    (
+                        "message",
+                        {
+                            "task_id": task_id,
+                            "session_id": session_id,
+                            "content": reply_text,
+                            "state": final_state,
+                        },
+                    )
+                )
+                stream_q.put_nowait(
+                    ("done", {"task_id": task_id, "session_id": session_id})
+                )
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("chat_turn_failed", agent_id=agent_id, error=type(exc).__name__)
+                stream_q.put_nowait(
+                    ("error", {"task_id": task_id, "error": type(exc).__name__})
+                )
             finally:
+                if on_chat_turn_end is not None:
+                    on_chat_turn_end()
+                stream_q.put_nowait(None)
                 if village_bus is not None:
                     village_bus.publish(
                         "bot.status_changed", {"agent_id": agent_id, "status": "online"}
@@ -270,31 +402,20 @@ def create_core_v1_router(
             )
             yield f"event: task_started\ndata: {started}\n\n"
             try:
-                rpc_res = await asyncio.shield(bg_task)
-                task_obj = rpc_res.get("result", {}).get("task", {})
-                status_obj = task_obj.get("status", {})
-                parts = status_obj.get("message", {}).get("parts", [])
-                reply = "\n".join(str(p.get("text", "")) for p in parts if p.get("text"))
-                msg_payload = json.dumps(
-                    {
-                        "task_id": task_id,
-                        "session_id": session_id,
-                        "content": reply,
-                        "state": status_obj.get("state"),
-                    }
-                )
-                done_payload = json.dumps({"task_id": task_id, "session_id": session_id})
-                yield f"event: message\ndata: {msg_payload}\n\n"
-                yield f"event: done\ndata: {done_payload}\n\n"
+                while True:
+                    item = await stream_q.get()
+                    if item is None:
+                        break
+                    ev_name, ev_data = item
+                    yield f"event: {ev_name}\ndata: {json.dumps(ev_data)}\n\n"
             except asyncio.CancelledError:
                 return
-            except Exception as exc:  # noqa: BLE001
-                yield (
-                    f"event: error\n"
-                    f"data: {json.dumps({'task_id': task_id, 'error': type(exc).__name__})}\n\n"
-                )
 
-        return StreamingResponse(_sse_stream(), media_type="text/event-stream")
+        return StreamingResponse(
+            _sse_stream(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     @router.post("/tasks/{task_id}/cancel")
     async def cancel_task(

@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, Depends, File, Form, Response, UploadFile
+from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi.responses import StreamingResponse
 
 from alberto.api.v1.auth import make_require_owner
 from alberto.api.v1.errors import api_error as _api_error
@@ -122,7 +124,7 @@ def create_audio_and_push_router(
     async def synthesize_speech(
         body: SpeechSynthesisRequest,
         _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
-    ) -> Response:
+    ) -> StreamingResponse:
         base, headers = _audio_endpoint()
         req_json = {
             "model": (body.model or settings.audio_tts_model).strip(),
@@ -130,22 +132,20 @@ def create_audio_and_push_router(
             "input": body.text,
             "response_format": body.response_format,
         }
+        owned_client: httpx.AsyncClient | None = None
+        client = http_client
+        if client is None:
+            owned_client = httpx.AsyncClient(timeout=60.0)
+            client = owned_client
         try:
-            if http_client is not None:
-                resp = await http_client.post(
-                    f"{base}/audio/speech",
-                    headers=headers,
-                    json=req_json,
-                )
-            else:
-                async with httpx.AsyncClient(timeout=60.0) as client:
-                    resp = await client.post(
-                        f"{base}/audio/speech",
-                        headers=headers,
-                        json=req_json,
-                    )
+            req = client.build_request(
+                "POST", f"{base}/audio/speech", headers=headers, json=req_json
+            )
+            resp = await client.send(req, stream=True)
             resp.raise_for_status()
         except httpx.HTTPError as exc:
+            if owned_client is not None:
+                await owned_client.aclose()
             raise _api_error(
                 503,
                 "AUDIO_TTS_UNREACHABLE",
@@ -153,8 +153,18 @@ def create_audio_and_push_router(
                 retryable=True,
             ) from exc
 
+        async def _iter_audio() -> AsyncIterator[bytes]:
+            try:
+                async for chunk in resp.aiter_bytes():
+                    if chunk:
+                        yield chunk
+            finally:
+                await resp.aclose()
+                if owned_client is not None:
+                    await owned_client.aclose()
+
         media_type = _AUDIO_MIME.get(body.response_format, "audio/mpeg")
-        return Response(content=resp.content, media_type=media_type)
+        return StreamingResponse(_iter_audio(), media_type=media_type)
 
     @router.get("/push/status")
     async def push_status(
