@@ -9,7 +9,7 @@ import httpx
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.responses import StreamingResponse
 
-from alberto.api.v1.auth import make_require_owner
+from alberto.api.v1.auth import make_require_user
 from alberto.api.v1.errors import api_error as _api_error
 from alberto.core.config import Settings
 from alberto.events.push import PushNotificationService
@@ -36,7 +36,7 @@ def create_audio_and_push_router(
 ) -> APIRouter:
     """Create /api/v1/audio/* (STT/TTS) and /api/v1/push/* endpoints."""
     router = APIRouter(prefix="/api/v1", tags=["audio", "push"])
-    require_owner = make_require_owner(auth)
+    require_user = make_require_user(auth)
 
     def _audio_endpoint() -> tuple[str, dict[str, str]]:
         base = (settings.audio_base_url or settings.default_llm_base_url).rstrip("/")
@@ -51,7 +51,7 @@ def create_audio_and_push_router(
 
     @router.get("/audio/status")
     async def audio_status(
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        _session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
         base, _ = _audio_endpoint()
         return {
@@ -67,7 +67,7 @@ def create_audio_and_push_router(
         model: str | None = Form(default=None),  # noqa: B008
         language: str | None = Form(default=None),  # noqa: B008
         prompt: str | None = Form(default=None),  # noqa: B008
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        _session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
         raw = await file.read()
         if not raw:
@@ -123,7 +123,7 @@ def create_audio_and_push_router(
     @router.post("/audio/speech")
     async def synthesize_speech(
         body: SpeechSynthesisRequest,
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        _session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> StreamingResponse:
         base, headers = _audio_endpoint()
         req_json = {
@@ -168,14 +168,14 @@ def create_audio_and_push_router(
 
     @router.get("/push/status")
     async def push_status(
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        _session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
         return push.status_dict()
 
     @router.post("/push/test")
     async def push_test(
         body: PushTestRequest,
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        _session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
         try:
             return await push.send(

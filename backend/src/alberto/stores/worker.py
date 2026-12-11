@@ -54,16 +54,18 @@ class SessionStore:
                     await conn.execute("ROLLBACK;")
                 raise
 
-    async def ensure_session(self, session_id: str, *, title: str = "") -> None:
+    async def ensure_session(
+        self, session_id: str, *, title: str = "", user_id: str = "usr_primary"
+    ) -> None:
         async with open_sqlite(self._db_path, secure_file=True) as conn:
             await conn.execute("BEGIN IMMEDIATE;")
             try:
                 await conn.execute(
                     """
-                    INSERT OR IGNORE INTO sessions(id, title, status)
-                    VALUES (?, ?, 'idle')
+                    INSERT OR IGNORE INTO sessions(id, title, status, user_id)
+                    VALUES (?, ?, 'idle', ?)
                     """,
-                    (session_id, title),
+                    (session_id, title, user_id),
                 )
                 await conn.execute("COMMIT;")
             except Exception:
@@ -136,17 +138,41 @@ class SessionStore:
                     await conn.execute("ROLLBACK;")
                 raise
 
-    async def list_sessions(self, *, limit: int = 25) -> list[dict[str, Any]]:
+    async def get_session(self, session_id: str) -> dict[str, Any] | None:
         async with open_sqlite(self._db_path, secure_file=True) as conn:
             async with conn.execute(
                 """
-                SELECT id, title, status, last_a2a_task_id, unread_count, created_at, updated_at
+                SELECT id, user_id, title, status, last_a2a_task_id, unread_count, created_at, updated_at
                 FROM sessions
-                ORDER BY updated_at DESC
-                LIMIT ?
+                WHERE id = ?
                 """,
-                (limit,),
+                (session_id,),
             ) as cur:
+                row = await cur.fetchone()
+                return dict(row) if row is not None else None
+
+    async def list_sessions(
+        self, *, limit: int = 25, user_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        async with open_sqlite(self._db_path, secure_file=True) as conn:
+            if user_id is not None:
+                sql = """
+                    SELECT id, user_id, title, status, last_a2a_task_id, unread_count, created_at, updated_at
+                    FROM sessions
+                    WHERE user_id = ?
+                    ORDER BY updated_at DESC
+                    LIMIT ?
+                """
+                params: tuple[Any, ...] = (user_id, limit)
+            else:
+                sql = """
+                    SELECT id, user_id, title, status, last_a2a_task_id, unread_count, created_at, updated_at
+                    FROM sessions
+                    ORDER BY updated_at DESC
+                    LIMIT ?
+                """
+                params = (limit,)
+            async with conn.execute(sql, params) as cur:
                 return [dict(row) for row in await cur.fetchall()]
 
     async def list_messages(

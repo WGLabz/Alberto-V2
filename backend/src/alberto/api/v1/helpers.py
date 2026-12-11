@@ -7,7 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Depends
 
 from alberto.agents.helpers import JSHelperRunner
-from alberto.api.v1.auth import make_require_owner
+from alberto.api.v1.auth import make_require_owner, make_require_user
 from alberto.api.v1.errors import api_error as _api_error
 from alberto.api.v1.village_ws import VillageEventBus
 from alberto.core.config import Settings
@@ -42,10 +42,11 @@ def create_helpers_v1_router(
     """Create /api/v1/helpers router for Tool Shed CRUD and sandboxed execution."""
     router = APIRouter(prefix="/api/v1", tags=["helpers"])
     require_owner = make_require_owner(auth)
+    require_user = make_require_user(auth)
 
     @router.get("/helpers")
     async def list_helpers_endpoint(
-        _owner: dict[str, Any] = Depends(require_owner),  # noqa: B008
+        _owner: dict[str, Any] = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
         items = await repo_list_helpers(settings=settings)
         return {"items": items, "deno_available": runner.is_available}
@@ -53,7 +54,7 @@ def create_helpers_v1_router(
     @router.get("/helpers/{helper_id}")
     async def get_helper_endpoint(
         helper_id: str,
-        _owner: dict[str, Any] = Depends(require_owner),  # noqa: B008
+        _owner: dict[str, Any] = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
         item = await repo_get_helper(helper_id, settings=settings)
         if item is None:
@@ -118,7 +119,7 @@ def create_helpers_v1_router(
     async def run_helper_endpoint(
         helper_id: str,
         body: HelperRunRequest,
-        _owner: dict[str, Any] = Depends(require_owner),  # noqa: B008
+        _owner: dict[str, Any] = Depends(require_user),  # noqa: B008
     ) -> HelperRunResult:
         helper = await repo_get_helper(helper_id, settings=settings)
         if helper is None:

@@ -105,7 +105,8 @@ async def list_agents(
     sql = (
         """
         SELECT a.id, a.name, a.role, a.kind, a.category, a.summary, a.lifecycle_status,
-               a.avatar_style, rc.runtime_type, rc.llm_endpoint_id, rc.model_name
+               a.avatar_style, a.owner_user_id, a.visibility,
+               rc.runtime_type, rc.llm_endpoint_id, rc.model_name
         FROM agents a
         LEFT JOIN agent_runtime_configs rc
           ON rc.agent_id = a.id AND rc.version = a.active_runtime_version
@@ -115,7 +116,8 @@ async def list_agents(
         if include_helpers
         else """
         SELECT a.id, a.name, a.role, a.kind, a.category, a.summary, a.lifecycle_status,
-               a.avatar_style, rc.runtime_type, rc.llm_endpoint_id, rc.model_name
+               a.avatar_style, a.owner_user_id, a.visibility,
+               rc.runtime_type, rc.llm_endpoint_id, rc.model_name
         FROM agents a
         LEFT JOIN agent_runtime_configs rc
           ON rc.agent_id = a.id AND rc.version = a.active_runtime_version

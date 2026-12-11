@@ -22,11 +22,12 @@ from alberto.agents.bots.memory import (
     RetrievalEngine,
     SecretBlockedError,
     VectorRepository,
-    default_owner_scope_token,
+    scope_token_for_user,
 )
-from alberto.api.v1.auth import make_require_owner
+from alberto.api.v1.auth import make_require_owner, make_require_user
 from alberto.core.ids import new_ulid
 from alberto.hub.auth import AuthService
+from alberto.hub.visibility import session_user
 from alberto.models.api.auth import ClientSessionInfo
 
 
@@ -90,13 +91,23 @@ def create_memory_v1_router(
 ) -> APIRouter:
     router = APIRouter(prefix="/api/v1/memory", tags=["memory"])
     require_owner = make_require_owner(auth)
+    require_user = make_require_user(auth)
 
-    def _owner_token(scopes: list[str] | None = None) -> CallerScopeToken:
-        return default_owner_scope_token(
-            "user:usr_primary",
-            caller_role="owner",
-            scopes=scopes if scopes else DEFAULT_OWNER_SCOPES,
-            include_restricted=True,
+    async def _user_token(
+        session: ClientSessionInfo, scopes: list[str] | None = None
+    ) -> CallerScopeToken:
+        user = session_user(session)
+        all_uids = (
+            [u.id for u in await auth.list_users()]
+            if user.role in ("owner", "adult")
+            else [user.id]
+        )
+        return scope_token_for_user(
+            user.id,
+            role=user.role,
+            caller_agent_id=f"user:{user.id}",
+            all_user_ids=all_uids,
+            requested_scopes=scopes,
         )
 
     @router.get("/search")
@@ -107,11 +118,12 @@ def create_memory_v1_router(
         include_historical: bool = False,
         max_tokens: int = 1800,
         rerank: bool | None = None,
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
         scopes = [s.strip() for s in scope.split(",") if s.strip()]
+        token = await _user_token(session, scopes or None)
         return await retrieval.retrieve(
-            _owner_token(scopes),
+            token,
             query=q,
             intent=intent,
             include_historical=include_historical,
@@ -169,11 +181,12 @@ def create_memory_v1_router(
         entity_id: str | None = None,
         scope: str = "global:system,user:usr_primary",
         include_historical: bool = True,
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
-        scopes = {s.strip() for s in scope.split(",") if s.strip()}
+        req_scopes = [s.strip() for s in scope.split(",") if s.strip()]
+        token = await _user_token(session, req_scopes or None)
         return graph.get_graph_snapshot(
-            authorized_scope_keys=scopes,
+            authorized_scope_keys=set(token.authorized_scope_keys),
             as_of=as_of,
             entity_id=entity_id,
             include_historical=include_historical,
@@ -182,7 +195,7 @@ def create_memory_v1_router(
     @router.get("/entities/{entity_id}")
     async def get_entity(
         entity_id: str,
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        _session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
         detail = graph.get_entity_detail(entity_id)
         if detail is None:
@@ -192,9 +205,9 @@ def create_memory_v1_router(
     @router.post("/facts")
     async def upsert_fact(
         body: FactUpsertRequest,
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
-        token = _owner_token([f"{body.scope}:{body.owner_id}"])
+        token = await _user_token(session, [f"{body.scope}:{body.owner_id}"])
         try:
             res = await memory_api.update_memory_fact(
                 token,
@@ -221,9 +234,14 @@ def create_memory_v1_router(
 
     @router.get("/documents")
     async def list_documents(
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
-        docs = markdown.list_documents()
+        token = await _user_token(session)
+        docs = [
+            d
+            for d in markdown.list_documents()
+            if f"{d.scope}:{d.owner_id}" in token.authorized_scope_keys
+        ]
         return {
             "items": [
                 {
@@ -241,7 +259,7 @@ def create_memory_v1_router(
     @router.get("/documents/{rel_path:path}")
     async def get_document(
         rel_path: str,
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
         try:
             doc = markdown.read_document(rel_path)
@@ -249,6 +267,9 @@ def create_memory_v1_router(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         if doc is None:
             raise HTTPException(status_code=404, detail=f"Document '{rel_path}' not found")
+        token = await _user_token(session)
+        if f"{doc.scope}:{doc.owner_id}" not in token.authorized_scope_keys:
+            raise HTTPException(status_code=403, detail="Document scope forbidden for user")
         return {
             "doc_id": doc.doc_id,
             "rel_path": doc.rel_path,
@@ -264,8 +285,11 @@ def create_memory_v1_router(
     async def put_document(
         doc_id: str,
         body: MarkdownPutRequest,
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
+        token = await _user_token(session)
+        if f"{body.scope}:{body.owner_id}" not in token.authorized_scope_keys:
+            raise HTTPException(status_code=403, detail="Document scope forbidden for user")
         try:
             doc = markdown.write_document(
                 rel_path=body.rel_path,
@@ -294,9 +318,9 @@ def create_memory_v1_router(
         scope: str = "global",
         owner_id: str = "system",
         rel_path: str | None = None,
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
-        token = _owner_token([f"{scope}:{owner_id}"])
+        token = await _user_token(session, [f"{scope}:{owner_id}"])
         return await memory_api.delete_memory(
             token,
             target_id=target_id,
@@ -309,11 +333,11 @@ def create_memory_v1_router(
     @router.post("/synthesize")
     async def synthesize_knowledge(
         body: DeepSynthesisRequest,
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
         if synthesizer is None:
             raise HTTPException(status_code=503, detail="Deep knowledge synthesis unavailable")
-        token = _owner_token(body.scopes)
+        token = await _user_token(session, body.scopes)
         try:
             res = await synthesizer.synthesize(
                 token,

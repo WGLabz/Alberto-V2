@@ -1,4 +1,4 @@
-"""Shared owner scope token factory and canonical entity ID normalization for Memory."""
+"""Shared household scope token factory and canonical entity ID normalization for Memory."""
 
 from __future__ import annotations
 
@@ -6,8 +6,55 @@ from collections.abc import Iterable
 
 from alberto.agents.bots.memory.api import CallerScopeToken
 
-DEFAULT_OWNER_SCOPES: frozenset[str] = frozenset({"global:system", "user:usr_primary"})
+ADULT_SHARED_SCOPE = "household:adults"
+DEFAULT_OWNER_SCOPES: frozenset[str] = frozenset(
+    {"global:system", ADULT_SHARED_SCOPE, "user:usr_primary"}
+)
 OWNER_ALIASES: frozenset[str] = frozenset({"user", "me", "i", "we", "owner", "usr_primary"})
+
+
+def scopes_for_user(
+    role: str,
+    user_id: str,
+    *,
+    all_user_ids: Iterable[str] | None = None,
+) -> frozenset[str]:
+    """Return authorized memory scope keys for a household role ('owner', 'adult', 'child')."""
+    if role == "child":
+        return frozenset({"global:system", f"user:{user_id}"})
+    scopes: set[str] = {"global:system", ADULT_SHARED_SCOPE, "user:usr_primary", f"user:{user_id}"}
+    if all_user_ids is not None:
+        for uid in all_user_ids:
+            if uid:
+                scopes.add(f"user:{uid}")
+    return frozenset(scopes)
+
+
+def scope_token_for_user(
+    user_id: str,
+    *,
+    role: str = "owner",
+    caller_agent_id: str = "master",
+    all_user_ids: Iterable[str] | None = None,
+    requested_scopes: Iterable[str] | None = None,
+) -> CallerScopeToken:
+    """Build a CallerScopeToken enforcing household role ceilings (children blocked from adult scopes)."""
+    authorized = scopes_for_user(role, user_id, all_user_ids=all_user_ids)
+    if requested_scopes is not None:
+        req_set = frozenset(s for s in requested_scopes if s)
+        # Never allow a child (or any caller) to escalate beyond their authorized ceiling
+        effective = req_set & authorized if role == "child" else (req_set or authorized)
+        if role == "child" and not effective:
+            effective = authorized
+    else:
+        effective = authorized
+
+    return CallerScopeToken(
+        caller_role="master" if caller_agent_id == "master" else "owner",
+        caller_agent_id=caller_agent_id,
+        authorized_scope_keys=effective,
+        include_restricted=(role in ("owner", "adult")),
+    )
 
 
 def default_owner_scope_token(
@@ -20,7 +67,7 @@ def default_owner_scope_token(
     """Build a standard owner-authorized CallerScopeToken without duplicating scope constants."""
     auth_scopes = frozenset(scopes) if scopes is not None else DEFAULT_OWNER_SCOPES
     return CallerScopeToken(
-        caller_role=caller_role,
+        caller_role=caller_role,  # type: ignore[arg-type]
         caller_agent_id=caller_agent_id,
         authorized_scope_keys=auth_scopes,
         include_restricted=include_restricted,

@@ -51,8 +51,10 @@ _USER_MSG_MARKER = "\n\n[User Message]\n"
 
 
 def _strip_injected_memory_context(text: str) -> str:
-    """Strip Hub-injected pre-turn memory block so only the user's actual message is displayed."""
-    if text.startswith("[Relevant Memory Context]\n") and _USER_MSG_MARKER in text:
+    """Strip Hub-injected pre-turn context blocks so only the user's actual message is displayed."""
+    if (
+        text.startswith("[Relevant Memory Context]\n") or text.startswith("[Speaker: ")
+    ) and _USER_MSG_MARKER in text:
         return text.split(_USER_MSG_MARKER, 1)[1].strip()
     return text
 
@@ -153,7 +155,15 @@ class ButlerAgentExecutor(AgentExecutor):
         await updater.start_work()
 
         display_user_text = _strip_injected_memory_context(user_text)
-        await self._sessions.ensure_session(context_id, title=display_user_text[:60])
+        raw_meta = getattr(context.message, "metadata", None)
+        caller_user_id = "usr_primary"
+        if isinstance(raw_meta, dict):
+            caller_user_id = str(raw_meta.get("user_id") or "usr_primary")
+        elif raw_meta is not None and "user_id" in raw_meta:
+            caller_user_id = str(raw_meta["user_id"] or "usr_primary")
+        await self._sessions.ensure_session(
+            context_id, title=display_user_text[:60], user_id=caller_user_id
+        )
         await self._sessions.set_session_status(
             context_id, "running", last_a2a_task_id=task_id
         )
@@ -537,11 +547,11 @@ def create_worker_app(
         return {"thread_id": thread_id, "reply": reply}
 
     @app.get("/internal/sessions")
-    async def list_sessions(limit: int = 25) -> dict[str, Any]:
-        rows = await sessions.list_sessions(limit=limit)
+    async def list_sessions(limit: int = 25, user_id: str | None = None) -> dict[str, Any]:
+        rows = await sessions.list_sessions(limit=limit, user_id=user_id)
         for row in rows:
             title = str(row.get("title") or "")
-            if title.startswith("[Relevant Memory Context]"):
+            if title.startswith("[Relevant Memory Context]") or title.startswith("[Speaker: "):
                 cleaned = _strip_injected_memory_context(title)
                 row["title"] = cleaned if cleaned != title else "Chat"
         return {"items": rows}
@@ -552,8 +562,15 @@ def create_worker_app(
 
     @app.get("/internal/sessions/{session_id}/messages")
     async def list_messages(
-        session_id: str, after_id: str | None = None, limit: int = 50
+        session_id: str,
+        after_id: str | None = None,
+        limit: int = 50,
+        viewer_user_id: str | None = None,
     ) -> dict[str, Any]:
+        if viewer_user_id is not None:
+            sess = await sessions.get_session(session_id)
+            if sess is not None and str(sess.get("user_id") or "usr_primary") != viewer_user_id:
+                raise HTTPException(status_code=403, detail="Session belongs to another user")
         items = await sessions.list_messages(session_id, after_id=after_id, limit=limit)
         for item in items:
             if item.get("role") == "user" and isinstance(item.get("content"), str):

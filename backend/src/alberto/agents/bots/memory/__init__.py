@@ -35,17 +35,21 @@ from alberto.agents.bots.memory.reranker import (
 from alberto.agents.bots.memory.retrieval import QueryIntent, RetrievalEngine
 from alberto.agents.bots.memory.saga import DurableJobProcessor
 from alberto.agents.bots.memory.scopes import (
+    ADULT_SHARED_SCOPE,
     DEFAULT_OWNER_SCOPES,
     OWNER_ALIASES,
     canonical_entity_label,
     default_owner_scope_token,
     normalize_entity_id,
+    scope_token_for_user,
+    scopes_for_user,
 )
 from alberto.agents.bots.memory.scrubber import REDACTED_SECRET, ScrubResult, SecretScrubber
 from alberto.agents.bots.memory.synthesis import DeepKnowledgeSynthesizer, SynthesisResult
 from alberto.agents.bots.memory.vector import VectorHit, VectorRepository
 
 __all__ = [
+    "ADULT_SHARED_SCOPE",
     "DEFAULT_OWNER_SCOPES",
     "OWNER_ALIASES",
     "REDACTED_SECRET",
@@ -79,6 +83,8 @@ __all__ = [
     "is_tombstoned",
     "migrate_memory_ops",
     "normalize_entity_id",
+    "scope_token_for_user",
+    "scopes_for_user",
     "record_operation",
     "sign_memory_context",
     "split_markdown_sections",

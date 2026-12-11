@@ -34,6 +34,8 @@ async def stage_mcp_integration_atomic(
     llm_endpoint_id: str | None,
     model_name: str | None,
     auth_method: str = "none",
+    owner_user_id: str | None = None,
+    visibility: str = "shared",
 ) -> int:
     """Atomically stage integration, v1 manifest, tools, agent, prompt, runtime & permissions."""
     async with open_sqlite(reg_db) as conn:
@@ -44,8 +46,8 @@ async def stage_mcp_integration_atomic(
                 INSERT INTO integration_instances(
                     id, provider_id, display_label, integration_type,
                     auth_method, endpoint_config_json, connection_status,
-                    active_manifest_version
-                ) VALUES (?, ?, ?, ?, ?, ?, 'healthy', 1)
+                    active_manifest_version, owner_user_id, visibility
+                ) VALUES (?, ?, ?, ?, ?, ?, 'healthy', 1, ?, ?)
                 """,
                 (
                     integration_instance_id,
@@ -54,6 +56,8 @@ async def stage_mcp_integration_atomic(
                     integration_type,
                     auth_method,
                     endpoint_cfg_json,
+                    owner_user_id,
+                    visibility,
                 ),
             )
 
@@ -100,12 +104,14 @@ async def stage_mcp_integration_atomic(
                     id, name, role, kind, integration_instance_id,
                     lifecycle_status, category, tags_json, capabilities_json,
                     summary, trust_zone, allow_shell, allow_host_fs,
-                    active_prompt_version, active_runtime_version
+                    active_prompt_version, active_runtime_version,
+                    owner_user_id, visibility
                 ) VALUES (
                     ?, ?, 'specialist', 'llm_agent', ?,
                     'pending_review', ?, ?, ?,
                     ?, ?, 0, 0,
-                    1, 1
+                    1, 1,
+                    ?, ?
                 )
                 """,
                 (
@@ -117,6 +123,8 @@ async def stage_mcp_integration_atomic(
                     json.dumps(clamped.capabilities),
                     clamped.summary,
                     trust_zone,
+                    owner_user_id,
+                    visibility,
                 ),
             )
 

@@ -17,10 +17,10 @@ from pydantic import BaseModel, Field
 
 from alberto.agents.bots.memory import (
     RetrievalEngine,
-    default_owner_scope_token,
+    scope_token_for_user,
 )
 from alberto.agents.minions import GraphMinionService
-from alberto.api.v1.auth import make_require_owner
+from alberto.api.v1.auth import make_require_adult, make_require_owner, make_require_user
 from alberto.api.v1.errors import api_error as _api_error
 from alberto.api.v1.village_ws import VillageEventBus
 from alberto.core.bot_files import read_bot_journal, read_bot_prompt_files, write_bot_prompt_files
@@ -34,6 +34,11 @@ from alberto.hub.approvals import ApprovalError, ApprovalService, ApprovalTamper
 from alberto.hub.auth import AuthService
 from alberto.hub.event_bus import AgentEventBus
 from alberto.hub.mesh import MeshHub
+from alberto.hub.visibility import (
+    can_access_record,
+    default_personal_visibility,
+    session_user,
+)
 from alberto.launcher.supervisor import WorkerLauncher
 from alberto.models.api.auth import ClientSessionInfo
 from alberto.models.api.v1 import (
@@ -127,6 +132,21 @@ def create_core_v1_router(
     """Create shared /api/v1 core router."""
     router = APIRouter(prefix="/api/v1", tags=["v1"])
     require_owner = make_require_owner(auth)
+    require_adult = make_require_adult(auth)
+    require_user = make_require_user(auth)
+
+    async def _require_agent_access(agent_id: str, session: ClientSessionInfo) -> None:
+        viewer = session_user(session)
+        if viewer.role == "owner":
+            return
+        rows = await repo_list_agents(settings, include_helpers=True)
+        match = next((r for r in rows if r["id"] == agent_id), None)
+        if match is not None and not can_access_record(
+            viewer,
+            owner_user_id=match.get("owner_user_id"),
+            visibility=str(match.get("visibility") or "shared"),
+        ):
+            raise _api_error(403, "AGENT_FORBIDDEN", f"Agent '{agent_id}' is not accessible")
     bg_tasks: dict[str, asyncio.Task[Any]] = {}
     approvals_svc = ApprovalService.from_settings(
         settings,
@@ -145,14 +165,46 @@ def create_core_v1_router(
     @router.get("/bootstrap")
     async def bootstrap(
         since_event_id: int = 0,
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
-        agents = await hub.discover_agents(include_unavailable=True)
-        approvals = await approvals_svc.list_approvals(status="pending")
-        schedules = await scheduler_svc.list_jobs(status="active", limit=50)
+        viewer = session_user(session)
+        agent_rows = await repo_list_agents(settings)
+        allowed_ids = {
+            str(r["id"])
+            for r in agent_rows
+            if can_access_record(
+                viewer,
+                owner_user_id=r.get("owner_user_id"),
+                visibility=str(r.get("visibility") or "shared"),
+            )
+        }
+        agents = [
+            a
+            for a in await hub.discover_agents(include_unavailable=True)
+            if a.agent_id in allowed_ids or not allowed_ids
+        ]
+        approvals = [
+            a
+            for a in await approvals_svc.list_approvals(status="pending")
+            if can_access_record(
+                viewer,
+                owner_user_id=a.get("owner_user_id"),
+                visibility=str(a.get("visibility") or "adults"),
+            )
+        ]
+        schedules = [
+            s
+            for s in await scheduler_svc.list_jobs(status="active", limit=50)
+            if can_access_record(
+                viewer,
+                owner_user_id=s.get("owner_user_id"),
+                visibility=str(s.get("visibility") or "shared"),
+            )
+        ]
         events, latest_event_id = await list_activity_delta(since_event_id, settings=settings)
 
         return {
+            "user": viewer.model_dump(),
             "agents": [{"id": a.agent_id, **a.model_dump()} for a in agents],
             "pending_approvals": approvals,
             "active_schedules": schedules,
@@ -162,9 +214,18 @@ def create_core_v1_router(
 
     @router.get("/agents")
     async def list_agents(
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
-        rows = await repo_list_agents(settings)
+        viewer = session_user(session)
+        rows = [
+            r
+            for r in await repo_list_agents(settings)
+            if can_access_record(
+                viewer,
+                owner_user_id=r.get("owner_user_id"),
+                visibility=str(r.get("visibility") or "shared"),
+            )
+        ]
         await hub.resolve_all_agent_states(rows, graph_minion=graph_minion, minions=minions)
         return {"items": rows}
 
@@ -173,8 +234,10 @@ def create_core_v1_router(
     async def chat_sse(
         agent_id: str,
         body: ChatRequest,
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> StreamingResponse:
+        await _require_agent_access(agent_id, session)
+        viewer = session_user(session)
         session_id = body.session_id or new_ulid("sess")
         task_id = new_ulid("tsk")
         reg = hub.get_registered(agent_id)
@@ -224,9 +287,19 @@ def create_core_v1_router(
             if agent_id == "master" and retrieval is not None and not _skip_recall:
                 t_mem0 = time.perf_counter()
                 try:
-                    owner_tok = default_owner_scope_token("master")
+                    all_uids = (
+                        [u.id for u in await auth.list_users()]
+                        if viewer.role in ("owner", "adult")
+                        else [viewer.id]
+                    )
+                    mem_tok = scope_token_for_user(
+                        viewer.id,
+                        role=viewer.role,
+                        caller_agent_id="master",
+                        all_user_ids=all_uids,
+                    )
                     mem = await retrieval.retrieve(
-                        owner_tok,
+                        mem_tok,
                         query=body.message,
                         max_tokens=400,
                         min_vector_score=0.52,
@@ -237,16 +310,29 @@ def create_core_v1_router(
                         for h in hits[:4]
                         if h.get("statement") or h.get("text")
                     ]
+                    speaker_hdr = (
+                        f"[Speaker: {viewer.display_name} "
+                        f"(user_id={viewer.id}, role={viewer.role})]"
+                    )
                     if lines:
                         outbound_text = (
                             "[Relevant Memory Context]\n"
                             + "\n".join(lines)
+                            + f"\n\n{speaker_hdr}"
                             + f"\n\n[User Message]\n{body.message}"
                         )
+                    else:
+                        outbound_text = f"{speaker_hdr}\n\n[User Message]\n{body.message}"
                 except Exception as exc:  # noqa: BLE001
                     logger.warning("pre_turn_memory_recall_failed", error=type(exc).__name__)
                 finally:
                     t_mem_ms = int(round((time.perf_counter() - t_mem0) * 1000.0))
+            elif agent_id == "master":
+                speaker_hdr = (
+                    f"[Speaker: {viewer.display_name} "
+                    f"(user_id={viewer.id}, role={viewer.role})]"
+                )
+                outbound_text = f"{speaker_hdr}\n\n[User Message]\n{body.message}"
 
             payload = {
                 "jsonrpc": "2.0",
@@ -258,6 +344,11 @@ def create_core_v1_router(
                         "contextId": session_id,
                         "role": "ROLE_USER",
                         "parts": [{"text": outbound_text}],
+                        "metadata": {
+                            "user_id": viewer.id,
+                            "display_name": viewer.display_name,
+                            "role": viewer.role,
+                        },
                     }
                 },
             }
@@ -462,7 +553,7 @@ def create_core_v1_router(
     @router.post("/tasks/{task_id}/cancel")
     async def cancel_task(
         task_id: str,
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        _session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
         task = bg_tasks.get(task_id)
         if task is None or task.done():
@@ -508,9 +599,14 @@ def create_core_v1_router(
     async def list_agent_sessions(
         agent_id: str,
         limit: int = 25,
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
-        return await _proxy_worker_get(agent_id, "/internal/sessions", params={"limit": limit})
+        await _require_agent_access(agent_id, session)
+        viewer = session_user(session)
+        params: dict[str, Any] = {"limit": limit}
+        if viewer.role == "child":
+            params["user_id"] = viewer.id
+        return await _proxy_worker_get(agent_id, "/internal/sessions", params=params)
 
     @router.get("/sessions/{session_id}/messages")
     async def list_session_messages(
@@ -518,11 +614,15 @@ def create_core_v1_router(
         agent_id: str = "master",
         after_id: str | None = None,
         limit: int = 50,
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
+        await _require_agent_access(agent_id, session)
+        viewer = session_user(session)
         params: dict[str, Any] = {"limit": limit}
         if after_id:
             params["after_id"] = after_id
+        if viewer.role == "child":
+            params["viewer_user_id"] = viewer.id
         return await _proxy_worker_get(
             agent_id, f"/internal/sessions/{session_id}/messages", params=params
         )
@@ -530,7 +630,7 @@ def create_core_v1_router(
     # --- LLM Endpoints & Live oMLX /v1/models Discovery ---
     @router.get("/llm-endpoints")
     async def list_llm_endpoints(
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        _session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
         return {"items": await repo_list_llm_endpoints(settings)}
 
@@ -557,7 +657,7 @@ def create_core_v1_router(
     @router.get("/llm-endpoints/{endpoint_id}/models")
     async def discover_endpoint_models(
         endpoint_id: str,
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        _session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
         ep = await get_llm_endpoint(endpoint_id, settings)
         if ep is None:
@@ -594,7 +694,7 @@ def create_core_v1_router(
     async def get_integrations_catalog(
         request: Request,
         response: Response,
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        _session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> Any:
         etag = catalog_etag()
         if request.headers.get("if-none-match") == etag:
@@ -607,15 +707,26 @@ def create_core_v1_router(
 
     @router.get("/integrations")
     async def list_integrations(
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
-        return {"items": await repo_list_integrations(settings)}
+        viewer = session_user(session)
+        rows = [
+            r
+            for r in await repo_list_integrations(settings)
+            if can_access_record(
+                viewer,
+                owner_user_id=r.get("owner_user_id"),
+                visibility=str(r.get("visibility") or "shared"),
+            )
+        ]
+        return {"items": rows}
 
     @router.post("/integrations")
     async def connect_integration(
         body: IntegrationCreateRequest,
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
+        viewer = session_user(session)
         server_cfg = body.server_cfg
         if server_cfg is None:
             preset = get_provider_preset(body.provider_id)
@@ -642,14 +753,17 @@ def create_core_v1_router(
             model_name=body.model_name or settings.default_llm_model,
             secrets=body.secrets,
             vault=vault,
+            owner_user_id=viewer.id,
+            visibility=default_personal_visibility(viewer),
         )
         return result.model_dump()
 
     @router.post("/provisioning/{agent_id}/activate")
     async def activate_provisioned_agent(
         agent_id: str,
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
+        await _require_agent_access(agent_id, session)
         try:
             await provisioning.activate_agent(agent_id)
         except KeyError as exc:
@@ -670,8 +784,18 @@ def create_core_v1_router(
     @router.delete("/integrations/{integration_id}")
     async def disconnect_integration(
         integration_id: str,
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
+        viewer = session_user(session)
+        if viewer.role == "child":
+            rows = await repo_list_integrations(settings)
+            match = next((r for r in rows if r["id"] == integration_id), None)
+            if match is not None and match.get("owner_user_id") != viewer.id:
+                raise _api_error(
+                    403,
+                    "INTEGRATION_FORBIDDEN",
+                    "You can only disconnect your own integrations",
+                )
         detached_agent_id = await provisioning.disconnect_integration(integration_id, vault=vault)
         if detached_agent_id is not None:
             hub.deregister_worker(detached_agent_id)
@@ -688,7 +812,7 @@ def create_core_v1_router(
     async def upload_file(
         file: UploadFile = File(...),  # noqa: B008
         purpose: str = Form(default="chat_attachment"),  # noqa: B008
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        _session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
         if purpose not in ("chat_attachment", "memory_import"):
             raise _api_error(
@@ -727,7 +851,7 @@ def create_core_v1_router(
     @router.get("/files/{file_id}")
     async def download_file(
         file_id: str,
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        _session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> FileResponse:
         row = await get_uploaded_file(file_id, settings)
         if row is None:
@@ -744,14 +868,24 @@ def create_core_v1_router(
     # --- Schedules CRUD (/api/v1/schedules) ---
     @router.get("/schedules")
     async def list_schedules(
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
-        return {"items": await scheduler_svc.list_jobs()}
+        viewer = session_user(session)
+        items = [
+            s
+            for s in await scheduler_svc.list_jobs()
+            if can_access_record(
+                viewer,
+                owner_user_id=s.get("owner_user_id"),
+                visibility=str(s.get("visibility") or "shared"),
+            )
+        ]
+        return {"items": items}
 
     @router.post("/schedules")
     async def create_schedule(
         body: ScheduleCreateRequest,
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        _session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
         try:
             return await scheduler_svc.create_job(
@@ -772,7 +906,7 @@ def create_core_v1_router(
     async def patch_schedule(
         schedule_id: str,
         body: SchedulePatchRequest,
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        _session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
         updated = await scheduler_svc.patch_job(
             schedule_id,
@@ -789,7 +923,7 @@ def create_core_v1_router(
     @router.delete("/schedules/{schedule_id}")
     async def delete_schedule(
         schedule_id: str,
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        _session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
         deleted = await scheduler_svc.delete_job(schedule_id)
         if not deleted:
@@ -800,16 +934,27 @@ def create_core_v1_router(
     @router.get("/approvals")
     async def list_approvals(
         status: str | None = None,
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
-        return {"items": await approvals_svc.list_approvals(status=status)}
+        viewer = session_user(session)
+        items = [
+            a
+            for a in await approvals_svc.list_approvals(status=status)
+            if can_access_record(
+                viewer,
+                owner_user_id=a.get("owner_user_id"),
+                visibility=str(a.get("visibility") or "adults"),
+            )
+        ]
+        return {"items": items}
 
     @router.post("/approvals/{approval_id}/resolve")
     async def resolve_approval(
         approval_id: str,
         body: ApprovalDecisionRequest,
-        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+        session: ClientSessionInfo = Depends(require_adult),  # noqa: B008
     ) -> dict[str, Any]:
+        viewer = session_user(session)
         if body.decision not in ("approved", "denied"):
             raise _api_error(422, "INVALID_DECISION", "decision must be 'approved' or 'denied'")
         try:
@@ -817,7 +962,7 @@ def create_core_v1_router(
                 approval_id=approval_id,
                 decision="approved" if body.decision == "approved" else "denied",
                 supplied_tool_args_hash=body.tool_args_hash,
-                decided_by="web_owner",
+                decided_by=f"{viewer.username}:{viewer.id}",
             )
         except ApprovalTamperError as exc:
             raise _api_error(409, "APPROVAL_HASH_MISMATCH", str(exc)) from exc

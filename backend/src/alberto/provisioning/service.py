@@ -217,6 +217,8 @@ class ProvisioningService:
         vault: CredentialVault | None = None,
         integration_instance_id: str | None = None,
         agent_id: str | None = None,
+        owner_user_id: str | None = None,
+        visibility: str = "shared",
     ) -> ProvisioningResult:
         """Discover MCP tools, generate & clamp proposal, and stage everything atomically."""
         preset = get_provider_preset(provider_id)
@@ -277,6 +279,8 @@ class ProvisioningService:
             llm_endpoint_id=llm_endpoint_id,
             model_name=model_name,
             auth_method=resolved_auth_method,
+            owner_user_id=owner_user_id,
+            visibility=visibility,
         )
 
         if vault is not None and clean_secrets:
