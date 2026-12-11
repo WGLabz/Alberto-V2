@@ -1,22 +1,55 @@
 // Typed Dart DTOs mirroring Alberto v2 `/api/v1/openapi.json` contract.
 
+class UserInfo {
+  const UserInfo({
+    required this.id,
+    required this.username,
+    required this.displayName,
+    required this.role,
+    this.isActive = true,
+  });
+
+  final String id;
+  final String username;
+  final String displayName;
+  final String role;
+  final bool isActive;
+
+  bool get isOwner => role == 'owner';
+  bool get isChild => role == 'child';
+
+  factory UserInfo.fromJson(Map<String, dynamic> json) {
+    return UserInfo(
+      id: (json['id'] ?? '').toString(),
+      username: (json['username'] ?? '').toString(),
+      displayName: (json['display_name'] ?? json['username'] ?? '').toString(),
+      role: (json['role'] ?? 'owner').toString(),
+      isActive: json['is_active'] != false,
+    );
+  }
+}
+
 class AuthTokens {
   const AuthTokens({
     required this.accessToken,
     required this.refreshToken,
     required this.sessionId,
+    this.user,
   });
 
   final String accessToken;
   final String refreshToken;
   final String sessionId;
+  final UserInfo? user;
 
   factory AuthTokens.fromJson(Map<String, dynamic> json) {
     final session = json['session'] as Map<String, dynamic>?;
+    final rawUser = session?['user'] as Map<String, dynamic>?;
     return AuthTokens(
       accessToken: (json['access_token'] ?? '').toString(),
       refreshToken: (json['refresh_token'] ?? '').toString(),
       sessionId: (json['session_id'] ?? session?['id'] ?? '').toString(),
+      user: rawUser != null ? UserInfo.fromJson(rawUser) : null,
     );
   }
 }
@@ -299,15 +332,18 @@ class BootstrapSnapshot {
     required this.agents,
     required this.pendingApprovals,
     required this.latestEventId,
+    this.user,
   });
 
   final List<AgentSummary> agents;
   final List<ApprovalItem> pendingApprovals;
   final int latestEventId;
+  final UserInfo? user;
 
   factory BootstrapSnapshot.fromJson(Map<String, dynamic> json) {
     final rawAgents = (json['agents'] as List<dynamic>? ?? const []);
     final rawApprovals = (json['pending_approvals'] as List<dynamic>? ?? const []);
+    final rawUser = json['user'] as Map<String, dynamic>?;
     return BootstrapSnapshot(
       agents: rawAgents
           .whereType<Map<String, dynamic>>()
@@ -318,6 +354,7 @@ class BootstrapSnapshot {
           .map(ApprovalItem.fromJson)
           .toList(),
       latestEventId: (json['latest_event_id'] as num?)?.toInt() ?? 0,
+      user: rawUser != null ? UserInfo.fromJson(rawUser) : null,
     );
   }
 }

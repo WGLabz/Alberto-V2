@@ -91,6 +91,7 @@ class AppSessionState {
     this.agents = const [],
     this.pendingApprovals = const [],
     this.latestEventId = 0,
+    this.currentUser,
     this.error,
   });
 
@@ -101,6 +102,7 @@ class AppSessionState {
   final List<AgentSummary> agents;
   final List<ApprovalItem> pendingApprovals;
   final int latestEventId;
+  final UserInfo? currentUser;
   final String? error;
 
   AppSessionState copyWith({
@@ -111,8 +113,10 @@ class AppSessionState {
     List<AgentSummary>? agents,
     List<ApprovalItem>? pendingApprovals,
     int? latestEventId,
+    UserInfo? currentUser,
     String? error,
     bool clearError = false,
+    bool clearUser = false,
   }) {
     return AppSessionState(
       initialized: initialized ?? this.initialized,
@@ -122,6 +126,7 @@ class AppSessionState {
       agents: agents ?? this.agents,
       pendingApprovals: pendingApprovals ?? this.pendingApprovals,
       latestEventId: latestEventId ?? this.latestEventId,
+      currentUser: clearUser ? null : (currentUser ?? this.currentUser),
       error: clearError ? null : (error ?? this.error),
     );
   }
@@ -240,6 +245,7 @@ class SessionController extends StateNotifier<AppSessionState> {
         agents: agents,
         pendingApprovals: snap.pendingApprovals,
         latestEventId: snap.latestEventId,
+        currentUser: snap.user,
         clearError: true,
       );
       unawaited(_ws.connect(sinceEventId: snap.latestEventId));

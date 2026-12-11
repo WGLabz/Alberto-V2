@@ -399,4 +399,38 @@ class AlbertoApiClient {
     final resp = await _dio.get<Map<String, dynamic>>('/api/v1/audio/status');
     return resp.data ?? const {};
   }
+
+  // --- Household Users (Owner-only) ---
+
+  Future<List<UserInfo>> listUsers() async {
+    final resp = await _dio.get<Map<String, dynamic>>('/api/v1/users');
+    final items = (resp.data?['items'] as List<dynamic>? ?? const []);
+    return items.whereType<Map<String, dynamic>>().map(UserInfo.fromJson).toList();
+  }
+
+  Future<UserInfo> createUser({
+    required String username,
+    required String displayName,
+    required String password,
+    String role = 'adult',
+  }) async {
+    final resp = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/users',
+      data: {
+        'username': username,
+        'display_name': displayName,
+        'password': password,
+        'role': role,
+      },
+    );
+    return UserInfo.fromJson(resp.data ?? const {});
+  }
+
+  Future<UserInfo> setUserActive({required String userId, required bool isActive}) async {
+    final resp = await _dio.patch<Map<String, dynamic>>(
+      '/api/v1/users/$userId',
+      data: {'is_active': isActive},
+    );
+    return UserInfo.fromJson(resp.data ?? const {});
+  }
 }

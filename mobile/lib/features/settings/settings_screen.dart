@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../api/models.dart';
 import '../../shared/providers/session_provider.dart';
 import '../../shared/theme.dart';
 import '../../shared/widgets/segmented_control.dart';
@@ -18,6 +19,7 @@ class SettingsScreen extends ConsumerStatefulWidget {
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Map<String, dynamic> _pushStatus = const {};
   Map<String, dynamic> _audioStatus = const {};
+  List<UserInfo> _users = const [];
 
   @override
   void initState() {
@@ -29,13 +31,91 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     try {
       final api = ref.read(apiClientProvider);
       final results = await Future.wait([api.fetchPushStatus(), api.fetchAudioStatus()]);
+      List<UserInfo> users = const [];
+      if (ref.read(sessionProvider).currentUser?.isOwner == true) {
+        try {
+          users = await api.listUsers();
+        } catch (_) {}
+      }
       if (mounted) {
         setState(() {
           _pushStatus = results[0];
           _audioStatus = results[1];
+          _users = users;
         });
       }
     } catch (_) {}
+  }
+
+  Future<void> _showAddPersonDialog() async {
+    final nameCtrl = TextEditingController();
+    final userCtrl = TextEditingController();
+    final passCtrl = TextEditingController();
+    var role = 'adult';
+
+    final created = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('Add Household Person'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameCtrl,
+                decoration: const InputDecoration(labelText: 'Display Name'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: userCtrl,
+                decoration: const InputDecoration(labelText: 'Username'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: passCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'Password (min 4 chars)'),
+              ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                initialValue: role,
+                decoration: const InputDecoration(labelText: 'Role'),
+                items: const [
+                  DropdownMenuItem(value: 'adult', child: Text('Adult (sees all household data)')),
+                  DropdownMenuItem(value: 'child', child: Text('Child (shared + own data only)')),
+                ],
+                onChanged: (v) {
+                  if (v != null) setDialogState(() => role = v);
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () async {
+                if (nameCtrl.text.trim().isEmpty ||
+                    userCtrl.text.trim().isEmpty ||
+                    passCtrl.text.length < 4) {
+                  return;
+                }
+                await ref.read(apiClientProvider).createUser(
+                      username: userCtrl.text.trim(),
+                      displayName: nameCtrl.text.trim(),
+                      password: passCtrl.text,
+                      role: role,
+                    );
+                if (ctx.mounted) Navigator.pop(ctx, true);
+              },
+              child: const Text('Create'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (created == true) {
+      await _loadMeta();
+    }
   }
 
   Future<void> _confirmSignOut() async {
@@ -81,6 +161,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Widget build(BuildContext context) {
     final themeMode = ref.watch(themeModeProvider);
     final voiceEngine = ref.watch(voiceEngineProvider);
+    final currentUser = ref.watch(sessionProvider).currentUser;
     final c = context.albertoColors;
     final pushProvider = (_pushStatus['provider'] ?? 'none').toString();
     final pushEnabled = _pushStatus['enabled'] == true;
@@ -97,6 +178,105 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           AlbertoSpacing.s6,
         ),
         children: [
+          if (currentUser != null) ...[
+            _sectionLabel('Signed-In Person', c),
+            SurfaceCard(
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    radius: 18,
+                    backgroundColor: c.accentPrimary.withValues(alpha: 0.16),
+                    child: Text(
+                      currentUser.displayName.isNotEmpty
+                          ? currentUser.displayName[0].toUpperCase()
+                          : '?',
+                      style: TextStyle(
+                        color: c.accentPrimary,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          currentUser.displayName,
+                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14.5),
+                        ),
+                        Text(
+                          '@${currentUser.username}',
+                          style: TextStyle(fontSize: 12, color: c.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  StatusBadge(
+                    label: currentUser.role.toUpperCase(),
+                    tone: currentUser.isOwner
+                        ? BadgeTone.online
+                        : currentUser.isChild
+                            ? BadgeTone.approval
+                            : BadgeTone.neutral,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: AlbertoSpacing.s4),
+          ],
+          if (currentUser?.isOwner == true) ...[
+            _sectionLabel('People & Accounts', c),
+            SurfaceCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final u in _users) ...[
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                u.displayName,
+                                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+                              ),
+                              Text(
+                                '@${u.username} · ${u.role}',
+                                style: TextStyle(fontSize: 11.5, color: c.textSecondary),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (u.id != 'usr_primary')
+                          TextButton(
+                            onPressed: () async {
+                              await ref.read(apiClientProvider).setUserActive(
+                                    userId: u.id,
+                                    isActive: !u.isActive,
+                                  );
+                              await _loadMeta();
+                            },
+                            child: Text(u.isActive ? 'Deactivate' : 'Activate'),
+                          ),
+                      ],
+                    ),
+                    const Divider(height: 12),
+                  ],
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: FilledButton.tonalIcon(
+                      onPressed: _showAddPersonDialog,
+                      icon: const Icon(Icons.person_add_outlined, size: 16),
+                      label: const Text('Add Person'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: AlbertoSpacing.s4),
+          ],
           _sectionLabel('Connection', c),
           const SurfaceCard(child: ServerSettingsCard()),
           const SizedBox(height: AlbertoSpacing.s4),
