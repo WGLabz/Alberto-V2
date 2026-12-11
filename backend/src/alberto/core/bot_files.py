@@ -85,6 +85,48 @@ def ensure_bot_prompt_files(
     return bdir
 
 
+def _resolve_runtime_bot_dir(settings: Settings, agent_id: str) -> Path:
+    """Resolve runtime-only data/bots/<agent_id>/ directory (for journal.md, never inside source)."""
+    if not _SAFE_ID_RE.match(agent_id):
+        raise ValueError(f"Invalid agent_id for bot files: {agent_id!r}")
+    root = (settings.data_dir / "bots").resolve()
+    target = (root / agent_id).resolve()
+    if root not in target.parents:
+        raise ValueError(f"Path traversal blocked for agent_id: {agent_id!r}")
+    ensure_secure_dir(target, mode=0o700)
+    return target
+
+
+def read_bot_journal(
+    agent_id: str, *, settings: Settings | None = None, limit: int = 30
+) -> list[str]:
+    """Read recent daily journal reflection lines from data/bots/<agent_id>/journal.md."""
+    cfg = settings or get_settings()
+    rdir = _resolve_runtime_bot_dir(cfg, agent_id)
+    jpath = rdir / "journal.md"
+    if not jpath.exists():
+        return []
+    lines = [ln.strip() for ln in jpath.read_text(encoding="utf-8").splitlines() if ln.strip().startswith("- ")]
+    return lines[-limit:]
+
+
+def append_bot_journal_entry(
+    agent_id: str, entry_line: str, *, settings: Settings | None = None, max_entries: int = 40
+) -> list[str]:
+    """Atomically append a 1-line reflection to data/bots/<agent_id>/journal.md (capped)."""
+    cfg = settings or get_settings()
+    rdir = _resolve_runtime_bot_dir(cfg, agent_id)
+    jpath = rdir / "journal.md"
+    existing = read_bot_journal(agent_id, settings=cfg, limit=max_entries)
+    clean = entry_line.strip().lstrip("- ").strip()[:180]
+    if clean:
+        existing.append(f"- {clean}")
+    trimmed = existing[-max_entries:]
+    content = f"# {agent_id} Daily Journal\n\n" + "\n".join(trimmed) + "\n"
+    atomic_write_bytes(jpath, content.encode("utf-8"), mode=0o600)
+    return trimmed
+
+
 def read_bot_soul(agent_id: str, *, settings: Settings | None = None) -> SoulDocument:
     """Read and parse soul.md for agent_id."""
     cfg = settings or get_settings()

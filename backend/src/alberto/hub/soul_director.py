@@ -21,7 +21,7 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import SecretStr
 
 from alberto.api.v1.village_ws import VillageEventBus
-from alberto.core.bot_files import read_bot_soul
+from alberto.core.bot_files import append_bot_journal_entry, read_bot_soul
 from alberto.core.config import Settings
 from alberto.core.logging import get_logger
 from alberto.core.vault import CredentialVault
@@ -106,6 +106,7 @@ class SoulDirector:
         self._inflight_llm_task: asyncio.Task[str] | None = None
         self._reaction_task: asyncio.Task[None] | None = None
         self._last_intents: dict[str, dict[str, Any]] = {}
+        self._last_journal_monotonic: dict[str, float] = {}
         self._tick_count: int = 0
         self._last_tick_ts: str | None = None
         self._last_error: str | None = None
@@ -368,9 +369,24 @@ class SoulDirector:
         self._last_tick_ts = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
         self._last_error = None
 
+        now_m = time.monotonic()
+        hhmm = datetime.now(UTC).strftime("%H:%M")
         for intent in intents:
             data = intent.model_dump(mode="json")
             data["trigger"] = trigger
             self._last_intents[intent.agent_id] = data
             self._bus.publish("agent.soul_intent", data)
+            # Record a concise reflection in data/bots/<id>/journal.md (throttled to 1 per 5 min/agent)
+            last_j = self._last_journal_monotonic.get(intent.agent_id, 0.0)
+            if intent.bubble and (now_m - last_j) >= 300.0:
+                self._last_journal_monotonic[intent.agent_id] = now_m
+                partner = f" with {intent.social_with}" if intent.social_with else ""
+                try:
+                    append_bot_journal_entry(
+                        intent.agent_id,
+                        f"[{hhmm} · {intent.mood} · {intent.target_venue}{partner}] {intent.bubble}",
+                        settings=self._settings,
+                    )
+                except Exception:
+                    pass
         return intents

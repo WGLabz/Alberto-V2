@@ -23,7 +23,7 @@ from alberto.agents.minions import GraphMinionService
 from alberto.api.v1.auth import make_require_owner
 from alberto.api.v1.errors import api_error as _api_error
 from alberto.api.v1.village_ws import VillageEventBus
-from alberto.core.bot_files import read_bot_prompt_files, write_bot_prompt_files
+from alberto.core.bot_files import read_bot_journal, read_bot_prompt_files, write_bot_prompt_files
 from alberto.core.config import Settings
 from alberto.core.fs import atomic_write_bytes
 from alberto.core.ids import new_ulid
@@ -840,6 +840,18 @@ def create_core_v1_router(
         if village_bus is not None:
             village_bus.publish("bot.status_changed", {"agent_id": agent_id, "status": "online"})
         return {"restarted": True, "agent_id": agent_id}
+
+    @router.get("/agents/{agent_id}/journal")
+    async def get_agent_journal(
+        agent_id: str,
+        limit: int = 30,
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        try:
+            entries = read_bot_journal(agent_id, settings=settings, limit=max(1, min(100, limit)))
+            return {"agent_id": agent_id, "entries": entries}
+        except ValueError as exc:
+            raise _api_error(422, "INVALID_AGENT_ID", str(exc)) from exc
 
     @router.get("/agents/{agent_id}/files")
     async def get_agent_prompt_files(
