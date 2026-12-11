@@ -179,7 +179,7 @@ class PrivilegeBroker:
             stderr_log_path.parent.mkdir(parents=True, exist_ok=True)
             with stderr_log_path.open("wb") as err_fh:
                 if _is_posix_root():
-                    _posix_fchown_chmod(err_fh.fileno(), uid, gid, 0o600)
+                    _posix_fchown_chmod(err_fh.fileno(), uid, gid, 0o640)
                 return subprocess.Popen(cmd, stderr=err_fh, **kwargs)  # noqa: S603
         return subprocess.Popen(cmd, stderr=subprocess.DEVNULL, **kwargs)  # noqa: S603
 

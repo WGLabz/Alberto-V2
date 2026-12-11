@@ -318,7 +318,8 @@ def create_worker_app(
         mcp_mgr: MCPClientManager | None = None
         saver_cm: Any = None
         try:
-            ensure_secure_dir(bundle.checkpoints_db_path.parent, mode=0o700)
+            if not bundle.checkpoints_db_path.parent.exists():
+                ensure_secure_dir(bundle.checkpoints_db_path.parent, mode=0o700)
             state_box["recovered_on_boot"] = await sessions.initialize()
 
             if graph_override is None:
