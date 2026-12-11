@@ -1,0 +1,745 @@
+import * as THREE from 'three';
+import { resolveCityClock } from '../engine/CityClock';
+import { resolveBlendedEnvironment } from '../engine/LightingTheme';
+import type { VenueSpot } from './CommunityProp';
+import type {
+  PropMountContext,
+  TimeOfDayPhase,
+  VillageProp,
+  VillageWorldSnapshot,
+} from '../types';
+
+export const ZOO_POS = { x: 18.0, y: 0, z: 33.5 } as const;
+export const ZOO_GATE_POS = { x: 18.0, y: 0, z: 24.5 } as const;
+export const ZOO_SPOTS: ReadonlyArray<VenueSpot> = [
+  { x: 14.5, y: 0.02, z: 27.5, facingAngle: Math.PI / 2, sit: false, indoor: false },
+  { x: 21.5, y: 0.02, z: 27.5, facingAngle: -Math.PI / 2, sit: false, indoor: false },
+  { x: 18.0, y: 0.02, z: 33.5, facingAngle: 0, sit: false, indoor: false },
+];
+
+export const CENTRAL_PARK_POS = { x: 18.0, y: 0, z: 16.0 } as const;
+export const RIVER_EAST_X = 78.0;
+export const RIVER_SOUTH_Z = 52.0;
+
+interface AnimatedAnimal {
+  group: THREE.Group;
+  kind: 'giraffe' | 'elephant' | 'panda' | 'lion' | 'flamingo';
+  baseX: number;
+  baseZ: number;
+  phase: number;
+  neckOrHead?: THREE.Object3D;
+}
+
+function makeFlowingWaterTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    // Deep cyan-blue river base
+    const grad = ctx.createLinearGradient(0, 0, 128, 0);
+    grad.addColorStop(0.0, '#0284c7');
+    grad.addColorStop(0.2, '#0ea5e9');
+    grad.addColorStop(0.5, '#38bdf8');
+    grad.addColorStop(0.8, '#0ea5e9');
+    grad.addColorStop(1.0, '#0284c7');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, 128, 256);
+
+    // Subtle longitudinal current streaks & shimmering foam ripples
+    ctx.fillStyle = 'rgba(224, 242, 254, 0.34)';
+    for (let i = 0; i < 24; i++) {
+      const x = 14 + ((i * 37) % 100);
+      const y = (i * 43) % 240;
+      const w = 3 + (i % 4);
+      const h = 18 + (i % 5) * 8;
+      ctx.fillRect(x, y, w, h);
+    }
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+    for (let i = 0; i < 14; i++) {
+      const x = 20 + ((i * 53) % 88);
+      const y = (i * 61) % 240;
+      ctx.fillRect(x, y, 2, 26);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 2.5);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function makeBannerTexture(title: string, subtitle: string, bg: string, accent: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 96;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, 256, 96);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 4;
+    ctx.strokeRect(5, 5, 246, 86);
+    ctx.fillStyle = accent;
+    ctx.font = 'bold 28px ui-sans-serif, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(title, 128, 36);
+    ctx.fillStyle = '#F8FAFC';
+    ctx.font = 'bold 15px ui-monospace, monospace';
+    ctx.fillText(subtitle, 128, 68);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Mega-City Natural & Civic Expansion:
+ * 1. Winding Cyber River (East channel + South valley river) with arched neon-lit Bridges
+ * 2. City Zoo & Wildlife Sanctuary with animated Giraffes, Elephants, Pandas, Lions & Flamingos
+ * 3. Midtown Grand Central Park (gazebo, walking paths, flowerbeds, pond)
+ * 4. Satellite Townships (Riverside Bot Township east of bridge + Minion Tech Park Far-West + Helper Artisan Quarter)
+ */
+export class ZooAndRiverProp implements VillageProp {
+  readonly id = 'mega-city-zoo-river';
+
+  private group = new THREE.Group();
+  private animals: AnimatedAnimal[] = [];
+  private waterMats: THREE.MeshStandardMaterial[] = [];
+  private riverTex: THREE.CanvasTexture | null = null;
+  private riverCurve: THREE.CatmullRomCurve3 | null = null;
+  private riverVessels: Array<{ group: THREE.Group; offset: number; speed: number; lateral: number }> = [];
+  private glowMats: THREE.MeshStandardMaterial[] = [];
+  private textures: THREE.Texture[] = [];
+
+  mount(ctx: PropMountContext): void {
+    this.buildRiverAndBridges();
+    this.buildGrandCentralPark();
+    this.buildCityZoo();
+    this.buildOuterTownships();
+    this.onEnvironment(ctx.phase, ctx.hour);
+    ctx.root.add(this.group);
+  }
+
+  private buildRibbonFromCurve(
+    curve: THREE.CatmullRomCurve3,
+    halfWidth: number,
+    y: number,
+    segments: number,
+  ): THREE.BufferGeometry {
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const uvs: number[] = [];
+    const indices: number[] = [];
+
+    for (let i = 0; i <= segments; i++) {
+      const t = i / segments;
+      const pt = curve.getPoint(t);
+      const tan = curve.getTangent(t).normalize();
+      // Horizontal perpendicular on XZ plane
+      const nx = -tan.z;
+      const nz = tan.x;
+
+      positions.push(pt.x - nx * halfWidth, y, pt.z - nz * halfWidth);
+      positions.push(pt.x + nx * halfWidth, y, pt.z + nz * halfWidth);
+      normals.push(0, 1, 0, 0, 1, 0);
+      uvs.push(0, t * 12, 1, t * 12);
+
+      if (i < segments) {
+        const base = i * 2;
+        indices.push(base, base + 1, base + 2);
+        indices.push(base + 1, base + 3, base + 2);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    return geo;
+  }
+
+  private buildRiverAndBridges(): void {
+    const flowTex = makeFlowingWaterTexture();
+    this.riverTex = flowTex;
+    this.textures.push(flowTex);
+    const waterMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      map: flowTex,
+      emissive: 0x0369a1,
+      emissiveIntensity: 0.22,
+      roughness: 0.16,
+      metalness: 0.25,
+    });
+    this.waterMats.push(waterMat);
+
+    const bankMat = new THREE.MeshLambertMaterial({ color: 0xc2b280 });
+    const bridgeMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.55 });
+    const railNeonMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.65,
+      roughness: 0.25,
+    });
+    this.glowMats.push(railNeonMat);
+
+    // Organic meandering S-curve river flowing from North-East alpine pass, curving past Bot Heights & Zoo to South-West
+    const riverCurve = new THREE.CatmullRomCurve3([
+      new THREE.Vector3(74, 0, -56),
+      new THREE.Vector3(81, 0, -34),
+      new THREE.Vector3(76, 0, -16),
+      new THREE.Vector3(78, 0, 0),      // Main Boulevard Bridge
+      new THREE.Vector3(76.5, 0, 8.6),  // South Park Lane Bridge
+      new THREE.Vector3(75, 0, 17),
+      new THREE.Vector3(78, 0, 26.5),   // Riverside Bot Township Bridge
+      new THREE.Vector3(76, 0, 41),
+      new THREE.Vector3(64, 0, 50),
+      new THREE.Vector3(42, 0, 54),
+      new THREE.Vector3(18, 0, 52),     // Zoo South Bridge
+      new THREE.Vector3(-8, 0, 49),
+      new THREE.Vector3(-36, 0, 54),
+      new THREE.Vector3(-64, 0, 50),
+      new THREE.Vector3(-92, 0, 56),
+    ]);
+    this.riverCurve = riverCurve;
+
+    // Soft curved sandy/pebble riverbank bed slightly wider & lower than water ribbon
+    const bankGeo = this.buildRibbonFromCurve(riverCurve, 4.9, 0.015, 96);
+    const bankMesh = new THREE.Mesh(bankGeo, bankMat);
+    this.group.add(bankMesh);
+
+    // Shimmering curved water ribbon cleanly on top of riverbed
+    const waterGeo = this.buildRibbonFromCurve(riverCurve, 3.6, 0.045, 96);
+    const waterMesh = new THREE.Mesh(waterGeo, waterMat);
+    this.group.add(waterMesh);
+
+    // Arched River Bridges at Main Boulevard (78, 0), South Park Lane (76.5, 8.6), and Riverside Township (78, 26.5)
+    for (const [bx, bz] of [[78, 0], [76.5, 8.6], [78, 26.5]] as Array<[number, number]>) {
+      const bridge = new THREE.Group();
+      bridge.position.set(bx, 0, bz);
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(11.4, 0.24, 3.4), bridgeMat);
+      deck.position.y = 0.26;
+      bridge.add(deck);
+
+      for (const rz of [-1.58, 1.58]) {
+        const rail = new THREE.Mesh(new THREE.BoxGeometry(11.4, 0.52, 0.16), bridgeMat);
+        rail.position.set(0, 0.58, rz);
+        bridge.add(rail);
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(11.0, 0.1, 0.08), railNeonMat);
+        strip.position.set(0, 0.86, rz);
+        bridge.add(strip);
+      }
+      this.group.add(bridge);
+    }
+
+    // South River Bridge leading south of Zoo (x = 18, z = 52)
+    const southBridge = new THREE.Group();
+    southBridge.position.set(18, 0, RIVER_SOUTH_Z);
+    const sDeck = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.24, 11.4), bridgeMat);
+    sDeck.position.y = 0.26;
+    southBridge.add(sDeck);
+    for (const rx of [-1.75, 1.75]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.52, 11.4), bridgeMat);
+      rail.position.set(rx, 0.58, 0);
+      southBridge.add(rail);
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.1, 11.0), railNeonMat);
+      strip.position.set(rx, 0.86, 0);
+      southBridge.add(strip);
+    }
+    this.group.add(southBridge);
+    this.buildRiverBoatsAndDucks();
+  }
+
+  private buildRiverBoatsAndDucks(): void {
+    // 1. Glowing Cyber Water-Taxi Ferry gliding downstream
+    const ferry = new THREE.Group();
+    const hullMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.35 });
+    const cabinMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 0.75,
+      roughness: 0.2,
+    });
+    this.glowMats.push(cabinMat);
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.32, 2.6), hullMat);
+    hull.position.y = 0.2;
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(0.88, 0.42, 1.45), cabinMat);
+    cabin.position.set(0, 0.52, -0.1);
+    ferry.add(hull, cabin);
+    this.group.add(ferry);
+    this.riverVessels.push({ group: ferry, offset: 0.08, speed: 0.016, lateral: -0.9 });
+
+    // 2. Classic White Sailboat cruising upstream
+    const sailBoat = new THREE.Group();
+    const boatHull = new THREE.Mesh(
+      new THREE.BoxGeometry(0.85, 0.26, 1.9),
+      new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.65 }),
+    );
+    boatHull.position.y = 0.18;
+    const mast = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.04, 0.04, 1.75, 6),
+      new THREE.MeshLambertMaterial({ color: 0xfef3c7 }),
+    );
+    mast.position.y = 1.05;
+    const sail = new THREE.Mesh(
+      new THREE.ConeGeometry(0.65, 1.35, 3),
+      new THREE.MeshLambertMaterial({ color: 0xf8fafc }),
+    );
+    sail.scale.set(0.25, 1, 1);
+    sail.position.set(0, 1.1, 0.2);
+    sailBoat.add(boatHull, mast, sail);
+    this.group.add(sailBoat);
+    this.riverVessels.push({ group: sailBoat, offset: 0.56, speed: 0.012, lateral: 1.0 });
+
+    // 3. Pair of cute yellow river ducks paddling gently along the curve
+    const duckYellow = new THREE.MeshLambertMaterial({ color: 0xfacc15 });
+    const duckBeak = new THREE.MeshLambertMaterial({ color: 0xf97316 });
+    for (let d = 0; d < 2; d++) {
+      const duck = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6), duckYellow);
+      body.scale.set(0.9, 0.72, 1.25);
+      body.position.y = 0.16;
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), duckYellow);
+      head.position.set(0, 0.34, 0.2);
+      const beak = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.14, 5), duckBeak);
+      beak.rotation.x = Math.PI / 2;
+      beak.position.set(0, 0.32, 0.34);
+      duck.add(body, head, beak);
+      this.group.add(duck);
+      this.riverVessels.push({
+        group: duck,
+        offset: 0.32 + d * 0.035,
+        speed: 0.008,
+        lateral: d === 0 ? -1.4 : -0.75,
+      });
+    }
+  }
+
+  private buildGrandCentralPark(): void {
+    const park = new THREE.Group();
+    park.position.set(CENTRAL_PARK_POS.x, 0, CENTRAL_PARK_POS.z);
+
+    // Lush manicured park lawn pad + stone walkways
+    const lawnMat = new THREE.MeshLambertMaterial({ color: 0x3fa35b });
+    const pathMat = new THREE.MeshLambertMaterial({ color: 0xcbd5e1 });
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(20, 0.08, 10.5), lawnMat);
+    pad.position.y = 0.02;
+    park.add(pad);
+
+    const crossNS = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.09, 15.2), pathMat);
+    crossNS.position.set(0, 0.03, 1.3);
+    const crossEW = new THREE.Mesh(new THREE.BoxGeometry(20.1, 0.09, 1.8), pathMat);
+    crossEW.position.y = 0.03;
+    park.add(crossNS, crossEW);
+
+    // Central Park Gazebo
+    const stoneMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0 });
+    const roofMat = new THREE.MeshLambertMaterial({ color: 0x0f766e });
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.4, 0.26, 8), stoneMat);
+    base.position.y = 0.14;
+    park.add(base);
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI * 2) / 6;
+      const col = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.09, 2.2, 6), stoneMat);
+      col.position.set(Math.cos(a) * 1.85, 1.25, Math.sin(a) * 1.85);
+      park.add(col);
+    }
+    const roof = new THREE.Mesh(new THREE.ConeGeometry(2.6, 1.3, 8), roofMat);
+    roof.position.y = 2.95;
+    park.add(roof);
+
+    // Colorful flowerbeds in the 4 park quadrants
+    const flowerColors = [0xf43f5e, 0xfacc15, 0xa855f7, 0xfb923c];
+    const quadOffsets: Array<[number, number]> = [
+      [-5.5, -2.8],
+      [5.5, -2.8],
+      [-5.5, 2.8],
+      [5.5, 2.8],
+    ];
+    quadOffsets.forEach(([qx, qz], i) => {
+      const bed = new THREE.Mesh(
+        new THREE.BoxGeometry(4.2, 0.16, 2.0),
+        new THREE.MeshLambertMaterial({ color: 0x5c4033 }),
+      );
+      bed.position.set(qx, 0.1, qz);
+      park.add(bed);
+
+      const bloomMat = new THREE.MeshLambertMaterial({ color: flowerColors[i % flowerColors.length] });
+      for (let b = 0; b < 5; b++) {
+        const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 0), bloomMat);
+        bush.position.set(qx - 1.4 + b * 0.7, 0.28, qz + ((b % 2) - 0.5) * 0.5);
+        park.add(bush);
+      }
+    });
+
+    this.group.add(park);
+  }
+
+  private buildCityZoo(): void {
+    const zoo = new THREE.Group();
+    zoo.position.set(ZOO_POS.x, 0, ZOO_POS.z);
+
+    // Main Zoo ground & central promenade
+    const groundMat = new THREE.MeshLambertMaterial({ color: 0x4d9954 });
+    const pathMat = new THREE.MeshLambertMaterial({ color: 0xd6d3d1 });
+    const fenceMat = new THREE.MeshLambertMaterial({ color: 0x78350f });
+
+    const floor = new THREE.Mesh(new THREE.BoxGeometry(28, 0.08, 17), groundMat);
+    floor.position.y = 0.02;
+    zoo.add(floor);
+
+    const centralWalk = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.09, 17.2), pathMat);
+    centralWalk.position.y = 0.03;
+    const crossWalk = new THREE.Mesh(new THREE.BoxGeometry(27.5, 0.09, 2.2), pathMat);
+    crossWalk.position.y = 0.03;
+    zoo.add(centralWalk, crossWalk);
+
+    // Perimeter wooden fence posts & rails
+    const addFence = (x: number, z: number, len: number, horizontal: boolean) => {
+      const rail = new THREE.Mesh(
+        new THREE.BoxGeometry(horizontal ? len : 0.12, 0.12, horizontal ? 0.12 : len),
+        fenceMat,
+      );
+      rail.position.set(x, 0.65, z);
+      zoo.add(rail);
+      const railLow = rail.clone();
+      railLow.position.y = 0.35;
+      zoo.add(railLow);
+    };
+    addFence(-7.5, -8.4, 12.5, true);
+    addFence(7.5, -8.4, 12.5, true);
+    addFence(0, 8.4, 28, true);
+    addFence(-13.9, 0, 17, false);
+    addFence(13.9, 0, 17, false);
+
+    // Grand Zoo Entrance Archway (at z = -8.4 -> world z = 25.1)
+    const archMat = new THREE.MeshLambertMaterial({ color: 0x92400e });
+    const pillarL = new THREE.Mesh(new THREE.BoxGeometry(0.5, 3.2, 0.5), archMat);
+    pillarL.position.set(-2.1, 1.6, -8.4);
+    const pillarR = pillarL.clone();
+    pillarR.position.x = 2.1;
+    zoo.add(pillarL, pillarR);
+
+    const bannerTex = makeBannerTexture('CYBER CITY ZOO', 'WILDLIFE SANCTUARY', '#14532D', '#4ADE80');
+    this.textures.push(bannerTex);
+    const bannerMat = new THREE.MeshStandardMaterial({
+      map: bannerTex,
+      emissive: 0x4ade80,
+      emissiveMap: bannerTex,
+      emissiveIntensity: 0.45,
+      roughness: 0.35,
+    });
+    this.glowMats.push(bannerMat);
+    const banner = new THREE.Mesh(new THREE.BoxGeometry(4.8, 1.1, 0.2), bannerMat);
+    banner.position.set(0, 3.3, -8.4);
+    zoo.add(banner);
+
+    // Habitat 1 (NW): Giraffe Savanna
+    const savanna = new THREE.Mesh(
+      new THREE.BoxGeometry(10.5, 0.1, 6.2),
+      new THREE.MeshLambertMaterial({ color: 0xc2a866 }),
+    );
+    savanna.position.set(-7.5, 0.04, -4.4);
+    zoo.add(savanna);
+    this.addGiraffe(zoo, -9.2, -4.5, 0);
+    this.addGiraffe(zoo, -5.8, -3.8, 1.8);
+
+    // Habitat 2 (NE): Elephant Meadow
+    const meadow = new THREE.Mesh(
+      new THREE.BoxGeometry(10.5, 0.1, 6.2),
+      new THREE.MeshLambertMaterial({ color: 0x65a30d }),
+    );
+    meadow.position.set(7.5, 0.04, -4.4);
+    zoo.add(meadow);
+    this.addElephant(zoo, 6.0, -4.2, 0.6);
+    this.addElephant(zoo, 9.4, -4.8, 2.4);
+
+    // Habitat 3 (SW): Panda Bamboo Grove
+    this.addPanda(zoo, -8.5, 4.4, 0.2);
+    this.addPanda(zoo, -5.8, 5.1, 1.9);
+    const bambooMat = new THREE.MeshLambertMaterial({ color: 0x22c55e });
+    for (let b = 0; b < 8; b++) {
+      const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 2.2 + (b % 3) * 0.4, 5), bambooMat);
+      stalk.position.set(-11.5 + (b % 4) * 0.7, 1.1, 3.2 + Math.floor(b / 4) * 2.5);
+      zoo.add(stalk);
+    }
+
+    // Habitat 4 (SE): Flamingo Lagoon & Lion Rock
+    const pondMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.2,
+      roughness: 0.15,
+    });
+    this.waterMats.push(pondMat);
+    const lagoon = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.6, 0.12, 16), pondMat);
+    lagoon.position.set(5.5, 0.04, 4.6);
+    zoo.add(lagoon);
+    this.addFlamingo(zoo, 4.8, 4.3, 0.4);
+    this.addFlamingo(zoo, 6.1, 4.9, 1.7);
+    this.addFlamingo(zoo, 5.4, 5.4, 3.0);
+
+    // Lion Rock
+    const rock = new THREE.Mesh(
+      new THREE.DodecahedronGeometry(1.3, 0),
+      new THREE.MeshLambertMaterial({ color: 0x9ca3af }),
+    );
+    rock.scale.set(1.4, 0.75, 1.1);
+    rock.position.set(10.5, 0.55, 4.6);
+    zoo.add(rock);
+    this.addLion(zoo, 10.5, 4.6, 1.0);
+
+    this.group.add(zoo);
+  }
+
+  private addGiraffe(parent: THREE.Group, lx: number, lz: number, phase: number): void {
+    const g = new THREE.Group();
+    g.position.set(lx, 0.08, lz);
+    const coat = new THREE.MeshLambertMaterial({ color: 0xf59e0b });
+    const spot = new THREE.MeshLambertMaterial({ color: 0x78350f });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.55, 1.15), coat);
+    body.position.y = 1.15;
+    g.add(body);
+    for (const [ox, oz] of [[-0.22, -0.4], [0.22, -0.4], [-0.22, 0.4], [0.22, 0.4]]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.05, 0.14), coat);
+      leg.position.set(ox, 0.52, oz);
+      g.add(leg);
+    }
+    const neckPivot = new THREE.Group();
+    neckPivot.position.set(0, 1.35, 0.45);
+    const neck = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.45, 0.24), coat);
+    neck.position.y = 0.7;
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.24, 0.44), spot);
+    head.position.set(0, 1.45, 0.12);
+    neckPivot.add(neck, head);
+    g.add(neckPivot);
+    parent.add(g);
+    this.animals.push({ group: g, kind: 'giraffe', baseX: lx, baseZ: lz, phase, neckOrHead: neckPivot });
+  }
+
+  private addElephant(parent: THREE.Group, lx: number, lz: number, phase: number): void {
+    const g = new THREE.Group();
+    g.position.set(lx, 0.08, lz);
+    const mat = new THREE.MeshLambertMaterial({ color: 0x64748b });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.95, 1.55), mat);
+    body.position.y = 1.05;
+    g.add(body);
+    for (const [ox, oz] of [[-0.38, -0.52], [0.38, -0.52], [-0.38, 0.52], [0.38, 0.52]]) {
+      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.2, 0.72, 6), mat);
+      leg.position.set(ox, 0.36, oz);
+      g.add(leg);
+    }
+    const head = new THREE.Group();
+    head.position.set(0, 1.25, 0.85);
+    const skull = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.72, 0.68), mat);
+    const earL = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.65, 0.52), mat);
+    earL.position.set(-0.46, 0, -0.06);
+    const earR = earL.clone();
+    earR.position.x = 0.46;
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.08, 0.85, 6), mat);
+    trunk.position.set(0, -0.45, 0.32);
+    trunk.rotation.x = 0.25;
+    head.add(skull, earL, earR, trunk);
+    g.add(head);
+    parent.add(g);
+    this.animals.push({ group: g, kind: 'elephant', baseX: lx, baseZ: lz, phase, neckOrHead: head });
+  }
+
+  private addPanda(parent: THREE.Group, lx: number, lz: number, phase: number): void {
+    const g = new THREE.Group();
+    g.position.set(lx, 0.08, lz);
+    const white = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
+    const black = new THREE.MeshLambertMaterial({ color: 0x0f172a });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.55, 0.8), white);
+    body.position.y = 0.45;
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.42, 0.44), white);
+    head.position.set(0, 0.78, 0.42);
+    const earL = new THREE.Mesh(new THREE.SphereGeometry(0.1, 6, 6), black);
+    earL.position.set(-0.18, 1.0, 0.4);
+    const earR = earL.clone();
+    earR.position.x = 0.18;
+    const band = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.22, 0.28), black);
+    band.position.set(0, 0.48, 0.15);
+    g.add(body, head, earL, earR, band);
+    parent.add(g);
+    this.animals.push({ group: g, kind: 'panda', baseX: lx, baseZ: lz, phase, neckOrHead: head });
+  }
+
+  private addFlamingo(parent: THREE.Group, lx: number, lz: number, phase: number): void {
+    const g = new THREE.Group();
+    g.position.set(lx, 0.1, lz);
+    const pink = new THREE.MeshLambertMaterial({ color: 0xf472b6 });
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.55, 5), pink);
+    leg.position.y = 0.28;
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6), pink);
+    body.scale.set(0.9, 0.75, 1.35);
+    body.position.y = 0.6;
+    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.42, 5), pink);
+    neck.position.set(0, 0.82, 0.12);
+    g.add(leg, body, neck);
+    parent.add(g);
+    this.animals.push({ group: g, kind: 'flamingo', baseX: lx, baseZ: lz, phase, neckOrHead: neck });
+  }
+
+  private addLion(parent: THREE.Group, lx: number, lz: number, phase: number): void {
+    const g = new THREE.Group();
+    g.position.set(lx, 1.05, lz);
+    const gold = new THREE.MeshLambertMaterial({ color: 0xd97706 });
+    const mane = new THREE.MeshLambertMaterial({ color: 0x78350f });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.45, 0.95), gold);
+    body.position.y = 0.35;
+    const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 0), mane);
+    head.position.set(0, 0.58, 0.48);
+    g.add(body, head);
+    parent.add(g);
+    this.animals.push({ group: g, kind: 'lion', baseX: lx, baseZ: lz, phase, neckOrHead: head });
+  }
+
+  private buildOuterTownships(): void {
+    // 1. Dedicated Helper Colony — Artisan Quarter (West District, x = -54, z = -8.5, completely clear of Uptown Ave & Monorail)
+    this.buildColonyCluster(-54, -8.5, 'ARTISAN QUARTER', 'HELPER COLONY', '#F59E0B', 6, 0x92400e, 18, 9.6);
+
+    // 2. Minion Tech Park — Far-West Secondary Minion Colony (x = -54, z = 31)
+    this.buildColonyCluster(-54, 31.0, 'MINION TECH PARK', 'WEST COLONY #2', '#EC4899', 6, 0x3b0764);
+
+    // 3. Riverside Bot Township — East of River Bridge (x = 98, z = 26.5)
+    this.buildColonyCluster(98, 26.5, 'RIVERSIDE BOT TOWN', 'EAST COLONY #2', '#38BDF8', 8, 0x0f172a);
+
+    // 4. North-East Satellite Harbor Township (x = 98, z = -9.5)
+    this.buildColonyCluster(98, -9.5, 'HARBOR HEIGHTS', 'SATELLITE TOWNSHIP', '#10B981', 6, 0x1e293b, 18, 9.6);
+  }
+
+  private buildColonyCluster(
+    cx: number,
+    cz: number,
+    title: string,
+    subtitle: string,
+    accentHex: string,
+    houseCount: number,
+    roofHex: number,
+    padW = 20,
+    padD = 12.5,
+  ): void {
+    const cluster = new THREE.Group();
+    cluster.position.set(cx, 0, cz);
+
+    // Neighborhood paved pad & central street
+    const pad = new THREE.Mesh(
+      new THREE.BoxGeometry(padW, 0.08, padD),
+      new THREE.MeshLambertMaterial({ color: 0x475569 }),
+    );
+    pad.position.y = 0.02;
+    cluster.add(pad);
+
+    // Archway sign
+    const signTex = makeBannerTexture(title, subtitle, '#0F172A', accentHex);
+    this.textures.push(signTex);
+    const signMat = new THREE.MeshStandardMaterial({
+      map: signTex,
+      emissive: new THREE.Color(accentHex),
+      emissiveMap: signTex,
+      emissiveIntensity: 0.55,
+      roughness: 0.3,
+    });
+    this.glowMats.push(signMat);
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.0, 0.16), signMat);
+    sign.position.set(0, 3.0, -(padD * 0.46));
+    cluster.add(sign);
+
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.65 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: roofHex, roughness: 0.5 });
+    const winMat = new THREE.MeshStandardMaterial({
+      color: new THREE.Color(accentHex),
+      emissive: new THREE.Color(accentHex),
+      emissiveIntensity: 0.7,
+      roughness: 0.2,
+    });
+    this.glowMats.push(winMat);
+
+    const cols = Math.ceil(houseCount / 2);
+    const rowOffset = padD > 10.5 ? 2.8 : 2.15;
+    for (let i = 0; i < houseCount; i++) {
+      const row = Math.floor(i / cols);
+      const col = i % cols;
+      const hx = (col - (cols - 1) / 2) * 4.4;
+      const hz = row === 0 ? -rowOffset : rowOffset;
+      const h = new THREE.Group();
+      h.position.set(hx, 0.06, hz);
+      const body = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.9, 2.2), wallMat);
+      body.position.y = 0.95;
+      const roof = new THREE.Mesh(new THREE.ConeGeometry(2.1, 1.1, 4), roofMat);
+      roof.rotation.y = Math.PI / 4;
+      roof.position.y = 2.42;
+      const win = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.6, 0.1), winMat);
+      win.position.set(0, 1.05, row === 0 ? 1.12 : -1.12);
+      h.add(body, roof, win);
+      cluster.add(h);
+    }
+
+    this.group.add(cluster);
+  }
+
+  onEnvironment(_phase: TimeOfDayPhase, hour: number): void {
+    const clock = resolveCityClock('auto');
+    const blended = resolveBlendedEnvironment(hour, clock.season, clock.sunriseHour, clock.sunsetHour);
+    const nightGlow = Math.max(0, Math.min(1, (blended.lampEmissiveIntensity - 0.12) / 1.8));
+    for (const m of this.glowMats) m.emissiveIntensity = 0.28 + nightGlow * 1.15;
+    for (const w of this.waterMats) w.emissiveIntensity = 0.14 + nightGlow * 0.42;
+  }
+
+  update(dt: number, elapsed: number, _snapshot: VillageWorldSnapshot): void {
+    // Scroll river ripple texture smoothly downstream along the spline UVs
+    if (this.riverTex) {
+      this.riverTex.offset.y = (this.riverTex.offset.y - dt * 0.42) % 1;
+    }
+    // Glide boats & ducks smoothly along the curved river spline
+    if (this.riverCurve) {
+      for (const v of this.riverVessels) {
+        const t = ((elapsed * v.speed + v.offset) % 1 + 1) % 1;
+        const pt = this.riverCurve.getPoint(t);
+        const tan = this.riverCurve.getTangent(t).normalize();
+        const nx = -tan.z;
+        const nz = tan.x;
+        v.group.position.set(
+          pt.x + nx * v.lateral,
+          0.05 + Math.sin(elapsed * 2.5 + v.offset * 12) * 0.03,
+          pt.z + nz * v.lateral,
+        );
+        v.group.rotation.y = Math.atan2(tan.x, tan.z);
+      }
+    }
+    for (const a of this.animals) {
+      const t = elapsed + a.phase;
+      if (a.kind === 'giraffe' && a.neckOrHead) {
+        a.neckOrHead.rotation.x = Math.sin(t * 0.9) * 0.18;
+      } else if (a.kind === 'elephant' && a.neckOrHead) {
+        a.neckOrHead.rotation.y = Math.sin(t * 0.7) * 0.22;
+      } else if (a.kind === 'panda' && a.neckOrHead) {
+        a.neckOrHead.rotation.z = Math.sin(t * 1.5) * 0.16;
+      } else if (a.kind === 'flamingo') {
+        a.group.position.x = a.baseX + Math.sin(t * 0.6) * 0.35;
+        a.group.rotation.y = Math.sin(t * 0.6) * 0.8;
+      } else if (a.kind === 'lion' && a.neckOrHead) {
+        a.neckOrHead.rotation.y = Math.sin(t * 0.5) * 0.35;
+      }
+    }
+  }
+
+  dispose(): void {
+    for (const t of this.textures) t.dispose();
+    this.textures = [];
+    this.group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+        else obj.material.dispose();
+      }
+    });
+    this.group.clear();
+  }
+}

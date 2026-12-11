@@ -3,8 +3,11 @@ import {
   ENVIRONMENT_PALETTES,
   getRadialGlowTexture,
   getSkyGradientTexture,
+  paintSkyGradientCanvas,
+  resolveBlendedEnvironment,
   sunPositionForHour,
 } from '../engine/LightingTheme';
+import { resolveCityClock } from '../engine/CityClock';
 import type { PropMountContext, TimeOfDayPhase, VillageProp } from '../types';
 
 /**
@@ -19,6 +22,8 @@ export class AmbienceProp implements VillageProp {
   readonly id = 'village-ambience';
   private group = new THREE.Group();
   private skyMat: THREE.MeshBasicMaterial | null = null;
+  private skyCanvas: HTMLCanvasElement | null = null;
+  private skyTex: THREE.CanvasTexture | null = null;
   private celestialMesh: THREE.Mesh | null = null;
   private celestialMat: THREE.MeshBasicMaterial | null = null;
   private starMat: THREE.PointsMaterial | null = null;
@@ -36,10 +41,22 @@ export class AmbienceProp implements VillageProp {
     this.group.name = 'village-ambience';
     const palette = ENVIRONMENT_PALETTES[ctx.phase];
 
-    // 1. Gradient Sky Dome (expanded to enclose enlarged Cyber City valley, mountains & outer forest)
-    const skyGeo = new THREE.SphereGeometry(165, 16, 12);
+    // 1. Gradient Sky Dome (smooth 32-segment dome enclosing the full Mega-Metropolis & distant sun)
+    const skyGeo = new THREE.SphereGeometry(340, 32, 20);
+    if (typeof document !== 'undefined') {
+      const sc = document.createElement('canvas');
+      sc.width = 4;
+      sc.height = 128;
+      paintSkyGradientCanvas(sc, palette.skyTop, palette.skyHorizon);
+      const st = new THREE.CanvasTexture(sc);
+      st.colorSpace = THREE.SRGBColorSpace;
+      st.needsUpdate = true;
+      this.skyCanvas = sc;
+      this.skyTex = st;
+      this.disposables.push(st);
+    }
     this.skyMat = new THREE.MeshBasicMaterial({
-      map: getSkyGradientTexture(ctx.phase),
+      map: this.skyTex ?? getSkyGradientTexture(ctx.phase),
       side: THREE.BackSide,
       depthWrite: false,
       fog: false,
@@ -49,8 +66,8 @@ export class AmbienceProp implements VillageProp {
     this.group.add(skyMesh);
     this.disposables.push(skyGeo, this.skyMat);
 
-    // 2. Celestial Sun / Moon Orb
-    const celGeo = new THREE.IcosahedronGeometry(1.75, 1);
+    // 2. Celestial Sun / Moon Orb (smooth sphere so it never looks like a jagged polygon from any angle)
+    const celGeo = new THREE.SphereGeometry(3.6, 24, 16);
     this.celestialMat = new THREE.MeshBasicMaterial({
       color: ctx.phase === 'night' ? 0xe2e8f0 : ctx.phase === 'dusk' ? 0xff8c5a : 0xfff3b0,
       fog: false,
@@ -93,10 +110,10 @@ export class AmbienceProp implements VillageProp {
       opacity: palette.cloudOpacity,
     });
     const cloudConfigs: Array<[number, number, number, number]> = [
-      [-15, 13.5, -16, 1.2],
-      [11, 14.5, -13, 1.0],
-      [-18, 12.8, 7, 0.95],
-      [16, 13.2, 9, 1.1],
+      [-32, 29.5, -22, 1.35],
+      [18, 32.0, -18, 1.15],
+      [-28, 27.5, 16, 1.1],
+      [44, 30.2, 14, 1.25],
     ];
     for (const [cx, cy, cz, scale] of cloudConfigs) {
       const cg = new THREE.Group();
@@ -311,22 +328,18 @@ export class AmbienceProp implements VillageProp {
   }
 
   onEnvironment(phase: TimeOfDayPhase, hour: number) {
-    const palette = ENVIRONMENT_PALETTES[phase];
-    if (this.skyMat) {
+    const clock = resolveCityClock('auto');
+    const palette = resolveBlendedEnvironment(hour, clock.season, clock.sunriseHour, clock.sunsetHour);
+    if (this.skyCanvas && this.skyTex) {
+      paintSkyGradientCanvas(this.skyCanvas, palette.skyTop, palette.skyHorizon);
+      this.skyTex.needsUpdate = true;
+    } else if (this.skyMat) {
       this.skyMat.map = getSkyGradientTexture(phase);
       this.skyMat.needsUpdate = true;
     }
     if (this.celestialMesh && this.celestialMat) {
-      this.celestialMesh.position.copy(sunPositionForHour(hour));
-      this.celestialMat.color.setHex(
-        phase === 'night'
-          ? 0xe2e8f0
-          : phase === 'dusk'
-            ? 0xff8c5a
-            : phase === 'dawn'
-              ? 0xffc899
-              : 0xfff3b0,
-      );
+      this.celestialMesh.position.copy(sunPositionForHour(hour, clock.sunriseHour, clock.sunsetHour));
+      this.celestialMat.color.setHex(palette.sunColor);
     }
     if (this.starMat) this.starMat.opacity = palette.starOpacity;
     if (this.cloudMat) {
@@ -343,7 +356,7 @@ export class AmbienceProp implements VillageProp {
     for (let i = 0; i < this.clouds.length; i++) {
       const c = this.clouds[i];
       c.position.x += dt * (0.28 + i * 0.06);
-      if (c.position.x > 68) c.position.x = -68;
+      if (c.position.x > 115) c.position.x = -115;
     }
 
     if (!this.fireflies || !this.basePositions) return;

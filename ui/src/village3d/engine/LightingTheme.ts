@@ -140,7 +140,16 @@ export function resolveTimeOfDay(
   mode: SkyMode,
   now: Date = new Date(),
   options: CityClockOptions = {},
-): { phase: TimeOfDayPhase; hour: number; season: SeasonKind; formattedTime: string; daylightMinutes: number; nightMinutes: number } {
+): {
+  phase: TimeOfDayPhase;
+  hour: number;
+  season: SeasonKind;
+  formattedTime: string;
+  daylightMinutes: number;
+  nightMinutes: number;
+  sunriseHour: number;
+  sunsetHour: number;
+} {
   const c = resolveCityClock(mode, now, options);
   return {
     phase: c.phase,
@@ -149,6 +158,8 @@ export function resolveTimeOfDay(
     formattedTime: c.formattedTime,
     daylightMinutes: c.daylightMinutes,
     nightMinutes: c.nightMinutes,
+    sunriseHour: c.sunriseHour,
+    sunsetHour: c.sunsetHour,
   };
 }
 
@@ -183,14 +194,136 @@ export function getSeasonalPalette(
   };
 }
 
-export function sunPositionForHour(hour: number): THREE.Vector3 {
-  // Daytime arc East (+X) -> High -> West (-X); wide radius keeps East Bot Colony inside shadow frustum
-  if (hour >= 5.5 && hour <= 19.5) {
-    const t = (hour - 5.5) / 14.0; // 0 at sunrise, 0.5 at noon, 1 at sunset
-    const angle = t * Math.PI;
-    return new THREE.Vector3(Math.cos(angle) * 56, Math.max(12, Math.sin(angle) * 34), -22);
+const _tmpColorA = new THREE.Color();
+const _tmpColorB = new THREE.Color();
+
+function smoothstep01(t: number): number {
+  const x = Math.max(0, Math.min(1, t));
+  return x * x * (3 - 2 * x);
+}
+
+function lerpHex(a: number, b: number, t: number): number {
+  _tmpColorA.setHex(a);
+  _tmpColorB.setHex(b);
+  return _tmpColorA.lerp(_tmpColorB, t).getHex();
+}
+
+function lerpCssHex(a: string, b: string, t: number): string {
+  _tmpColorA.set(a);
+  _tmpColorB.set(b);
+  return `#${_tmpColorA.lerp(_tmpColorB, t).getHexString()}`;
+}
+
+function lerpNum(a: number, b: number, t: number): number {
+  return a + (b - a) * t;
+}
+
+export function lerpEnvironmentColors(
+  a: EnvironmentColors,
+  b: EnvironmentColors,
+  rawT: number,
+): EnvironmentColors {
+  const t = smoothstep01(rawT);
+  return {
+    sky: lerpHex(a.sky, b.sky, t),
+    skyTop: lerpCssHex(a.skyTop, b.skyTop, t),
+    skyHorizon: lerpCssHex(a.skyHorizon, b.skyHorizon, t),
+    fog: lerpHex(a.fog, b.fog, t),
+    ground: lerpHex(a.ground, b.ground, t),
+    groundRim: lerpHex(a.groundRim, b.groundRim, t),
+    plaza: lerpHex(a.plaza, b.plaza, t),
+    road: lerpHex(a.road, b.road, t),
+    hemiSky: lerpHex(a.hemiSky, b.hemiSky, t),
+    hemiGround: lerpHex(a.hemiGround, b.hemiGround, t),
+    hemiIntensity: lerpNum(a.hemiIntensity, b.hemiIntensity, t),
+    sunColor: lerpHex(a.sunColor, b.sunColor, t),
+    sunIntensity: lerpNum(a.sunIntensity, b.sunIntensity, t),
+    lampEmissiveIntensity: lerpNum(a.lampEmissiveIntensity, b.lampEmissiveIntensity, t),
+    lampHaloOpacity: lerpNum(a.lampHaloOpacity, b.lampHaloOpacity, t),
+    windowOnEmissive: lerpHex(a.windowOnEmissive, b.windowOnEmissive, t),
+    windowOnIntensity: lerpNum(a.windowOnIntensity, b.windowOnIntensity, t),
+    windowOffColor: lerpHex(a.windowOffColor, b.windowOffColor, t),
+    fireflyOpacity: lerpNum(a.fireflyOpacity, b.fireflyOpacity, t),
+    starOpacity: lerpNum(a.starOpacity, b.starOpacity, t),
+    cloudColor: lerpHex(a.cloudColor, b.cloudColor, t),
+    cloudOpacity: lerpNum(a.cloudOpacity, b.cloudOpacity, t),
+    treeColor: lerpHex(a.treeColor, b.treeColor, t),
+    isDarkSky: t < 0.5 ? a.isDarkSky : b.isDarkSky,
+  };
+}
+
+/**
+ * Continuous sun-driven environment palette that smoothly blends night -> dawn -> day -> dusk -> night
+ * according to the exact seasonal sunrise/sunset hours with zero abrupt binary jumps.
+ */
+export function resolveBlendedEnvironment(
+  hour: number,
+  season: SeasonKind,
+  sunriseHour = 6.0,
+  sunsetHour = 18.0,
+): EnvironmentColors {
+  const night = getSeasonalPalette('night', season);
+  const dawn = getSeasonalPalette('dawn', season);
+  const day = getSeasonalPalette('day', season);
+  const dusk = getSeasonalPalette('dusk', season);
+
+  const dawnStart = sunriseHour - 1.25;
+  const dawnPeak = sunriseHour + 0.15;
+  const dayFull = sunriseHour + 1.85;
+  const duskStart = sunsetHour - 1.85;
+  const duskPeak = sunsetHour - 0.15;
+  const nightFull = sunsetHour + 1.35;
+
+  if (hour < dawnStart || hour >= nightFull) return night;
+  if (hour < dawnPeak) {
+    return lerpEnvironmentColors(night, dawn, (hour - dawnStart) / (dawnPeak - dawnStart));
   }
-  return new THREE.Vector3(-24, 24, -22);
+  if (hour < dayFull) {
+    return lerpEnvironmentColors(dawn, day, (hour - dawnPeak) / (dayFull - dawnPeak));
+  }
+  if (hour < duskStart) {
+    return day;
+  }
+  if (hour < duskPeak) {
+    return lerpEnvironmentColors(day, dusk, (hour - duskStart) / (duskPeak - duskStart));
+  }
+  return lerpEnvironmentColors(dusk, night, (hour - duskPeak) / (nightFull - duskPeak));
+}
+
+export function paintSkyGradientCanvas(
+  canvas: HTMLCanvasElement,
+  skyTop: string,
+  skyHorizon: string,
+): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+  grad.addColorStop(0.0, skyTop);
+  grad.addColorStop(0.36, skyTop);
+  grad.addColorStop(0.54, skyHorizon);
+  grad.addColorStop(0.68, skyHorizon);
+  grad.addColorStop(1.0, skyTop);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+}
+
+export function sunPositionForHour(
+  hour: number,
+  sunriseHour = 6.0,
+  sunsetHour = 18.0,
+): THREE.Vector3 {
+  // Sun anchored in the distant right sky (+X, behind the alpine range at z = -92)
+  const dawnStart = sunriseHour - 1.0;
+  const duskEnd = sunsetHour + 1.0;
+  if (hour >= dawnStart && hour <= duskEnd) {
+    const t = (hour - dawnStart) / Math.max(2, duskEnd - dawnStart); // 0 at dawn, 0.5 at midday, 1 at dusk
+    const elevation = Math.sin(t * Math.PI); // Smooth 0 -> 1 -> 0 arc
+    const x = 108 + Math.cos(t * Math.PI) * 20; // Stays cleanly on the distant right (+88..+128)
+    const y = 16 + elevation * 54; // Smoothly rises from 16 at horizon up to 70 at midday
+    return new THREE.Vector3(x, y, -92);
+  }
+  // Distant moon high in the night sky behind the mountains
+  return new THREE.Vector3(82, 54, -95);
 }
 
 const glowCache = new Map<string, THREE.CanvasTexture>();

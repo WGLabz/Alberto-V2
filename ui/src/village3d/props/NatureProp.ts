@@ -142,18 +142,18 @@ export class NatureProp implements VillageProp {
       flatShading: true,
     });
 
-    // Soft organic rolling hills strictly OUTSIDE the expanded multi-district Cyber City perimeter
+    // Soft organic rolling hills strictly OUTSIDE the Mega Cyber-Metropolis perimeter
     const hillSpecs: Array<[number, number, number, number, number]> = [
-      [-62, -46, 12, 3.6, 1.3],
-      [-32, -47, 13, 3.4, 1.2],
-      [4, -48, 14, 3.8, 1.2],
-      [38, -47, 13, 3.5, 1.2],
-      [68, -46, 12, 3.6, 1.3],
-      [-78, -14, 11, 3.2, 1.2],
-      [90, -14, 11, 3.2, 1.2],
-      [-54, 58, 12, 2.9, 1.2],
-      [10, 60, 12, 2.8, 1.2],
-      [72, 58, 12, 2.9, 1.2],
+      [-92, -58, 15, 4.2, 1.3],
+      [-48, -60, 16, 4.0, 1.2],
+      [6, -62, 17, 4.4, 1.2],
+      [56, -60, 16, 4.1, 1.2],
+      [104, -58, 15, 4.2, 1.3],
+      [-118, -14, 14, 3.8, 1.2],
+      [132, -14, 14, 3.8, 1.2],
+      [-74, 72, 15, 3.4, 1.2],
+      [14, 74, 15, 3.2, 1.2],
+      [96, 72, 15, 3.4, 1.2],
     ];
     for (let i = 0; i < hillSpecs.length; i++) {
       const [hx, hz, rad, bh, stretch] = hillSpecs[i];
@@ -167,28 +167,28 @@ export class NatureProp implements VillageProp {
     }
     this.disposables.push(this.hillMat);
 
-    // Sweeping 18-peak sculpted alpine range cleanly North (z <= -52) behind the Uptown Cyber Skyline
+    // Sweeping 18-peak sculpted alpine range cleanly North (z <= -66) behind the tall Uptown Skyline
     // [x, z, radius, height, hasSnow]
     const mountainSpecs: Array<[number, number, number, number, boolean]> = [
-      [-78, -50, 14.0, 20.5, true],
-      [-58, -54, 15.0, 24.5, true],
-      [-36, -56, 14.5, 23.5, true],
-      [-14, -58, 16.0, 27.0, true],
-      [8, -60, 16.5, 29.5, true],
-      [30, -57, 15.2, 25.5, true],
-      [52, -55, 15.0, 24.5, true],
-      [74, -52, 14.5, 21.5, true],
-      [92, -48, 13.5, 19.0, true],
-      // Secondary lower shoulder ridges strictly behind the skyline (z <= -48) or far flanks (|x| >= 84)
-      [-84, -30, 10.5, 13.5, false],
-      [-46, -49, 10.2, 14.2, false],
-      [-24, -50, 10.6, 14.8, false],
-      [-2, -51, 11.0, 15.4, false],
-      [20, -50, 10.4, 14.5, false],
-      [42, -49, 10.2, 14.2, false],
-      [64, -49, 10.5, 14.4, false],
-      [94, -28, 10.8, 13.8, false],
-      [8, -68, 19.5, 33.5, true],
+      [-108, -64, 18.0, 26.5, true],
+      [-78, -68, 19.0, 31.5, true],
+      [-48, -70, 18.5, 30.5, true],
+      [-18, -72, 20.0, 35.0, true],
+      [14, -74, 21.0, 38.5, true],
+      [44, -71, 19.2, 33.5, true],
+      [74, -69, 19.0, 31.5, true],
+      [104, -66, 18.5, 28.5, true],
+      [130, -60, 17.0, 24.0, true],
+      // Secondary lower shoulder ridges strictly behind the skyline (z <= -62) or far flanks (|x| >= 122)
+      [-122, -34, 13.5, 16.5, false],
+      [-64, -63, 13.2, 17.2, false],
+      [-32, -64, 13.6, 18.0, false],
+      [0, -65, 14.0, 19.0, false],
+      [32, -64, 13.4, 18.0, false],
+      [64, -63, 13.2, 17.4, false],
+      [96, -62, 13.5, 17.6, false],
+      [134, -32, 13.8, 16.8, false],
+      [14, -84, 24.5, 42.5, true],
     ];
     for (let i = 0; i < mountainSpecs.length; i++) {
       const [mx, mz, rad, h, snow] = mountainSpecs[i];
@@ -207,9 +207,19 @@ export class NatureProp implements VillageProp {
 
     // Shared city clearance guard: prevents ANY tree, bush, rock, or grass tuft from clipping roads, colonies, or buildings
     const isInsideCityClearance = (x: number, z: number): boolean => {
-      if (Math.abs(z) < 3.4) return true; // Main Boulevard highway
-      if (Math.abs(z + 8.2) < 2.6 && x > -52 && x < 74) return true; // Uptown Ave
-      if (Math.abs(z - 8.6) < 2.5 && x > -38 && x < 70) return true; // South Park Lane
+      if (Math.abs(z) < 3.6) return true; // Main Boulevard highway
+      if (Math.abs(z + 8.2) < 2.6 && x > -68 && x < 112) return true; // Uptown Ave
+      if (Math.abs(z - 8.6) < 2.6 && x > -68 && x < 112) return true; // South Park Lane
+      if (Math.abs(x - 78.0) < 6.5 && z > -60 && z < 60) return true; // East River channel & banks
+      if (Math.abs(z - 52.0) < 6.5 && x > -92 && x < 88) return true; // South Valley River & banks
+      if (x > 6.5 && x < 29.5 && z > 10.0 && z < 22.5) return true; // Midtown Grand Central Park
+      if (x > 2.5 && x < 33.5 && z > 23.5 && z < 44.0) return true; // City Zoo & Wildlife Sanctuary
+      if (x > -64.0 && x < -40.0 && z > -18.0 && z < -3.0) return true; // Helper Artisan Quarter
+      if (x > -66.0 && x < -42.0 && z > 22.0 && z < 41.0) return true; // Minion Tech Park West #2
+      if (Math.abs(x + 54.0) < 2.8 && z > 7.5 && z < 26.0) return true; // Minion West Expressway
+      if (x > 86.0 && x < 110.0 && z > 18.0 && z < 35.0) return true; // Riverside Bot Township
+      if (x > 86.0 && x < 110.0 && z > -18.5 && z < -2.5) return true; // Harbor Heights Satellite Township
+      if (z < -21.5 && z > -39.5 && x > -64 && x < 112) return true; // Tall Uptown Cyber Skyline
       if (z > -10 && z < 10 && (Math.abs(x + 14.2) < 2.4 || Math.abs(x - 13.2) < 2.4 || Math.abs(x - 56.0) < 2.8)) return true; // Cross streets
       if (Math.abs(x + 20.0) < 2.8 && z > 7.5 && z < 26.0) return true; // Minion Valley Expressway
       if (Math.abs(x - 56.0) < 2.8 && z > 7.5 && z < 24.0) return true; // Bot Heights Parkway
@@ -963,7 +973,7 @@ export class NatureProp implements VillageProp {
 
     const hillMat = this.hillMat ?? stoneMat;
 
-    for (const centerX of [-64.0, 78.0]) {
+    for (const centerX of [-92.0, 124.0]) {
       const tGroup = new THREE.Group();
       tGroup.position.set(centerX, 0, 0);
 

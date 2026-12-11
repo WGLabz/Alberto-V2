@@ -5,6 +5,7 @@ export type AgentKind = 'master' | 'browser' | 'memory' | 'bot' | 'minion' | 'he
 export type TimeOfDayPhase = 'dawn' | 'day' | 'dusk' | 'night';
 export type SkyMode = 'auto' | 'realtime' | TimeOfDayPhase;
 export type SeasonKind = 'spring' | 'summer' | 'autumn' | 'winter';
+export type WeatherMode = 'auto' | 'clear' | 'rain' | 'snow';
 export type SoulDirectorMode = 'off' | 'events_only' | 'live';
 
 export interface SoulTraits {
@@ -61,9 +62,11 @@ export interface VillageWorldSnapshot {
   pendingAgentIds: Set<string>;
   activePackets: Record<string, ActivePacket>;
   lastHelperSpark: HelperSpark | null;
+  lastGraphPulseTs?: number;
   soulIntents?: Record<string, SoulIntent>;
   theme: 'dark' | 'light';
   skyMode: SkyMode;
+  weatherMode?: WeatherMode;
   dramaticSeasons?: boolean;
 }
 

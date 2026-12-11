@@ -19,6 +19,7 @@ import {
   ROADSIDE_BENCHES,
   type VenueSpot,
 } from '../props/CommunityProp';
+import { ZOO_SPOTS } from '../props/ZooAndRiverProp';
 import { createCharacterMesh, type CharacterMeshRig } from './CharacterFactory';
 import type { ParkingZone, VehicleManager } from './VehicleManager';
 import type { BuildingSlot, SoulIntent, SoulTraits, TimeOfDayPhase, Vec3Tuple } from '../types';
@@ -31,6 +32,7 @@ export type VenueKind =
   | 'pool'
   | 'cinema'
   | 'night_market'
+  | 'zoo'
   | 'bench'
   | 'home'
   | 'office_lounge';
@@ -461,6 +463,10 @@ export class AgentActor {
       const idx = (this.seed + this.venueStep) % NIGHT_MARKET_SPOTS.length;
       return { spot: NIGHT_MARKET_SPOTS[idx], seatIndex: idx };
     }
+    if (venue === 'zoo') {
+      const idx = (this.seed + this.venueStep) % ZOO_SPOTS.length;
+      return { spot: ZOO_SPOTS[idx], seatIndex: idx };
+    }
     if (venue === 'bench') {
       const idx =
         preferredSeat !== undefined && preferredSeat >= 0
@@ -504,6 +510,7 @@ export class AgentActor {
   }) {
     if (opts.soul) {
       this.soulTraits = opts.soul;
+      this.mesh.setSoulAppearance(opts.soul.accessory, opts.soul.accent_color);
     }
     // Sleeping bots (0 MB backend RAM) visually roam & hang out; only offline stays tucked indoors.
     const sleeping = opts.status === 'offline';
@@ -672,6 +679,16 @@ export class AgentActor {
     }
   }
 
+  setRaining(raining: boolean) {
+    const indoors =
+      this.mode === 'sleeping_inside' ||
+      this.mode === 'at_home_inside' ||
+      this.mode === 'working_office' ||
+      this.mode === 'office_standby' ||
+      (this.mode === 'at_venue' && Boolean(this.activeSpot?.indoor));
+    this.mesh.setUmbrella(raining && !indoors);
+  }
+
   /** Apply a live LLM SoulDirector intent without ever interrupting active Office work. */
   applySoulIntent(intent: SoulIntent) {
     if (
@@ -691,6 +708,7 @@ export class AgentActor {
       'pool',
       'cinema',
       'night_market',
+      'zoo',
       'bench',
       'home',
       'office_lounge',
@@ -722,6 +740,9 @@ export class AgentActor {
     }
     if (this.activeVenue === 'night_market') {
       return this.returningToVenue ? 'BACK TO NIGHT MARKET' : 'NIGHT MARKET · RAMEN';
+    }
+    if (this.activeVenue === 'zoo') {
+      return this.returningToVenue ? 'BACK TO ZOO' : 'VISITING · CITY ZOO';
     }
     if (this.activeVenue === 'bench') {
       return this.returningToVenue ? 'BACK TO BENCH' : 'RELAXING · BENCH';
@@ -766,7 +787,9 @@ export class AgentActor {
               ? 'office'
               : venue === 'night_market'
                 ? 'cinema'
-                : venue,
+                : venue === 'zoo'
+                  ? 'bistro'
+                  : venue,
         keepVehicleOwner: venue !== 'home',
         onArriveMode: venue === 'home' ? 'at_home_inside' : 'at_venue',
         onArriveFacing: spot.facingAngle,
@@ -791,14 +814,14 @@ export class AgentActor {
       this.slot.kind === 'minion'
         ? isEvening
           ? ['night_market', 'home', 'bench', 'cinema', 'bistro', 'bakery']
-          : ['playground', 'bench', 'bakery', 'pool', 'bistro', 'home', 'cinema']
+          : ['zoo', 'playground', 'bench', 'bakery', 'pool', 'bistro', 'home', 'cinema']
         : this.slot.kind === 'master'
           ? isEvening
             ? ['bistro', 'night_market', 'bench', 'cinema', 'home', 'bookshop']
-            : ['bistro', 'bench', 'bookshop', 'pool', 'bakery', 'home', 'cinema']
+            : ['zoo', 'bistro', 'bench', 'bookshop', 'pool', 'bakery', 'home', 'cinema']
           : isEvening
             ? ['night_market', 'bistro', 'bench', 'cinema', 'home', 'bookshop', 'bakery']
-            : ['bistro', 'bench', 'pool', 'bookshop', 'bakery', 'playground', 'home', 'cinema'];
+            : ['zoo', 'bistro', 'bench', 'pool', 'bookshop', 'bakery', 'playground', 'home', 'cinema'];
 
     // Weight strongly toward soul.md favorite_venues & chronotype
     const weightedPool: VenueKind[] = [...basePool];

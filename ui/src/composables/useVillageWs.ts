@@ -58,6 +58,13 @@ const lastHelperSpark = ref<{
   ts: number;
 } | null>(null);
 const soulIntents = ref<Record<string, SoulIntent>>({});
+const lastGraphPulseTs = ref(0);
+const tickerItems = ref<Array<{ id: string; text: string; ts: number }>>([]);
+
+function pushTicker(text: string) {
+  const now = Date.now();
+  tickerItems.value = [{ id: `${now}-${Math.random()}`, text, ts: now }, ...tickerItems.value].slice(0, 12);
+}
 
 let sparkTimer: ReturnType<typeof setTimeout> | null = null;
 let lastEventId = 0;
@@ -246,20 +253,27 @@ export function useVillageWs() {
           } else if (msg.type === 'agent.soul_intent') {
             const aid = String(msg.data.agent_id ?? '');
             if (aid) {
-              soulIntents.value = {
-                ...soulIntents.value,
-                [aid]: {
-                  agent_id: aid,
-                  mood: String(msg.data.mood ?? 'calm'),
-                  target_venue: String(msg.data.target_venue ?? 'bistro'),
-                  bubble: String(msg.data.bubble ?? ''),
-                  social_with: msg.data.social_with ? String(msg.data.social_with) : null,
-                  stay_sec: Number(msg.data.stay_sec ?? 45),
-                  trigger: msg.data.trigger ? String(msg.data.trigger) : undefined,
-                  ts: Date.now(),
-                },
+              const intentObj: SoulIntent = {
+                agent_id: aid,
+                mood: String(msg.data.mood ?? 'calm'),
+                target_venue: String(msg.data.target_venue ?? 'bistro'),
+                bubble: String(msg.data.bubble ?? ''),
+                social_with: msg.data.social_with ? String(msg.data.social_with) : null,
+                stay_sec: Number(msg.data.stay_sec ?? 45),
+                trigger: msg.data.trigger ? String(msg.data.trigger) : undefined,
+                ts: Date.now(),
               };
+              soulIntents.value = { ...soulIntents.value, [aid]: intentObj };
+              const agentName = agents.value.find((a) => a.id === aid)?.name ?? aid;
+              const venueLabel = intentObj.target_venue.replace('_', ' ');
+              const line = intentObj.bubble
+                ? `${agentName} (${venueLabel}): "${intentObj.bubble}"`
+                : `${agentName} headed to ${venueLabel}`;
+              pushTicker(line);
             }
+          } else if (msg.type === 'memory.graph_updated') {
+            lastGraphPulseTs.value = Date.now();
+            pushTicker('Memory Vault updated the Knowledge Graph');
           } else if (msg.type === 'agent.soul_updated') {
             const aid = String(msg.data.agent_id ?? '');
             const traits = msg.data.soul as SoulTraits | undefined;
@@ -398,7 +412,9 @@ export function useVillageWs() {
     activePackets,
     inFlightRoutes,
     lastHelperSpark,
+    lastGraphPulseTs,
     soulIntents,
+    tickerItems,
     connect,
     disconnect,
   };

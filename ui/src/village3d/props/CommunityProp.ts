@@ -139,16 +139,16 @@ export const ROADSIDE_BENCHES: ReadonlyArray<VenueSpot> = [
   // Uptown Avenue South curb (facing North toward Uptown Ave, yaw = Math.PI)
   { x: -1.5, y: 0.02, z: -6.75, facingAngle: Math.PI, sit: true, indoor: false },
   { x: 1.5, y: 0.02, z: -6.75, facingAngle: Math.PI, sit: true, indoor: false },
-  // Minion Township Central Plaza benches (so Master, Bots & Minions visit and relax in Minion Township!)
-  { x: -4.0, y: 0.08, z: 13.45, facingAngle: 0, sit: true, indoor: false },
-  { x: 0.0, y: 0.08, z: 13.45, facingAngle: 0, sit: true, indoor: false },
-  { x: -4.0, y: 0.08, z: 19.95, facingAngle: 0, sit: true, indoor: false },
-  { x: 0.0, y: 0.08, z: 19.95, facingAngle: 0, sit: true, indoor: false },
-  // Bot Colony Central Garden benches
-  { x: 35.9, y: 0.08, z: 13.45, facingAngle: 0, sit: true, indoor: false },
-  { x: 40.1, y: 0.08, z: 13.45, facingAngle: 0, sit: true, indoor: false },
-  { x: 35.9, y: 0.08, z: 21.45, facingAngle: 0, sit: true, indoor: false },
-  { x: 40.1, y: 0.08, z: 21.45, facingAngle: 0, sit: true, indoor: false },
+  // Minion Valley Central Plaza benches (x = -20, z = 27.45 / 33.95)
+  { x: -22.0, y: 0.08, z: 27.45, facingAngle: 0, sit: true, indoor: false },
+  { x: -18.0, y: 0.08, z: 27.45, facingAngle: 0, sit: true, indoor: false },
+  { x: -22.0, y: 0.08, z: 33.95, facingAngle: 0, sit: true, indoor: false },
+  { x: -18.0, y: 0.08, z: 33.95, facingAngle: 0, sit: true, indoor: false },
+  // Bot Residential Heights Central Garden benches (x = 56, z = 25.45 / 33.45)
+  { x: 53.9, y: 0.08, z: 25.45, facingAngle: 0, sit: true, indoor: false },
+  { x: 58.1, y: 0.08, z: 25.45, facingAngle: 0, sit: true, indoor: false },
+  { x: 53.9, y: 0.08, z: 33.45, facingAngle: 0, sit: true, indoor: false },
+  { x: 58.1, y: 0.08, z: 33.45, facingAngle: 0, sit: true, indoor: false },
 ];
 
 function createShopSignTexture(

@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { resolveCityClock } from '../engine/CityClock';
+import { resolveBlendedEnvironment } from '../engine/LightingTheme';
 import { NIGHT_MARKET_POS, NIGHT_MARKET_SPOTS } from './CommunityProp';
 import type {
   PropMountContext,
@@ -8,9 +10,9 @@ import type {
   VillageWorldSnapshot,
 } from '../types';
 
-export const HUB_SPIRE_POS = { x: 0, y: 0, z: -11.5 } as const;
-export const MEMORY_VAULT_POS = { x: -10.5, y: 0, z: -10.8 } as const;
-export const APPROVALS_BEACON_POS = { x: 20.6, y: 0, z: -1.6 } as const;
+export const HUB_SPIRE_POS = { x: 4.6, y: 0, z: -12.0 } as const;
+export const MEMORY_VAULT_POS = { x: -10.5, y: 0, z: -11.8 } as const;
+export const APPROVALS_BEACON_POS = { x: 20.8, y: 0, z: -2.45 } as const;
 export const CYBER_ARCADE_POS = { x: -2.0, y: 0, z: 14.5 } as const;
 
 function makeNeonSignTexture(title: string, subtitle: string, accent: string): THREE.CanvasTexture {
@@ -54,13 +56,16 @@ export class CyberCityLandmarksProp implements VillageProp {
   private spireCoreMat: THREE.MeshStandardMaterial | null = null;
   private holoCluster = new THREE.Group();
   private holoMats: THREE.MeshStandardMaterial[] = [];
+  private graphPulseEnd = 0;
+  private lastSeenGraphPulseTs = 0;
   private lanternMats: THREE.MeshStandardMaterial[] = [];
   private signMats: THREE.MeshStandardMaterial[] = [];
   private approvalRing: THREE.Mesh | null = null;
   private approvalRingMat: THREE.MeshStandardMaterial | null = null;
   private approvalOrb: THREE.Mesh | null = null;
   private steamMeshes: Array<{ mesh: THREE.Mesh; offset: number }> = [];
-  private monorailTrain: THREE.Group | null = null;
+  private monorailTrainEast: THREE.Group | null = null;
+  private monorailTrainWest: THREE.Group | null = null;
   private skylineGlowMats: THREE.MeshStandardMaterial[] = [];
   private textures: THREE.Texture[] = [];
   private isDarkSky = false;
@@ -368,6 +373,11 @@ export class CyberCityLandmarksProp implements VillageProp {
     const railGroup = new THREE.Group();
     const railY = 6.2;
     const railZ = -16.8;
+    const startX = -92;
+    const endX = 124;
+    const totalLen = endX - startX;
+    const midX = (startX + endX) / 2;
+
     const pierMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55, metalness: 0.4 });
     const trackMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.6 });
     const stripMat = new THREE.MeshStandardMaterial({
@@ -378,59 +388,81 @@ export class CyberCityLandmarksProp implements VillageProp {
     });
     this.skylineGlowMats.push(stripMat);
 
-    // Long elevated guideway spanning West District through Downtown to Bot Heights
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(118, 0.42, 0.9), trackMat);
-    beam.position.set(8, railY, railZ);
-    railGroup.add(beam);
+    // Twin elevated guideways spanning continuously from West Terminal (-92) to East Terminal (+124)
+    for (const dz of [-0.62, 0.62]) {
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(totalLen, 0.38, 0.68), trackMat);
+      beam.position.set(midX, railY, railZ + dz);
+      railGroup.add(beam);
+      const underStrip = new THREE.Mesh(new THREE.BoxGeometry(totalLen, 0.08, 0.18), stripMat);
+      underStrip.position.set(midX, railY - 0.22, railZ + dz);
+      railGroup.add(underStrip);
+    }
 
-    const underStrip = new THREE.Mesh(new THREE.BoxGeometry(118, 0.1, 0.25), stripMat);
-    underStrip.position.set(8, railY - 0.24, railZ);
-    railGroup.add(underStrip);
-
-    // Support piers spaced cleanly every 14 units
-    for (let x = -46; x <= 62; x += 14) {
-      const pier = new THREE.Mesh(new THREE.BoxGeometry(0.55, railY, 0.65), pierMat);
+    // Support piers spaced every 16 units (skipping river channel at x = 70..84 so piers stay dry on banks!)
+    for (let x = startX + 4; x <= endX - 4; x += 16) {
+      if (x > 69 && x < 85) continue;
+      const pier = new THREE.Mesh(new THREE.BoxGeometry(0.65, railY, 1.95), pierMat);
       pier.position.set(x, railY / 2, railZ);
       railGroup.add(pier);
     }
 
-    // Sleek 3-car animated cyber monorail train
-    const train = new THREE.Group();
-    train.position.set(0, railY + 0.62, railZ);
-    const carBodyMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.3, metalness: 0.45 });
-    const carWinMat = new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x38bdf8,
-      emissiveIntensity: 0.95,
-      roughness: 0.15,
-    });
-    this.skylineGlowMats.push(carWinMat);
-    for (let c = -1; c <= 1; c++) {
-      const car = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.85, 1.05), carBodyMat);
-      car.position.x = c * 3.55;
-      train.add(car);
-      const winStrip = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.28, 1.1), carWinMat);
-      winStrip.position.set(c * 3.55, 0.1, 0);
-      train.add(winStrip);
+    // Sleek elevated portal housings at both ends (-92 and +124) so trains emerge & vanish seamlessly
+    const portalMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.45, metalness: 0.5 });
+    for (const px of [startX, endX]) {
+      const portal = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.6, 3.0), portalMat);
+      portal.position.set(px, railY + 1.0, railZ);
+      railGroup.add(portal);
     }
-    this.monorailTrain = train;
-    railGroup.add(train);
 
+    // Helper to build a sleek 3-car glowing cyber metro train
+    const makeTrain = (accentHex: number): THREE.Group => {
+      const train = new THREE.Group();
+      const carBodyMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.3, metalness: 0.45 });
+      const carWinMat = new THREE.MeshStandardMaterial({
+        color: accentHex,
+        emissive: accentHex,
+        emissiveIntensity: 0.95,
+        roughness: 0.15,
+      });
+      this.skylineGlowMats.push(carWinMat);
+      for (let c = -1; c <= 1; c++) {
+        const car = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.82, 0.92), carBodyMat);
+        car.position.x = c * 3.55;
+        train.add(car);
+        const winStrip = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.26, 0.96), carWinMat);
+        winStrip.position.set(c * 3.55, 0.1, 0);
+        train.add(winStrip);
+      }
+      return train;
+    };
+
+    const eastTrain = makeTrain(0x38bdf8);
+    eastTrain.position.set(startX, railY + 0.6, railZ + 0.62);
+    this.monorailTrainEast = eastTrain;
+
+    const westTrain = makeTrain(0xf472b6);
+    westTrain.position.set(endX, railY + 0.6, railZ - 0.62);
+    this.monorailTrainWest = westTrain;
+
+    railGroup.add(eastTrain, westTrain);
     this.group.add(railGroup);
   }
 
   private buildUptownSkyline(): void {
     const skyline = new THREE.Group();
     const towerSpecs: Array<{ x: number; z: number; w: number; h: number; d: number; accent: number }> = [
-      { x: -42, z: -26, w: 5.5, h: 15, d: 5.0, accent: 0x38bdf8 },
-      { x: -31, z: -29, w: 6.2, h: 21, d: 5.5, accent: 0xf472b6 },
-      { x: -19, z: -27, w: 5.0, h: 17, d: 4.8, accent: 0x22d3ee },
-      { x: -6, z: -31, w: 6.8, h: 25, d: 5.8, accent: 0xa855f7 },
-      { x: 9, z: -29, w: 5.8, h: 19, d: 5.2, accent: 0x38bdf8 },
-      { x: 22, z: -32, w: 7.0, h: 27, d: 6.0, accent: 0x10b981 },
-      { x: 36, z: -28, w: 5.6, h: 18, d: 5.0, accent: 0xf59e0b },
-      { x: 49, z: -30, w: 6.4, h: 22, d: 5.4, accent: 0x38bdf8 },
-      { x: 62, z: -26, w: 5.2, h: 14, d: 4.8, accent: 0xec4899 },
+      { x: -56, z: -28, w: 5.8, h: 19, d: 5.2, accent: 0xf59e0b },
+      { x: -42, z: -26, w: 5.5, h: 17, d: 5.0, accent: 0x38bdf8 },
+      { x: -31, z: -30, w: 6.4, h: 25, d: 5.6, accent: 0xf472b6 },
+      { x: -19, z: -27, w: 5.2, h: 20, d: 4.8, accent: 0x22d3ee },
+      { x: -6, z: -32, w: 7.2, h: 36, d: 6.2, accent: 0xa855f7 },
+      { x: 9, z: -30, w: 6.0, h: 24, d: 5.2, accent: 0x38bdf8 },
+      { x: 22, z: -33, w: 7.4, h: 40, d: 6.4, accent: 0x10b981 },
+      { x: 36, z: -29, w: 5.8, h: 22, d: 5.0, accent: 0xf59e0b },
+      { x: 49, z: -31, w: 6.6, h: 28, d: 5.6, accent: 0x38bdf8 },
+      { x: 62, z: -27, w: 5.4, h: 18, d: 4.8, accent: 0xec4899 },
+      { x: 88, z: -29, w: 6.2, h: 26, d: 5.4, accent: 0x22d3ee },
+      { x: 102, z: -27, w: 5.8, h: 21, d: 5.0, accent: 0xa855f7 },
     ];
 
     const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.45 });
@@ -461,19 +493,26 @@ export class CyberCityLandmarksProp implements VillageProp {
     this.group.add(skyline);
   }
 
-  onEnvironment(phase: TimeOfDayPhase, _hour: number): void {
+  onEnvironment(phase: TimeOfDayPhase, hour: number): void {
     this.isDarkSky = phase === 'night' || phase === 'dusk';
-    const neonBoost = this.isDarkSky ? 1.55 : 0.42;
-    for (const m of this.lanternMats) m.emissiveIntensity = neonBoost;
-    for (const m of this.signMats) m.emissiveIntensity = this.isDarkSky ? 1.25 : 0.38;
-    for (const m of this.holoMats) m.emissiveIntensity = this.isDarkSky ? 1.45 : 0.55;
-    for (const m of this.skylineGlowMats) m.emissiveIntensity = this.isDarkSky ? 1.35 : 0.32;
+    const clock = resolveCityClock('auto');
+    const blended = resolveBlendedEnvironment(hour, clock.season, clock.sunriseHour, clock.sunsetHour);
+    // Smooth 0..1 night-glow factor derived continuously from lampEmissiveIntensity
+    const nightGlow = Math.max(0, Math.min(1, (blended.lampEmissiveIntensity - 0.12) / 1.8));
+    for (const m of this.lanternMats) m.emissiveIntensity = 0.35 + nightGlow * 1.3;
+    for (const m of this.signMats) m.emissiveIntensity = 0.32 + nightGlow * 1.05;
+    for (const m of this.holoMats) m.emissiveIntensity = 0.45 + nightGlow * 1.1;
+    for (const m of this.skylineGlowMats) m.emissiveIntensity = 0.25 + nightGlow * 1.2;
   }
 
   update(dt: number, elapsed: number, snapshot: VillageWorldSnapshot): void {
-    if (this.monorailTrain) {
-      // Smoothly glide back and forth along the elevated skyline guideway
-      this.monorailTrain.position.x = 8 + Math.sin(elapsed * 0.22) * 48;
+    // Continuous one-way twin-track metro trains emerging from portals at -92 and +124 (zero mid-air reversals!)
+    const span = 216;
+    if (this.monorailTrainEast) {
+      this.monorailTrainEast.position.x = -92 + ((elapsed * 13.5) % span);
+    }
+    if (this.monorailTrainWest) {
+      this.monorailTrainWest.position.x = 124 - (((elapsed * 13.5 + span * 0.5) % span));
     }
     const packetCount = Object.keys(snapshot.activePackets).length;
     const spireBoost = (this.isDarkSky ? 1.35 : 0.65) + Math.min(1.6, packetCount * 0.55);
@@ -485,9 +524,18 @@ export class CyberCityLandmarksProp implements VillageProp {
       ring.position.y = 3.2 + idx * 1.9 + Math.sin(elapsed * 1.6 + idx) * 0.1;
     });
 
-    // Gentle rotation on Memory Vault holographic graph cluster
-    this.holoCluster.rotation.y += dt * 0.45;
-    this.holoCluster.position.y = 4.45 + Math.sin(elapsed * 1.8) * 0.14;
+    // Gentle rotation on Memory Vault holographic graph cluster (pulses bright on memory.graph_updated!)
+    if (snapshot.lastGraphPulseTs && snapshot.lastGraphPulseTs > this.lastSeenGraphPulseTs) {
+      this.lastSeenGraphPulseTs = snapshot.lastGraphPulseTs;
+      this.graphPulseEnd = elapsed + 4.0;
+    }
+    const pulsingGraph = elapsed < this.graphPulseEnd;
+    this.holoCluster.rotation.y += dt * (pulsingGraph ? 2.4 : 0.45);
+    this.holoCluster.position.y = 4.45 + Math.sin(elapsed * (pulsingGraph ? 5.5 : 1.8)) * 0.16;
+    if (pulsingGraph) {
+      const pulse = 1.6 + Math.sin(elapsed * 9.0) * 0.6;
+      for (const m of this.holoMats) m.emissiveIntensity = pulse;
+    }
 
     // Ramen stall steam wisps
     for (const s of this.steamMeshes) {

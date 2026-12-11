@@ -24,12 +24,22 @@ export interface WorldObstacleBox {
   maxZ: number;
 }
 
-// Solid water basins + safety wire fence clearance zones (characters must NEVER walk over water!)
+// Solid water basins + river channels (leaving all 4 bridge decks passable!)
 export const WATER_OBSTACLES: ReadonlyArray<WorldObstacleBox> = [
   // Countryside Pool in East Outskirts (outside city core, past Bakery)
   { id: 'duck-pool', minX: 19.35, maxX: 23.05, minZ: 3.75, maxZ: 6.65 },
   { id: 'plaza-fountain', minX: -6.9, maxX: -4.3, minZ: -4.7, maxZ: -2.1 },
   { id: 'central-fountain', minX: -1.35, maxX: 1.35, minZ: -5.65, maxZ: -2.95 },
+  // City Zoo Flamingo Lagoon
+  { id: 'zoo-lagoon', minX: 20.6, maxX: 26.4, minZ: 35.2, maxZ: 41.0 },
+  // Winding East River segments (bridge decks at z=0, z=8.6, z=26.5 stay passable)
+  { id: 'river-east-north', minX: 72.5, maxX: 83.0, minZ: -56.0, maxZ: -1.9 },
+  { id: 'river-east-mid1', minX: 72.5, maxX: 81.5, minZ: 1.9, maxZ: 6.7 },
+  { id: 'river-east-mid2', minX: 71.5, maxX: 80.5, minZ: 10.5, maxZ: 24.6 },
+  { id: 'river-east-south', minX: 72.5, maxX: 81.5, minZ: 28.4, maxZ: 48.0 },
+  // South Valley River segments (Zoo South Bridge at x=18 stays passable)
+  { id: 'river-south-west', minX: -92.0, maxX: 15.8, minZ: 47.0, maxZ: 58.0 },
+  { id: 'river-south-east', minX: 20.2, maxX: 76.0, minZ: 47.0, maxZ: 58.0 },
 ];
 
 export function isInWaterObstacle(p: Pick<Vec3Tuple, 'x' | 'z'>): boolean {

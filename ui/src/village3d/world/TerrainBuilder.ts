@@ -30,13 +30,13 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
 
   const disposables: Array<{ dispose(): void }> = [];
 
-  // Expansive circular meadow terrain enclosing the enlarged multi-district Cyber City
-  const groundGeo = new THREE.CylinderGeometry(215, 220, 1.1, 48);
+  // Expansive circular meadow terrain enclosing the full Mega Cyber-Metropolis valley
+  const groundGeo = new THREE.CylinderGeometry(320, 325, 1.1, 64);
   const groundMat = new THREE.MeshLambertMaterial({
     map: getGrassTexture(initialPhase),
   });
   const ground = new THREE.Mesh(groundGeo, groundMat);
-  ground.position.set(10, -0.56, 8);
+  ground.position.set(14, -0.56, 12);
   group.add(ground);
   disposables.push(groundGeo, groundMat);
 
@@ -68,9 +68,9 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
 
   // Multi-Road City Grid: strict Y-elevation layering eliminates all road/walkway Z-fighting
   // Layer 4 (top 0.060): East-West Avenues (Main Blvd, Uptown Ave, South Park Lane)
-  const uptownGeo = new THREE.BoxGeometry(118, 0.072, 2.3);
+  const uptownGeo = new THREE.BoxGeometry(102, 0.072, 2.3);
   const uptownAve = new THREE.Mesh(uptownGeo, roadMat);
-  uptownAve.position.set(12.0, 0.024, UPTOWN_AVE_Z);
+  uptownAve.position.set(13.0, 0.024, UPTOWN_AVE_Z);
 
   // Layer 3 (top 0.053): North-South Cross Streets & Estate/Office Driveways
   const crossStGeo = new THREE.BoxGeometry(2.3, 0.07, 19.2);
@@ -81,9 +81,15 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   const farEastCrossSt = new THREE.Mesh(crossStGeo, roadMat);
   farEastCrossSt.position.set(56.0, 0.018, 0.2);
 
-  const southLaneGeo = new THREE.BoxGeometry(102.0, 0.072, 2.1);
+  // Split South Park Lane cleanly at the East River banks (bridge carries traffic at x = 76.5)
+  const southLaneGeo = new THREE.BoxGeometry(132.0, 0.072, 2.1);
   const southLane = new THREE.Mesh(southLaneGeo, roadMat);
-  southLane.position.set(16.0, 0.024, SOUTH_PARK_LANE_Z);
+  southLane.position.set(5.5, 0.024, SOUTH_PARK_LANE_Z);
+  const southLaneEastGeo = new THREE.BoxGeometry(27.0, 0.072, 2.1);
+  const southLaneEast = new THREE.Mesh(southLaneEastGeo, roadMat);
+  southLaneEast.position.set(95.0, 0.024, SOUTH_PARK_LANE_Z);
+  disposables.push(southLaneEastGeo);
+  group.add(southLaneEast);
 
   // Master Manor Estate Driveway connecting porch (10.2, -9.8) directly onto Uptown Avenue (-8.2)
   const manorDriveGeo = new THREE.BoxGeometry(2.1, 0.07, 2.4);
@@ -111,14 +117,17 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   bakeryWalk.position.set(16.4, 0.012, 2.45);
   const bookshopWalk = new THREE.Mesh(shortWalkGeo, walkMat);
   bookshopWalk.position.set(-11.0, 0.012, 2.45);
-  // Paved Minion Valley & Bot Heights Expressways connecting South Park Lane (z=8.6) to outer colonies
+  // Paved Minion Valley, Minion Tech Park & Bot Heights Expressways (Grand Central Park carries the Zoo walk)
   const minionExpressGeo = new THREE.BoxGeometry(2.4, 0.07, 16.5);
   const minionGateWalk = new THREE.Mesh(minionExpressGeo, roadMat);
   minionGateWalk.position.set(-20.0, 0.018, 16.8);
+  const minionWestExpress = new THREE.Mesh(minionExpressGeo, roadMat);
+  minionWestExpress.position.set(-54.0, 0.018, 16.8);
   const botExpressGeo = new THREE.BoxGeometry(2.4, 0.07, 14.5);
   const botGateWalk = new THREE.Mesh(botExpressGeo, roadMat);
   botGateWalk.position.set(56.0, 0.018, 15.8);
   disposables.push(minionExpressGeo, botExpressGeo);
+  group.add(minionWestExpress);
   // Paved Pool Access Road (Layer 1 top 0.042) + Viewing Apron (Layer 1b top 0.046)
   const poolWalkGeo = new THREE.BoxGeometry(1.3, 0.06, 2.25);
   const poolWalk = new THREE.Mesh(poolWalkGeo, walkMat);
@@ -149,9 +158,9 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   const laneLine = new THREE.Mesh(laneGeo, laneMat);
   laneLine.position.set(0, 0.066, BOULEVARD_Z);
   laneLine.frustumCulled = false;
-  const uptownLaneGeo = new THREE.BoxGeometry(114, 0.012, 0.07);
+  const uptownLaneGeo = new THREE.BoxGeometry(98, 0.012, 0.07);
   const uptownLane = new THREE.Mesh(uptownLaneGeo, laneMat);
-  uptownLane.position.set(12.0, 0.066, UPTOWN_AVE_Z);
+  uptownLane.position.set(13.0, 0.066, UPTOWN_AVE_Z);
   group.add(laneLine, uptownLane);
 
   // Paved North-West Cinema, Night Market, Midtown Arcade & North-East Clocktower walkways (Layer 1 top 0.042)
@@ -238,9 +247,9 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
 
   function updateLayout(slots: BuildingSlot[], halfWidthX: number) {
     void halfWidthX;
-    // Bitumen Main Boulevard runs continuously through BOTH open tunnels and extends all the way to the horizon fog (x ∈ [-129, +137])!
-    const roadLen = 266;
-    const roadCenterX = 4.0;
+    // Bitumen Main Boulevard runs continuously through BOTH outer tunnels to the horizon fog
+    const roadLen = 360;
+    const roadCenterX = 14.0;
     road.scale.x = roadLen;
     road.position.x = roadCenterX;
     northCurb.scale.x = roadLen;

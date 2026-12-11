@@ -144,10 +144,12 @@ export class BillboardProp implements VillageProp {
     ctx.lineWidth = 4;
     ctx.strokeRect(8, 8, 496, 240);
 
-    // Header
+    // Header with active model badge
+    const masterAgent = snapshot.agents.find((a) => a.id === 'master' || a.role === 'master');
+    const modelTag = masterAgent?.model_name ? ` · ${masterAgent.model_name.slice(0, 18)}` : '';
     ctx.fillStyle = '#38BDF8';
-    ctx.font = 'bold 26px ui-monospace, monospace';
-    ctx.fillText('ALBERTO HQ · LIVE BOARD', 26, 46);
+    ctx.font = 'bold 23px ui-monospace, monospace';
+    ctx.fillText(`ALBERTO HQ${modelTag}`, 26, 44);
 
     // Status pills
     const stats = [

@@ -15,6 +15,8 @@ export interface CharacterMeshRig {
     activityBadge?: string;
   }): void;
   setRiding(riding: boolean): void;
+  setSoulAppearance(accessory?: string, accentHex?: string): void;
+  setUmbrella(open: boolean): void;
   animate(
     dt: number,
     elapsed: number,
@@ -550,10 +552,95 @@ export function createCharacterMesh(
     }
   }
 
+  // Optional Soul Accessory mount + Rain Umbrella rig
+  const soulAccGroup = new THREE.Group();
+  const headY = kind === 'master' ? 1.24 : kind === 'minion' ? 0.72 : 1.12;
+  soulAccGroup.position.set(0, headY, 0);
+  body.add(soulAccGroup);
+  let lastAccessory = '';
+
+  const umbrellaGroup = new THREE.Group();
+  const umbStickGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.85, 6);
+  const umbStickMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+  const umbStick = new THREE.Mesh(umbStickGeo, umbStickMat);
+  umbStick.position.set(0.24, headY + 0.12, 0.08);
+  const umbCanopyGeo = new THREE.ConeGeometry(0.55, 0.24, 8);
+  const umbCanopyMat = new THREE.MeshLambertMaterial({ color: 0x38bdf8 });
+  const umbCanopy = new THREE.Mesh(umbCanopyGeo, umbCanopyMat);
+  umbCanopy.position.set(0.24, headY + 0.56, 0.08);
+  umbrellaGroup.add(umbStick, umbCanopy);
+  umbrellaGroup.visible = false;
+  body.add(umbrellaGroup);
+  disposables.push(umbStickGeo, umbStickMat, umbCanopyGeo, umbCanopyMat);
+
+  function setUmbrella(open: boolean) {
+    umbrellaGroup.visible = open;
+  }
+
+  function setSoulAppearance(accessory?: string, accentHex?: string) {
+    if (accentHex && /^#[0-9a-f]{6}$/i.test(accentHex)) {
+      umbCanopyMat.color.set(accentHex);
+    }
+    const acc = accessory || 'none';
+    if (acc === lastAccessory) return;
+    lastAccessory = acc;
+    while (soulAccGroup.children.length > 0) {
+      const child = soulAccGroup.children.pop()!;
+      soulAccGroup.remove(child);
+    }
+    if (acc === 'none') return;
+    const mat = new THREE.MeshStandardMaterial({
+      color: accentHex && /^#[0-9a-f]{6}$/i.test(accentHex) ? accentHex : 0x38bdf8,
+      emissive: accentHex && /^#[0-9a-f]{6}$/i.test(accentHex) ? accentHex : 0x38bdf8,
+      emissiveIntensity: 0.45,
+      roughness: 0.25,
+    });
+    disposables.push(mat);
+    if (acc === 'visor' || acc === 'shades') {
+      const g = new THREE.BoxGeometry(0.32, 0.09, 0.06);
+      disposables.push(g);
+      const m = new THREE.Mesh(g, mat);
+      m.position.set(0, 0.02, 0.17);
+      soulAccGroup.add(m);
+    } else if (acc === 'monocle' || acc === 'glasses') {
+      const g = new THREE.TorusGeometry(0.055, 0.014, 6, 12);
+      disposables.push(g);
+      const r = new THREE.Mesh(g, mat);
+      r.position.set(0.075, 0.02, 0.17);
+      soulAccGroup.add(r);
+      if (acc === 'glasses') {
+        const l = r.clone();
+        l.position.x = -0.075;
+        soulAccGroup.add(l);
+      }
+    } else if (acc === 'headphones') {
+      const bandG = new THREE.TorusGeometry(0.18, 0.022, 6, 14, Math.PI);
+      const cupG = new THREE.CylinderGeometry(0.065, 0.065, 0.05, 8);
+      cupG.rotateZ(Math.PI / 2);
+      disposables.push(bandG, cupG);
+      const band = new THREE.Mesh(bandG, mat);
+      band.position.y = 0.06;
+      const cupL = new THREE.Mesh(cupG, mat);
+      cupL.position.set(-0.18, 0.02, 0);
+      const cupR = cupL.clone();
+      cupR.position.x = 0.18;
+      soulAccGroup.add(band, cupL, cupR);
+    } else if (acc === 'antenna') {
+      const stemG = new THREE.CylinderGeometry(0.012, 0.016, 0.24, 6);
+      const tipG = new THREE.SphereGeometry(0.045, 8, 6);
+      disposables.push(stemG, tipG);
+      const stem = new THREE.Mesh(stemG, mat);
+      stem.position.y = 0.24;
+      const tip = new THREE.Mesh(tipG, mat);
+      tip.position.y = 0.37;
+      soulAccGroup.add(stem, tip);
+    }
+  }
+
   function dispose() {
     nameplateTex?.dispose();
     for (const d of disposables) d.dispose();
   }
 
-  return { group, body, setVisualState, setRiding, animate, dispose };
+  return { group, body, setVisualState, setRiding, setSoulAppearance, setUmbrella, animate, dispose };
 }

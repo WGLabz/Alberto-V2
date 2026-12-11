@@ -12,6 +12,7 @@ export interface HomeRig {
   group: THREE.Group;
   setAwake(awake: boolean, phase: TimeOfDayPhase): void;
   setSpark(active: boolean): void;
+  setSoulAccent(accentHex?: string): void;
   update(elapsed: number): void;
   dispose(): void;
 }
@@ -570,9 +571,17 @@ export function createAgentHome(
     }
   }
 
+  function setSoulAccent(accentHex?: string) {
+    if (accentHex && /^#[0-9a-f]{6}$/i.test(accentHex)) {
+      beaconMat.color.set(accentHex);
+      beaconMat.emissive.set(accentHex);
+      spillMat.color.set(accentHex);
+    }
+  }
+
   function dispose() {
     for (const d of disposables) d.dispose();
   }
 
-  return { id: slot.id, group, setAwake, setSpark, update, dispose };
+  return { id: slot.id, group, setAwake, setSpark, setSoulAccent, update, dispose };
 }

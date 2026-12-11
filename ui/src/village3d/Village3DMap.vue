@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { Box, Eye, EyeOff, Pause, Play, RotateCcw, Sparkles, Sun, Volume2, VolumeX, Wrench } from 'lucide-vue-next';
+import { Box, CloudRain, Compass, Eye, EyeOff, Pause, Play, RotateCcw, Sparkles, Sun, Volume2, VolumeX, Wrench } from 'lucide-vue-next';
 import { useApi } from '@/composables/useApi';
 import { useUiStore } from '@/stores/ui';
 import { embedHiddenParts } from '@/embed/useEmbedOptions';
@@ -13,6 +13,7 @@ import type {
   SkyMode,
   SoulDirectorMode,
   VillageWorldSnapshot,
+  WeatherMode,
 } from './types';
 import { resolveCityClock } from './engine/CityClock';
 import type { MinimapState, VillageEngine } from './engine/VillageEngine';
@@ -21,6 +22,7 @@ const VISIBILITY_STORAGE_KEY = 'alberto_village_3d_visible_v1';
 const DRAMATIC_SEASONS_KEY = 'alberto_village_dramatic_seasons_v1';
 const SKY_MODE_CYCLE: SkyMode[] = ['auto', 'day', 'dusk', 'night', 'dawn', 'realtime'];
 const SOUL_MODE_CYCLE: SoulDirectorMode[] = ['live', 'events_only', 'off'];
+const WEATHER_MODE_CYCLE: WeatherMode[] = ['auto', 'clear', 'rain', 'snow'];
 
 const props = withDefaults(
   defineProps<{
@@ -49,6 +51,8 @@ const canvasHost = ref<HTMLElement | null>(null);
 const show3D = ref<boolean>(localStorage.getItem(VISIBILITY_STORAGE_KEY) !== 'false');
 const paused = ref(false);
 const skyMode = ref<SkyMode>('auto');
+const weatherMode = ref<WeatherMode>('auto');
+const autoTour = ref(false);
 const dramaticSeasons = ref<boolean>(localStorage.getItem(DRAMATIC_SEASONS_KEY) === 'true');
 const soulMode = ref<SoulDirectorMode>('live');
 const cityClock = ref<CityClockState>(
@@ -63,10 +67,10 @@ const lastClickedAgentId = ref<string | null>(null);
 const soundEnabled = ref(false);
 const minimap = ref<MinimapState | null>(null);
 
-const MINIMAP_MIN_X = -68;
-const MINIMAP_MAX_X = 86;
-const MINIMAP_MIN_Z = -36;
-const MINIMAP_MAX_Z = 52;
+const MINIMAP_MIN_X = -86;
+const MINIMAP_MAX_X = 116;
+const MINIMAP_MIN_Z = -48;
+const MINIMAP_MAX_Z = 62;
 
 function mapX(x: number): number {
   return ((x - MINIMAP_MIN_X) / (MINIMAP_MAX_X - MINIMAP_MIN_X)) * 160;
@@ -115,11 +119,23 @@ function buildSnapshot(): VillageWorldSnapshot {
     pendingAgentIds: props.pendingAgentIds,
     activePackets: props.activePackets ?? {},
     lastHelperSpark: villageWs.lastHelperSpark.value,
+    lastGraphPulseTs: villageWs.lastGraphPulseTs.value,
     soulIntents: villageWs.soulIntents.value,
     theme: ui.theme,
     skyMode: skyMode.value,
+    weatherMode: weatherMode.value,
     dramaticSeasons: dramaticSeasons.value,
   };
+}
+
+function cycleWeatherMode() {
+  const idx = WEATHER_MODE_CYCLE.indexOf(weatherMode.value);
+  weatherMode.value = WEATHER_MODE_CYCLE[(idx + 1) % WEATHER_MODE_CYCLE.length];
+}
+
+function toggleAutoTour() {
+  autoTour.value = !autoTour.value;
+  engine?.setAutoTour(autoTour.value);
 }
 
 function cycleSkyMode() {
@@ -300,7 +316,33 @@ function focusMinions() {
 }
 
 function focusBots() {
+  autoTour.value = false;
   engine?.focusBots();
+}
+
+function focusZoo() {
+  autoTour.value = false;
+  engine?.focusZoo();
+}
+
+function focusCentralPark() {
+  autoTour.value = false;
+  engine?.focusCentralPark();
+}
+
+function focusNightMarket() {
+  autoTour.value = false;
+  engine?.focusNightMarket();
+}
+
+function focusArtisanQuarter() {
+  autoTour.value = false;
+  engine?.focusArtisanQuarter();
+}
+
+function focusRiversideBots() {
+  autoTour.value = false;
+  engine?.focusRiversideBots();
 }
 
 function focusMaster() {
@@ -315,9 +357,11 @@ watch(
     () => props.pendingAgentIds,
     () => props.activePackets,
     () => villageWs.lastHelperSpark.value,
+    () => villageWs.lastGraphPulseTs.value,
     () => villageWs.soulIntents.value,
     () => ui.theme,
     () => skyMode.value,
+    () => weatherMode.value,
     () => dramaticSeasons.value,
   ],
   () => {
@@ -482,6 +526,18 @@ const embedHide = embedHiddenParts().join(' ');
         v-if="show3D && !webglError"
         type="button"
         class="hud-btn"
+        :class="{ primary: weatherMode === 'rain' || weatherMode === 'snow' }"
+        :title="`Weather: ${weatherMode} (click to cycle Auto / Clear / Rain / Snow)`"
+        @click="cycleWeatherMode"
+      >
+        <CloudRain :size="12" />
+        <span>{{ weatherMode === 'auto' ? 'Weather' : weatherMode.toUpperCase() }}</span>
+      </button>
+
+      <button
+        v-if="show3D && !webglError"
+        type="button"
+        class="hud-btn"
         :class="{ primary: soundEnabled }"
         :title="soundEnabled ? 'Mute ambient village soundscape' : 'Enable ambient birds, crickets & clocktower chime'"
         @click="toggleSound"
@@ -535,6 +591,16 @@ const embedHide = embedHiddenParts().join(' ');
       </button>
     </div>
 
+    <!-- Live City Soul & Event Ticker -->
+    <div
+      v-if="show3D && !webglError && villageWs.tickerItems.value.length > 0"
+      class="city-ticker mono"
+      aria-live="polite"
+    >
+      <span class="ticker-dot" />
+      <span class="ticker-text">{{ villageWs.tickerItems.value[0].text }}</span>
+    </div>
+
     <!-- Bottom-Left Camera Presets (smooth fly-to) -->
     <div v-if="show3D && !webglError" class="cam-bar" aria-label="Camera presets">
       <button type="button" class="hud-btn" title="Wide city overview" @click="focusOverview">
@@ -552,8 +618,33 @@ const embedHide = embedHiddenParts().join(' ');
       <button type="button" class="hud-btn" title="Focus South-East Bot Colony (20+ plots)" @click="focusBots">
         Bots
       </button>
-      <button type="button" class="hud-btn" title="Focus Minion Township quarter" @click="focusMinions">
+      <button type="button" class="hud-btn" title="Focus Minion Valley" @click="focusMinions">
         Minions
+      </button>
+      <button type="button" class="hud-btn" title="Focus City Zoo & Wildlife Sanctuary" @click="focusZoo">
+        Zoo
+      </button>
+      <button type="button" class="hud-btn" title="Focus Grand Central Park" @click="focusCentralPark">
+        Park
+      </button>
+      <button type="button" class="hud-btn" title="Focus Cyber Night Market" @click="focusNightMarket">
+        Market
+      </button>
+      <button type="button" class="hud-btn" title="Focus Helper Artisan Quarter" @click="focusArtisanQuarter">
+        Helpers
+      </button>
+      <button type="button" class="hud-btn" title="Focus Riverside Bot Township" @click="focusRiversideBots">
+        Riverside
+      </button>
+      <button
+        type="button"
+        class="hud-btn"
+        :class="{ primary: autoTour }"
+        title="Cinematic Auto-Tour across all Cyber City districts"
+        @click="toggleAutoTour"
+      >
+        <Compass :size="12" />
+        <span>{{ autoTour ? 'Tour On' : 'Tour' }}</span>
       </button>
       <button
         type="button"
@@ -824,11 +915,46 @@ const embedHide = embedHiddenParts().join(' ');
   left: var(--space-3);
   z-index: 10;
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: calc(100% - 196px);
   align-items: center;
   gap: 6px;
   padding: 5px 8px;
   border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--bg-surface) 84%, transparent);
+}
+
+.city-ticker {
+  position: absolute;
+  left: var(--space-3);
+  bottom: 54px;
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(520px, calc(100% - 210px));
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.8);
+  border: 1px solid rgba(56, 189, 248, 0.35);
+  color: #e2e8f0;
+  font-size: 11px;
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+}
+
+.ticker-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #38bdf8;
+  flex-shrink: 0;
+}
+
+.ticker-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   backdrop-filter: blur(8px);
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-sm);
