@@ -6,7 +6,7 @@
 # --- Stage 1: Build Thin Web App Static Bundle (ui/) ---
 FROM node:22-alpine AS ui-builder
 WORKDIR /build/ui
-COPY ui/package.json ./
+COPY ui/package.json ui/package-lock.json* ./
 # npm ci runs once lockfile is generated; fallback to npm install during scaffold
 RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi
 COPY ui/ ./
