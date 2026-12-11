@@ -16,6 +16,8 @@ export interface ChatMessage {
   ts: string;
   ttftSec?: number;
   tokens?: number;
+  promptTokens?: number;
+  tokensExact?: boolean;
   tokensPerSec?: number;
   steps?: ChatStep[];
 }
@@ -147,6 +149,22 @@ export function useChatStream() {
         return Math.max(1, Math.round(text.trim().length / 4));
       };
 
+      const applyExactUsage = (target: ChatMessage, evPayload: Record<string, unknown>): void => {
+        const usage = evPayload.usage as Record<string, unknown> | undefined;
+        if (!usage) return;
+        const completion = Number(usage.completion_tokens ?? 0);
+        const prompt = Number(usage.prompt_tokens ?? 0);
+        if (completion > 0) {
+          target.tokens = Math.round(completion);
+          target.tokensExact = true;
+        }
+        if (prompt > 0) target.promptTokens = Math.round(prompt);
+        const tps = Number(usage.tokens_per_sec ?? 0);
+        if (tps > 0) target.tokensPerSec = Number(tps.toFixed(1));
+        const ttftMs = Number(usage.ttft_ms ?? 0);
+        if (ttftMs > 0) target.ttftSec = Number((ttftMs / 1000).toFixed(2));
+      };
+
       const computeTps = (tokens: number): number => {
         const refMs = firstTokenMs > 0 ? firstTokenMs : sendStartMs;
         const elapsedSec = Math.max(0.05, (performance.now() - refMs) / 1000);
@@ -207,6 +225,7 @@ export function useChatStream() {
                   const tok = estimateTokens(finalContent, payload);
                   target.tokens = tok;
                   target.tokensPerSec = computeTps(tok);
+                  applyExactUsage(target, payload);
                   if (activeSteps.value.length > 0) target.steps = [...activeSteps.value];
                 }
               } else {
@@ -230,6 +249,7 @@ export function useChatStream() {
                   const explicitTok = estimateTokens(target.content, payload);
                   target.tokens = explicitTok;
                   target.tokensPerSec = computeTps(explicitTok);
+                  applyExactUsage(target, payload);
                   if (activeSteps.value.length > 0) {
                     target.steps = activeSteps.value.map((s) => ({ ...s, status: 'done' as const }));
                   }

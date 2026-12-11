@@ -351,6 +351,25 @@ def create_core_v1_router(
 
                 reply_text = final_reply or "".join(streamed_parts)
                 total_ms = int(round((time.perf_counter() - t_start) * 1000.0))
+
+                # Exact oMLX/LLM usage reported by the worker's usage callback (None if unavailable)
+                exact_usage: dict[str, Any] | None = None
+                try:
+                    usage_resp = await _proxy_worker_get(
+                        agent_id, f"/internal/sessions/{session_id}/usage/latest"
+                    )
+                    raw_usage = usage_resp.get("usage")
+                    if isinstance(raw_usage, dict):
+                        exact_usage = {
+                            "prompt_tokens": int(raw_usage.get("prompt_tokens") or 0),
+                            "completion_tokens": int(raw_usage.get("completion_tokens") or 0),
+                            "total_tokens": int(raw_usage.get("total_tokens") or 0),
+                            "ttft_ms": raw_usage.get("ttft_ms"),
+                            "tokens_per_sec": raw_usage.get("tokens_per_sec"),
+                            "llm_calls": int(raw_usage.get("llm_calls") or 0),
+                        }
+                except Exception:  # noqa: BLE001
+                    exact_usage = None
                 logger.info(
                     "chat_turn_timing",
                     agent_id=agent_id,
@@ -381,11 +400,19 @@ def create_core_v1_router(
                             "session_id": session_id,
                             "content": reply_text,
                             "state": final_state,
+                            **({"usage": exact_usage} if exact_usage else {}),
                         },
                     )
                 )
                 stream_q.put_nowait(
-                    ("done", {"task_id": task_id, "session_id": session_id})
+                    (
+                        "done",
+                        {
+                            "task_id": task_id,
+                            "session_id": session_id,
+                            **({"usage": exact_usage} if exact_usage else {}),
+                        },
+                    )
                 )
             except asyncio.CancelledError:
                 raise

@@ -439,7 +439,7 @@ onUnmounted(() => {
               </span>
               <span v-else class="mono">
                 <template v-if="m.role === 'assistant' && m.tokens">
-                  <template v-if="m.ttftSec !== undefined">TTFT {{ m.ttftSec }}s · </template>{{ m.tokens }} tok · {{ m.tokensPerSec }} tok/s ·
+                  <template v-if="m.ttftSec !== undefined">TTFT {{ m.ttftSec }}s · </template><template v-if="m.promptTokens">{{ m.promptTokens }} in · </template>{{ m.tokensExact ? '' : '~' }}{{ m.tokens }} out · {{ m.tokensPerSec }} tok/s ·
                 </template>
                 {{ formatTime(m.ts) }}
               </span>

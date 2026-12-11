@@ -667,7 +667,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       Text(
                         [
                           if (msg.ttftSec != null) 'TTFT ${msg.ttftSec}s',
-                          if (msg.tokens != null) '${msg.tokens} tok',
+                          if (msg.promptTokens != null) '${msg.promptTokens} in',
+                          if (msg.tokens != null) '${msg.tokensExact ? '' : '~'}${msg.tokens} out',
                           if (msg.tokensPerSec != null) '${msg.tokensPerSec} tok/s',
                           if (time.isNotEmpty) time,
                         ].join(' · '),

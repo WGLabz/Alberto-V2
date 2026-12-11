@@ -122,6 +122,18 @@ class ChatController extends StateNotifier<ChatState> {
         }
         final delta = (ev['delta'] ?? ev['text'] ?? '').toString();
         final fullContent = (ev['content'] ?? '').toString();
+        final usageObj = ev['usage'] is Map ? Map<String, dynamic>.from(ev['usage'] as Map) : null;
+        final rawCompletion = usageObj?['completion_tokens'];
+        final exactCompletion = rawCompletion is num ? rawCompletion.round() : null;
+        final rawPrompt = usageObj?['prompt_tokens'];
+        final exactPrompt = rawPrompt is num ? rawPrompt.round() : null;
+        final rawTps = usageObj?['tokens_per_sec'];
+        final exactTps = rawTps is num ? double.parse(rawTps.toStringAsFixed(1)) : null;
+        final rawTtft = usageObj?['ttft_ms'];
+        final exactTtft = rawTtft is num && rawTtft > 0
+            ? double.parse((rawTtft / 1000.0).toStringAsFixed(2))
+            : null;
+
         if (delta.isNotEmpty) {
           firstTokenAt ??= DateTime.now();
           final ttft = double.parse(
@@ -144,13 +156,26 @@ class ChatController extends StateNotifier<ChatState> {
                   m,
             ],
           );
-        } else if (fullContent.isNotEmpty) {
-          acc = fullContent;
+        } else if (fullContent.isNotEmpty || usageObj != null) {
+          if (fullContent.isNotEmpty) acc = fullContent;
+          final tok = (exactCompletion != null && exactCompletion > 0)
+              ? exactCompletion
+              : estimateTokens(acc, ev);
           state = state.copyWith(
             sessionId: discoveredSessionId,
             messages: [
               for (final m in state.messages)
-                if (m.id == assistantId) m.copyWith(content: acc) else m,
+                if (m.id == assistantId)
+                  m.copyWith(
+                    content: acc.isNotEmpty ? acc : m.content,
+                    ttftSec: exactTtft ?? m.ttftSec,
+                    tokens: tok,
+                    promptTokens: (exactPrompt != null && exactPrompt > 0) ? exactPrompt : m.promptTokens,
+                    tokensExact: (exactCompletion != null && exactCompletion > 0) || m.tokensExact,
+                    tokensPerSec: (exactTps != null && exactTps > 0) ? exactTps : computeTps(tok),
+                  )
+                else
+                  m,
             ],
           );
         }

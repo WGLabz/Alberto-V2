@@ -11,12 +11,15 @@ import pytest
 from alberto.api.v1.village_ws import VillageEventBus
 from alberto.core.bot_files import (
     OOB_AGENT_DIRS,
+    append_bot_journal_entry,
+    read_bot_journal,
     read_bot_prompt_files,
     read_bot_soul,
     write_bot_prompt_files,
 )
 from alberto.core.config import Settings
 from alberto.core.db import migrate_control_databases
+from alberto.hub import create_hub_app
 from alberto.hub.soul_director import SoulDirector
 from alberto.models.soul import (
     SoulDirectorConfig,
@@ -24,6 +27,8 @@ from alberto.models.soul import (
     parse_soul_md,
 )
 from alberto.stores.registry import seed_default_control_records
+from alberto.stores.worker import UsageLedger
+from alberto.worker.usage import AsyncUsageCallback
 
 
 def _make_settings(tmp_path: Path) -> Settings:
@@ -203,3 +208,129 @@ async def test_soul_director_aborts_immediately_on_chat_start(tmp_path: Path) ->
         assert await director.tick_once(trigger="ambient") == []
     finally:
         bus.unsubscribe(q)
+
+
+def test_bot_journal_read_append_cap_and_traversal_block(tmp_path: Path) -> None:
+    settings = _make_settings(tmp_path)
+    assert read_bot_journal("master", settings=settings) == []
+
+    # Appends must live in runtime data_dir/bots/master/journal.md, never in source tree
+    for i in range(5):
+        entries = append_bot_journal_entry(
+            "master",
+            f"[12:0{i} · calm · bistro] Note {i}",
+            settings=settings,
+            max_entries=3,
+        )
+    assert len(entries) == 3
+    assert entries == [
+        "- [12:02 · calm · bistro] Note 2",
+        "- [12:03 · calm · bistro] Note 3",
+        "- [12:04 · calm · bistro] Note 4",
+    ]
+    assert (settings.data_dir / "bots" / "master" / "journal.md").exists()
+    assert not (OOB_AGENT_DIRS["master"] / "journal.md").exists()
+
+    with pytest.raises(ValueError):
+        read_bot_journal("../escape", settings=settings)
+
+
+@pytest.mark.asyncio
+async def test_journal_endpoint_and_memory_graph_forward(tmp_path: Path) -> None:
+    import httpx
+    from alberto.hub.event_bus import AgentEvent
+
+    settings = _make_settings(tmp_path)
+    append_bot_journal_entry("master", "[14:00 · curious · zoo] Watching giraffes.", settings=settings)
+
+    app = create_hub_app(settings=settings)
+    async with app.router.lifespan_context(app):
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as cli:
+            login = await cli.post(
+                "/api/v1/auth/login",
+                json={"username": "owner", "password": "test-password-123"},
+            )
+            assert login.status_code == 200
+            token = login.json()["access_token"]
+            headers = {"Authorization": f"Bearer {token}"}
+
+            resp = await cli.get("/api/v1/agents/master/journal", headers=headers)
+            assert resp.status_code == 200
+            data = resp.json()
+            assert data["agent_id"] == "master"
+            assert any("Watching giraffes." in e for e in data["entries"])
+
+            bad = await cli.get("/api/v1/agents/bad!id/journal", headers=headers)
+            assert bad.status_code == 422
+
+        # Verify AgentEventBus memory.graph_updated forwards to VillageEventBus
+        vbus = app.state.village_bus
+        ebus = app.state.event_bus
+        q = vbus.subscribe()
+        try:
+            ebus.publish(
+                "memory.graph_updated",
+                publisher_id="graph-minion",
+                payload={"entities": 3, "relations": 2},
+            )
+            ev = await asyncio.wait_for(q.get(), timeout=2.0)
+            assert ev["type"] == "memory.graph_updated"
+            assert ev["data"] == {"entities": 3, "relations": 2}
+        finally:
+            vbus.unsubscribe(q)
+
+
+@pytest.mark.asyncio
+async def test_usage_callback_accumulates_turn_totals(tmp_path: Path) -> None:
+    from uuid import uuid4
+    from langchain_core.messages import AIMessage
+    from langchain_core.outputs import ChatGeneration, LLMResult
+    from alberto.core.db import open_sqlite
+
+    db_path = tmp_path / "sessions.db"
+    async with open_sqlite(db_path) as conn:
+        await conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS usage_ledger (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                session_id TEXT NOT NULL,
+                message_id TEXT,
+                llm_endpoint_id TEXT NOT NULL,
+                model_name TEXT NOT NULL,
+                input_tokens INTEGER NOT NULL,
+                output_tokens INTEGER NOT NULL,
+                total_tokens INTEGER NOT NULL,
+                ttft_ms INTEGER,
+                tokens_per_sec REAL,
+                duration_ms INTEGER NOT NULL,
+                estimated_cost_usd REAL,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )
+            """
+        )
+        await conn.commit()
+
+    cb = AsyncUsageCallback(
+        ledger=UsageLedger(db_path),
+        session_id="sess_1",
+        llm_endpoint_id="omlx",
+        provider_type="openai_compatible",
+        model_name="qwen3",
+    )
+
+    for inp, out in ((100, 25), (140, 35)):
+        rid = uuid4()
+        await cb.on_chat_model_start({}, [[]], run_id=rid)
+        await cb.on_llm_new_token("hi", run_id=rid)
+        msg = AIMessage(
+            content="hi",
+            usage_metadata={"input_tokens": inp, "output_tokens": out, "total_tokens": inp + out},
+        )
+        await cb.on_llm_end(LLMResult(generations=[[ChatGeneration(message=msg)]]), run_id=rid)
+
+    assert cb.turn_totals["prompt_tokens"] == 240
+    assert cb.turn_totals["completion_tokens"] == 60
+    assert cb.turn_totals["total_tokens"] == 300
+    assert cb.turn_totals["llm_calls"] == 2
+    assert cb.turn_totals["ttft_ms"] is not None

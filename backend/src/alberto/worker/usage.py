@@ -38,6 +38,15 @@ class AsyncUsageCallback(AsyncCallbackHandler):
         self._start_times: dict[UUID, float] = {}
         self._first_token_times: dict[UUID, float] = {}
         self.last_record: UsageRecord | None = None
+        # Cumulative totals across every LLM call in this turn (tool loops may call the LLM many times)
+        self.turn_totals: dict[str, Any] = {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "ttft_ms": None,
+            "duration_ms": 0,
+            "llm_calls": 0,
+        }
 
     async def on_chat_model_start(
         self,
@@ -108,6 +117,14 @@ class AsyncUsageCallback(AsyncCallbackHandler):
             estimated_cost_usd=cost,
         )
         self.last_record = entry
+        totals = self.turn_totals
+        totals["prompt_tokens"] += input_tokens
+        totals["completion_tokens"] += output_tokens
+        totals["total_tokens"] += total_tokens
+        totals["duration_ms"] += duration_ms
+        totals["llm_calls"] += 1
+        if totals["ttft_ms"] is None:
+            totals["ttft_ms"] = ttft_ms
         await self._ledger.record(entry)
 
 

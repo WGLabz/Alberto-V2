@@ -133,6 +133,8 @@ class ButlerAgentExecutor(AgentExecutor):
         self._sessions = sessions
         self._usage_ledger = usage_ledger
         self._active_tasks: dict[str, asyncio.Task[Any]] = {}
+        # Exact per-turn LLM usage (prompt/completion tokens) keyed by session/context id
+        self.last_turn_usage: dict[str, dict[str, Any]] = {}
 
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
         task_id = context.task_id or "t_unknown"
@@ -171,6 +173,7 @@ class ButlerAgentExecutor(AgentExecutor):
         )
 
         streamed_chunks: list[str] = []
+        self.last_turn_usage.pop(context_id, None)
 
         async def _run_graph() -> Any:
             graph = await self._get_graph()
@@ -238,6 +241,15 @@ class ButlerAgentExecutor(AgentExecutor):
                 return
 
             reply = _extract_reply_text(result) or "".join(streamed_chunks).strip()
+            if usage_cb.turn_totals["llm_calls"] > 0:
+                totals = dict(usage_cb.turn_totals)
+                dur_sec = max(float(totals["duration_ms"]) / 1000.0, 0.001)
+                totals["tokens_per_sec"] = (
+                    round(totals["completion_tokens"] / dur_sec, 2)
+                    if totals["completion_tokens"] > 0
+                    else None
+                )
+                self.last_turn_usage[context_id] = totals
             await self._sessions.append_message(
                 session_id=context_id,
                 role="assistant",
@@ -486,6 +498,7 @@ def create_worker_app(
         sessions=sessions,
         usage_ledger=usage_ledger,
     )
+    app.state.butler_executor = executor
     handler = DefaultRequestHandler(
         agent_executor=executor,
         task_store=InMemoryTaskStore(),
@@ -532,6 +545,10 @@ def create_worker_app(
                 cleaned = _strip_injected_memory_context(title)
                 row["title"] = cleaned if cleaned != title else "Chat"
         return {"items": rows}
+
+    @app.get("/internal/sessions/{session_id}/usage/latest")
+    async def latest_turn_usage(session_id: str) -> dict[str, Any]:
+        return {"session_id": session_id, "usage": executor.last_turn_usage.get(session_id)}
 
     @app.get("/internal/sessions/{session_id}/messages")
     async def list_messages(

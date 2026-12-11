@@ -173,6 +173,8 @@ class ChatMessageItem {
     this.streaming = false,
     this.ttftSec,
     this.tokens,
+    this.promptTokens,
+    this.tokensExact = false,
     this.tokensPerSec,
   });
 
@@ -183,6 +185,8 @@ class ChatMessageItem {
   final bool streaming;
   final double? ttftSec;
   final int? tokens;
+  final int? promptTokens;
+  final bool tokensExact;
   final double? tokensPerSec;
 
   ChatMessageItem copyWith({
@@ -190,6 +194,8 @@ class ChatMessageItem {
     bool? streaming,
     double? ttftSec,
     int? tokens,
+    int? promptTokens,
+    bool? tokensExact,
     double? tokensPerSec,
   }) {
     return ChatMessageItem(
@@ -200,6 +206,8 @@ class ChatMessageItem {
       streaming: streaming ?? this.streaming,
       ttftSec: ttftSec ?? this.ttftSec,
       tokens: tokens ?? this.tokens,
+      promptTokens: promptTokens ?? this.promptTokens,
+      tokensExact: tokensExact ?? this.tokensExact,
       tokensPerSec: tokensPerSec ?? this.tokensPerSec,
     );
   }
