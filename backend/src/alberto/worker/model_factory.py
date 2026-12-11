@@ -5,7 +5,6 @@ from __future__ import annotations
 import importlib
 from typing import Any, cast
 
-import httpx
 from langchain.chat_models import init_chat_model
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.runnables import Runnable
@@ -80,18 +79,14 @@ class ModelFactory:
 
         api_key = config.api_key.get_secret_value() if config.api_key is not None else None
         params: dict[str, Any] = dict(config.model_params)
-        timeout = httpx.Timeout(
-            connect=config.connect_timeout_sec,
-            read=config.read_timeout_sec,
-            write=config.read_timeout_sec,
-            pool=config.connect_timeout_sec,
-        )
+        # Plain float timeout is hashable and accepted by both httpx and httpx2 (openai SDK).
+        timeout_sec = float(config.read_timeout_sec)
 
         if config.provider_type in ("openai_compatible", "openai"):
             kwargs: dict[str, Any] = {
                 "model": config.model_name,
                 "stream_usage": True,
-                "timeout": timeout,
+                "timeout": timeout_sec,
                 "max_retries": 2,
                 **params,
             }
