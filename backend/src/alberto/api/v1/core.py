@@ -215,7 +215,12 @@ def create_core_v1_router(
                 t_mem0 = time.perf_counter()
                 try:
                     owner_tok = default_owner_scope_token("master")
-                    mem = await retrieval.retrieve(owner_tok, query=body.message, max_tokens=400)
+                    mem = await retrieval.retrieve(
+                        owner_tok,
+                        query=body.message,
+                        max_tokens=400,
+                        min_vector_score=0.52,
+                    )
                     hits = mem.get("items") or mem.get("results") or []
                     lines = [
                         f"- {h.get('statement') or h.get('text')}"

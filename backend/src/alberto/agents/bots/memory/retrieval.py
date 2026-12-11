@@ -104,6 +104,7 @@ class RetrievalEngine:
         include_historical: bool = False,
         max_tokens: int = 1800,
         rerank: bool | None = None,
+        min_vector_score: float = 0.0,
     ) -> dict[str, Any]:
         resolved_intent = classify_query_intent(query, explicit=intent)
         hist = include_historical or resolved_intent == "historical_timeline"
@@ -124,6 +125,7 @@ class RetrievalEngine:
             authorized_scope_keys=scopes,
             include_historical=hist,
             include_restricted=token.include_restricted,
+            min_score=min_vector_score,
             limit=30,
         )
         md_task = asyncio.to_thread(self._search_markdown, query, scopes)
@@ -168,6 +170,7 @@ class RetrievalEngine:
                 },
             )
             entry["rrf"] += w_v / (RRF_K + rank)
+            entry["vector_score"] = vh.score
             if "vector" not in entry["channels"]:
                 entry["channels"].append("vector")
 
@@ -212,6 +215,11 @@ class RetrievalEngine:
                         "conf_multiplier": c_mult,
                         "temp_multiplier": tmp_mult,
                         "final_score": final,
+                        **(
+                            {"vector_score": round(float(c["vector_score"]), 4)}
+                            if "vector_score" in c
+                            else {}
+                        ),
                     },
                 )
             )

@@ -612,8 +612,20 @@ class GraphRepository:
         rows = self._conn.execute(
             "SELECT * FROM Fact ORDER BY source_tier ASC, recorded_at DESC"
         ).fetchall()
-        q_tokens = {tok for tok in query_text.lower().split() if len(tok) >= 3}
+        _stop = {
+            "the", "and", "for", "are", "was", "were", "has", "have", "had",
+            "who", "what", "when", "where", "why", "how", "from", "with",
+            "this", "that", "about", "into", "your", "you", "can", "does",
+            "did", "not", "but", "all", "any", "our", "out", "now",
+        }
+        q_tokens = {
+            tok.strip("?!.,;:\"'()[]")
+            for tok in query_text.lower().split()
+        }
+        q_tokens = {tok for tok in q_tokens if len(tok) >= 3 and tok not in _stop}
         matched: list[dict[str, Any]] = []
+        if query_text.strip() and not q_tokens:
+            return []
         for row in rows:
             scope_key = f"{row['scope']}:{row['owner_id']}"
             if scope_key not in authorized_scope_keys:

@@ -221,6 +221,7 @@ class VectorRepository:
         include_historical: bool = False,
         include_restricted: bool = False,
         min_valid_to_epoch: int | None = None,
+        min_score: float = 0.0,
         limit: int = 20,
     ) -> list[VectorHit]:
         if not authorized_scope_keys:
@@ -245,6 +246,8 @@ class VectorRepository:
                 continue
             vec = [float(x) for x in json.loads(str(r["embedding_json"]))]
             score = _cosine_similarity(q_vec, vec)
+            if score <= 0.0 or (min_score > 0.0 and score < min_score):
+                continue
             hits.append(
                 VectorHit(
                     vec_id=str(r["vec_id"]),
