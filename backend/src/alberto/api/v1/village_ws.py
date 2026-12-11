@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from alberto.core.bot_files import read_bot_soul
 from alberto.core.config import Settings
 from alberto.hub.approvals import ApprovalService
 from alberto.hub.auth import AuthError, AuthService
@@ -24,6 +25,8 @@ VillageEventType = Literal[
     "approval.resolved",
     "activity.appended",
     "agent.alert",
+    "agent.soul_intent",
+    "agent.soul_updated",
 ]
 
 
@@ -42,6 +45,10 @@ class VillageEventBus:
     @property
     def latest_event_id(self) -> int:
         return self._seq
+
+    @property
+    def subscriber_count(self) -> int:
+        return len(self._subscribers)
 
     def publish(self, event_type: VillageEventType, data: dict[str, Any]) -> dict[str, Any]:
         """Record a versioned event in the ring buffer and fan out to all live subscribers."""
@@ -98,6 +105,7 @@ def create_village_ws_router(
     bus: VillageEventBus,
     graph_minion: Any = None,
     minions: dict[str, Any] | None = None,
+    soul_director: Any = None,
 ) -> APIRouter:
     """Create WS /api/v1/ws/village router with single-use ws-ticket auth."""
     router = APIRouter(prefix="/api/v1", tags=["village-ws"])
@@ -125,6 +133,15 @@ def create_village_ws_router(
             await hub.resolve_all_agent_states(
                 agent_rows, graph_minion=graph_minion, minions=minions
             )
+            for row in agent_rows:
+                aid = str(row.get("id") or "")
+                if aid:
+                    try:
+                        row["soul"] = read_bot_soul(aid, settings=settings).traits.model_dump(
+                            mode="json"
+                        )
+                    except Exception:
+                        pass
             approvals = await approvals_svc.list_approvals(status="pending")
 
             snapshot_seq = bus.latest_event_id
@@ -136,6 +153,9 @@ def create_village_ws_router(
                 "data": {
                     "agents": agent_rows,
                     "pending_approvals": approvals,
+                    "soul_intents": (
+                        soul_director.last_intents if soul_director is not None else {}
+                    ),
                 },
             }
             await websocket.send_json(snapshot)

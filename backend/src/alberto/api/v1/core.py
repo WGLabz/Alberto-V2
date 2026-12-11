@@ -8,12 +8,12 @@ import json
 import time
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from fastapi import APIRouter, Depends, File, Form, Request, Response, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from alberto.agents.bots.memory import (
     RetrievalEngine,
@@ -95,6 +95,15 @@ class AgentRuntimePatchRequest(BaseModel):
 class BotPromptFilesRequest(BaseModel):
     prompt_md: str | None = None
     skills_md: str | None = None
+    soul_md: str | None = None
+
+
+class SoulDirectorPatchRequest(BaseModel):
+    mode: Literal["off", "events_only", "live"] | None = None
+    tick_interval_sec: int | None = Field(default=None, ge=20, le=300)
+    idle_cooldown_sec: int | None = Field(default=None, ge=3, le=120)
+    llm_endpoint_id: str | None = None
+    model_name: str | None = None
 
 
 def create_core_v1_router(
@@ -113,6 +122,7 @@ def create_core_v1_router(
     event_bus: AgentEventBus | None = None,
     on_chat_turn_start: Callable[[], None] | None = None,
     on_chat_turn_end: Callable[[], None] | None = None,
+    soul_director: Any = None,
 ) -> APIRouter:
     """Create shared /api/v1 core router."""
     router = APIRouter(prefix="/api/v1", tags=["v1"])
@@ -835,7 +845,7 @@ def create_core_v1_router(
     async def get_agent_prompt_files(
         agent_id: str,
         _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
-    ) -> dict[str, str]:
+    ) -> dict[str, Any]:
         try:
             return read_bot_prompt_files(agent_id, settings=settings)
         except ValueError as exc:
@@ -846,16 +856,41 @@ def create_core_v1_router(
         agent_id: str,
         body: BotPromptFilesRequest,
         _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
-    ) -> dict[str, str]:
+    ) -> dict[str, Any]:
         try:
-            return write_bot_prompt_files(
+            result = write_bot_prompt_files(
                 agent_id,
                 prompt_md=body.prompt_md,
                 skills_md=body.skills_md,
+                soul_md=body.soul_md,
                 settings=settings,
             )
+            if body.soul_md is not None and village_bus is not None:
+                village_bus.publish(
+                    "agent.soul_updated",
+                    {"agent_id": agent_id, "soul": result.get("soul", {})},
+                )
+            return result
         except ValueError as exc:
             raise _api_error(422, "INVALID_AGENT_ID", str(exc)) from exc
+
+    @router.get("/village/soul-director")
+    async def get_soul_director_status(
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        if soul_director is None:
+            return {"mode": "off", "running": False, "active_viewers": 0}
+        return soul_director.status_snapshot()
+
+    @router.put("/village/soul-director")
+    async def update_soul_director_config(
+        body: SoulDirectorPatchRequest,
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        if soul_director is None:
+            raise _api_error(503, "SOUL_DIRECTOR_UNAVAILABLE", "SoulDirector is unavailable")
+        soul_director.update_config(body.model_dump(exclude_unset=True))
+        return soul_director.status_snapshot()
 
     @router.get("/system/events/metrics")
     async def get_event_bus_metrics(

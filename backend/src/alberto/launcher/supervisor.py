@@ -18,6 +18,7 @@ import psutil  # type: ignore[import-untyped]
 from pydantic import SecretStr
 
 from alberto.core.bot_files import read_bot_prompt_files
+from alberto.models.soul import format_soul_prompt_block
 from alberto.core.config import Settings, get_settings
 from alberto.core.ids import new_ulid
 from alberto.core.logging import get_logger, register_secret_for_redaction
@@ -432,9 +433,15 @@ class WorkerLauncher:
             else layer3 or layer2
         )
         md_files = read_bot_prompt_files(agent_id, settings=self._settings)
+        soul_block = format_soul_prompt_block(str(md_files.get("soul_md", "")))
         prompt_parts = [
             p.strip()
-            for p in (base_prompt, md_files["prompt_md"], md_files["skills_md"])
+            for p in (
+                base_prompt,
+                str(md_files["prompt_md"]),
+                soul_block,
+                str(md_files["skills_md"]),
+            )
             if p and p.strip()
         ]
         system_prompt = "\n\n".join(prompt_parts)

@@ -48,6 +48,7 @@ from alberto.events.scheduler import DeterministicScheduler
 from alberto.hub.auth import AuthService
 from alberto.hub.event_bus import AgentEvent, AgentEventBus
 from alberto.hub.mesh import MeshHub, RegisteredWorker
+from alberto.hub.soul_director import SoulDirector
 from alberto.launcher.supervisor import WorkerLauncher
 from alberto.provisioning.service import ProvisioningService
 from alberto.stores.control import record_event_dlq
@@ -222,6 +223,12 @@ def create_hub_app(
         on_event=lambda ev_type, data: village_bus.publish(ev_type, data),  # type: ignore[arg-type]
     )
 
+    soul_director = SoulDirector(
+        settings=cfg,
+        village_bus=village_bus,
+        vault=vault,
+    )
+
     chat_idle_event = asyncio.Event()
     chat_idle_event.set()
     active_chat_count = {"n": 0}
@@ -230,11 +237,13 @@ def create_hub_app(
     def _on_chat_turn_start() -> None:
         active_chat_count["n"] += 1
         chat_idle_event.clear()
+        soul_director.notify_chat_start()
 
     def _on_chat_turn_end() -> None:
         active_chat_count["n"] = max(0, active_chat_count["n"] - 1)
         if active_chat_count["n"] == 0:
             chat_idle_event.set()
+        soul_director.notify_chat_end()
 
     async def _on_chat_turn_completed(ev: AgentEvent) -> None:
         src_agent = str(ev.payload.get("agent_id") or "master")
@@ -348,6 +357,19 @@ def create_hub_app(
                 data={"agent_id": ev.publisher_id, "severity": severity},
             )
 
+    async def _on_chat_turn_completed_soul(ev: AgentEvent) -> None:
+        src_agent = str(ev.payload.get("agent_id") or "master")
+        user_msg = str(ev.payload.get("user_msg") or "").strip()
+        if user_msg:
+            soul_director.notify_chat_completed(src_agent, user_msg[:100])
+
+    event_bus.subscribe(
+        "chat.turn_completed",
+        subscriber_id="soul-director",
+        handler=_on_chat_turn_completed_soul,
+        timeout_sec=15.0,
+        max_retries=0,
+    )
     event_bus.subscribe(
         "chat.turn_completed",
         subscriber_id="memory-agent",
@@ -458,6 +480,8 @@ def create_hub_app(
         await seed_builtin_helpers(cfg)
         await seed_builtin_minions(cfg)
         event_bus.start()
+        if cfg.env != "test":
+            soul_director.start()
         boot_task: asyncio.Task[None] | None = None
         maint_task = asyncio.create_task(_maintenance_loop())
         if launcher is not None:
@@ -465,6 +489,7 @@ def create_hub_app(
         try:
             yield
         finally:
+            await soul_director.stop()
             await event_bus.stop()
             if boot_task is not None and not boot_task.done():
                 boot_task.cancel()
@@ -508,6 +533,7 @@ def create_hub_app(
             event_bus=event_bus,
             on_chat_turn_start=_on_chat_turn_start,
             on_chat_turn_end=_on_chat_turn_end,
+            soul_director=soul_director,
         )
     )
     app.include_router(
@@ -518,6 +544,7 @@ def create_hub_app(
             bus=village_bus,
             graph_minion=graph_minion,
             minions={"graph-minion": graph_minion, "synthesis-minion": synthesizer},
+            soul_director=soul_director,
         )
     )
     app.include_router(
