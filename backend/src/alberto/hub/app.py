@@ -5,10 +5,13 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from alberto.agents.bots.admin.registration import seed_builtin_admin_agent
 from alberto.agents.bots.browser.registration import seed_builtin_browser_agent
@@ -563,6 +566,32 @@ def create_hub_app(
             js_runner=js_runner,
         )
     )
+
+    # Serve production Vue SPA bundle (ui/dist) when present (e.g. Docker /app/ui/dist)
+    ui_dist_candidates = [
+        Path("/app/ui/dist"),
+        Path(__file__).resolve().parents[4] / "ui" / "dist",
+    ]
+    ui_dist = next((p for p in ui_dist_candidates if (p / "index.html").is_file()), None)
+    if ui_dist is not None:
+        assets_dir = ui_dist / "assets"
+        if assets_dir.is_dir():
+            app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="ui-assets")
+
+        ui_dist_resolved = ui_dist.resolve()
+
+        @app.get("/{full_path:path}", include_in_schema=False)
+        async def serve_spa(full_path: str) -> FileResponse:
+            if full_path.startswith(("api/", "internal/")) or full_path in ("api", "internal"):
+                raise HTTPException(status_code=404, detail="Not Found")
+            candidate = (ui_dist_resolved / full_path).resolve()
+            if (
+                full_path
+                and candidate.is_file()
+                and ui_dist_resolved in candidate.parents
+            ):
+                return FileResponse(candidate)
+            return FileResponse(ui_dist_resolved / "index.html")
 
     # Expose services on app.state for tests & runtime inspection
     app.state.settings = cfg
