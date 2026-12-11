@@ -11,10 +11,11 @@
 2. **Strict Surface Separation (`/api/v1/*` vs `/internal/*`):**
    - `/api/v1/*` — Owner-facing client APIs (Web Console, Flutter Mobile, Owner CLI).
    - `/internal/*` — Non-owner machine-to-machine surfaces (`/internal/mcp/master`, `/internal/channels/telegram/ingest`, `/internal/events/dispatch`, worker heartbeats). Excluded from client OpenAPI codegen.
-3. **Single-Owner `.env` Auth + 1-Scan Flutter QR Pairing (No User Creation):**
-   - Single-owner credentials are sourced directly from shared root `.env` (`ALBERTO_AUTH_USERNAME` + `ALBERTO_AUTH_PASSWORD`, compared in constant time / Argon2id-verified at boot). There is **no** user registration, signup, or multi-user creation endpoint.
-   - **Web & Mobile Login:** `POST /api/v1/auth/login` exchanges `.env` owner credentials for short-lived `access_token` (`15m` Bearer JWT/PASETO) + opaque `refresh_token` (`90d`, SHA-256 hashed in `client_sessions`).
-   - **Flutter 1-Scan QR Pairing:** Logged-in Web Console calls `POST /api/v1/auth/pair/qr` -> renders a 60-second single-use QR payload `{base_url, lan_vpn_hint, pair_code}`. Flutter scans QR -> calls `POST /api/v1/auth/pair/claim` over plain HTTP on private LAN / encrypted Home VPN (enabled via iOS `NSAllowsLocalNetworking` and Android `network_security_config.xml` private-subnet rules, avoiding self-signed cert warnings) -> stores its own device-scoped `access_token` + `refresh_token` in iOS Keychain / Android Keystore (`flutter_secure_storage`). Lost phones are revoked in 1 click (`DELETE /api/v1/auth/sessions/{id}`).
+3. **Household `.env` Owner + Person Accounts (`owner`, `adult`, `child`) + 1-Scan Flutter QR Pairing:**
+   - Primary owner credentials are sourced from shared root `.env` (`ALBERTO_AUTH_USERNAME` + `ALBERTO_AUTH_PASSWORD`, synced into `auth.db` `users` as `usr_primary` with `role='owner'`). The `owner` can create/deactivate `adult` and `child` person accounts via `/api/v1/users`.
+   - **Visibility Model:** `owner` and `adult` accounts see all shared, adult, and child data (e.g., each adult's personal calendar bot). `child` accounts see only `shared` family data and their own (`owner_user_id == child.id`) bots, sessions, schedules, and memory scopes (`global:system` + `user:<child_id>`).
+   - **Web & Mobile Login:** `POST /api/v1/auth/login` exchanges username/password for short-lived `access_token` (`15m` Bearer JWT) + opaque `refresh_token` (`90d`, SHA-256 hashed in `client_sessions`). `GET /api/v1/auth/me` returns the signed-in `UserInfo`.
+   - **Flutter 1-Scan QR Pairing:** Logged-in Web Console (or Owner mobile) calls `POST /api/v1/auth/pair/qr` (optionally passing `{target_user_id}` to pair a child's or family member's device) -> renders a 60-second single-use QR payload `{base_url, lan_vpn_hint, pair_code}`. Flutter scans QR -> calls `POST /api/v1/auth/pair/claim` -> stores its own device-scoped `access_token` + `refresh_token` in iOS Keychain / Android Keystore (`flutter_secure_storage`). Lost phones are revoked in 1 click (`DELETE /api/v1/auth/sessions/{id}`).
 4. **Mobile Network Handoff & Lock-Screen Resilience:**
    - **`Idempotency-Key` Header:** Accepted (and required on mutating `POST`s from mobile) with 24h in-memory/SQLite dedupe so Wi-Fi <-> Home VPN retries never duplicate chat turns, approvals, or schedules.
    - **Disconnect-Safe SSE:** Dropping `POST /api/v1/chat/{agent_id}` when a phone screen locks **detaches the stream viewer only**; the worker completes execution in the background and writes to `sessions.db`. Only `POST /api/v1/tasks/{task_id}/cancel` cancels execution.
@@ -54,9 +55,11 @@ sequenceDiagram
 | Method & Path | Purpose | Mobile Notes |
 |---|---|---|
 | `GET /api/v1/health` | Unauthenticated liveness & service status (`status: "ok"`) | Fast `2s` LAN/VPN reachability probe |
-| `POST /api/v1/auth/login` | `.env` owner username/password login -> `{access_token, refresh_token, session}` (no user creation) | Creates `client_sessions` row |
+| `POST /api/v1/auth/login` | Household username/password login -> `{access_token, refresh_token, session}` | Creates `client_sessions` row bound to `user_id` |
+| `GET /api/v1/auth/me` | Return current authenticated `UserInfo` (`id`, `username`, `display_name`, `role`) | Used to gate UI role views |
+| `GET /api/v1/users` / `POST` / `PATCH /{id}` / `DELETE /{id}` | Owner-only CRUD & deactivation for `adult` and `child` person accounts | Deactivation revokes all user sessions |
 | `POST /api/v1/auth/refresh` | Rotate `refresh_token` -> fresh `{access_token, refresh_token}` | Transparent `dio` 401 interceptor |
-| `POST /api/v1/auth/pair/qr` | Mint 60-second single-use QR pairing token (authenticated owner) | Rendered as QR in Web Console |
+| `POST /api/v1/auth/pair/qr` | Mint 60-second single-use QR pairing token (optional `{target_user_id}` for owner) | Rendered as QR in Web Console |
 | `POST /api/v1/auth/pair/claim` | Claim QR code from Flutter -> `{access_token, refresh_token, session}` | Zero typing on phone keyboard |
 | `GET /api/v1/auth/sessions` | List active `web` / `ios` / `android` / `cli` device sessions | Shows `device_name` & `last_seen_at` |
 | `DELETE /api/v1/auth/sessions/{id}` | Immediately revoke a lost phone or old browser session | Instant token invalidation |
