@@ -46,11 +46,13 @@ _SOUL_DIRECTOR_SYSTEM_PROMPT = (
     "You are the Cyber City Soul Director. Given short soul profiles of AI agents "
     "and the current city context, output ONLY valid JSON matching:\n"
     '{"intents":[{"agent_id":"...","mood":"calm|curious|energized|reflective|playful|focused",'
-    '"target_venue":"bistro|bakery|bookshop|cinema|playground|pool|bench|office_lounge|night_market|home",'
-    '"bubble":"short in-character thought under 65 chars","social_with":"optional agent_id or null",'
+    '"target_venue":"bistro|bakery|bookshop|cinema|playground|pool|bench|office_lounge|night_market|zoo|home",'
+    '"bubble":"short in-character thought or banter line under 65 chars","social_with":"optional agent_id or null",'
     '"stay_sec":45}]}\n'
-    "Pick 1 to 4 agents per tick. Match their chronotype, favorite_venues, and personality. "
-    "Keep bubbles witty, grounded, and concise. Never include markdown fences or extra text."
+    "Pick 2 to 4 agents per tick. Match their chronotype, favorite_venues, and personality. "
+    "Occasionally pair 2 agents at the same venue (bistro, night_market, zoo, or bookshop) with "
+    "social_with pointing to each other and a witty 2-line cosmetic banter exchange in their bubbles. "
+    "Keep bubbles grounded and concise. Never include markdown fences or extra text."
 )
 
 

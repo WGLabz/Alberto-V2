@@ -363,6 +363,22 @@ def create_hub_app(
         if user_msg:
             soul_director.notify_chat_completed(src_agent, user_msg[:100])
 
+    async def _on_memory_graph_updated_village(ev: AgentEvent) -> None:
+        village_bus.publish(
+            "memory.graph_updated",
+            {
+                "entities": int(ev.payload.get("entities", 0) or 0),
+                "relations": int(ev.payload.get("relations", 0) or 0),
+            },
+        )
+
+    event_bus.subscribe(
+        "memory.graph_updated",
+        subscriber_id="village-memory-vault",
+        handler=_on_memory_graph_updated_village,
+        timeout_sec=5.0,
+        max_retries=0,
+    )
     event_bus.subscribe(
         "chat.turn_completed",
         subscriber_id="soul-director",
