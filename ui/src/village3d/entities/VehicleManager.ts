@@ -23,12 +23,16 @@ export interface ParkingSlotSpec {
 }
 
 export const PARKING_ZONES: Record<Exclude<ParkingZone, 'in_use' | 'home'>, readonly ParkingSlotSpec[]> = {
-  // Mobility Dock bays at (-2.5, 0, 2.25) — exact alignment with CommunityProp dock bay guides
+  // Mobility Dock bays: Downtown (-2.5, 2.25) + Bot Heights Gate (54.5, 25.2) + Minion Valley Gate (-18.5, 27.2)
   dock: [
     { x: -3.35, y: 0.08, z: 2.27, rotationY: 0 },
     { x: -2.75, y: 0.08, z: 2.27, rotationY: 0 },
     { x: -2.15, y: 0.08, z: 2.27, rotationY: 0 },
     { x: -1.65, y: 0.08, z: 2.27, rotationY: 0 },
+    { x: 54.4, y: 0.06, z: 25.2, rotationY: Math.PI },
+    { x: 55.1, y: 0.06, z: 25.2, rotationY: Math.PI },
+    { x: -18.4, y: 0.06, z: 27.2, rotationY: Math.PI },
+    { x: -19.1, y: 0.06, z: 27.2, rotationY: Math.PI },
   ],
   // East Outskirts Office Campus front-gate bike/scooter racks (OFFICE_CENTER = (24.5, 0, -4.4))
   office: [
@@ -109,6 +113,10 @@ const DEFAULT_FLEET: ReadonlyArray<{ id: string; kind: VehicleKind; colorHex: nu
   { id: 'bike-2', kind: 'bicycle', colorHex: 0xef4444, dockSlot: 1 },
   { id: 'scooter-1', kind: 'scooter', colorHex: 0xfacc15, dockSlot: 2 },
   { id: 'scooter-2', kind: 'scooter', colorHex: 0x38bdf8, dockSlot: 3 },
+  { id: 'bike-3', kind: 'bicycle', colorHex: 0xa855f7, dockSlot: 4 },
+  { id: 'scooter-3', kind: 'scooter', colorHex: 0x10b981, dockSlot: 5 },
+  { id: 'bike-4', kind: 'bicycle', colorHex: 0xf472b6, dockSlot: 6 },
+  { id: 'scooter-4', kind: 'scooter', colorHex: 0xf59e0b, dockSlot: 7 },
 ];
 
 export class VehicleManager {

@@ -13,6 +13,7 @@ import {
   BISTRO_SEATS,
   BOOKSHOP_SPOTS,
   CINEMA_SPOTS,
+  NIGHT_MARKET_SPOTS,
   PLAYGROUND_SPOTS,
   POOL_VIEW_SPOTS,
   ROADSIDE_BENCHES,
@@ -20,7 +21,7 @@ import {
 } from '../props/CommunityProp';
 import { createCharacterMesh, type CharacterMeshRig } from './CharacterFactory';
 import type { ParkingZone, VehicleManager } from './VehicleManager';
-import type { BuildingSlot, TimeOfDayPhase, Vec3Tuple } from '../types';
+import type { BuildingSlot, SoulIntent, SoulTraits, TimeOfDayPhase, Vec3Tuple } from '../types';
 
 export type VenueKind =
   | 'bistro'
@@ -29,6 +30,7 @@ export type VenueKind =
   | 'bookshop'
   | 'pool'
   | 'cinema'
+  | 'night_market'
   | 'bench'
   | 'home'
   | 'office_lounge';
@@ -166,6 +168,8 @@ export class AgentActor {
   private interruptedActivity: InterruptedActivity | null = null;
   private returningToVenue = false;
   private seed: number;
+  private soulTraits: SoulTraits | null = null;
+  private lastSoulIntentTs = 0;
 
   private lastStatus = 'online';
   private lastHasHitl = false;
@@ -453,6 +457,10 @@ export class AgentActor {
       const idx = (this.seed + this.venueStep) % CINEMA_SPOTS.length;
       return { spot: CINEMA_SPOTS[idx], seatIndex: idx };
     }
+    if (venue === 'night_market') {
+      const idx = (this.seed + this.venueStep) % NIGHT_MARKET_SPOTS.length;
+      return { spot: NIGHT_MARKET_SPOTS[idx], seatIndex: idx };
+    }
     if (venue === 'bench') {
       const idx =
         preferredSeat !== undefined && preferredSeat >= 0
@@ -491,8 +499,14 @@ export class AgentActor {
     label: string;
     theme: 'dark' | 'light';
     phase: TimeOfDayPhase;
+    soul?: SoulTraits;
+    soulIntent?: SoulIntent;
   }) {
-    const sleeping = opts.status === 'sleeping' || opts.status === 'offline';
+    if (opts.soul) {
+      this.soulTraits = opts.soul;
+    }
+    // Sleeping bots (0 MB backend RAM) visually roam & hang out; only offline stays tucked indoors.
+    const sleeping = opts.status === 'offline';
     const working = opts.status === 'working' || opts.isPacketActive;
     this.isWorking = working;
     this.lastStatus = opts.status;
@@ -652,6 +666,42 @@ export class AgentActor {
       this.idleSec = 0;
       this.roamPauseSec = 1.5;
     }
+
+    if (!working && opts.soulIntent && (opts.soulIntent.ts ?? 0) > this.lastSoulIntentTs) {
+      this.applySoulIntent(opts.soulIntent);
+    }
+  }
+
+  /** Apply a live LLM SoulDirector intent without ever interrupting active Office work. */
+  applySoulIntent(intent: SoulIntent) {
+    if (
+      this.isWorking ||
+      this.mode === 'working_office' ||
+      this.mode === 'commuting_to_office' ||
+      this.mode === 'sleeping_inside'
+    ) {
+      return;
+    }
+    this.lastSoulIntentTs = intent.ts ?? Date.now();
+    const validVenues: ReadonlyArray<VenueKind> = [
+      'bistro',
+      'playground',
+      'bakery',
+      'bookshop',
+      'pool',
+      'cinema',
+      'night_market',
+      'bench',
+      'home',
+      'office_lounge',
+    ];
+    const target = validVenues.includes(intent.target_venue as VenueKind)
+      ? (intent.target_venue as VenueKind)
+      : 'bistro';
+    this.dispatchToVenue(target, Math.max(14, Math.min(90, intent.stay_sec || 40)), undefined, false);
+    if (intent.bubble && intent.bubble.trim()) {
+      this.showBubble(intent.bubble.trim().slice(0, 44));
+    }
   }
 
   private venueBadge(phase: TimeOfDayPhase): string {
@@ -669,6 +719,9 @@ export class AgentActor {
     }
     if (this.activeVenue === 'cinema') {
       return this.returningToVenue ? 'BACK TO CINEMA' : 'AT CINEMA · MOVIE';
+    }
+    if (this.activeVenue === 'night_market') {
+      return this.returningToVenue ? 'BACK TO NIGHT MARKET' : 'NIGHT MARKET · RAMEN';
     }
     if (this.activeVenue === 'bench') {
       return this.returningToVenue ? 'BACK TO BENCH' : 'RELAXING · BENCH';
@@ -711,7 +764,9 @@ export class AgentActor {
             ? 'home'
             : venue === 'office_lounge'
               ? 'office'
-              : venue,
+              : venue === 'night_market'
+                ? 'cinema'
+                : venue,
         keepVehicleOwner: venue !== 'home',
         onArriveMode: venue === 'home' ? 'at_home_inside' : 'at_venue',
         onArriveFacing: spot.facingAngle,
@@ -735,19 +790,52 @@ export class AgentActor {
     const basePool: VenueKind[] =
       this.slot.kind === 'minion'
         ? isEvening
-          ? ['home', 'bench', 'cinema', 'bistro', 'bakery', 'playground']
-          : ['playground', 'playground', 'bench', 'bakery', 'pool', 'bistro', 'home', 'cinema']
+          ? ['night_market', 'home', 'bench', 'cinema', 'bistro', 'bakery']
+          : ['playground', 'bench', 'bakery', 'pool', 'bistro', 'home', 'cinema']
         : this.slot.kind === 'master'
           ? isEvening
-            ? ['bistro', 'bench', 'cinema', 'home', 'home', 'bookshop']
-            : ['bistro', 'bench', 'bookshop', 'pool', 'bakery', 'home', 'cinema', 'playground']
+            ? ['bistro', 'night_market', 'bench', 'cinema', 'home', 'bookshop']
+            : ['bistro', 'bench', 'bookshop', 'pool', 'bakery', 'home', 'cinema']
           : isEvening
-            ? ['bistro', 'bench', 'cinema', 'cinema', 'home', 'bookshop', 'bakery']
+            ? ['night_market', 'bistro', 'bench', 'cinema', 'home', 'bookshop', 'bakery']
             : ['bistro', 'bench', 'pool', 'bookshop', 'bakery', 'playground', 'home', 'cinema'];
-    const filtered = basePool.filter((v) => v !== this.activeVenue);
-    const choices = filtered.length > 0 ? filtered : basePool;
+
+    // Weight strongly toward soul.md favorite_venues & chronotype
+    const weightedPool: VenueKind[] = [...basePool];
+    if (this.soulTraits) {
+      const validSet = new Set<VenueKind>([
+        'bistro',
+        'playground',
+        'bakery',
+        'bookshop',
+        'pool',
+        'cinema',
+        'night_market',
+        'bench',
+        'home',
+        'office_lounge',
+      ]);
+      for (const fav of this.soulTraits.favorite_venues) {
+        if (validSet.has(fav as VenueKind)) {
+          weightedPool.push(fav as VenueKind, fav as VenueKind, fav as VenueKind);
+        }
+      }
+      if (this.soulTraits.chronotype === 'night_owl' && isEvening) {
+        weightedPool.push('night_market', 'night_market', 'bistro');
+      } else if (this.soulTraits.chronotype === 'early_bird' && this.lastPhase === 'dawn') {
+        weightedPool.push('bakery', 'bakery', 'bookshop');
+      }
+    }
+
+    const filtered = weightedPool.filter((v) => v !== this.activeVenue);
+    const choices = filtered.length > 0 ? filtered : weightedPool;
     const nextVenue = choices[Math.floor(Math.random() * choices.length)];
-    this.dispatchToVenue(nextVenue, randRange(12, 26), undefined, false);
+    this.dispatchToVenue(nextVenue, randRange(14, 28), undefined, false);
+    if (this.soulTraits && this.soulTraits.idle_quips.length > 0 && Math.random() < 0.65) {
+      const quip =
+        this.soulTraits.idle_quips[Math.floor(Math.random() * this.soulTraits.idle_quips.length)];
+      if (quip) this.showBubble(quip.slice(0, 44));
+    }
   }
 
   private pickNextRoamWaypoint() {
@@ -1028,16 +1116,16 @@ export class AgentActor {
 
       const isUrgent = this.mode === 'commuting_to_office' || this.mode === 'commuting_home';
       const baseSpeed = ridingLift
-        ? 2.6
+        ? 2.8
         : isUrgent
           ? this.slot.kind === 'minion'
-            ? 6.4
-            : 5.4
+            ? 8.4
+            : 7.4
           : this.slot.kind === 'minion'
-            ? 2.4
+            ? 2.8
             : this.slot.kind === 'master'
-              ? 1.55
-              : 2.0;
+              ? 1.75
+              : 2.3;
       currentSpeed = this.ridingVehicleId ? baseSpeed * 1.45 : baseSpeed;
 
       if (dist <= currentSpeed * dt + 0.08) {

@@ -6,7 +6,7 @@ import BaseButton from '@/components/base/BaseButton.vue';
 import BaseCard from '@/components/base/BaseCard.vue';
 import BaseDrawer from '@/components/base/BaseDrawer.vue';
 import Village3DMap from '@/village3d/Village3DMap.vue';
-import type { HelperSummary } from '@/village3d/types';
+import type { HelperSummary, SoulTraits } from '@/village3d/types';
 import ChatView from '@/views/ChatView.vue';
 import { useApi } from '@/composables/useApi';
 import { useUiStore } from '@/stores/ui';
@@ -39,8 +39,10 @@ const selectedEndpointId = ref('');
 const selectedModel = ref('');
 const promptMd = ref('');
 const skillsMd = ref('');
+const soulMd = ref('');
+const soulTraits = ref<SoulTraits | null>(null);
 const filesDir = ref('');
-const fileTab = ref<'prompt' | 'skills'>('prompt');
+const fileTab = ref<'prompt' | 'skills' | 'soul'>('soul');
 const loading = ref(true);
 const saving = ref(false);
 
@@ -135,15 +137,23 @@ async function discoverModels(endpointId: string) {
 
 async function loadBotFiles(agentId: string) {
   try {
-    const res = await request<{ prompt_md: string; skills_md: string; dir: string }>(
-      `/api/v1/agents/${encodeURIComponent(agentId)}/files`,
-    );
+    const res = await request<{
+      prompt_md: string;
+      skills_md: string;
+      soul_md?: string;
+      soul?: SoulTraits;
+      dir: string;
+    }>(`/api/v1/agents/${encodeURIComponent(agentId)}/files`);
     promptMd.value = res.prompt_md;
     skillsMd.value = res.skills_md;
+    soulMd.value = res.soul_md ?? '';
+    soulTraits.value = res.soul ?? null;
     filesDir.value = res.dir;
   } catch {
     promptMd.value = '';
     skillsMd.value = '';
+    soulMd.value = '';
+    soulTraits.value = null;
     filesDir.value = '';
   }
 }
@@ -152,11 +162,19 @@ async function saveBotFiles() {
   if (!selectedAgent.value) return;
   saving.value = true;
   try {
-    await request(`/api/v1/agents/${encodeURIComponent(selectedAgent.value.id)}/files`, {
-      method: 'PUT',
-      body: JSON.stringify({ prompt_md: promptMd.value, skills_md: skillsMd.value }),
-    });
-    ui.showToast(`Saved ${selectedAgent.value.id} prompt.md & skills.md`, 'success');
+    const res = await request<{ soul?: SoulTraits }>(
+      `/api/v1/agents/${encodeURIComponent(selectedAgent.value.id)}/files`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          prompt_md: promptMd.value,
+          skills_md: skillsMd.value,
+          soul_md: soulMd.value,
+        }),
+      },
+    );
+    if (res?.soul) soulTraits.value = res.soul;
+    ui.showToast(`Saved ${selectedAgent.value.id} soul.md, prompt.md & skills.md`, 'success');
   } catch (err) {
     ui.showToast((err as Error).message, 'danger');
   } finally {
@@ -329,8 +347,15 @@ onUnmounted(() => {
 
         <BaseCard elevated class="stack">
           <div class="row-between">
-            <strong>Plain-Text Prompt & Skills</strong>
+            <strong>Soul, Prompt &amp; Skills</strong>
             <div class="row" style="gap: 4px">
+              <BaseButton
+                size="sm"
+                :variant="fileTab === 'soul' ? 'primary' : 'ghost'"
+                @click="fileTab = 'soul'"
+              >
+                soul.md
+              </BaseButton>
               <BaseButton
                 size="sm"
                 :variant="fileTab === 'prompt' ? 'primary' : 'ghost'"
@@ -347,11 +372,41 @@ onUnmounted(() => {
               </BaseButton>
             </div>
           </div>
+          <div v-if="fileTab === 'soul' && soulTraits" class="row" style="gap: 6px; flex-wrap: wrap">
+            <span
+              class="mono"
+              style="display: inline-flex; align-items: center; gap: 4px; font-size: 11px; padding: 2px 6px; border-radius: 999px; border: 1px solid var(--border)"
+            >
+              <i
+                :style="{
+                  width: '8px',
+                  height: '8px',
+                  borderRadius: '50%',
+                  display: 'inline-block',
+                  background: soulTraits.accent_color,
+                }"
+              />
+              {{ soulTraits.archetype }}
+            </span>
+            <BaseBadge tone="neutral">{{ soulTraits.chronotype }}</BaseBadge>
+            <BaseBadge tone="neutral">{{ soulTraits.commute_mode }}</BaseBadge>
+            <BaseBadge v-for="v in soulTraits.favorite_venues.slice(0, 3)" :key="v" tone="online">
+              {{ v }}
+            </BaseBadge>
+          </div>
           <span class="mono muted" style="font-size: 11px; word-break: break-all">
-            {{ filesDir || `data/bots/${selectedAgent.id}` }}/{{ fileTab === 'prompt' ? 'prompt.md' : 'skills.md' }}
+            {{ filesDir || `data/bots/${selectedAgent.id}` }}/{{
+              fileTab === 'soul' ? 'soul.md' : fileTab === 'prompt' ? 'prompt.md' : 'skills.md'
+            }}
           </span>
           <textarea
-            v-if="fileTab === 'prompt'"
+            v-if="fileTab === 'soul'"
+            v-model="soulMd"
+            rows="10"
+            class="md-area mono"
+          />
+          <textarea
+            v-else-if="fileTab === 'prompt'"
             v-model="promptMd"
             rows="8"
             class="md-area mono"

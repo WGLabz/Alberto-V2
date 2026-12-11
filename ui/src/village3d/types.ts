@@ -3,7 +3,43 @@ import type { ActivePacket, VillageAgent } from '@/composables/useVillageWs';
 
 export type AgentKind = 'master' | 'browser' | 'memory' | 'bot' | 'minion' | 'helper';
 export type TimeOfDayPhase = 'dawn' | 'day' | 'dusk' | 'night';
-export type SkyMode = 'auto' | TimeOfDayPhase;
+export type SkyMode = 'auto' | 'realtime' | TimeOfDayPhase;
+export type SeasonKind = 'spring' | 'summer' | 'autumn' | 'winter';
+export type SoulDirectorMode = 'off' | 'events_only' | 'live';
+
+export interface SoulTraits {
+  archetype: string;
+  accent_color: string;
+  chronotype: 'early_bird' | 'day_walker' | 'night_owl';
+  sociability: number;
+  commute_mode: 'walk' | 'bike' | 'scooter' | 'car';
+  home_style: 'cyber_townhouse' | 'neon_loft' | 'archivist_cottage' | 'minimal_pod';
+  accessory: 'none' | 'monocle' | 'visor' | 'shades' | 'glasses' | 'headphones' | 'antenna';
+  favorite_venues: string[];
+  idle_quips: string[];
+}
+
+export interface SoulIntent {
+  agent_id: string;
+  mood: string;
+  target_venue: string;
+  bubble: string;
+  social_with?: string | null;
+  stay_sec: number;
+  trigger?: string;
+  ts?: number;
+}
+
+export interface CityClockState {
+  phase: TimeOfDayPhase;
+  hour: number;
+  season: SeasonKind;
+  daylightMinutes: number;
+  nightMinutes: number;
+  sunriseHour: number;
+  sunsetHour: number;
+  formattedTime: string;
+}
 
 export interface HelperSummary {
   id: string;
@@ -25,8 +61,10 @@ export interface VillageWorldSnapshot {
   pendingAgentIds: Set<string>;
   activePackets: Record<string, ActivePacket>;
   lastHelperSpark: HelperSpark | null;
+  soulIntents?: Record<string, SoulIntent>;
   theme: 'dark' | 'light';
   skyMode: SkyMode;
+  dramaticSeasons?: boolean;
 }
 
 export interface Vec3Tuple {
@@ -61,7 +99,7 @@ export interface VillageProp {
 }
 
 export interface RaycastHit {
-  type: 'agent' | 'helper' | 'office' | 'billboard';
+  type: 'agent' | 'helper' | 'office' | 'billboard' | 'approvals';
   id: string;
   label: string;
   subtitle?: string;

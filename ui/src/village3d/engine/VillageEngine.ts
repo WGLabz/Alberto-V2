@@ -3,6 +3,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import {
   disposeSharedTextures,
   ENVIRONMENT_PALETTES,
+  getSeasonalPalette,
   resolveTimeOfDay,
   sunPositionForHour,
 } from './LightingTheme';
@@ -34,6 +35,7 @@ import { PacketTrailSystem } from '../entities/PacketTrail';
 import { PropRegistry } from '../props/PropRegistry';
 import { BillboardProp } from '../props/BillboardProp';
 import { BISTRO_SEATS, BOT_COLONY_POS, CommunityProp, MINION_TOWNSHIP_POS } from '../props/CommunityProp';
+import { CyberCityLandmarksProp } from '../props/CyberCityLandmarksProp';
 import { NatureProp } from '../props/NatureProp';
 import { AmbienceProp } from '../props/AmbienceProp';
 import { VillageAudio } from './VillageAudio';
@@ -91,8 +93,8 @@ const DEFAULT_CAM_POS = new THREE.Vector3(OFFICE_CENTER.x - 3.5, 18.5, OFFICE_CE
 const DEFAULT_CAM_TARGET = new THREE.Vector3(OFFICE_CENTER.x - 7.0, 0.8, OFFICE_CENTER.z + 1.5);
 const OFFICE_CLOSE_POS = new THREE.Vector3(OFFICE_CENTER.x + 9.5, 12.2, OFFICE_CENTER.z + 17.5);
 const OFFICE_CLOSE_TARGET = new THREE.Vector3(OFFICE_CENTER.x, 4.4, OFFICE_CENTER.z);
-const CITY_OVERVIEW_POS = new THREE.Vector3(4.0, 26.0, 38.0);
-const CITY_OVERVIEW_TARGET = new THREE.Vector3(4.0, 0.8, 3.0);
+const CITY_OVERVIEW_POS = new THREE.Vector3(10.0, 42.0, 62.0);
+const CITY_OVERVIEW_TARGET = new THREE.Vector3(10.0, 1.0, 6.0);
 const MINION_TOWNSHIP_CAM_POS = new THREE.Vector3(
   MINION_TOWNSHIP_POS.x - 5.5,
   16.5,
@@ -262,20 +264,22 @@ export class VillageEngine {
     this.callbacks = callbacks;
     this.snapshot = initialSnapshot;
 
-    const initialEnv = resolveTimeOfDay(initialSnapshot.skyMode);
+    const initialEnv = resolveTimeOfDay(initialSnapshot.skyMode, new Date(), {
+      dramaticSeasons: initialSnapshot.dramaticSeasons,
+    });
     this.currentPhase = initialEnv.phase;
     this.currentHour = initialEnv.hour;
-    const palette = ENVIRONMENT_PALETTES[this.currentPhase];
+    const palette = getSeasonalPalette(this.currentPhase, initialEnv.season);
 
     // 1. Scene & smooth exponential atmospheric horizon haze
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(palette.sky);
-    this.scene.fog = new THREE.FogExp2(palette.fog, palette.isDarkSky ? 0.0088 : 0.0068);
+    this.scene.fog = new THREE.FogExp2(palette.fog, palette.isDarkSky ? 0.0062 : 0.0046);
 
-    // 2. Camera (extended far plane for enlarged Cyber City valley & distant alpine peaks)
+    // 2. Camera (extended far plane for large multi-district Cyber City & distant skyline)
     const width = Math.max(container.clientWidth, 320);
     const height = Math.max(container.clientHeight, 240);
-    this.camera = new THREE.PerspectiveCamera(40, width / height, 0.5, 240);
+    this.camera = new THREE.PerspectiveCamera(40, width / height, 0.5, 360);
     this.camera.position.copy(DEFAULT_CAM_POS);
 
     // 3. Fast WebGLRenderer with Filmic ACES Tone Mapping for studio-grade color & highlight rolloff
@@ -306,7 +310,7 @@ export class VillageEngine {
     this.controls.maxPolarAngle = Math.PI * 0.46;
     this.controls.minPolarAngle = 0.2;
     this.controls.minDistance = 4.5;
-    this.controls.maxDistance = 96;
+    this.controls.maxDistance = 155;
     this.controls.addEventListener('start', this.onOrbitStart);
     this.controls.addEventListener('change', this.onOrbitChange);
     this.controls.update();
@@ -393,6 +397,7 @@ export class VillageEngine {
     // 9. Pluggable Props
     this.propRegistry.register(new BillboardProp());
     this.propRegistry.register(this.communityProp);
+    this.propRegistry.register(new CyberCityLandmarksProp());
     this.propRegistry.register(new NatureProp());
     this.propRegistry.register(new AmbienceProp());
     this.propRegistry.mountAll({
@@ -408,15 +413,17 @@ export class VillageEngine {
     this.syncSnapshot(initialSnapshot);
     this.emitMinimapState();
 
-    // 11. Real-time clock refresh every 60s (0% per-frame overhead)
+    // 11. 10-minute seasonal CityClock refresh every 1s (0% per-frame overhead)
     this.clockTimer = setInterval(() => {
-      if (this.snapshot.skyMode === 'auto') {
-        const nextEnv = resolveTimeOfDay('auto');
-        if (nextEnv.phase !== this.currentPhase || Math.abs(nextEnv.hour - this.currentHour) > 0.15) {
+      if (this.snapshot.skyMode === 'auto' || this.snapshot.skyMode === 'realtime') {
+        const nextEnv = resolveTimeOfDay(this.snapshot.skyMode, new Date(), {
+          dramaticSeasons: this.snapshot.dramaticSeasons,
+        });
+        if (nextEnv.phase !== this.currentPhase || Math.abs(nextEnv.hour - this.currentHour) > 0.04) {
           this.applyEnvironment(nextEnv.phase, nextEnv.hour);
         }
       }
-    }, 60_000);
+    }, 1000);
 
     // 12. Listeners & observers
     this.resizeObserver = new ResizeObserver(this.onResize);
@@ -453,8 +460,10 @@ export class VillageEngine {
   syncSnapshot(next: VillageWorldSnapshot) {
     this.snapshot = next;
 
-    const env = resolveTimeOfDay(next.skyMode);
-    if (env.phase !== this.currentPhase || Math.abs(env.hour - this.currentHour) > 0.15) {
+    const env = resolveTimeOfDay(next.skyMode, new Date(), {
+      dramaticSeasons: next.dramaticSeasons,
+    });
+    if (env.phase !== this.currentPhase || Math.abs(env.hour - this.currentHour) > 0.04) {
       this.applyEnvironment(env.phase, env.hour);
     }
 
@@ -487,6 +496,8 @@ export class VillageEngine {
         label: agent.name,
         theme: plateTheme,
         phase: this.currentPhase,
+        soul: agent.soul,
+        soulIntent: next.soulIntents?.[agent.id],
       });
     }
 
@@ -606,7 +617,10 @@ export class VillageEngine {
   private applyEnvironment(phase: TimeOfDayPhase, hour: number) {
     this.currentPhase = phase;
     this.currentHour = hour;
-    const p = ENVIRONMENT_PALETTES[phase];
+    const envMeta = resolveTimeOfDay(this.snapshot.skyMode, new Date(), {
+      dramaticSeasons: this.snapshot.dramaticSeasons,
+    });
+    const p = getSeasonalPalette(phase, envMeta.season);
     if (this.scene.background instanceof THREE.Color) {
       this.scene.background.setHex(p.sky);
     } else {
@@ -614,7 +628,7 @@ export class VillageEngine {
     }
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.setHex(p.fog);
-      this.scene.fog.density = p.isDarkSky ? 0.0088 : 0.0068;
+      this.scene.fog.density = p.isDarkSky ? 0.0062 : 0.0046;
     } else if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.color.setHex(p.fog);
     }
@@ -652,6 +666,8 @@ export class VillageEngine {
         label: agent.name,
         theme: plateTheme,
         phase,
+        soul: agent.soul,
+        soulIntent: this.snapshot.soulIntents?.[agent.id],
       });
     }
     this.renderSingleFrame();

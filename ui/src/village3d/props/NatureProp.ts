@@ -142,18 +142,18 @@ export class NatureProp implements VillageProp {
       flatShading: true,
     });
 
-    // Soft organic rolling hills strictly OUTSIDE the expanded city perimeter (x ∈ [-44, +52], z ∈ [-16, +28])
+    // Soft organic rolling hills strictly OUTSIDE the expanded multi-district Cyber City perimeter
     const hillSpecs: Array<[number, number, number, number, number]> = [
-      [-40, -26, 10, 3.2, 1.3],
-      [-20, -25.5, 10, 2.9, 1.2],
-      [0, -26, 11, 3.1, 1.2],
-      [20, -25.5, 10, 3.0, 1.2],
-      [42, -26, 11, 3.3, 1.3],
-      [-56, -12, 9, 2.8, 1.2],
-      [64, -12, 9, 2.9, 1.2],
-      [-34, 36, 9, 2.4, 1.2],
-      [12, 37, 9, 2.4, 1.2],
-      [48, 36, 9, 2.5, 1.2],
+      [-62, -46, 12, 3.6, 1.3],
+      [-32, -47, 13, 3.4, 1.2],
+      [4, -48, 14, 3.8, 1.2],
+      [38, -47, 13, 3.5, 1.2],
+      [68, -46, 12, 3.6, 1.3],
+      [-78, -14, 11, 3.2, 1.2],
+      [90, -14, 11, 3.2, 1.2],
+      [-54, 58, 12, 2.9, 1.2],
+      [10, 60, 12, 2.8, 1.2],
+      [72, 58, 12, 2.9, 1.2],
     ];
     for (let i = 0; i < hillSpecs.length; i++) {
       const [hx, hz, rad, bh, stretch] = hillSpecs[i];
@@ -167,28 +167,28 @@ export class NatureProp implements VillageProp {
     }
     this.disposables.push(this.hillMat);
 
-    // Sweeping 18-peak sculpted alpine range cleanly North & beyond the expanded city flanks
+    // Sweeping 18-peak sculpted alpine range cleanly North (z <= -52) behind the Uptown Cyber Skyline
     // [x, z, radius, height, hasSnow]
     const mountainSpecs: Array<[number, number, number, number, boolean]> = [
-      [-52, -26, 11.0, 15.5, true],
-      [-38, -31, 12.0, 18.5, true],
-      [-24, -33, 11.5, 17.5, true],
-      [-10, -35, 13.0, 21.0, true],
-      [4, -36, 13.5, 22.5, true],
-      [18, -34, 12.2, 19.5, true],
-      [32, -32, 12.0, 18.5, true],
-      [46, -29, 11.5, 16.5, true],
-      [60, -25, 11.0, 15.0, true],
-      // Secondary lower shoulder ridges (strictly z <= -25 or |x| >= 58 so zero overlap with city/roads!)
-      [-58, -18, 8.5, 10.5, false],
-      [-30, -27, 8.2, 11.2, false],
-      [-16, -28, 8.6, 11.8, false],
-      [-2, -29, 9.0, 12.4, false],
-      [12, -28, 8.4, 11.5, false],
-      [26, -27, 8.2, 11.2, false],
-      [40, -27, 8.5, 11.4, false],
-      [66, -17, 8.8, 10.8, false],
-      [4, -43, 15.5, 25.5, true],
+      [-78, -50, 14.0, 20.5, true],
+      [-58, -54, 15.0, 24.5, true],
+      [-36, -56, 14.5, 23.5, true],
+      [-14, -58, 16.0, 27.0, true],
+      [8, -60, 16.5, 29.5, true],
+      [30, -57, 15.2, 25.5, true],
+      [52, -55, 15.0, 24.5, true],
+      [74, -52, 14.5, 21.5, true],
+      [92, -48, 13.5, 19.0, true],
+      // Secondary lower shoulder ridges strictly behind the skyline (z <= -48) or far flanks (|x| >= 84)
+      [-84, -30, 10.5, 13.5, false],
+      [-46, -49, 10.2, 14.2, false],
+      [-24, -50, 10.6, 14.8, false],
+      [-2, -51, 11.0, 15.4, false],
+      [20, -50, 10.4, 14.5, false],
+      [42, -49, 10.2, 14.2, false],
+      [64, -49, 10.5, 14.4, false],
+      [94, -28, 10.8, 13.8, false],
+      [8, -68, 19.5, 33.5, true],
     ];
     for (let i = 0; i < mountainSpecs.length; i++) {
       const [mx, mz, rad, h, snow] = mountainSpecs[i];
@@ -205,57 +205,68 @@ export class NatureProp implements VillageProp {
     // Cars & motorbikes pass cleanly through the open arched bore instead of clipping through hills!
     this.mountHighwayTunnels(palette);
 
-    // 1. Broadleaf Organic Oak Trees (Curated parks + Extended 360° Deep Woodland Ring)
-    const oakCoords: Array<[number, number, number]> = [
-      // North foothills & behind Master Manor
-      [-13.8, -11.8, 1.15],
-      [-7.2, -12.2, 1.22],
-      [4.5, -12.2, 1.05],
-      [13.8, -12.6, 1.18],
-      [-19.5, -14.2, 1.28],
-      [-10.2, -16.2, 1.2],
-      [8.4, -16.0, 1.25],
-      [18.8, -14.0, 1.22],
-      // West forest flanking West Playground
-      [-16.2, -7.2, 1.08],
-      [-23.2, -6.5, 1.24],
-      [-24.8, 1.8, 1.18],
-      [-24.2, 8.8, 1.22],
-      [-16.5, 10.6, 1.14],
-      // East forest flanking East Lakeside Pool & Office Campus (clear of Office at x=24.5, z=-4.4)
-      [16.2, -7.2, 1.1],
-      [29.8, -6.5, 1.22],
-      [25.8, 2.6, 1.15],
-      [24.5, 6.2, 1.25],
-      [17.2, 10.4, 1.16],
-      // South park & woodland belt (14u green forest buffer between Minion Township [-16, 12] & Bot Colony [26, 50])
-      [17.5, 13.5, 1.2],
-      [21.5, 18.8, 1.24],
-      [-18.2, 13.8, 1.18],
-      [-18.0, 20.2, 1.22],
-      [-2.0, 27.4, 1.24],
-      [38.0, 29.5, 1.22],
-    ];
+    // Shared city clearance guard: prevents ANY tree, bush, rock, or grass tuft from clipping roads, colonies, or buildings
+    const isInsideCityClearance = (x: number, z: number): boolean => {
+      if (Math.abs(z) < 3.4) return true; // Main Boulevard highway
+      if (Math.abs(z + 8.2) < 2.6 && x > -52 && x < 74) return true; // Uptown Ave
+      if (Math.abs(z - 8.6) < 2.5 && x > -38 && x < 70) return true; // South Park Lane
+      if (z > -10 && z < 10 && (Math.abs(x + 14.2) < 2.4 || Math.abs(x - 13.2) < 2.4 || Math.abs(x - 56.0) < 2.8)) return true; // Cross streets
+      if (Math.abs(x + 20.0) < 2.8 && z > 7.5 && z < 26.0) return true; // Minion Valley Expressway
+      if (Math.abs(x - 56.0) < 2.8 && z > 7.5 && z < 24.0) return true; // Bot Heights Parkway
+      if (Math.abs(x) < 5.0 && z > -7.2 && z < -0.5) return true; // Central Plaza
+      if (x > -3.5 && x < 3.5 && z > -14.8 && z < -8.5) return true; // Hub Spire
+      if (x > -13.8 && x < -7.2 && z > -14.0 && z < -7.5) return true; // Memory Vault
+      if (x > 7.4 && x < 13.2 && z > -15.0 && z < -8.2) return true; // Master Manor
+      if (x > 19.0 && x < 30.0 && z > -8.6 && z < -0.5) return true; // Office Campus + Approvals Beacon
+      if (x > -37.2 && x < -29.2 && z > -7.2 && z < -1.0) return true; // Night Market & Ramen Bar
+      if (x > -29.4 && x < -23.0 && z > -7.2 && z < -1.2) return true; // West Terrace Lofts
+      if (z < -1.2 && z > -7.2 && (Math.abs(x + 18.2) < 3.5 || Math.abs(x - 17.2) < 3.2)) return true; // Cinema & Clocktower
+      if (x > 18.0 && x < 24.4 && z > 1.5 && z < 7.8) return true; // East Pool
+      if (x > 26.8 && x < 33.2 && z > 2.0 && z < 7.6) return true; // Lakeside Inn
+      if (x > -23.8 && x < -16.8 && z > 1.5 && z < 8.0) return true; // West Playground
+      if (z > 1.5 && z < 6.5 && (Math.abs(x - 9.4) < 2.6 || Math.abs(x - 16.4) < 2.4 || Math.abs(x + 11.0) < 2.4 || Math.abs(x - 5.6) < 2.4)) return true; // Bistro, Bakery, Bookshop, Workshop
+      if (x > -6.0 && x < 2.2 && z > 10.5 && z < 17.8) return true; // Midtown Cyber Arcade
+      if (x > -36.5 && x < -3.5 && z > 22.0 && z < 43.0) return true; // Minion Valley Colony
+      if (x > 42.0 && x < 70.5 && z > 20.0 && z < 43.0) return true; // Bot Residential Heights
+      if (Math.abs(z + 16.8) < 2.2 && x > -50 && x < 66) return true; // Elevated Monorail corridor
+      if (z < -21.5 && z > -36.5 && x > -48 && x < 68) return true; // Uptown Cyber Skyline
+      return false;
+    };
 
-    // Procedurally extend deep oak woodland ring around the expanded city (r = 32..68)
-    for (let i = 0; i < 80; i++) {
-      const ang = (i * 2.39996) % (Math.PI * 2); // Golden-angle natural forest distribution
-      const rad = 30.0 + ((i * 19) % 38);
-      const ox = Math.cos(ang) * rad + 4.0;
-      const oz = Math.sin(ang) * rad + 2.0;
-      if (oz < -22.5) continue; // Keep clear of mountain cliffs
-      if (Math.abs(oz) < 3.2) continue; // Keep extended Boulevard highway corridor clear!
-      if (Math.abs(oz + 8.2) < 2.5 && ox > -34 && ox < 42) continue; // Keep expanded Uptown Ave clear
-      if (Math.abs(oz - 8.6) < 2.4 && ox > -16 && ox < 52) continue; // Keep extended South Park Lane clear
-      if (Math.abs(ox - 38.0) < 2.6 && oz > -10 && oz < 28) continue; // Keep Far-East Cross Street clear
-      if (ox > 19.5 && ox < 29.5 && oz > -8.2 && oz < -0.5) continue; // Keep Office Campus clear
-      if (ox > 18.2 && ox < 24.2 && oz > 1.5 && oz < 7.8) continue; // Keep East Pool clear
-      if (ox > -23.7 && ox < -17.0 && oz > 1.5 && oz < 8.0) continue; // Keep West Playground clear
-      if (ox > -17.5 && ox < 13.5 && oz > 9.2 && oz < 26.5) continue; // Keep Expanded Minion Township clear
-      if (ox > 24.8 && ox < 51.5 && oz > 9.2 && oz < 28.5) continue; // Keep Far South-East Bot Colony clear
-      if (oz < -1.2 && oz > -7.2 && (Math.abs(ox + 18.2) < 3.4 || Math.abs(ox - 17.2) < 3.0)) continue; // Cinema & Clocktower
-      if (ox > 27.0 && ox < 33.0 && oz > 2.2 && oz < 7.5) continue; // Keep Lakeside Inn clear
-      if (ox > -29.0 && ox < -23.0 && oz > -7.2 && oz < -1.5) continue; // Keep West Terrace Lofts clear
+    // 1. Broadleaf Organic Oak Trees (Curated parks + Extended 360° Deep Woodland Ring)
+    const oakCoords: Array<[number, number, number]> = (
+      [
+        // North foothills & behind Master Manor
+        [-16.2, -12.4, 1.15],
+        [4.5, -12.2, 1.05],
+        [15.2, -12.6, 1.18],
+        [-21.5, -13.2, 1.24],
+        [20.8, -13.0, 1.22],
+        // West & East parks
+        [-16.2, -7.2, 1.08],
+        [-24.2, 8.8, 1.22],
+        [-16.5, 11.6, 1.14],
+        [29.8, -6.5, 1.22],
+        [25.8, 2.6, 1.15],
+        [17.2, 11.4, 1.16],
+        // Midtown park belt (around Cyber Arcade & greenway between colonies)
+        [12.5, 14.5, 1.2],
+        [21.5, 18.8, 1.24],
+        [28.5, 15.2, 1.22],
+        [35.0, 19.5, 1.18],
+        [8.0, 22.5, 1.24],
+        [-11.5, 14.2, 1.18],
+      ] as Array<[number, number, number]>
+    ).filter(([x, z]) => !isInsideCityClearance(x, z));
+
+    // Procedurally extend deep oak woodland ring strictly outside the expanded city
+    for (let i = 0; i < 95; i++) {
+      const ang = (i * 2.39996) % (Math.PI * 2);
+      const rad = 46.0 + ((i * 19) % 44);
+      const ox = Math.cos(ang) * rad + 10.0;
+      const oz = Math.sin(ang) * rad + 6.0;
+      if (oz < -38.0) continue;
+      if (isInsideCityClearance(ox, oz)) continue;
       oakCoords.push([ox, oz, 1.05 + (i % 5) * 0.14]);
     }
 
@@ -302,63 +313,30 @@ export class NatureProp implements VillageProp {
     this.group.add(oakTrunks, oakPuffs);
     this.disposables.push(oakTrunkGeo, trunkMat, puffGeo, this.oakLeafMat, oakTrunks, oakPuffs);
 
-    // 2. 3-Tier Natural Pine Trees (Dense Mountain Foothills + East/West/South Forest)
-    const pineCoords: Array<[number, number, number]> = [
-      // Mountain foothills
-      [-21.5, -16.8, 1.32],
-      [-16.2, -17.5, 1.26],
-      [-12.6, -15.8, 1.18],
-      [-6.4, -17.2, 1.3],
-      [-2.2, -17.8, 1.24],
-      [3.8, -17.5, 1.28],
-      [12.2, -16.6, 1.22],
-      [16.8, -17.2, 1.3],
-      [21.6, -16.4, 1.28],
-      // Outer North-East & North-West flanks
-      [-10.6, -12.4, 1.12],
-      [-4.2, -12.5, 1.02],
-      [7.6, -12.2, 1.18],
-      [14.4, -12.0, 1.24],
-      [-25.6, -11.4, 1.25],
-      [25.6, -11.4, 1.25],
-      // West Playground Forest backdrop
-      [-24.6, -2.8, 1.18],
-      [-25.4, 5.2, 1.3],
-      [-22.5, 11.4, 1.26],
-      [-18.8, 12.2, 1.2],
-      // East Pool Forest backdrop & 14u green buffer between Minion Township and Far-East Bot Colony
-      [29.6, -2.6, 1.2],
-      [25.2, 5.4, 1.28],
-      [19.5, 12.6, 1.24],
-      [16.8, 19.2, 1.2],
-      // South woodland perimeter
-      [-18.2, 11.4, 1.15],
-      [52.0, 14.5, 1.18],
-      [-18.5, 17.8, 1.28],
-      [45.0, 29.4, 1.24],
-      [-9.5, 27.6, 1.24],
-      [30.5, 29.4, 1.22],
-    ];
+    // 2. 3-Tier Natural Pine Trees (Foothills + Outer Forest Belt, filtered through city clearance)
+    const pineCoords: Array<[number, number, number]> = (
+      [
+        [-26.5, -12.4, 1.25],
+        [25.6, -12.4, 1.25],
+        [15.4, -12.0, 1.24],
+        [-25.4, 5.2, 1.3],
+        [29.6, -2.6, 1.2],
+        [25.2, 5.4, 1.28],
+        [19.5, 13.6, 1.24],
+        [16.8, 22.2, 1.2],
+        [32.0, 16.5, 1.2],
+        [6.5, 29.5, 1.24],
+      ] as Array<[number, number, number]>
+    ).filter(([x, z]) => !isInsideCityClearance(x, z));
 
-    // Procedurally extend deep alpine pine forest across foothills & 360° outskirts (zero extra draw calls!)
-    for (let i = 0; i < 150; i++) {
+    // Procedurally extend deep alpine pine forest across outer ring (r = 44..92)
+    for (let i = 0; i < 160; i++) {
       const ang = (i * 2.39996 + 0.55) % (Math.PI * 2);
-      const rad = 28.0 + ((i * 23) % 44);
-      const px = Math.cos(ang) * rad + 4.0;
-      const pz = Math.sin(ang) * rad + 0.5;
-      if (pz < -24.5) continue;
-      if (Math.abs(pz) < 3.2) continue; // Keep extended Boulevard highway corridor clear!
-      if (Math.abs(pz + 8.2) < 2.5 && px > -34 && px < 42) continue; // Keep expanded Uptown Ave clear
-      if (Math.abs(pz - 8.6) < 2.4 && px > -16 && px < 52) continue; // Keep extended South Park Lane clear
-      if (Math.abs(px - 38.0) < 2.6 && pz > -10 && pz < 28) continue; // Keep Far-East Cross Street clear
-      if (px > -17.5 && px < 13.5 && pz > 9.2 && pz < 26.5) continue; // Keep Expanded Minion Township clear
-      if (px > 24.8 && px < 51.5 && pz > 9.2 && pz < 28.5) continue; // Keep Far South-East Bot Colony clear
-      if (px > 19.5 && px < 29.5 && pz > -8.2 && pz < -0.5) continue; // Keep Office Campus clear
-      if (px > 18.2 && px < 24.2 && pz > 1.5 && pz < 7.8) continue;
-      if (px > -23.7 && px < -17.0 && pz > 1.5 && pz < 8.0) continue;
-      if (pz < -1.2 && pz > -7.2 && (Math.abs(px + 18.2) < 3.4 || Math.abs(px - 17.2) < 3.0)) continue;
-      if (px > 27.0 && px < 33.0 && pz > 2.2 && pz < 7.5) continue; // Keep Lakeside Inn clear
-      if (px > -29.0 && px < -23.0 && pz > -7.2 && pz < -1.5) continue; // Keep West Terrace Lofts clear
+      const rad = 44.0 + ((i * 23) % 48);
+      const px = Math.cos(ang) * rad + 10.0;
+      const pz = Math.sin(ang) * rad + 6.0;
+      if (pz < -40.0) continue;
+      if (isInsideCityClearance(px, pz)) continue;
       pineCoords.push([px, pz, 1.08 + (i % 6) * 0.13]);
     }
 
@@ -463,20 +441,9 @@ export class NatureProp implements VillageProp {
     for (let i = 0; i < 340 && tuftPositions.length < 180; i++) {
       const gx = -24.5 + ((i * 73) % 490) * 0.1;
       const gz = -16.5 + ((i * 119) % 290) * 0.1;
-      // Skip roads, plazas, fountains, pools, playgrounds, colonies, and civic/venue footprints
-      if (Math.abs(gz) < 2.2) continue;
-      if (Math.abs(gz + 8.2) < 1.8) continue; // Uptown Ave
-      if (Math.abs(gz - 8.6) < 1.6) continue; // South Park Lane
-      if (gz > -9.0 && gz < 9.5 && (Math.abs(gx + 14.2) < 1.6 || Math.abs(gx - 13.2) < 1.6)) continue; // Cross Streets
-      if (gz >= 9.6) continue; // Minion Township / Bot Colony pads
-      if (Math.abs(gx) < 4.7 && gz > -7.0 && gz < -0.5) continue; // Central Plaza
-      if (gx > 7.8 && gx < 12.6 && gz > -14.2 && gz < -9.8) continue; // Master Manor
-      if (gx > 19.5 && gx < 29.5 && gz > -8.2 && gz < -0.5) continue; // Office Campus
+      // Skip all roads, plazas, fountains, pools, playgrounds, colonies, and civic/venue footprints
+      if (isInsideCityClearance(gx, gz)) continue;
       if (gx > -7.1 && gx < -4.1 && gz > -4.9 && gz < -1.9) continue; // Fountain clearance
-      if (gx > 18.2 && gx < 23.6 && gz > 1.8 && gz < 7.2) continue; // East Outskirts Pool + path
-      if (gx > -23.4 && gx < -17.0 && gz > 1.8 && gz < 7.8) continue; // West Outskirts Playground + path
-      if (gz < -1.5 && gz > -7.0 && (Math.abs(gx + 18.2) < 3.2 || Math.abs(gx - 17.2) < 2.6)) continue; // Cinema & Clocktower
-      if (gz > 1.6 && gz < 6.0 && (Math.abs(gx - 9.4) < 2.3 || Math.abs(gx - 16.4) < 2.0 || Math.abs(gx + 11.0) < 2.0 || Math.abs(gx - 5.6) < 2.0)) continue;
       tuftPositions.push([gx, gz, 0.75 + (i % 5) * 0.14]);
     }
     const grassTufts = new THREE.InstancedMesh(tuftGeo, this.grassTuftMat, tuftPositions.length);
@@ -996,7 +963,7 @@ export class NatureProp implements VillageProp {
 
     const hillMat = this.hillMat ?? stoneMat;
 
-    for (const centerX of [-48.5, 56.5]) {
+    for (const centerX of [-64.0, 78.0]) {
       const tGroup = new THREE.Group();
       tGroup.position.set(centerX, 0, 0);
 

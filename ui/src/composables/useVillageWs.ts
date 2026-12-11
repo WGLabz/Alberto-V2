@@ -1,6 +1,7 @@
 import { ref } from 'vue';
 import { useApi } from './useApi';
 import type { ApprovalItem } from '@/components/base/ApprovalCard.vue';
+import type { SoulIntent, SoulTraits } from '@/village3d/types';
 
 export interface VillageAgent {
   id: string;
@@ -12,6 +13,7 @@ export interface VillageAgent {
   runtime_type?: string;
   llm_endpoint_id?: string;
   model_name?: string;
+  soul?: SoulTraits;
 }
 
 export interface VillageEvent {
@@ -55,6 +57,7 @@ const lastHelperSpark = ref<{
   durationMs: number;
   ts: number;
 } | null>(null);
+const soulIntents = ref<Record<string, SoulIntent>>({});
 
 let sparkTimer: ReturnType<typeof setTimeout> | null = null;
 let lastEventId = 0;
@@ -231,6 +234,38 @@ export function useVillageWs() {
             }
             statusByAgentId.value = nextStatus;
             pendingApprovals.value = (msg.data.pending_approvals as ApprovalItem[]) ?? [];
+            const snapIntents = (msg.data.soul_intents as Record<string, SoulIntent>) ?? {};
+            if (Object.keys(snapIntents).length > 0) {
+              const stamped: Record<string, SoulIntent> = {};
+              const now = Date.now();
+              for (const [k, v] of Object.entries(snapIntents)) {
+                stamped[k] = { ...v, ts: v.ts ?? now };
+              }
+              soulIntents.value = stamped;
+            }
+          } else if (msg.type === 'agent.soul_intent') {
+            const aid = String(msg.data.agent_id ?? '');
+            if (aid) {
+              soulIntents.value = {
+                ...soulIntents.value,
+                [aid]: {
+                  agent_id: aid,
+                  mood: String(msg.data.mood ?? 'calm'),
+                  target_venue: String(msg.data.target_venue ?? 'bistro'),
+                  bubble: String(msg.data.bubble ?? ''),
+                  social_with: msg.data.social_with ? String(msg.data.social_with) : null,
+                  stay_sec: Number(msg.data.stay_sec ?? 45),
+                  trigger: msg.data.trigger ? String(msg.data.trigger) : undefined,
+                  ts: Date.now(),
+                },
+              };
+            }
+          } else if (msg.type === 'agent.soul_updated') {
+            const aid = String(msg.data.agent_id ?? '');
+            const traits = msg.data.soul as SoulTraits | undefined;
+            if (aid && traits) {
+              agents.value = agents.value.map((a) => (a.id === aid ? { ...a, soul: traits } : a));
+            }
           } else if (msg.type === 'bot.status_changed') {
             const id = String(msg.data.agent_id ?? '');
             const st = String(msg.data.status ?? 'online');
@@ -363,6 +398,7 @@ export function useVillageWs() {
     activePackets,
     inFlightRoutes,
     lastHelperSpark,
+    soulIntents,
     connect,
     disconnect,
   };

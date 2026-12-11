@@ -7,7 +7,7 @@ export const UPTOWN_AVE_Z = -8.2;
 export const SOUTH_PARK_LANE_Z = 8.6;
 export const WEST_CROSS_ST_X = -14.2;
 export const EAST_CROSS_ST_X = 13.2;
-export const FAR_EAST_CROSS_ST_X = 38.0;
+export const FAR_EAST_CROSS_ST_X = 56.0;
 export const OFFICE_CENTER: Vec3Tuple = { x: 24.5, y: 0, z: -4.4 };
 export const OFFICE_DOOR_POS: Vec3Tuple = { x: 24.5, y: 0, z: -1.65 };
 export const NORTH_PROMENADE_Z = -6.2;
@@ -108,28 +108,28 @@ export function isInsideBistro(p: Pick<Vec3Tuple, 'x' | 'z'>): boolean {
   return p.x >= 7.55 && p.x <= 11.25 && p.z >= 3.1 && p.z <= 5.75;
 }
 
-export const MINION_GATE_X = -2.0;
-export const MINION_AVE_Z = 14.5;
-export const MINION_AVE2_Z = 21.0;
-export const BOT_GATE_X = 38.0;
-export const BOT_AVE_Z = 14.5;
-export const BOT_AVE2_Z = 22.5;
+export const MINION_GATE_X = -20.0;
+export const MINION_AVE_Z = 28.5;
+export const MINION_AVE2_Z = 35.0;
+export const BOT_GATE_X = 56.0;
+export const BOT_AVE_Z = 26.5;
+export const BOT_AVE2_Z = 34.5;
 
 function minionAveZFor(z: number): number {
-  const block = Math.max(0, Math.floor((z - 10.0) / 13.5));
-  const localZ = z - block * 13.5;
-  return (localZ >= 18.0 ? MINION_AVE2_Z : MINION_AVE_Z) + block * 13.5;
+  const block = Math.max(0, Math.floor((z - 24.0) / 13.5));
+  const localZ = z - 24.0 - block * 13.5;
+  return (localZ >= 8.0 ? MINION_AVE2_Z : MINION_AVE_Z) + block * 13.5;
 }
 
 function botAveZFor(z: number): number {
-  const block = Math.max(0, Math.floor((z - 10.0) / 15.5));
-  const localZ = z - block * 15.5;
-  return (localZ >= 18.5 ? BOT_AVE2_Z : BOT_AVE_Z) + block * 15.5;
+  const block = Math.max(0, Math.floor((z - 22.0) / 15.5));
+  const localZ = z - 22.0 - block * 15.5;
+  return (localZ >= 8.5 ? BOT_AVE2_Z : BOT_AVE_Z) + block * 15.5;
 }
 
 function southColonyFor(p: Pick<Vec3Tuple, 'x' | 'z'>): 'minion' | 'bot' | null {
-  if (p.z < 9.6) return null;
-  return p.x >= 24.0 ? 'bot' : 'minion';
+  if (p.z < 20.0) return null;
+  return p.x >= 20.0 ? 'bot' : 'minion';
 }
 
 export function isInsidePlayground(p: Pick<Vec3Tuple, 'x' | 'z'>): boolean {
@@ -524,14 +524,14 @@ export function computeVillageLayout(
     });
   }
 
-  // 2. Bots — Far South-East Bot Colony Residential District (x ∈ [26.0, 50.0], z ∈ [10.0, 27.0])
-  // Separated from Minion Township by a 14-unit green park/forest belt; 24 cottage plots (auto-expanding South if >24)!
-  const botColXs = [34.2, 41.8, 30.8, 45.2, 27.6, 48.4];
+  // 2. Bots — Far East Bot Residential Heights Suburb (x ∈ [44.0, 68.0], z ∈ [22.0, 39.0])
+  // Separated from Downtown & Minion Valley by wide green parkways; 24 cottage plots (auto-expanding South if >24)!
+  const botColXs = [52.2, 59.8, 48.8, 63.2, 45.6, 66.4];
   const botRows: ReadonlyArray<{ homeZ: number; porchZ: number; facing: number }> = [
-    { homeZ: 11.8, porchZ: 13.3, facing: 0 },
-    { homeZ: 17.2, porchZ: 15.7, facing: Math.PI },
-    { homeZ: 19.8, porchZ: 21.3, facing: 0 },
-    { homeZ: 25.2, porchZ: 23.7, facing: Math.PI },
+    { homeZ: 23.8, porchZ: 25.3, facing: 0 },
+    { homeZ: 29.2, porchZ: 27.7, facing: Math.PI },
+    { homeZ: 31.8, porchZ: 33.3, facing: 0 },
+    { homeZ: 37.2, porchZ: 35.7, facing: Math.PI },
   ];
   bots.forEach((bot, idx) => {
     const perBlock = botColXs.length * botRows.length;
@@ -558,14 +558,14 @@ export function computeVillageLayout(
     });
   });
 
-  // 3. Minions — Expanded 28x15 Minion Township District South of South Park Lane (x ∈ [-16.0, +12.0], z ∈ [10.0, 25.0])
-  // 4 clean rows across 2 parallel avenues (z = 14.5 & z = 21.0), 6 columns per row = 24 plots before expanding further South!
-  const minionColXs = [-5.4, 1.4, -8.8, 4.8, -12.2, 8.2];
+  // 3. Minions — Outer South-West Minion Valley Campus (x ∈ [-34.0, -6.0], z ∈ [24.0, 39.0])
+  // Moved outside Downtown core to free Midtown Central Park & Cyber Arcade!
+  const minionColXs = [-23.4, -16.6, -26.8, -13.2, -30.2, -9.8];
   const minionRows: ReadonlyArray<{ homeZ: number; porchZ: number; facing: number }> = [
-    { homeZ: 11.8, porchZ: 13.2, facing: 0 },
-    { homeZ: 17.2, porchZ: 15.8, facing: Math.PI },
-    { homeZ: 18.8, porchZ: 20.1, facing: 0 },
-    { homeZ: 23.4, porchZ: 22.0, facing: Math.PI },
+    { homeZ: 25.8, porchZ: 27.2, facing: 0 },
+    { homeZ: 31.2, porchZ: 29.8, facing: Math.PI },
+    { homeZ: 32.8, porchZ: 34.1, facing: 0 },
+    { homeZ: 37.4, porchZ: 36.0, facing: Math.PI },
   ];
   minions.forEach((mn, idx) => {
     const perBlock = minionColXs.length * minionRows.length;
@@ -599,6 +599,6 @@ export function computeVillageLayout(
     officeDeskPos: OFFICE_DOOR_POS,
   };
 
-  const halfWidthX = Math.max(28, Math.ceil(maxAbsX + 12));
+  const halfWidthX = Math.max(48, Math.ceil(maxAbsX + 16));
   return { agentSlots, workshopSlot, halfWidthX };
 }

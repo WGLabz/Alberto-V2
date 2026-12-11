@@ -6,7 +6,14 @@ import {
   type SurfaceTextureKind,
 } from '../engine/LightingTheme';
 import { OFFICE_CENTER, OFFICE_DOOR_POS } from '../world/LayoutPlanner';
-import type { PropMountContext, RaycastHit, TimeOfDayPhase, VillageProp } from '../types';
+import { resolveCityClock } from '../engine/CityClock';
+import type {
+  PropMountContext,
+  RaycastHit,
+  TimeOfDayPhase,
+  VillageProp,
+  VillageWorldSnapshot,
+} from '../types';
 
 export interface VenueSpot {
   x: number;
@@ -59,9 +66,32 @@ export const CINEMA_SPOTS: ReadonlyArray<VenueSpot> = [
   { x: -18.7, y: 0.02, z: -2.05, facingAngle: Math.PI, sit: false, indoor: false },
   { x: -17.7, y: 0.02, z: -2.05, facingAngle: Math.PI, sit: false, indoor: false },
 ];
+// North-West Cyber Night Market & Ramen Bar (clean open plot west of West Terrace Lofts)
+export const NIGHT_MARKET_POS = { x: -33.2, y: 0, z: -4.2 } as const;
+export const NIGHT_MARKET_SPOTS: ReadonlyArray<VenueSpot> = [
+  { x: -34.0, y: 0.14, z: -2.35, facingAngle: Math.PI, sit: true, indoor: false },
+  { x: -33.2, y: 0.14, z: -2.35, facingAngle: Math.PI, sit: true, indoor: false },
+  { x: -32.4, y: 0.14, z: -2.35, facingAngle: Math.PI, sit: true, indoor: false },
+];
 export const CLOCKTOWER_POS = { x: 17.2, y: 0, z: -4.2 } as const;
 
 /** Computes clockwise Z-rotation angles (in radians) for analog clock hands facing +Z. */
+export function computeAnalogClockAnglesForHour(cityHour: number): {
+  hourZ: number;
+  minuteZ: number;
+  secondZ: number;
+} {
+  const wrapped = ((cityHour % 24) + 24) % 24;
+  const hr12 = wrapped % 12;
+  const min = (wrapped - Math.floor(wrapped)) * 60;
+  const sec = (min - Math.floor(min)) * 60;
+  return {
+    hourZ: -(hr12 / 12) * Math.PI * 2,
+    minuteZ: -(min / 60) * Math.PI * 2,
+    secondZ: -(sec / 60) * Math.PI * 2,
+  };
+}
+
 export function computeAnalogClockAngles(date: Date): {
   hourZ: number;
   minuteZ: number;
@@ -90,8 +120,8 @@ export const BOOKSHOP_SPOTS: ReadonlyArray<VenueSpot> = [
 ];
 
 export const MOBILITY_DOCK_POS = { x: -2.5, y: 0, z: 2.25 } as const;
-export const MINION_TOWNSHIP_POS = { x: -2.0, y: 0, z: 17.5 } as const;
-export const BOT_COLONY_POS = { x: 38.0, y: 0, z: 18.5 } as const;
+export const MINION_TOWNSHIP_POS = { x: -20.0, y: 0, z: 31.5 } as const;
+export const BOT_COLONY_POS = { x: 56.0, y: 0, z: 30.5 } as const;
 
 // Shared roadside bench spots (used both by instanced bench geometry and AgentActor sitting visits!)
 export const ROADSIDE_BENCHES: ReadonlyArray<VenueSpot> = [
@@ -193,7 +223,6 @@ export class CommunityProp implements VillageProp {
   private seesawBeam: THREE.Mesh | null = null;
   private clockHourPivot: THREE.Group | null = null;
   private clockMinutePivot: THREE.Group | null = null;
-  private clockSecondPivot: THREE.Group | null = null;
   private securityBarriers: Array<{
     pivot: THREE.Group;
     kind: 'minion' | 'bot';
@@ -2054,7 +2083,6 @@ export class CommunityProp implements VillageProp {
     // Analog clock rim, 12/3/6/9 hour ticks, and live real-time hour/minute/second hands
     const rimGeo = new THREE.TorusGeometry(0.53, 0.045, 6, 20);
     const darkHandMat = new THREE.MeshLambertMaterial({ color: 0x0f172a });
-    const secondHandMat = new THREE.MeshLambertMaterial({ color: 0xdc2626 });
     const pinMat = new THREE.MeshLambertMaterial({ color: 0xf59e0b });
     const rim = new THREE.Mesh(rimGeo, darkHandMat);
     rim.position.set(0, 3.65, 0.81);
@@ -2082,13 +2110,6 @@ export class CommunityProp implements VillageProp {
     minuteHand.position.y = 0.165;
     minutePivot.add(minuteHand);
 
-    const secondPivot = new THREE.Group();
-    secondPivot.position.set(0, 3.65, 0.845);
-    const secondHandGeo = new THREE.BoxGeometry(0.02, 0.42, 0.015);
-    const secondHand = new THREE.Mesh(secondHandGeo, secondHandMat);
-    secondHand.position.y = 0.17;
-    secondPivot.add(secondHand);
-
     const pinGeo = new THREE.CylinderGeometry(0.04, 0.04, 0.04, 8);
     pinGeo.rotateX(Math.PI / 2);
     const pin = new THREE.Mesh(pinGeo, pinMat);
@@ -2096,16 +2117,14 @@ export class CommunityProp implements VillageProp {
 
     this.clockHourPivot = hourPivot;
     this.clockMinutePivot = minutePivot;
-    this.clockSecondPivot = secondPivot;
-    const initAngles = computeAnalogClockAngles(new Date());
+    const initAngles = computeAnalogClockAnglesForHour(resolveCityClock('auto').hour);
     hourPivot.rotation.z = initAngles.hourZ;
     minutePivot.rotation.z = initAngles.minuteZ;
-    secondPivot.rotation.z = initAngles.secondZ;
 
     const doorGeo = new THREE.BoxGeometry(0.75, 1.2, 0.08);
     const door = new THREE.Mesh(doorGeo, faceMat);
     door.position.set(0, 0.62, 1.22);
-    hall.add(clockFace, rim, hourPivot, minutePivot, secondPivot, pin, door);
+    hall.add(clockFace, rim, hourPivot, minutePivot, pin, door);
 
     this.group.add(hall);
     this.disposables.push(
@@ -2118,12 +2137,10 @@ export class CommunityProp implements VillageProp {
       faceGeo,
       rimGeo,
       darkHandMat,
-      secondHandMat,
       pinMat,
       tickGeo,
       hourHandGeo,
       minuteHandGeo,
-      secondHandGeo,
       pinGeo,
       doorGeo,
     );
@@ -2158,13 +2175,13 @@ export class CommunityProp implements VillageProp {
       { shirt: 0xd97706, hair: 0x334155, laneZ: 1.74, minX: -14, maxX: 24, startX: 14, speed: 1.55, scale: 0.94 },
       { shirt: 0x6366f1, hair: 0x451a03, laneZ: -1.74, minX: -22, maxX: 16, startX: -17, speed: 1.25, scale: 0.98 },
       { shirt: 0x16a34a, hair: 0x111827, laneZ: 1.76, minX: -21, maxX: 10, startX: -3, speed: 1.65, scale: 0.82 },
-      // Minion Township residents & visitors strolling Avenue 1, Avenue 2 & South Park Lane north footpath
-      { shirt: 0xc084fc, hair: 0x1e293b, laneZ: 14.5, minX: -14.2, maxX: 10.2, startX: -8.5, speed: 1.15, scale: 0.92 },
-      { shirt: 0x38bdf8, hair: 0x78350f, laneZ: 21.0, minX: -13.5, maxX: 9.5, startX: 4.0, speed: 1.1, scale: 0.9 },
-      { shirt: 0x10b981, hair: 0x451a03, laneZ: 7.3, minX: -12.5, maxX: 9.0, startX: -2.0, speed: 1.25, scale: 0.96 },
-      // Bot Colony residents strolling Bot Avenue 1 & Bot Avenue 2
-      { shirt: 0x0ea5e9, hair: 0x1e293b, laneZ: 14.5, minX: 27.5, maxX: 48.5, startX: 32.5, speed: 1.2, scale: 0.96 },
-      { shirt: 0x14b8a6, hair: 0x78350f, laneZ: 22.5, minX: 27.5, maxX: 48.5, startX: 42.5, speed: 1.15, scale: 0.94 },
+      // Minion Valley residents strolling Avenue 1 (z=28.5), Avenue 2 (z=35.0) & South Park Lane (z=8.1)
+      { shirt: 0xc084fc, hair: 0x1e293b, laneZ: 28.5, minX: -31.5, maxX: -8.5, startX: -24.5, speed: 1.15, scale: 0.92 },
+      { shirt: 0x38bdf8, hair: 0x78350f, laneZ: 35.0, minX: -31.0, maxX: -9.0, startX: -14.0, speed: 1.1, scale: 0.9 },
+      { shirt: 0x10b981, hair: 0x451a03, laneZ: 8.1, minX: -18.0, maxX: 12.0, startX: -2.0, speed: 1.25, scale: 0.96 },
+      // Bot Residential Heights residents strolling Bot Avenue 1 (z=26.5) & Bot Avenue 2 (z=34.5)
+      { shirt: 0x0ea5e9, hair: 0x1e293b, laneZ: 26.5, minX: 46.0, maxX: 66.0, startX: 50.5, speed: 1.2, scale: 0.96 },
+      { shirt: 0x14b8a6, hair: 0x78350f, laneZ: 34.5, minX: 46.0, maxX: 66.0, startX: 60.5, speed: 1.15, scale: 0.94 },
       // 2 Office Campus visitors walking in & out of the Office Campus gate and saying Hi!
       { shirt: 0x0284c7, hair: 0x1e293b, laneZ: OFFICE_DOOR_POS.z, minX: OFFICE_CENTER.x - 0.5, maxX: OFFICE_CENTER.x - 0.5, startX: OFFICE_CENTER.x - 0.5, speed: 1.25, scale: 0.98, officeVisitor: true },
       { shirt: 0x9333ea, hair: 0x451a03, laneZ: OFFICE_DOOR_POS.z, minX: OFFICE_CENTER.x + 0.5, maxX: OFFICE_CENTER.x + 0.5, startX: OFFICE_CENTER.x + 0.5, speed: 1.15, scale: 0.96, officeVisitor: true },
@@ -2375,20 +2392,21 @@ export class CommunityProp implements VillageProp {
     }
   }
 
-  update(dt: number, elapsed: number) {
-    // Sync Watchtower analog clock hands once per second (avoids per-frame Date allocation)
-    const secBucket = Math.floor(elapsed);
+  update(dt: number, elapsed: number, snapshot?: VillageWorldSnapshot) {
+    // Sync Watchtower analog clock hands to the live 10-minute seasonal CityClock
+    const tickBucket = Math.floor(elapsed * 4);
     if (
-      secBucket !== this.lastClockSec &&
+      tickBucket !== this.lastClockSec &&
       this.clockHourPivot &&
-      this.clockMinutePivot &&
-      this.clockSecondPivot
+      this.clockMinutePivot
     ) {
-      this.lastClockSec = secBucket;
-      const angles = computeAnalogClockAngles(new Date());
+      this.lastClockSec = tickBucket;
+      const city = resolveCityClock(snapshot?.skyMode ?? 'auto', new Date(), {
+        dramaticSeasons: snapshot?.dramaticSeasons,
+      });
+      const angles = computeAnalogClockAnglesForHour(city.hour);
       this.clockHourPivot.rotation.z = angles.hourZ;
       this.clockMinutePivot.rotation.z = angles.minuteZ;
-      this.clockSecondPivot.rotation.z = angles.secondZ;
     }
 
     // Open colony security boom barriers ONLY when an agent or townsperson is crossing the gate

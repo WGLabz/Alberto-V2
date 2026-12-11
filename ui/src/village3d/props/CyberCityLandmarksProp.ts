@@ -1,0 +1,531 @@
+import * as THREE from 'three';
+import { NIGHT_MARKET_POS, NIGHT_MARKET_SPOTS } from './CommunityProp';
+import type {
+  PropMountContext,
+  RaycastHit,
+  TimeOfDayPhase,
+  VillageProp,
+  VillageWorldSnapshot,
+} from '../types';
+
+export const HUB_SPIRE_POS = { x: 0, y: 0, z: -11.5 } as const;
+export const MEMORY_VAULT_POS = { x: -10.5, y: 0, z: -10.8 } as const;
+export const APPROVALS_BEACON_POS = { x: 20.6, y: 0, z: -1.6 } as const;
+export const CYBER_ARCADE_POS = { x: -2.0, y: 0, z: 14.5 } as const;
+
+function makeNeonSignTexture(title: string, subtitle: string, accent: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 96;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#0B1120';
+    ctx.fillRect(0, 0, 256, 96);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 4;
+    ctx.strokeRect(5, 5, 246, 86);
+    ctx.fillStyle = accent;
+    ctx.font = 'bold 30px ui-sans-serif, system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(title, 128, 36);
+    ctx.fillStyle = '#E2E8F0';
+    ctx.font = 'bold 16px ui-monospace, monospace';
+    ctx.fillText(subtitle, 128, 68);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/**
+ * Expanded Cyber City Landmarks:
+ * 1. Hub Spire / oMLX Core (pulses with live A2A packet traffic)
+ * 2. Memory Vault / Holo-Library (rotating holographic Knowledge Graph cluster)
+ * 3. Cyber Night Market & Ramen Bar (neon evening/night venue for soul.md routines)
+ * 4. Approvals Holo-Beacon (amber gate outside Central Office when HITL approvals are pending)
+ */
+export class CyberCityLandmarksProp implements VillageProp {
+  readonly id = 'cyber-city-landmarks';
+
+  private group = new THREE.Group();
+  private spireRings: THREE.Mesh[] = [];
+  private spireCoreMat: THREE.MeshStandardMaterial | null = null;
+  private holoCluster = new THREE.Group();
+  private holoMats: THREE.MeshStandardMaterial[] = [];
+  private lanternMats: THREE.MeshStandardMaterial[] = [];
+  private signMats: THREE.MeshStandardMaterial[] = [];
+  private approvalRing: THREE.Mesh | null = null;
+  private approvalRingMat: THREE.MeshStandardMaterial | null = null;
+  private approvalOrb: THREE.Mesh | null = null;
+  private steamMeshes: Array<{ mesh: THREE.Mesh; offset: number }> = [];
+  private monorailTrain: THREE.Group | null = null;
+  private skylineGlowMats: THREE.MeshStandardMaterial[] = [];
+  private textures: THREE.Texture[] = [];
+  private isDarkSky = false;
+
+  mount(ctx: PropMountContext): void {
+    this.isDarkSky = ctx.phase === 'night' || ctx.phase === 'dusk';
+    this.buildHubSpire();
+    this.buildMemoryVault();
+    this.buildNightMarket();
+    this.buildApprovalsBeacon();
+    this.buildMidtownArcade();
+    this.buildElevatedMonorail();
+    this.buildUptownSkyline();
+    this.onEnvironment(ctx.phase, ctx.hour);
+    ctx.root.add(this.group);
+  }
+
+  private buildHubSpire(): void {
+    const spire = new THREE.Group();
+    spire.position.set(HUB_SPIRE_POS.x, 0, HUB_SPIRE_POS.z);
+
+    // Tiered plinth
+    const baseMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.35 });
+    const base = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 2.2, 0.7, 8), baseMat);
+    base.position.y = 0.35;
+    spire.add(base);
+
+    // Tall sleek central pylon
+    const towerMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.65 });
+    const pylon = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.95, 7.6, 8), towerMat);
+    pylon.position.y = 4.5;
+    spire.add(pylon);
+
+    // Glowing inner core crystal
+    this.spireCoreMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 1.2,
+      roughness: 0.2,
+    });
+    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.68, 0), this.spireCoreMat);
+    core.position.y = 8.9;
+    spire.add(core);
+
+    // 3 floating neon rings around the spire
+    for (let i = 0; i < 3; i++) {
+      const ringMat = new THREE.MeshStandardMaterial({
+        color: i === 1 ? 0xa855f7 : 0x38bdf8,
+        emissive: i === 1 ? 0x9333ea : 0x0284c7,
+        emissiveIntensity: 1.1,
+        roughness: 0.25,
+      });
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(1.05 + i * 0.24, 0.06, 8, 24), ringMat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 3.2 + i * 1.9;
+      spire.add(ring);
+      this.spireRings.push(ring);
+    }
+
+    this.group.add(spire);
+  }
+
+  private buildMemoryVault(): void {
+    const vault = new THREE.Group();
+    vault.position.set(MEMORY_VAULT_POS.x, 0, MEMORY_VAULT_POS.z);
+
+    // Cozy stone-and-glass archive pavilion
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.55, metalness: 0.25 });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.6, 2.8), wallMat);
+    body.position.y = 1.3;
+    vault.add(body);
+
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0x10b981,
+      emissive: 0x059669,
+      emissiveIntensity: 0.55,
+      transparent: true,
+      opacity: 0.72,
+      roughness: 0.15,
+    });
+    this.holoMats.push(glassMat);
+    const facade = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.5, 0.12), glassMat);
+    facade.position.set(0, 1.45, 1.42);
+    vault.add(facade);
+
+    const roof = new THREE.Mesh(
+      new THREE.BoxGeometry(4.2, 0.24, 3.2),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.45 }),
+    );
+    roof.position.y = 2.72;
+    vault.add(roof);
+
+    // Signboard
+    const signTex = makeNeonSignTexture('MEMORY VAULT', 'KNOWLEDGE GRAPH', '#10B981');
+    this.textures.push(signTex);
+    const signMat = new THREE.MeshStandardMaterial({
+      map: signTex,
+      emissive: 0x10b981,
+      emissiveMap: signTex,
+      emissiveIntensity: 0.65,
+      roughness: 0.3,
+    });
+    this.signMats.push(signMat);
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.72, 0.1), signMat);
+    sign.position.set(0, 3.25, 1.45);
+    vault.add(sign);
+
+    // Floating holographic node constellation above the roof
+    this.holoCluster.position.set(0, 4.45, 0);
+    const nodeOffsets: Array<[number, number, number]> = [
+      [0, 0, 0],
+      [0.65, 0.28, 0.3],
+      [-0.6, 0.35, -0.25],
+      [0.2, -0.35, 0.55],
+      [-0.4, -0.25, 0.45],
+    ];
+    for (const [nx, ny, nz] of nodeOffsets) {
+      const m = new THREE.MeshStandardMaterial({
+        color: 0x34d399,
+        emissive: 0x10b981,
+        emissiveIntensity: 1.25,
+        roughness: 0.2,
+      });
+      this.holoMats.push(m);
+      const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(nx === 0 ? 0.24 : 0.14, 0), m);
+      orb.position.set(nx, ny, nz);
+      this.holoCluster.add(orb);
+    }
+    vault.add(this.holoCluster);
+
+    this.group.add(vault);
+  }
+
+  private buildNightMarket(): void {
+    const market = new THREE.Group();
+    market.position.set(NIGHT_MARKET_POS.x, 0, NIGHT_MARKET_POS.z);
+
+    // Timber & dark steel ramen stall body
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x7c4a2d, roughness: 0.75 });
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.5 });
+
+    const backWall = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.5, 1.6), steelMat);
+    backWall.position.set(0, 1.25, -0.4);
+    market.add(backWall);
+
+    // Warm serving counter facing South (+Z toward boulevard)
+    const counter = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.92, 0.72), woodMat);
+    counter.position.set(0, 0.46, 0.92);
+    market.add(counter);
+
+    // Slanted canopy roof with neon cyan trim
+    const canopy = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.22, 3.0), steelMat);
+    canopy.position.set(0, 2.65, 0.35);
+    canopy.rotation.x = 0.08;
+    market.add(canopy);
+
+    // Neon ramen sign on roof front
+    const signTex = makeNeonSignTexture('NIGHT MARKET', 'CYBER RAMEN BAR', '#F472B6');
+    this.textures.push(signTex);
+    const signMat = new THREE.MeshStandardMaterial({
+      map: signTex,
+      emissive: 0xf472b6,
+      emissiveMap: signTex,
+      emissiveIntensity: 0.85,
+      roughness: 0.25,
+    });
+    this.signMats.push(signMat);
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.82, 0.12), signMat);
+    sign.position.set(0, 3.15, 1.65);
+    market.add(sign);
+
+    // Hanging glowing paper/neon lanterns along the awning
+    const lanternColors = [0xf43f5e, 0xf59e0b, 0xec4899, 0x38bdf8, 0xf43f5e];
+    for (let i = 0; i < lanternColors.length; i++) {
+      const lMat = new THREE.MeshStandardMaterial({
+        color: lanternColors[i],
+        emissive: lanternColors[i],
+        emissiveIntensity: 1.0,
+        roughness: 0.35,
+      });
+      this.lanternMats.push(lMat);
+      const lantern = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), lMat);
+      lantern.scale.set(1, 1.28, 1);
+      lantern.position.set(-1.6 + i * 0.8, 2.25, 1.62);
+      market.add(lantern);
+    }
+
+    // Ramen bar stools aligned with NIGHT_MARKET_SPOTS
+    const stoolMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5 });
+    for (const spot of NIGHT_MARKET_SPOTS) {
+      const lx = spot.x - NIGHT_MARKET_POS.x;
+      const lz = spot.z - NIGHT_MARKET_POS.z;
+      const stool = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.2, 0.42, 10), stoolMat);
+      stool.position.set(lx, 0.21, lz);
+      market.add(stool);
+    }
+
+    // Subtle rising steam wisps above the counter
+    const steamMat = new THREE.MeshBasicMaterial({
+      color: 0xf8fafc,
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+    });
+    for (let i = 0; i < 3; i++) {
+      const puff = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), steamMat);
+      puff.position.set(-0.7 + i * 0.7, 1.15, 0.9);
+      market.add(puff);
+      this.steamMeshes.push({ mesh: puff, offset: i * 2.1 });
+    }
+
+    this.group.add(market);
+  }
+
+  private buildApprovalsBeacon(): void {
+    const beacon = new THREE.Group();
+    beacon.position.set(APPROVALS_BEACON_POS.x, 0, APPROVALS_BEACON_POS.z);
+
+    const hit: RaycastHit = {
+      type: 'approvals',
+      id: 'approvals-beacon',
+      label: 'Approvals Holo-Gate',
+      subtitle: 'Click to review pending HITL approvals',
+    };
+
+    const pedMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.5 });
+    const ped = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.48, 0.9, 8), pedMat);
+    ped.position.y = 0.45;
+    ped.userData.hit = hit;
+    beacon.add(ped);
+
+    this.approvalRingMat = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.2,
+      roughness: 0.25,
+    });
+    this.approvalRing = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.06, 8, 20), this.approvalRingMat);
+    this.approvalRing.rotation.x = Math.PI / 2;
+    this.approvalRing.position.y = 1.25;
+    this.approvalRing.userData.hit = hit;
+    beacon.add(this.approvalRing);
+
+    this.approvalOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.24, 0), this.approvalRingMat);
+    this.approvalOrb.position.y = 1.65;
+    this.approvalOrb.userData.hit = hit;
+    beacon.add(this.approvalOrb);
+
+    this.group.add(beacon);
+  }
+
+  private buildMidtownArcade(): void {
+    const arcade = new THREE.Group();
+    arcade.position.set(CYBER_ARCADE_POS.x, 0, CYBER_ARCADE_POS.z);
+
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0x1e1b4b, roughness: 0.45, metalness: 0.35 });
+    const body = new THREE.Mesh(new THREE.BoxGeometry(5.2, 3.0, 3.4), wallMat);
+    body.position.y = 1.5;
+    arcade.add(body);
+
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: 0xa855f7,
+      emissive: 0x9333ea,
+      emissiveIntensity: 0.9,
+      roughness: 0.25,
+    });
+    this.skylineGlowMats.push(trimMat);
+    const roofTrim = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.22, 3.7), trimMat);
+    roofTrim.position.y = 3.05;
+    arcade.add(roofTrim);
+
+    // Glowing arcade window panels facing North (-Z toward South Park Lane)
+    const winColors = [0x38bdf8, 0xf472b6, 0x22d3ee];
+    winColors.forEach((col, i) => {
+      const wMat = new THREE.MeshStandardMaterial({
+        color: col,
+        emissive: col,
+        emissiveIntensity: 0.75,
+        roughness: 0.2,
+      });
+      this.skylineGlowMats.push(wMat);
+      const win = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.35, 0.12), wMat);
+      win.position.set(-1.5 + i * 1.5, 1.3, -1.72);
+      arcade.add(win);
+    });
+
+    const signTex = makeNeonSignTexture('CYBER ARCADE', 'MIDTOWN LOUNGE', '#A855F7');
+    this.textures.push(signTex);
+    const signMat = new THREE.MeshStandardMaterial({
+      map: signTex,
+      emissive: 0xa855f7,
+      emissiveMap: signTex,
+      emissiveIntensity: 0.85,
+      roughness: 0.25,
+    });
+    this.signMats.push(signMat);
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.88, 0.14), signMat);
+    sign.position.set(0, 3.65, -1.74);
+    arcade.add(sign);
+
+    this.group.add(arcade);
+  }
+
+  private buildElevatedMonorail(): void {
+    const railGroup = new THREE.Group();
+    const railY = 6.2;
+    const railZ = -16.8;
+    const pierMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55, metalness: 0.4 });
+    const trackMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.6 });
+    const stripMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 0.85,
+      roughness: 0.25,
+    });
+    this.skylineGlowMats.push(stripMat);
+
+    // Long elevated guideway spanning West District through Downtown to Bot Heights
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(118, 0.42, 0.9), trackMat);
+    beam.position.set(8, railY, railZ);
+    railGroup.add(beam);
+
+    const underStrip = new THREE.Mesh(new THREE.BoxGeometry(118, 0.1, 0.25), stripMat);
+    underStrip.position.set(8, railY - 0.24, railZ);
+    railGroup.add(underStrip);
+
+    // Support piers spaced cleanly every 14 units
+    for (let x = -46; x <= 62; x += 14) {
+      const pier = new THREE.Mesh(new THREE.BoxGeometry(0.55, railY, 0.65), pierMat);
+      pier.position.set(x, railY / 2, railZ);
+      railGroup.add(pier);
+    }
+
+    // Sleek 3-car animated cyber monorail train
+    const train = new THREE.Group();
+    train.position.set(0, railY + 0.62, railZ);
+    const carBodyMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.3, metalness: 0.45 });
+    const carWinMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.95,
+      roughness: 0.15,
+    });
+    this.skylineGlowMats.push(carWinMat);
+    for (let c = -1; c <= 1; c++) {
+      const car = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.85, 1.05), carBodyMat);
+      car.position.x = c * 3.55;
+      train.add(car);
+      const winStrip = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.28, 1.1), carWinMat);
+      winStrip.position.set(c * 3.55, 0.1, 0);
+      train.add(winStrip);
+    }
+    this.monorailTrain = train;
+    railGroup.add(train);
+
+    this.group.add(railGroup);
+  }
+
+  private buildUptownSkyline(): void {
+    const skyline = new THREE.Group();
+    const towerSpecs: Array<{ x: number; z: number; w: number; h: number; d: number; accent: number }> = [
+      { x: -42, z: -26, w: 5.5, h: 15, d: 5.0, accent: 0x38bdf8 },
+      { x: -31, z: -29, w: 6.2, h: 21, d: 5.5, accent: 0xf472b6 },
+      { x: -19, z: -27, w: 5.0, h: 17, d: 4.8, accent: 0x22d3ee },
+      { x: -6, z: -31, w: 6.8, h: 25, d: 5.8, accent: 0xa855f7 },
+      { x: 9, z: -29, w: 5.8, h: 19, d: 5.2, accent: 0x38bdf8 },
+      { x: 22, z: -32, w: 7.0, h: 27, d: 6.0, accent: 0x10b981 },
+      { x: 36, z: -28, w: 5.6, h: 18, d: 5.0, accent: 0xf59e0b },
+      { x: 49, z: -30, w: 6.4, h: 22, d: 5.4, accent: 0x38bdf8 },
+      { x: 62, z: -26, w: 5.2, h: 14, d: 4.8, accent: 0xec4899 },
+    ];
+
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.45 });
+    for (const spec of towerSpecs) {
+      const tower = new THREE.Mesh(new THREE.BoxGeometry(spec.w, spec.h, spec.d), bodyMat);
+      tower.position.set(spec.x, spec.h / 2, spec.z);
+      skyline.add(tower);
+
+      const accentMat = new THREE.MeshStandardMaterial({
+        color: spec.accent,
+        emissive: spec.accent,
+        emissiveIntensity: 0.75,
+        roughness: 0.25,
+      });
+      this.skylineGlowMats.push(accentMat);
+
+      // Rooftop neon crown trim
+      const crown = new THREE.Mesh(new THREE.BoxGeometry(spec.w + 0.16, 0.28, spec.d + 0.16), accentMat);
+      crown.position.set(spec.x, spec.h - 0.35, spec.z);
+      skyline.add(crown);
+
+      // Vertical neon light rib on front facade
+      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.24, spec.h * 0.78, 0.16), accentMat);
+      rib.position.set(spec.x, spec.h * 0.5, spec.z + spec.d / 2 + 0.04);
+      skyline.add(rib);
+    }
+
+    this.group.add(skyline);
+  }
+
+  onEnvironment(phase: TimeOfDayPhase, _hour: number): void {
+    this.isDarkSky = phase === 'night' || phase === 'dusk';
+    const neonBoost = this.isDarkSky ? 1.55 : 0.42;
+    for (const m of this.lanternMats) m.emissiveIntensity = neonBoost;
+    for (const m of this.signMats) m.emissiveIntensity = this.isDarkSky ? 1.25 : 0.38;
+    for (const m of this.holoMats) m.emissiveIntensity = this.isDarkSky ? 1.45 : 0.55;
+    for (const m of this.skylineGlowMats) m.emissiveIntensity = this.isDarkSky ? 1.35 : 0.32;
+  }
+
+  update(dt: number, elapsed: number, snapshot: VillageWorldSnapshot): void {
+    if (this.monorailTrain) {
+      // Smoothly glide back and forth along the elevated skyline guideway
+      this.monorailTrain.position.x = 8 + Math.sin(elapsed * 0.22) * 48;
+    }
+    const packetCount = Object.keys(snapshot.activePackets).length;
+    const spireBoost = (this.isDarkSky ? 1.35 : 0.65) + Math.min(1.6, packetCount * 0.55);
+    if (this.spireCoreMat) {
+      this.spireCoreMat.emissiveIntensity = spireBoost + Math.sin(elapsed * 3.2) * 0.25;
+    }
+    this.spireRings.forEach((ring, idx) => {
+      ring.rotation.z = elapsed * (0.45 + idx * 0.22) * (idx % 2 === 0 ? 1 : -1);
+      ring.position.y = 3.2 + idx * 1.9 + Math.sin(elapsed * 1.6 + idx) * 0.1;
+    });
+
+    // Gentle rotation on Memory Vault holographic graph cluster
+    this.holoCluster.rotation.y += dt * 0.45;
+    this.holoCluster.position.y = 4.45 + Math.sin(elapsed * 1.8) * 0.14;
+
+    // Ramen stall steam wisps
+    for (const s of this.steamMeshes) {
+      const cycle = ((elapsed * 0.65 + s.offset) % 1 + 1) % 1;
+      s.mesh.position.y = 1.05 + cycle * 0.95;
+      const scale = 0.7 + cycle * 0.85;
+      s.mesh.scale.setScalar(scale);
+    }
+
+    // Approvals Holo-Beacon pulses bright amber when HITL approvals are pending
+    const hasPending = snapshot.pendingAgentIds.size > 0;
+    if (this.approvalRingMat && this.approvalRing && this.approvalOrb) {
+      if (hasPending) {
+        this.approvalRingMat.color.setHex(0xf59e0b);
+        this.approvalRingMat.emissive.setHex(0xf59e0b);
+        this.approvalRingMat.emissiveIntensity = 1.2 + Math.sin(elapsed * 5.0) * 0.6;
+        this.approvalOrb.position.y = 1.65 + Math.sin(elapsed * 3.8) * 0.16;
+        this.approvalOrb.rotation.y += dt * 2.2;
+      } else {
+        this.approvalRingMat.color.setHex(0x38bdf8);
+        this.approvalRingMat.emissive.setHex(0x0284c7);
+        this.approvalRingMat.emissiveIntensity = this.isDarkSky ? 0.55 : 0.2;
+        this.approvalOrb.position.y = 1.55;
+        this.approvalOrb.rotation.y += dt * 0.4;
+      }
+    }
+  }
+
+  dispose(): void {
+    for (const t of this.textures) t.dispose();
+    this.textures = [];
+    this.group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+        else obj.material.dispose();
+      }
+    });
+    this.group.clear();
+  }
+}

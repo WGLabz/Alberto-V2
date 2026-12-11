@@ -1,15 +1,26 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { Box, Eye, EyeOff, Pause, Play, RotateCcw, Sun, Volume2, VolumeX, Wrench } from 'lucide-vue-next';
+import { Box, Eye, EyeOff, Pause, Play, RotateCcw, Sparkles, Sun, Volume2, VolumeX, Wrench } from 'lucide-vue-next';
+import { useApi } from '@/composables/useApi';
 import { useUiStore } from '@/stores/ui';
 import { embedHiddenParts } from '@/embed/useEmbedOptions';
 import { useVillageWs, type ActivePacket, type VillageAgent } from '@/composables/useVillageWs';
-import type { HelperSummary, RaycastHit, SkyMode, VillageWorldSnapshot } from './types';
+import type {
+  CityClockState,
+  HelperSummary,
+  RaycastHit,
+  SkyMode,
+  SoulDirectorMode,
+  VillageWorldSnapshot,
+} from './types';
+import { resolveCityClock } from './engine/CityClock';
 import type { MinimapState, VillageEngine } from './engine/VillageEngine';
 
 const VISIBILITY_STORAGE_KEY = 'alberto_village_3d_visible_v1';
-const SKY_MODE_CYCLE: SkyMode[] = ['auto', 'day', 'dusk', 'night', 'dawn'];
+const DRAMATIC_SEASONS_KEY = 'alberto_village_dramatic_seasons_v1';
+const SKY_MODE_CYCLE: SkyMode[] = ['auto', 'day', 'dusk', 'night', 'dawn', 'realtime'];
+const SOUL_MODE_CYCLE: SoulDirectorMode[] = ['live', 'events_only', 'off'];
 
 const props = withDefaults(
   defineProps<{
@@ -31,12 +42,19 @@ const emit = defineEmits<{
 
 const router = useRouter();
 const ui = useUiStore();
+const { request } = useApi();
 const villageWs = useVillageWs();
 
 const canvasHost = ref<HTMLElement | null>(null);
 const show3D = ref<boolean>(localStorage.getItem(VISIBILITY_STORAGE_KEY) !== 'false');
 const paused = ref(false);
 const skyMode = ref<SkyMode>('auto');
+const dramaticSeasons = ref<boolean>(localStorage.getItem(DRAMATIC_SEASONS_KEY) === 'true');
+const soulMode = ref<SoulDirectorMode>('live');
+const cityClock = ref<CityClockState>(
+  resolveCityClock('auto', new Date(), { dramaticSeasons: dramaticSeasons.value }),
+);
+let hudClockTimer: ReturnType<typeof setInterval> | null = null;
 const webglError = ref<string | null>(null);
 const loading3D = ref(false);
 const hoverTooltip = ref<{ hit: RaycastHit; x: number; y: number } | null>(null);
@@ -45,10 +63,10 @@ const lastClickedAgentId = ref<string | null>(null);
 const soundEnabled = ref(false);
 const minimap = ref<MinimapState | null>(null);
 
-const MINIMAP_MIN_X = -52;
-const MINIMAP_MAX_X = 60;
-const MINIMAP_MIN_Z = -26;
-const MINIMAP_MAX_Z = 42;
+const MINIMAP_MIN_X = -68;
+const MINIMAP_MAX_X = 86;
+const MINIMAP_MIN_Z = -36;
+const MINIMAP_MAX_Z = 52;
 
 function mapX(x: number): number {
   return ((x - MINIMAP_MIN_X) / (MINIMAP_MAX_X - MINIMAP_MIN_X)) * 160;
@@ -97,14 +115,50 @@ function buildSnapshot(): VillageWorldSnapshot {
     pendingAgentIds: props.pendingAgentIds,
     activePackets: props.activePackets ?? {},
     lastHelperSpark: villageWs.lastHelperSpark.value,
+    soulIntents: villageWs.soulIntents.value,
     theme: ui.theme,
     skyMode: skyMode.value,
+    dramaticSeasons: dramaticSeasons.value,
   };
 }
 
 function cycleSkyMode() {
   const idx = SKY_MODE_CYCLE.indexOf(skyMode.value);
   skyMode.value = SKY_MODE_CYCLE[(idx + 1) % SKY_MODE_CYCLE.length];
+  cityClock.value = resolveCityClock(skyMode.value, new Date(), {
+    dramaticSeasons: dramaticSeasons.value,
+  });
+}
+
+function toggleDramaticSeasons() {
+  dramaticSeasons.value = !dramaticSeasons.value;
+  localStorage.setItem(DRAMATIC_SEASONS_KEY, String(dramaticSeasons.value));
+  cityClock.value = resolveCityClock(skyMode.value, new Date(), {
+    dramaticSeasons: dramaticSeasons.value,
+  });
+}
+
+async function fetchSoulDirectorMode() {
+  try {
+    const res = await request<{ mode: SoulDirectorMode }>('/api/v1/village/soul-director');
+    if (res?.mode) soulMode.value = res.mode;
+  } catch {
+    // Ignore when offline/unauthenticated
+  }
+}
+
+async function cycleSoulMode() {
+  const idx = SOUL_MODE_CYCLE.indexOf(soulMode.value);
+  const nextMode = SOUL_MODE_CYCLE[(idx + 1) % SOUL_MODE_CYCLE.length];
+  soulMode.value = nextMode;
+  try {
+    await request('/api/v1/village/soul-director', {
+      method: 'PUT',
+      body: JSON.stringify({ mode: nextMode }),
+    });
+  } catch {
+    // Revert silently if backend unavailable
+  }
 }
 
 function handleHitSelect(hit: RaycastHit) {
@@ -118,6 +172,8 @@ function handleHitSelect(hit: RaycastHit) {
     void router.push('/helpers');
   } else if (hit.type === 'office') {
     engine?.focusOffice();
+  } else if (hit.type === 'approvals') {
+    void router.push('/approvals');
   } else if (hit.id === 'minion-township') {
     engine?.focusMinions();
   } else if (hit.id === 'bot-colony') {
@@ -259,8 +315,10 @@ watch(
     () => props.pendingAgentIds,
     () => props.activePackets,
     () => villageWs.lastHelperSpark.value,
+    () => villageWs.soulIntents.value,
     () => ui.theme,
     () => skyMode.value,
+    () => dramaticSeasons.value,
   ],
   () => {
     engine?.syncSnapshot(buildSnapshot());
@@ -283,12 +341,22 @@ const statusCounts = computed(() => {
 });
 
 onMounted(() => {
+  void fetchSoulDirectorMode();
+  hudClockTimer = setInterval(() => {
+    cityClock.value = resolveCityClock(skyMode.value, new Date(), {
+      dramaticSeasons: dramaticSeasons.value,
+    });
+  }, 1000);
   if (show3D.value) {
     void mountEngine();
   }
 });
 
 onUnmounted(() => {
+  if (hudClockTimer) {
+    clearInterval(hudClockTimer);
+    hudClockTimer = null;
+  }
   teardownEngine();
 });
 
@@ -371,6 +439,12 @@ const embedHide = embedHiddenParts().join(' ');
     <div class="hud-badge mono" aria-hidden="true">
       <span class="hud-radar" :class="{ paused: !show3D || paused }" />
       <span>ALBERTO HQ · CYBER CITY</span>
+      <span class="muted">·</span>
+      <span
+        :title="`10-min seasonal cycle: ${cityClock.daylightMinutes}m day / ${cityClock.nightMinutes}m night`"
+      >
+        {{ cityClock.formattedTime }} · {{ cityClock.season.toUpperCase() }}
+      </span>
     </div>
 
     <!-- Top-Right Telemetry & On-Demand Controls -->
@@ -380,6 +454,29 @@ const embedHide = embedHiddenParts().join(' ');
       <span v-if="statusCounts.hitl" class="leg-item"><i class="leg-dot hitl" /> {{ statusCounts.hitl }} HITL</span>
       <span v-if="statusCounts.sleeping" class="leg-item"><i class="leg-dot offline" /> {{ statusCounts.sleeping }} sleeping</span>
       <span v-if="statusCounts.offline" class="leg-item"><i class="leg-dot offline" /> {{ statusCounts.offline }} offline</span>
+
+      <button
+        v-if="show3D && !webglError"
+        type="button"
+        class="hud-btn"
+        :class="{ primary: soulMode !== 'off' }"
+        :title="`SoulDirector LLM Mode: ${soulMode} (click to cycle Live / Events / Off)`"
+        @click="cycleSoulMode"
+      >
+        <Sparkles :size="12" />
+        <span>{{ soulMode === 'live' ? 'Soul: Live' : soulMode === 'events_only' ? 'Soul: Events' : 'Soul: Off' }}</span>
+      </button>
+
+      <button
+        v-if="show3D && !webglError"
+        type="button"
+        class="hud-btn"
+        :class="{ primary: dramaticSeasons }"
+        :title="`Seasonal daylight curve: ${cityClock.daylightMinutes}m day / ${cityClock.nightMinutes}m night (click to toggle Dramatic Seasons)`"
+        @click="toggleDramaticSeasons"
+      >
+        <span>{{ dramaticSeasons ? 'Seasons+' : 'Seasons' }}</span>
+      </button>
 
       <button
         v-if="show3D && !webglError"

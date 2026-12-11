@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import type { SkyMode, TimeOfDayPhase } from '../types';
+import type { SeasonKind, SkyMode, TimeOfDayPhase } from '../types';
+import { resolveCityClock, type CityClockOptions } from './CityClock';
 
 export interface EnvironmentColors {
   sky: number;
@@ -138,22 +139,48 @@ export const ENVIRONMENT_PALETTES: Record<TimeOfDayPhase, EnvironmentColors> = {
 export function resolveTimeOfDay(
   mode: SkyMode,
   now: Date = new Date(),
-): { phase: TimeOfDayPhase; hour: number } {
-  if (mode !== 'auto') {
-    const presetHours: Record<TimeOfDayPhase, number> = {
-      dawn: 6.5,
-      day: 13.0,
-      dusk: 18.25,
-      night: 22.5,
-    };
-    return { phase: mode, hour: presetHours[mode] };
-  }
+  options: CityClockOptions = {},
+): { phase: TimeOfDayPhase; hour: number; season: SeasonKind; formattedTime: string; daylightMinutes: number; nightMinutes: number } {
+  const c = resolveCityClock(mode, now, options);
+  return {
+    phase: c.phase,
+    hour: c.hour,
+    season: c.season,
+    formattedTime: c.formattedTime,
+    daylightMinutes: c.daylightMinutes,
+    nightMinutes: c.nightMinutes,
+  };
+}
 
-  const hour = now.getHours() + now.getMinutes() / 60;
-  if (hour >= 5.5 && hour < 8.0) return { phase: 'dawn', hour };
-  if (hour >= 8.0 && hour < 17.0) return { phase: 'day', hour };
-  if (hour >= 17.0 && hour < 19.5) return { phase: 'dusk', hour };
-  return { phase: 'night', hour };
+export function getSeasonalPalette(
+  phase: TimeOfDayPhase,
+  season: SeasonKind,
+): EnvironmentColors {
+  const base = ENVIRONMENT_PALETTES[phase];
+  if (season === 'summer') return base;
+  if (season === 'spring') {
+    return {
+      ...base,
+      treeColor: phase === 'night' ? 0x26544a : 0x3da86e,
+      ground: phase === 'day' ? 0x5bb362 : base.ground,
+    };
+  }
+  if (season === 'autumn') {
+    return {
+      ...base,
+      treeColor: phase === 'night' ? 0x4d3324 : 0xc26d2d,
+      ground: phase === 'day' ? 0x6b8e4e : base.ground,
+      fog: phase === 'dusk' ? 0x4a2f3e : base.fog,
+    };
+  }
+  // winter — crisp frosty tones + slightly warmer glowing windows
+  return {
+    ...base,
+    treeColor: phase === 'night' ? 0x1e3a4c : 0x3b6e78,
+    ground: phase === 'day' ? 0x9cb4c2 : phase === 'night' ? 0x1b2c3d : 0x5c7585,
+    groundRim: phase === 'day' ? 0x7b95a6 : base.groundRim,
+    windowOnIntensity: base.windowOnIntensity + 0.18,
+  };
 }
 
 export function sunPositionForHour(hour: number): THREE.Vector3 {
