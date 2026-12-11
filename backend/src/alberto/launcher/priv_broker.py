@@ -128,7 +128,7 @@ def _prepare_bot_dir(data_dir: Path, agent_id: str, uid: int, gid: int) -> Path:
     bot_dir.mkdir(parents=True, exist_ok=True)
     if _is_posix_root():
         _posix_chown(bot_dir, uid, gid)
-        os.chmod(bot_dir, 0o700)
+        os.chmod(bot_dir, 0o2770)  # noqa: S103  # worker + Hub group only, zero world access
         for child in bot_dir.iterdir():
             try:
                 _posix_chown(child, uid, gid)
@@ -393,7 +393,7 @@ def run_container_supervisor(hub_cmd: list[str] | None = None) -> int:
     if _is_posix_root():
         hub_kwargs["user"] = policy.control_uid
         hub_kwargs["group"] = policy.control_gid
-        hub_kwargs["extra_groups"] = []
+        hub_kwargs["extra_groups"] = [policy.memory_gid, policy.worker_gid]
 
     hub_proc = subprocess.Popen(cmd, **hub_kwargs)  # noqa: S603
 

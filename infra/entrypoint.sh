@@ -43,12 +43,13 @@ chmod 0700 "${DATA_ROOT}/control" "${DATA_ROOT}/files" "${DATA_ROOT}/backups"
 chmod 0750 "${DATA_ROOT}/helpers"
 find "${DATA_ROOT}/control" -maxdepth 1 -type f \( -name '*.db' -o -name 'master.key' \) -exec chmod 0600 {} +
 
-# 1002 butler-memory: Memory Agent root (0700; agent creates subdirs inside)
-chown -R butler-memory:butler-memory "${DATA_ROOT}/memory"
-chmod 0700 "${DATA_ROOT}/memory"
+# 1001:1002 Hub + Memory Agent shared boundary (2770: zero access for 1003 specialist workers)
+chown -R butler-control:butler-memory "${DATA_ROOT}/memory"
+chmod 2770 "${DATA_ROOT}/memory"
 
-# Bot workspaces: parent 0755 for traversal; each existing bot subdir 0700 by UID
-chown root:root "${DATA_ROOT}/bots"
+# Bot workspaces: Hub (1001) owns parent (0755 for traversal); each bot subdir 2770
+# (owned by its worker UID/GID; Hub shares group via extra_groups; other UIDs blocked)
+chown butler-control:butler-control "${DATA_ROOT}/bots"
 chmod 0755 "${DATA_ROOT}/bots"
 for bot_dir in "${DATA_ROOT}/bots"/*; do
   [ -d "${bot_dir}" ] || continue
@@ -57,7 +58,7 @@ for bot_dir in "${DATA_ROOT}/bots"/*; do
   else
     chown -R butler-worker:butler-worker "${bot_dir}"
   fi
-  chmod 0700 "${bot_dir}"
+  chmod 2770 "${bot_dir}"
 done
 
 # Exec minimal root-owned PrivilegeBroker; it spawns "$@" (alberto.hub) dropped to UID 1001

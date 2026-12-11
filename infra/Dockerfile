@@ -3,6 +3,9 @@
 # Build context: repository root (invoked via infra/docker-compose.yml)
 # ==============================================================================
 
+# --- Stage 0: Official multi-arch Deno binary for zero-permission JS Helpers ---
+FROM denoland/deno:bin AS deno-bin
+
 # --- Stage 1: Build Thin Web App Static Bundle (ui/) ---
 FROM node:22-alpine AS ui-builder
 WORKDIR /build/ui
@@ -49,8 +52,10 @@ RUN pip install --no-cache-dir --upgrade pip \
  && pip install --no-cache-dir -r requirements.txt \
  && if [ "$INSTALL_BROWSER" = "true" ]; then pip install --no-cache-dir "playwright>=1.50.0" && playwright install --with-deps chromium; fi
 
-# Copy backend package, migrations, MCP servers, static UI bundle & volume entrypoint
+# Copy backend package, migrations, MCP servers, Deno binary, static UI bundle & volume entrypoint
+COPY --from=deno-bin /deno /usr/local/bin/deno
 COPY backend/ ./
+RUN chown -R butler-control:butler-control /app/backend/src/alberto/agents
 COPY --from=ui-builder /build/ui/dist /app/ui/dist
 COPY infra/entrypoint.sh /usr/local/bin/alberto-entrypoint.sh
 RUN chmod +x /usr/local/bin/alberto-entrypoint.sh
