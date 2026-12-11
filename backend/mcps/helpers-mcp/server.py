@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+import httpx
 from mcp.server.mcpserver import MCPServer
 from mcp.types import ToolAnnotations
 
@@ -20,15 +21,27 @@ def build_helpers_mcp_server(
     data_dir: Path,
     *,
     runner: JSHelperRunner | None = None,
+    hub_url: str | None = None,
+    hub_token: str | None = None,
 ) -> MCPServer:
-    """Create an MCPServer exposing list_helpers and run_helper over registry.db."""
+    """Create an MCPServer exposing list_helpers and run_helper (via Hub HTTP or local DB)."""
     cfg = Settings(data_dir=data_dir)
     js_runner = runner or JSHelperRunner()
+    eff_hub_url = (hub_url or os.environ.get("ALBERTO_HUB_URL", "")).strip().rstrip("/")
+    eff_hub_token = (hub_token or os.environ.get("ALBERTO_HUB_TOKEN", "")).strip()
+    use_hub = bool(eff_hub_url and eff_hub_token)
+    hub_headers = {"Authorization": f"Bearer {eff_hub_token}"} if eff_hub_token else {}
     server = MCPServer("helpers-mcp")
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False))
     async def list_helpers_tool() -> str:
         """List available deterministic JS helpers (id, name, summary, input_schema)."""
+        if use_hub:
+            async with httpx.AsyncClient(timeout=10.0) as cli:
+                resp = await cli.get(f"{eff_hub_url}/internal/helpers", headers=hub_headers)
+                resp.raise_for_status()
+                return json.dumps(resp.json())
+
         rows = await list_helpers(settings=cfg)
         catalog = [
             {
@@ -45,17 +58,6 @@ def build_helpers_mcp_server(
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False))
     async def run_helper(helper_id: str, input_json: str = "{}") -> str:
         """Run a registered deterministic JS helper in a zero-permission Deno sandbox."""
-        helper = await get_helper(helper_id, settings=cfg)
-        if helper is None:
-            return json.dumps(
-                {
-                    "ok": False,
-                    "helper_id": helper_id,
-                    "output": None,
-                    "duration_ms": 0.0,
-                    "error": f"Helper not found: {helper_id}",
-                }
-            )
         try:
             payload: Any = json.loads(input_json) if input_json.strip() else {}
             if not isinstance(payload, dict):
@@ -68,6 +70,28 @@ def build_helpers_mcp_server(
                     "output": None,
                     "duration_ms": 0.0,
                     "error": f"Invalid input_json: {exc}",
+                }
+            )
+
+        if use_hub:
+            async with httpx.AsyncClient(timeout=15.0) as cli:
+                resp = await cli.post(
+                    f"{eff_hub_url}/internal/helpers/{helper_id}/run",
+                    headers=hub_headers,
+                    json=payload,
+                )
+                resp.raise_for_status()
+                return json.dumps(resp.json())
+
+        helper = await get_helper(helper_id, settings=cfg)
+        if helper is None:
+            return json.dumps(
+                {
+                    "ok": False,
+                    "helper_id": helper_id,
+                    "output": None,
+                    "duration_ms": 0.0,
+                    "error": f"Helper not found: {helper_id}",
                 }
             )
 

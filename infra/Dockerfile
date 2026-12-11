@@ -20,7 +20,6 @@ FROM python:3.12-slim-bookworm AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PYTHONPATH=/app/backend/src \
     ALBERTO_ENV=production \
     ALBERTO_HOST=0.0.0.0 \
     ALBERTO_PORT=8000 \
@@ -55,7 +54,8 @@ RUN pip install --no-cache-dir --upgrade pip \
 # Copy backend package, migrations, MCP servers, Deno binary, static UI bundle & volume entrypoint
 COPY --from=deno-bin /deno /usr/local/bin/deno
 COPY backend/ ./
-RUN chown -R butler-control:butler-control /app/backend/src/alberto/agents
+RUN pip install --no-cache-dir --no-deps -e . \
+ && chown -R butler-control:butler-control /app/backend/src/alberto/agents
 COPY --from=ui-builder /build/ui/dist /app/ui/dist
 COPY infra/entrypoint.sh /usr/local/bin/alberto-entrypoint.sh
 RUN chmod +x /usr/local/bin/alberto-entrypoint.sh

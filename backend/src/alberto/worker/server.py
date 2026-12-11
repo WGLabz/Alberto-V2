@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import hmac
-import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -328,17 +327,16 @@ def create_worker_app(
 
                     effective_servers = []
                     for srv in bundle.mcp_servers:
-                        if srv.server_id == "memory-mcp" and hub_token:
-                            merged_env = dict(get_default_environment())
-                            if os.environ.get("PYTHONPATH"):
-                                merged_env["PYTHONPATH"] = os.environ["PYTHONPATH"]
-                            merged_env.update(srv.env)
+                        merged_env = dict(get_default_environment())
+                        merged_env.update(srv.env)
+                        if (
+                            srv.server_id in ("memory-mcp", "admin-mcp", "helpers-mcp")
+                            and hub_token
+                        ):
                             merged_env["ALBERTO_HUB_TOKEN"] = hub_token
                             if bundle.hub_url:
                                 merged_env["ALBERTO_HUB_URL"] = bundle.hub_url
-                            effective_servers.append(srv.model_copy(update={"env": merged_env}))
-                        else:
-                            effective_servers.append(srv)
+                        effective_servers.append(srv.model_copy(update={"env": merged_env}))
                     mcp_mgr = MCPClientManager(
                         effective_servers,
                         bundle.tool_permissions,

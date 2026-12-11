@@ -32,6 +32,9 @@ from alberto.events.bridge import EventBridge, verify_webhook_signature
 from alberto.hub.event_bus import AgentEventBus, TopicPermissionError
 from alberto.hub.mesh import MeshHub, RegisteredWorker, StarTopologyViolationError
 from alberto.stores.registry import (
+    get_helper as repo_get_helper,
+)
+from alberto.stores.registry import (
     list_agents as repo_list_agents,
 )
 from alberto.stores.registry import (
@@ -534,5 +537,57 @@ def create_internal_router(
             "memory": memory_cfg,
             "runtime": runtime_cfg,
         }
+
+    @router.get("/helpers")
+    async def internal_list_helpers(
+        _caller: RegisteredWorker = Depends(_require_worker),  # noqa: B008
+    ) -> dict[str, Any]:
+        """List registered JS helpers via Hub (avoids worker UID reading registry.db)."""
+        rows = await repo_list_helpers(settings=settings)
+        catalog = [
+            {
+                "id": h["id"],
+                "name": h["name"],
+                "summary": h["summary"],
+                "builtin": h["builtin"],
+                "input_schema": h["input_schema"],
+            }
+            for h in rows
+        ]
+        return {
+            "helpers": catalog,
+            "deno_available": bool(js_runner.is_available) if js_runner is not None else False,
+        }
+
+    @router.post("/helpers/{helper_id}/run")
+    async def internal_run_helper(
+        helper_id: str,
+        payload: dict[str, Any],
+        _caller: RegisteredWorker = Depends(_require_worker),  # noqa: B008
+    ) -> dict[str, Any]:
+        """Run a deterministic JS helper via Hub zero-permission Deno sandbox."""
+        helper = await repo_get_helper(helper_id, settings=settings)
+        if helper is None:
+            return {
+                "ok": False,
+                "helper_id": helper_id,
+                "output": None,
+                "duration_ms": 0.0,
+                "error": f"Helper not found: {helper_id}",
+            }
+        if js_runner is None:
+            return {
+                "ok": False,
+                "helper_id": helper_id,
+                "output": None,
+                "duration_ms": 0.0,
+                "error": "JS helper runner not configured on Hub",
+            }
+        res = await js_runner.execute(
+            helper_id=helper_id,
+            code_source=helper["code_source"],
+            payload=payload,
+        )
+        return dict(res.model_dump(mode="json"))
 
     return router
