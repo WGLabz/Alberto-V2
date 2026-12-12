@@ -35,9 +35,29 @@ withDefaults(
   border-radius: var(--radius-full);
   background: currentColor;
 }
-.tone-online { color: var(--status-online); border-color: var(--status-online); }
-.tone-working { color: var(--status-working); border-color: var(--status-working); }
-.tone-approval { color: var(--status-approval); border-color: var(--status-approval); }
-.tone-offline { color: var(--status-offline); border-color: var(--status-offline); }
-.tone-danger { color: var(--status-danger); border-color: var(--status-danger); }
+.tone-online {
+  color: var(--status-online);
+  border-color: color-mix(in srgb, var(--status-online) 32%, transparent);
+  background: color-mix(in srgb, var(--status-online) 12%, transparent);
+}
+.tone-working {
+  color: var(--status-working);
+  border-color: color-mix(in srgb, var(--status-working) 32%, transparent);
+  background: color-mix(in srgb, var(--status-working) 12%, transparent);
+}
+.tone-approval {
+  color: var(--status-approval);
+  border-color: color-mix(in srgb, var(--status-approval) 36%, transparent);
+  background: color-mix(in srgb, var(--status-approval) 14%, transparent);
+}
+.tone-offline {
+  color: var(--status-offline);
+  border-color: var(--border-subtle);
+  background: var(--bg-elevated);
+}
+.tone-danger {
+  color: var(--status-danger);
+  border-color: color-mix(in srgb, var(--status-danger) 36%, transparent);
+  background: color-mix(in srgb, var(--status-danger) 12%, transparent);
+}
 </style>

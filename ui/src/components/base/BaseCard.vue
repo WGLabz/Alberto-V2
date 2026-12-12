@@ -31,10 +31,12 @@ withDefaults(
 }
 .base-card.interactive {
   cursor: pointer;
-  transition: border-color var(--transition-fast), transform var(--transition-fast);
+  transition: border-color var(--transition-fast), transform var(--transition-fast), box-shadow var(--transition-fast);
 }
 .base-card.interactive:hover {
   border-color: var(--accent-primary);
+  box-shadow: var(--shadow-md);
+  transform: translateY(-1px);
 }
 .p-sm { padding: var(--space-2); }
 .p-md { padding: var(--space-3); }

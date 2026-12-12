@@ -39,8 +39,11 @@ withDefaults(
   border: 1px solid transparent;
   font-weight: 500;
   cursor: pointer;
-  transition: background var(--transition-fast), border-color var(--transition-fast), opacity var(--transition-fast);
+  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast), transform var(--transition-fast), opacity var(--transition-fast);
   white-space: nowrap;
+}
+.base-btn:active:not(:disabled) {
+  transform: scale(0.985);
 }
 .base-btn:disabled {
   opacity: 0.5;
