@@ -18,21 +18,24 @@
 
 ### 2.1 Color & Surface Tokens (WCAG AA `>= 4.5:1` Text Contrast)
 
-| Token (`CSS` / Flutter Key) | Dark Default | Light Mode (`[data-theme="light"]`) | Usage |
+| Token (`CSS` / Flutter Key) | Dark Espresso Default | Light Paper (`[data-theme="light"]`) | Usage |
 |---|---|---|---|
-| `--bg-canvas` | `#0E1116` | `#F6F8FA` | App viewport & Village backdrop |
-| `--bg-surface` | `#161B22` | `#FFFFFF` | Cards, sidebar, chat bubbles |
-| `--bg-elevated` | `#1F2630` | `#F0F3F6` | Drawers, modals, hover states, dropdowns |
-| `--border-subtle` | `#2B3440` | `#D8DEE4` | 1px dividers, card outlines, input borders |
-| `--text-primary` | `#E6EDF3` | `#1F2328` | Headings, body copy, primary labels |
-| `--text-secondary` | `#8B949E` | `#59636E` | Timestamps, metadata, helper captions |
-| `--accent-primary` | `#4F8CFF` | `#2563EB` | Primary CTA, active nav, Master star-road pulse |
-| `--accent-primary-hover` | `#6BA0FF` | `#1D4ED8` | Hover/pressed state |
-| `--status-online` | `#2EA043` | `#1A7F37` | Bot `online`, healthy integration, synced memory |
-| `--status-working` | `#38BDF8` | `#0284C7` | Bot `working`, streaming SSE, packet in flight |
-| `--status-approval` | `#F59E0B` | `#D97706` | `input_required` amber `!` badge, conflict warning |
-| `--status-offline` | `#6E7681` | `#8C959F` | Bot `offline` (`zzz`), dormant/unconfigured |
-| `--status-danger` | `#F85149` | `#CF222E` | Destructive tools, Deny button, error banners |
+| `--bg-canvas` | `#161412` | `#FAF8F5` | App viewport & Village backdrop |
+| `--bg-surface` | `#1E1B18` | `#FFFFFF` | Cards, sidebar, chat bubbles |
+| `--bg-elevated` | `#282420` | `#F3EFEA` | Drawers, modals, hover states, dropdowns |
+| `--border-subtle` | `#36312C` | `#E6DFD6` | 1px dividers, card outlines, input borders |
+| `--border-strong` | `#49423B` | `#D4C9BC` | Hover borders, scrollbar thumbs |
+| `--text-primary` | `#F2EDE7` | `#231F1D` | Headings, body copy, primary labels |
+| `--text-secondary` | `#A49B91` | `#6E655D` | Timestamps, metadata, helper captions |
+| `--accent-primary` | `#D97757` | `#C45B38` | Primary CTA, active nav, Master star-road pulse |
+| `--accent-primary-hover` | `#E38A6C` | `#A8492A` | Hover/pressed state |
+| `--status-online` | `#5FA878` | `#2F7A4D` | Bot `online`, healthy integration, synced memory |
+| `--status-working` | `#6BA4D9` | `#2B6CB0` | Bot `working`, streaming SSE, packet in flight |
+| `--status-approval` | `#E5A93B` | `#C27803` | `input_required` amber `!` badge, conflict warning |
+| `--status-offline` | `#7E766E` | `#8C8278` | Bot `offline` (`zzz`), dormant/unconfigured |
+| `--status-danger` | `#E06C65` | `#C53030` | Destructive tools, Deny button, error banners |
+| `--text-on-accent` | `#FFFFFF` | `#FFFFFF` | Text on primary/danger solid buttons |
+| `--text-on-approval` | `#1A1408` | `#1A1408` | High-contrast text on amber approval badges |
 
 ### 2.2 Typography, Spacing, Radii & Motion Tokens
 
