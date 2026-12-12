@@ -27,7 +27,8 @@ from alberto.launcher.priv_broker import BrokerProcessHandle, broker_rpc
 from alberto.models.domain.llm import LLMEndpointConfig, LLMProviderType, ModelRuntimeSpec
 from alberto.models.domain.mcp import MCPServerConfig, ToolPermission
 from alberto.models.domain.worker import AgentRole, WorkerBootBundle, WorkerRuntimeType
-from alberto.provisioning.catalog import resolve_secret_placeholders
+from alberto.provisioning.catalog import get_provider_preset, resolve_secret_placeholders
+from alberto.provisioning.oauth import OAuth2PKCEService, OAuthProviderEndpoints
 from alberto.provisioning.prompts import assemble_three_layer_prompt
 from alberto.stores.control import upsert_worker_instance
 from alberto.stores.registry import fetch_agent_boot_records
@@ -307,6 +308,39 @@ class WorkerLauncher:
                     scoped_secrets = await self._vault.get_owner_secrets(
                         "integration_instance", str(int_id)
                     )
+                    if scoped_secrets.get("OAUTH_REFRESH_TOKEN"):
+                        preset = get_provider_preset(str(int_row.get("provider_id") or ""))
+                        if preset and preset.oauth_token_url:
+                            cid = (
+                                str(cfg_data.get("env", {}).get("OAUTH_CLIENT_ID") or "").strip()
+                                or os.environ.get("ALBERTO_GOOGLE_OAUTH_CLIENT_ID", "").strip()
+                            )
+                            csec = (
+                                str(scoped_secrets.get("OAUTH_CLIENT_SECRET") or "").strip()
+                                or os.environ.get("ALBERTO_GOOGLE_OAUTH_CLIENT_SECRET", "").strip()
+                            )
+                            if cid:
+                                try:
+                                    oauth_svc = OAuth2PKCEService(self._vault)
+                                    fresh_token = await oauth_svc.rotate_refresh_token(
+                                        provider=OAuthProviderEndpoints(
+                                            provider_id=preset.provider_id,
+                                            authorize_url=preset.oauth_authorize_url or "",
+                                            token_url=preset.oauth_token_url,
+                                            client_id=cid,
+                                            scopes=tuple(preset.oauth_scopes),
+                                            client_secret=csec,
+                                        ),
+                                        integration_instance_id=str(int_id),
+                                    )
+                                    scoped_secrets["OAUTH_ACCESS_TOKEN"] = fresh_token
+                                except Exception as exc:
+                                    log.warning(
+                                        "oauth_auto_refresh_failed",
+                                        agent_id=agent_id,
+                                        integration_instance_id=str(int_id),
+                                        error=str(exc),
+                                    )
                     base_cfg = MCPServerConfig.model_validate(cfg_data)
                     mcp_servers.append(resolve_secret_placeholders(base_cfg, scoped_secrets))
             if records["tool_permissions"] is not None:

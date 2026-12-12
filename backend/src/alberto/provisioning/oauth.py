@@ -27,6 +27,7 @@ class OAuthProviderEndpoints:
     token_url: str
     client_id: str
     scopes: tuple[str, ...]
+    client_secret: str = ""
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,7 @@ class PendingPKCEState:
     integration_instance_id: str
     redirect_uri: str
     expires_monotonic: float
+    provider: OAuthProviderEndpoints | None = None
 
 
 class OAuth2PKCEService:
@@ -75,6 +77,7 @@ class OAuth2PKCEService:
             integration_instance_id=integration_instance_id,
             redirect_uri=redirect_uri,
             expires_monotonic=time.monotonic() + self._state_ttl_sec,
+            provider=provider,
         )
         query = urlencode(
             {
@@ -86,6 +89,7 @@ class OAuth2PKCEService:
                 "code_challenge": challenge,
                 "code_challenge_method": "S256",
                 "access_type": "offline",
+                "prompt": "consent",
             }
         )
         return f"{provider.authorize_url}?{query}", state
@@ -93,7 +97,7 @@ class OAuth2PKCEService:
     async def exchange_code(
         self,
         *,
-        provider: OAuthProviderEndpoints,
+        provider: OAuthProviderEndpoints | None = None,
         state: str,
         code: str,
     ) -> dict[str, Any]:
@@ -101,18 +105,24 @@ class OAuth2PKCEService:
         pending = self._pending.pop(state, None)
         if pending is None or time.monotonic() > pending.expires_monotonic:
             raise OAuthStateError("OAuth state is invalid, expired, or already used")
+        resolved_provider = provider or pending.provider
+        if resolved_provider is None:
+            raise OAuthStateError("OAuth provider endpoints missing for state")
 
         form = {
             "grant_type": "authorization_code",
-            "client_id": provider.client_id,
+            "client_id": resolved_provider.client_id,
             "code": code,
             "redirect_uri": pending.redirect_uri,
             "code_verifier": pending.code_verifier,
         }
-        token_data = await self._post_token(provider.token_url, form)
+        if resolved_provider.client_secret:
+            form["client_secret"] = resolved_provider.client_secret
+        token_data = await self._post_token(resolved_provider.token_url, form)
         await self._store_tokens(pending.integration_instance_id, token_data)
         return {
             "integration_instance_id": pending.integration_instance_id,
+            "provider_id": resolved_provider.provider_id,
             "scope": token_data.get("scope", ""),
             "expires_in": int(token_data.get("expires_in", 3600)),
         }
@@ -134,6 +144,8 @@ class OAuth2PKCEService:
             "client_id": provider.client_id,
             "refresh_token": refresh_tok,
         }
+        if provider.client_secret:
+            form["client_secret"] = provider.client_secret
         token_data = await self._post_token(provider.token_url, form)
         await self._store_tokens(integration_instance_id, token_data)
         return str(token_data["access_token"])

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sys
 from collections.abc import Mapping
 
 from alberto.models.domain.mcp import MCPServerConfig
@@ -26,9 +27,16 @@ BUILTIN_PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
         optional=False,
         default_display_label="Personal Calendar",
         default_transport="http",
-        default_url="http://127.0.0.1:8102/mcp",
+        default_url="https://calendarmcp.googleapis.com/mcp/v1",
         default_headers={"Authorization": "Bearer ${OAUTH_ACCESS_TOKEN}"},
         config_fields=[
+            ProviderFieldSpec(
+                key="OAUTH_CLIENT_ID",
+                label="Google OAuth Client ID",
+                placeholder="1234567890-abc.apps.googleusercontent.com",
+                required=False,
+                help_text="From Google Cloud Console (Web App OAuth Client; redirect URI: http://localhost:8000/api/v1/oauth/callback).",
+            ),
             ProviderFieldSpec(
                 key="CALENDAR_ID",
                 label="Default Calendar ID",
@@ -39,12 +47,20 @@ BUILTIN_PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
         ],
         secret_fields=[
             ProviderFieldSpec(
+                key="OAUTH_CLIENT_SECRET",
+                label="Google OAuth Client Secret",
+                placeholder="GOCSPX-...",
+                required=False,
+                secret=True,
+                help_text="Stored encrypted in vault.db; required for Google Web OAuth token exchange.",
+            ),
+            ProviderFieldSpec(
                 key="OAUTH_ACCESS_TOKEN",
                 label="OAuth Access Token",
                 placeholder="ya29....",
                 required=False,
                 secret=True,
-                help_text="Stored encrypted in vault.db; populated by OAuth PKCE or manual token.",
+                help_text="Populated automatically by Sign in with Google (or paste manually).",
             ),
             ProviderFieldSpec(
                 key="OAUTH_REFRESH_TOKEN",
@@ -61,7 +77,8 @@ BUILTIN_PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
             "https://www.googleapis.com/auth/calendar.events",
         ],
         setup_hint=(
-            "Point to your Google Calendar MCP endpoint; add separate instances for Personal/Work."
+            "Uses Google's official free remote Calendar MCP (calendarmcp.googleapis.com/mcp/v1). "
+            "Enable Google Calendar API in Google Cloud Console and add separate instances for Personal/Work."
         ),
     ),
     ProviderPreset(
@@ -77,9 +94,16 @@ BUILTIN_PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
         optional=False,
         default_display_label="Personal Gmail",
         default_transport="http",
-        default_url="http://127.0.0.1:8103/mcp",
+        default_url="https://gmailmcp.googleapis.com/mcp/v1",
         default_headers={"Authorization": "Bearer ${OAUTH_ACCESS_TOKEN}"},
         config_fields=[
+            ProviderFieldSpec(
+                key="OAUTH_CLIENT_ID",
+                label="Google OAuth Client ID",
+                placeholder="1234567890-abc.apps.googleusercontent.com",
+                required=False,
+                help_text="Leave blank if ALBERTO_GOOGLE_OAUTH_CLIENT_ID is set in .env.",
+            ),
             ProviderFieldSpec(
                 key="ACCOUNT_EMAIL",
                 label="Account Email",
@@ -90,12 +114,20 @@ BUILTIN_PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
         ],
         secret_fields=[
             ProviderFieldSpec(
+                key="OAUTH_CLIENT_SECRET",
+                label="Google OAuth Client Secret",
+                placeholder="GOCSPX-...",
+                required=False,
+                secret=True,
+                help_text="Leave blank if ALBERTO_GOOGLE_OAUTH_CLIENT_SECRET is set in .env.",
+            ),
+            ProviderFieldSpec(
                 key="OAUTH_ACCESS_TOKEN",
                 label="OAuth Access Token",
                 placeholder="ya29....",
                 required=False,
                 secret=True,
-                help_text="Stored encrypted in vault.db; never saved in registry.db.",
+                help_text="Populated automatically by Sign in with Google (or paste manually).",
             ),
             ProviderFieldSpec(
                 key="OAUTH_REFRESH_TOKEN",
@@ -112,7 +144,97 @@ BUILTIN_PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
             "https://www.googleapis.com/auth/gmail.compose",
         ],
         setup_hint=(
-            "Runs in untrusted_input zone (shell/host FS disabled); connect multiple accounts."
+            "Uses Google's official remote Gmail MCP (gmailmcp.googleapis.com/mcp/v1). "
+            "Enable Gmail MCP in Google Cloud Console; runs in untrusted_input zone."
+        ),
+    ),
+    ProviderPreset(
+        provider_id="google_drive",
+        name="Google Drive",
+        description=(
+            "Search, read, and organize files and folders in Google Drive via official Drive MCP."
+        ),
+        icon="folder",
+        category="utility",
+        trust_zone="trusted_local",
+        auth_method="oauth2_pkce",
+        optional=True,
+        default_display_label="Personal Drive",
+        default_transport="http",
+        default_url="https://drivemcp.googleapis.com/mcp/v1",
+        default_headers={"Authorization": "Bearer ${OAUTH_ACCESS_TOKEN}"},
+        config_fields=[
+            ProviderFieldSpec(
+                key="OAUTH_CLIENT_ID",
+                label="Google OAuth Client ID",
+                placeholder="1234567890-abc.apps.googleusercontent.com",
+                required=False,
+                help_text="Leave blank if ALBERTO_GOOGLE_OAUTH_CLIENT_ID is set in .env.",
+            ),
+        ],
+        secret_fields=[
+            ProviderFieldSpec(
+                key="OAUTH_CLIENT_SECRET",
+                label="Google OAuth Client Secret",
+                placeholder="GOCSPX-...",
+                required=False,
+                secret=True,
+                help_text="Leave blank if ALBERTO_GOOGLE_OAUTH_CLIENT_SECRET is set in .env.",
+            ),
+            ProviderFieldSpec(
+                key="OAUTH_ACCESS_TOKEN",
+                label="OAuth Access Token",
+                placeholder="ya29....",
+                required=False,
+                secret=True,
+                help_text="Populated automatically by Sign in with Google (or paste manually).",
+            ),
+            ProviderFieldSpec(
+                key="OAUTH_REFRESH_TOKEN",
+                label="OAuth Refresh Token",
+                placeholder="1//...",
+                required=False,
+                secret=True,
+            ),
+        ],
+        oauth_authorize_url="https://accounts.google.com/o/oauth2/v2/auth",
+        oauth_token_url="https://oauth2.googleapis.com/token",  # noqa: S106
+        oauth_scopes=[
+            "https://www.googleapis.com/auth/drive.readonly",
+            "https://www.googleapis.com/auth/drive.file",
+        ],
+        setup_hint=(
+            "Uses Google's official remote Google Drive MCP (drivemcp.googleapis.com/mcp/v1). "
+            "Enable Google Drive MCP in Google Cloud Console."
+        ),
+    ),
+    ProviderPreset(
+        provider_id="openrouteservice",
+        name="OpenRouteService (Maps & Routes)",
+        description=(
+            "Free OpenStreetMap routing, distances, travel time estimates, and geocoding (2,000 req/day, no credit card)."
+        ),
+        icon="map-pin",
+        category="utility",
+        trust_zone="trusted_local",
+        auth_method="api_key",
+        optional=True,
+        default_display_label="Maps & Routes",
+        default_transport="stdio",
+        default_command=sys.executable,
+        default_args=["-m", "alberto.mcps.openrouteservice_mcp"],
+        secret_fields=[
+            ProviderFieldSpec(
+                key="ORS_API_KEY",
+                label="OpenRouteService API Key",
+                placeholder="eyJvcmciOiI1YjNjZTM1OTc4NTExMTAwMDFjZjYyNDgi...",
+                required=True,
+                secret=True,
+                help_text="Get a free API key at openrouteservice.org (no credit card required).",
+            ),
+        ],
+        setup_hint=(
+            "Runs a built-in zero-config local MCP server calling OpenRouteService (2,000 free requests/day)."
         ),
     ),
     ProviderPreset(

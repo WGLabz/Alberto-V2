@@ -40,6 +40,7 @@ from alberto.api.v1.scouts import create_scouts_v1_router
 from alberto.api.v1.souls import create_souls_v1_router
 from alberto.api.v1.idempotency import IdempotencyMiddleware
 from alberto.api.v1.memory import create_memory_v1_router
+from alberto.api.v1.oauth import create_oauth_router
 from alberto.api.v1.village_ws import VillageEventBus, create_village_ws_router
 from alberto.channels.telegram import TelegramAdapter, TelegramPollingRunner
 from alberto.core.config import Settings, get_settings
@@ -794,6 +795,13 @@ def create_hub_app(
             auth=auth,
             push=push_service,
             http_client=http_client,
+        )
+    )
+    app.include_router(
+        create_oauth_router(
+            settings=cfg,
+            auth=auth,
+            vault=vault,
         )
     )
     app.include_router(
