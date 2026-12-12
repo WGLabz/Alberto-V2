@@ -389,3 +389,260 @@ async def list_enabled_event_rules(db: Path, source: str) -> list[dict[str, Any]
             "SELECT * FROM event_rules WHERE source = ? AND enabled = 1", (source,)
         ) as cur:
             return [dict(r) for r in await cur.fetchall()]
+
+
+# --- Scouts & Scout Runs ---
+
+
+async def insert_scout(
+    db: Path,
+    *,
+    scout_id: str,
+    name: str,
+    schedule_job_id: str,
+    target_integration_bot_id: str,
+    fetch_prompt: str = "",
+    diff_only: bool = True,
+    quiet_hours_json: str | None = None,
+    enabled: bool = True,
+    owner_user_id: str | None = None,
+    visibility: str = "shared",
+) -> dict[str, Any]:
+    async with open_sqlite(db) as conn:
+        await conn.execute("BEGIN IMMEDIATE;")
+        try:
+            await conn.execute(
+                """
+                INSERT INTO scouts(
+                    id, name, schedule_job_id, target_integration_bot_id,
+                    fetch_prompt, diff_only, quiet_hours_json, enabled,
+                    owner_user_id, visibility
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    scout_id,
+                    name,
+                    schedule_job_id,
+                    target_integration_bot_id,
+                    fetch_prompt,
+                    1 if diff_only else 0,
+                    quiet_hours_json,
+                    1 if enabled else 0,
+                    owner_user_id,
+                    visibility,
+                ),
+            )
+            await conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                await conn.execute("ROLLBACK;")
+            raise
+        async with conn.execute("SELECT * FROM scouts WHERE id = ?", (scout_id,)) as cur:
+            row = await cur.fetchone()
+            assert row is not None
+            return dict(row)
+
+
+async def list_scouts(db: Path) -> list[dict[str, Any]]:
+    async with open_sqlite(db) as conn:
+        async with conn.execute(
+            """
+            SELECT s.*, j.cron_expr, j.timezone, j.next_run_at, j.status AS schedule_status
+            FROM scouts s
+            LEFT JOIN scheduled_jobs j ON j.id = s.schedule_job_id
+            ORDER BY s.created_at ASC
+            """
+        ) as cur:
+            return [dict(r) for r in await cur.fetchall()]
+
+
+async def get_scout(db: Path, scout_id: str) -> dict[str, Any] | None:
+    async with open_sqlite(db) as conn:
+        async with conn.execute(
+            """
+            SELECT s.*, j.cron_expr, j.timezone, j.next_run_at, j.status AS schedule_status
+            FROM scouts s
+            LEFT JOIN scheduled_jobs j ON j.id = s.schedule_job_id
+            WHERE s.id = ?
+            """,
+            (scout_id,),
+        ) as cur:
+            row = await cur.fetchone()
+            return dict(row) if row is not None else None
+
+
+async def get_scout_by_name(db: Path, name: str) -> dict[str, Any] | None:
+    async with open_sqlite(db) as conn:
+        async with conn.execute(
+            "SELECT * FROM scouts WHERE LOWER(name) = LOWER(?)", (name.strip(),)
+        ) as cur:
+            row = await cur.fetchone()
+            return dict(row) if row is not None else None
+
+
+async def update_scout(
+    db: Path,
+    scout_id: str,
+    *,
+    name: str | None = None,
+    target_integration_bot_id: str | None = None,
+    fetch_prompt: str | None = None,
+    diff_only: bool | None = None,
+    quiet_hours_json: str | None = None,
+    clear_quiet_hours: bool = False,
+    enabled: bool | None = None,
+    last_payload_hash: str | None = None,
+    last_run_at: str | None = None,
+    last_run_status: str | None = None,
+    last_run_summary: str | None = None,
+    consecutive_failures: int | None = None,
+) -> dict[str, Any] | None:
+    sets: list[str] = ["updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"]
+    params: list[Any] = []
+    if name is not None:
+        sets.append("name = ?")
+        params.append(name)
+    if target_integration_bot_id is not None:
+        sets.append("target_integration_bot_id = ?")
+        params.append(target_integration_bot_id)
+    if fetch_prompt is not None:
+        sets.append("fetch_prompt = ?")
+        params.append(fetch_prompt)
+    if diff_only is not None:
+        sets.append("diff_only = ?")
+        params.append(1 if diff_only else 0)
+    if clear_quiet_hours:
+        sets.append("quiet_hours_json = NULL")
+    elif quiet_hours_json is not None:
+        sets.append("quiet_hours_json = ?")
+        params.append(quiet_hours_json)
+    if enabled is not None:
+        sets.append("enabled = ?")
+        params.append(1 if enabled else 0)
+    if last_payload_hash is not None:
+        sets.append("last_payload_hash = ?")
+        params.append(last_payload_hash)
+    if last_run_at is not None:
+        sets.append("last_run_at = ?")
+        params.append(last_run_at)
+    if last_run_status is not None:
+        sets.append("last_run_status = ?")
+        params.append(last_run_status)
+    if last_run_summary is not None:
+        sets.append("last_run_summary = ?")
+        params.append(last_run_summary)
+    if consecutive_failures is not None:
+        sets.append("consecutive_failures = ?")
+        params.append(consecutive_failures)
+    params.append(scout_id)
+    async with open_sqlite(db) as conn:
+        await conn.execute("BEGIN IMMEDIATE;")
+        try:
+            await conn.execute(
+                f"UPDATE scouts SET {', '.join(sets)} WHERE id = ?",  # noqa: S608
+                tuple(params),
+            )
+            await conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                await conn.execute("ROLLBACK;")
+            raise
+    return await get_scout(db, scout_id)
+
+
+async def delete_scout(db: Path, scout_id: str) -> str | None:
+    """Delete scout (cascades scout_runs) and return its schedule_job_id if found."""
+    async with open_sqlite(db) as conn:
+        async with conn.execute(
+            "SELECT schedule_job_id FROM scouts WHERE id = ?", (scout_id,)
+        ) as cur:
+            row = await cur.fetchone()
+            if row is None:
+                return None
+            job_id = str(row["schedule_job_id"])
+        await conn.execute("BEGIN IMMEDIATE;")
+        try:
+            await conn.execute("DELETE FROM scouts WHERE id = ?", (scout_id,))
+            await conn.execute("DELETE FROM scheduled_jobs WHERE id = ?", (job_id,))
+            await conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                await conn.execute("ROLLBACK;")
+            raise
+        return job_id
+
+
+async def record_scout_run(
+    db: Path,
+    *,
+    run_id: str,
+    scout_id: str,
+    started_at: str,
+    duration_ms: int,
+    status: str,
+    diff_changed: bool,
+    butler_notified: bool,
+    memory_submitted: bool,
+    summary: str,
+    error: str | None = None,
+    keep_last: int = 20,
+) -> dict[str, Any]:
+    async with open_sqlite(db) as conn:
+        await conn.execute("BEGIN IMMEDIATE;")
+        try:
+            await conn.execute(
+                """
+                INSERT INTO scout_runs(
+                    id, scout_id, started_at, duration_ms, status,
+                    diff_changed, butler_notified, memory_submitted, summary, error
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    scout_id,
+                    started_at,
+                    max(0, int(duration_ms)),
+                    status,
+                    1 if diff_changed else 0,
+                    1 if butler_notified else 0,
+                    1 if memory_submitted else 0,
+                    summary,
+                    error,
+                ),
+            )
+            await conn.execute(
+                """
+                DELETE FROM scout_runs
+                WHERE scout_id = ?
+                  AND id NOT IN (
+                      SELECT id FROM scout_runs
+                      WHERE scout_id = ?
+                      ORDER BY started_at DESC
+                      LIMIT ?
+                  )
+                """,
+                (scout_id, scout_id, keep_last),
+            )
+            await conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                await conn.execute("ROLLBACK;")
+            raise
+        async with conn.execute("SELECT * FROM scout_runs WHERE id = ?", (run_id,)) as cur:
+            row = await cur.fetchone()
+            assert row is not None
+            return dict(row)
+
+
+async def list_scout_runs(db: Path, scout_id: str, *, limit: int = 20) -> list[dict[str, Any]]:
+    async with open_sqlite(db) as conn:
+        async with conn.execute(
+            """
+            SELECT * FROM scout_runs
+            WHERE scout_id = ?
+            ORDER BY started_at DESC
+            LIMIT ?
+            """,
+            (scout_id, limit),
+        ) as cur:
+            return [dict(r) for r in await cur.fetchall()]

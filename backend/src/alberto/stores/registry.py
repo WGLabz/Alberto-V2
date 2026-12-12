@@ -173,6 +173,70 @@ async def patch_agent_runtime(
     }
 
 
+async def get_agent_runtime_config(
+    reg_db: Path, agent_id: str
+) -> dict[str, Any] | None:
+    """Return latest agent_runtime_configs row for agent_id, or None."""
+    async with open_sqlite(reg_db) as conn:
+        async with conn.execute(
+            "SELECT * FROM agent_runtime_configs WHERE agent_id = ? "
+            "ORDER BY version DESC LIMIT 1",
+            (agent_id,),
+        ) as cur:
+            row = await cur.fetchone()
+            return dict(row) if row is not None else None
+
+
+async def update_agent_metadata(
+    reg_db: Path,
+    agent_id: str,
+    *,
+    name: str | None = None,
+    summary: str | None = None,
+    lifecycle_status: str | None = None,
+) -> None:
+    """Update agent display name, summary, or lifecycle_status."""
+    sets: list[str] = ["updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"]
+    params: list[Any] = []
+    if name is not None:
+        sets.append("name = ?")
+        params.append(name)
+    if summary is not None:
+        sets.append("summary = ?")
+        params.append(summary)
+    if lifecycle_status is not None:
+        sets.append("lifecycle_status = ?")
+        params.append(lifecycle_status)
+    params.append(agent_id)
+    async with open_sqlite(reg_db) as conn:
+        await conn.execute("BEGIN IMMEDIATE;")
+        try:
+            await conn.execute(
+                f"UPDATE agents SET {', '.join(sets)} WHERE id = ?",  # noqa: S608
+                tuple(params),
+            )
+            await conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                await conn.execute("ROLLBACK;")
+            raise
+
+
+async def delete_agent(reg_db: Path, agent_id: str) -> bool:
+    """Delete an agent row (cascades prompt/runtime versions)."""
+    async with open_sqlite(reg_db) as conn:
+        await conn.execute("BEGIN IMMEDIATE;")
+        try:
+            cur = await conn.execute("DELETE FROM agents WHERE id = ?", (agent_id,))
+            deleted = cur.rowcount > 0
+            await conn.execute("COMMIT;")
+            return deleted
+        except Exception:
+            if conn.in_transaction:
+                await conn.execute("ROLLBACK;")
+            raise
+
+
 async def list_llm_endpoints(settings: Settings | None = None) -> list[dict[str, Any]]:
     """Return all configured LLM endpoints ordered by id."""
     cfg = settings or get_settings()

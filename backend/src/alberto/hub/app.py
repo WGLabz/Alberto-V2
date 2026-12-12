@@ -29,11 +29,13 @@ from alberto.agents.bots.memory import (
 )
 from alberto.agents.helpers import JSHelperRunner, seed_builtin_helpers
 from alberto.agents.minions import GraphMinionService, seed_builtin_minions
+from alberto.agents.scouts import ScoutService
 from alberto.api.internal.router import create_internal_router
 from alberto.api.v1.audio import create_audio_and_push_router
 from alberto.api.v1.auth import create_auth_router, create_users_router
 from alberto.api.v1.core import create_core_v1_router
 from alberto.api.v1.helpers import create_helpers_v1_router
+from alberto.api.v1.scouts import create_scouts_v1_router
 from alberto.api.v1.idempotency import IdempotencyMiddleware
 from alberto.api.v1.memory import create_memory_v1_router
 from alberto.api.v1.village_ws import VillageEventBus, create_village_ws_router
@@ -421,6 +423,66 @@ def create_hub_app(
         timeout_sec=5.0,
         max_retries=0,
     )
+    scout_service = ScoutService(
+        cfg,
+        hub=hub,
+        event_bus=event_bus,
+        village_bus=village_bus,
+        chat_idle_event=chat_idle_event,
+    )
+
+    async def _on_scout_memory_candidate(ev: AgentEvent) -> None:
+        scout_id = str(ev.payload.get("scout_id") or "scout")
+        scout_name = str(ev.payload.get("scout_name") or scout_id)
+        target_bot = str(ev.payload.get("target_integration_bot_id") or "")
+        text = str(ev.payload.get("text") or "").strip()
+        user_id = str(ev.payload.get("user_id") or "usr_primary")
+        if not text:
+            return
+        await chat_idle_event.wait()
+        async with observer_lock:
+            await chat_idle_event.wait()
+            mem_state = await hub.resolve_agent_state("memory-agent")
+            if mem_state in ("online", "sleeping"):
+                obs_prompt = (
+                    "[Scout Memory Sync]\n"
+                    f"Scout: {scout_name} ({scout_id})\n"
+                    f"Integration Bot: {target_bot}\n"
+                    f"Owner: user_id={user_id}\n"
+                    f"Candidate Facts:\n{text}\n\n"
+                    "Evaluate these durable facts discovered by a periodic Scout. "
+                    "Call extract_to_graph(text) for structured entities/relationships/preferences, "
+                    "save_note for substantial narrative notes, or reply NO_MEMORY if nothing is new."
+                )
+                await hub.ask_bot(
+                    target_agent_id="memory-agent",
+                    instruction=obs_prompt,
+                    caller_agent_id="master",
+                    caller_role="master",
+                    hop_count=0,
+                    context_id=f"scout_mem_{scout_id}",
+                )
+            else:
+                event_bus.publish(
+                    "memory.graph_requested",
+                    publisher_id="hub",
+                    correlation_id=ev.correlation_id,
+                    causation_id=ev.event_id,
+                    payload={
+                        "text": f"Scout ({scout_name} via {target_bot}): {text}",
+                        "source_agent": scout_id,
+                        "user_id": user_id,
+                    },
+                )
+
+    event_bus.subscribe(
+        "scout.memory_candidate",
+        subscriber_id="memory-agent",
+        handler=_on_scout_memory_candidate,
+        timeout_sec=120.0,
+        max_retries=1,
+        backoff_base_sec=2.0,
+    )
     event_bus.subscribe(
         "agent.alert",
         subscriber_id="village-projector",
@@ -435,7 +497,7 @@ def create_hub_app(
         rows = await list_agents(cfg)
 
         async def _boot_one(row: dict[str, object]) -> None:
-            if row.get("lifecycle_status") != "active" or row.get("category") == "minion":
+            if row.get("lifecycle_status") != "active" or row.get("category") in ("minion", "scout"):
                 return
             aid = str(row["id"])
             if cfg.lazy_boot_specialists and aid != "master":
@@ -468,6 +530,9 @@ def create_hub_app(
             )
             return
         target = str(job.get("target_agent_id") or "")
+        if target.startswith("scout_"):
+            await scout_service.run_scout(target, dry_run=False)
+            return
         if target and target != "master":
             await hub.ask_bot(
                 target_agent_id=target,
@@ -695,6 +760,15 @@ def create_hub_app(
         )
     )
     app.include_router(
+        create_scouts_v1_router(
+            settings=cfg,
+            auth=auth,
+            scheduler=scheduler,
+            scout_service=scout_service,
+            village_bus=village_bus,
+        )
+    )
+    app.include_router(
         create_helpers_v1_router(
             settings=cfg,
             auth=auth,
@@ -766,6 +840,7 @@ def create_hub_app(
     app.state.launcher = launcher
     app.state.helper_runner = js_runner
     app.state.graph_minion = graph_minion
+    app.state.scout_service = scout_service
     app.state.memory_synthesizer = synthesizer
     app.state.synthesis_minion = synthesizer
     app.state.memory_reranker = reranker
