@@ -17,6 +17,7 @@ import {
 import BaseBadge from './base/BaseBadge.vue';
 import BaseButton from './base/BaseButton.vue';
 import QrPairModal from './QrPairModal.vue';
+import { useApi } from '@/composables/useApi';
 import { useAuthStore } from '@/stores/auth';
 import { useUiStore } from '@/stores/ui';
 
@@ -29,21 +30,33 @@ const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const ui = useUiStore();
+const { request } = useApi();
 const qrOpen = ref(false);
 
-const navItems = [
-  { name: 'village', path: '/', label: 'HQ & Village', icon: Map },
-  { name: 'marketplace', path: '/marketplace', label: 'Marketplace', icon: Store },
-  { name: 'approvals', path: '/approvals', label: 'Approvals', icon: CheckSquare },
-  { name: 'memory', path: '/memory', label: 'Memory', icon: Brain },
-  { name: 'helpers', path: '/helpers', label: 'Tool Shed', icon: Wrench },
+const allNavItems = [
+  { name: 'village', path: '/', label: 'HQ & Village', icon: Map, hideForChild: false },
+  { name: 'marketplace', path: '/marketplace', label: 'Marketplace', icon: Store, hideForChild: false },
+  { name: 'approvals', path: '/approvals', label: 'Approvals', icon: CheckSquare, hideForChild: true },
+  { name: 'memory', path: '/memory', label: 'Memory', icon: Brain, hideForChild: false },
+  { name: 'helpers', path: '/helpers', label: 'Tool Shed', icon: Wrench, hideForChild: false },
 ];
+const navItems = computed(() =>
+  allNavItems.filter((item) => !(item.hideForChild && auth.isChild)),
+);
 
 const settingsNavItem = { name: 'settings', path: '/settings', label: 'Settings', icon: Settings };
 
 const viewTitle = computed(() => String(route.meta.title ?? 'Alberto v2'));
 
-function handleLogout() {
+async function handleLogout() {
+  const sid = auth.session?.id;
+  if (sid) {
+    try {
+      await request(`/api/v1/auth/sessions/${encodeURIComponent(sid)}`, { method: 'DELETE' });
+    } catch {
+      // Best-effort server-side revocation
+    }
+  }
   auth.clear();
   void router.push({ name: 'login' });
 }
@@ -73,7 +86,7 @@ function handleLogout() {
           {{ hubConnected ? 'Hub Live' : 'Hub Sync' }}
         </BaseBadge>
 
-        <RouterLink v-if="(pendingApprovalCount ?? 0) > 0" to="/approvals">
+        <RouterLink v-if="!auth.isChild && (pendingApprovalCount ?? 0) > 0" to="/approvals">
           <BaseBadge tone="approval">{{ pendingApprovalCount }} HITL</BaseBadge>
         </RouterLink>
 

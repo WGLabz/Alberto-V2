@@ -6,7 +6,7 @@ import BaseButton from '@/components/base/BaseButton.vue';
 import BaseCard from '@/components/base/BaseCard.vue';
 import BaseInput from '@/components/base/BaseInput.vue';
 import { useApi } from '@/composables/useApi';
-import { useAuthStore } from '@/stores/auth';
+import { useAuthStore, type SessionInfo } from '@/stores/auth';
 import { useUiStore } from '@/stores/ui';
 
 const router = useRouter();
@@ -26,14 +26,7 @@ async function submit() {
     const data = await request<{
       access_token: string;
       refresh_token: string;
-      session: {
-        id: string;
-        device_name: string;
-        platform: string;
-        last_seen_at: string;
-        expires_at: string;
-        created_at: string;
-      };
+      session: SessionInfo;
     }>('/api/v1/auth/login', {
       method: 'POST',
       skipAuth: true,
@@ -67,7 +60,7 @@ async function submit() {
       <form class="stack" @submit.prevent="submit">
         <div>
           <h1 class="login-title">Alberto v2</h1>
-          <p class="muted">Single-owner Personal AI Butler</p>
+          <p class="muted">Household Personal AI Butler</p>
         </div>
 
         <BaseInput v-model="username" label="Username" placeholder="owner" />

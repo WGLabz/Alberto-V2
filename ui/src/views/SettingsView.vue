@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
+import QRCode from 'qrcode';
 import BaseBadge from '@/components/base/BaseBadge.vue';
 import BaseButton from '@/components/base/BaseButton.vue';
 import BaseCard from '@/components/base/BaseCard.vue';
@@ -293,6 +294,33 @@ const myProfile = reactive({
 });
 const myPersonality = ref('');
 const savingMyProfile = ref(false);
+const passwordForm = reactive({
+  current_password: '',
+  new_password: '',
+});
+const changingPassword = ref(false);
+
+async function changeMyPassword() {
+  if (!passwordForm.current_password || passwordForm.new_password.length < 4) {
+    ui.showToast('New password must be at least 4 characters', 'danger');
+    return;
+  }
+  changingPassword.value = true;
+  try {
+    await request('/api/v1/auth/me/password', {
+      method: 'POST',
+      body: JSON.stringify(passwordForm),
+    });
+    passwordForm.current_password = '';
+    passwordForm.new_password = '';
+    ui.showToast('Password updated. Please sign in again.', 'success');
+    auth.clear();
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    changingPassword.value = false;
+  }
+}
 
 async function loadMyProfile() {
   try {
@@ -350,7 +378,12 @@ const newUser = reactive({
   dob: '',
 });
 const creatingUser = ref(false);
-const pairPreview = ref<{ display_name: string; pair_code: string; base_url: string } | null>(null);
+const pairPreview = ref<{
+  display_name: string;
+  pair_code: string;
+  base_url: string;
+  qr_data_url?: string;
+} | null>(null);
 const editingPerson = ref<UserInfo | null>(null);
 const editPersonForm = reactive({
   display_name: '',
@@ -360,6 +393,9 @@ const editPersonForm = reactive({
   school_or_work: '',
   notes: '',
   avatar_color: '#38bdf8',
+  role: 'adult' as 'adult' | 'child',
+  telegram_user_id: '',
+  password: '',
 });
 const editPersonPersonality = ref('');
 const savingPerson = ref(false);
@@ -375,6 +411,9 @@ async function openEditPerson(u: UserInfo) {
   editPersonForm.school_or_work = u.school_or_work || '';
   editPersonForm.notes = u.notes || '';
   editPersonForm.avatar_color = u.avatar_color || '#38bdf8';
+  editPersonForm.role = u.role === 'child' ? 'child' : 'adult';
+  editPersonForm.telegram_user_id = u.telegram_user_id || '';
+  editPersonForm.password = '';
   newRelTargetId.value = users.value.find((x) => x.id !== u.id)?.id ?? '';
   try {
     const res = await request<{ content: string }>(
@@ -391,16 +430,33 @@ async function saveEditedPerson() {
   savingPerson.value = true;
   const uid = editingPerson.value.id;
   try {
+    const patchPayload: Record<string, unknown> = {
+      display_name: editPersonForm.display_name,
+      email: editPersonForm.email,
+      dob: editPersonForm.dob,
+      relationship_label: editPersonForm.relationship_label,
+      school_or_work: editPersonForm.school_or_work,
+      notes: editPersonForm.notes,
+      avatar_color: editPersonForm.avatar_color,
+      telegram_user_id: editPersonForm.telegram_user_id,
+    };
+    if (uid !== 'usr_primary') {
+      patchPayload.role = editPersonForm.role;
+      if (editPersonForm.password.trim()) {
+        patchPayload.password = editPersonForm.password;
+      }
+    }
     await Promise.all([
       request<UserInfo>(`/api/v1/users/${encodeURIComponent(uid)}`, {
         method: 'PATCH',
-        body: JSON.stringify(editPersonForm),
+        body: JSON.stringify(patchPayload),
       }),
       request(`/api/v1/users/${encodeURIComponent(uid)}/personality`, {
         method: 'PUT',
         body: JSON.stringify({ content: editPersonPersonality.value }),
       }),
     ]);
+    editPersonForm.password = '';
     ui.showToast(`Saved ${editPersonForm.display_name}'s profile & personality.md`, 'success');
     await loadUsers();
     if (uid === auth.currentUser?.id) await loadMyProfile();
@@ -504,10 +560,15 @@ async function generateUserQr(u: UserInfo) {
       method: 'POST',
       body: JSON.stringify({ target_user_id: u.id }),
     });
+    const qrDataUrl = await QRCode.toDataURL(
+      JSON.stringify({ base_url: res.base_url, pair_code: res.pair_code }),
+      { width: 180, margin: 1 },
+    );
     pairPreview.value = {
       display_name: u.display_name,
       pair_code: res.pair_code,
       base_url: res.base_url,
+      qr_data_url: qrDataUrl,
     };
   } catch (err) {
     ui.showToast((err as Error).message, 'danger');
@@ -634,7 +695,7 @@ onMounted(() => void loadAll());
             {{ endpoints.length }} endpoint{{ endpoints.length === 1 ? '' : 's' }} configured
           </p>
         </div>
-        <BaseButton v-if="!draft" variant="primary" size="sm" @click="startAdd">+ Add endpoint</BaseButton>
+        <BaseButton v-if="auth.isOwner && !draft" variant="primary" size="sm" @click="startAdd">+ Add endpoint</BaseButton>
       </div>
 
       <BaseCard v-if="draft && draft.isNew" class="stack">
@@ -689,10 +750,12 @@ onMounted(() => void loadAll());
 
           <div class="row" style="flex-wrap: wrap">
             <BaseButton size="sm" :loading="testing[ep.id]" @click="testConnection(ep.id)">Test connection</BaseButton>
-            <BaseButton size="sm" @click="startEdit(ep)">Edit</BaseButton>
-            <BaseButton size="sm" :loading="applying[ep.id]" @click="applyToAll(ep)">Apply to all agents</BaseButton>
-            <BaseButton v-if="!isMaster(ep)" size="sm" @click="setDefault(ep, 'master')">Set default for Butler</BaseButton>
-            <BaseButton v-if="!isSpecialist(ep)" size="sm" @click="setDefault(ep, 'specialist')">Set default for bots</BaseButton>
+            <template v-if="auth.isOwner">
+              <BaseButton size="sm" @click="startEdit(ep)">Edit</BaseButton>
+              <BaseButton size="sm" :loading="applying[ep.id]" @click="applyToAll(ep)">Apply to all agents</BaseButton>
+              <BaseButton v-if="!isMaster(ep)" size="sm" @click="setDefault(ep, 'master')">Set default for Butler</BaseButton>
+              <BaseButton v-if="!isSpecialist(ep)" size="sm" @click="setDefault(ep, 'specialist')">Set default for bots</BaseButton>
+            </template>
           </div>
         </template>
 
@@ -733,7 +796,8 @@ onMounted(() => void loadAll());
         </template>
       </BaseCard>
 
-      <!-- Memory models (embeddings + reranker) -->
+      <!-- Memory models (embeddings + reranker, owner-only) -->
+      <template v-if="auth.isOwner">
       <div>
         <h3 class="section-title">Memory models</h3>
         <p class="muted" style="margin: 2px 0 0">Embedding and reranking models used by Memory search.</p>
@@ -792,6 +856,7 @@ onMounted(() => void loadAll());
           </BaseButton>
         </div>
       </BaseCard>
+      </template>
     </div>
 
     <div v-else-if="activeTab === 'profile'" class="stack" data-testid="my-profile-panel">
@@ -820,6 +885,22 @@ onMounted(() => void loadAll());
         <div class="row">
           <BaseButton variant="primary" size="sm" :loading="savingMyProfile" @click="saveMyProfile">
             Save Profile &amp; Personality
+          </BaseButton>
+        </div>
+      </BaseCard>
+
+      <BaseCard v-if="!auth.isOwner" class="stack">
+        <div>
+          <h3 class="section-title">Change Password</h3>
+          <p class="muted">Changing your password signs out all of your active devices.</p>
+        </div>
+        <div class="grid-2">
+          <BaseInput v-model="passwordForm.current_password" label="Current Password" type="password" />
+          <BaseInput v-model="passwordForm.new_password" label="New Password (min 4 chars)" type="password" />
+        </div>
+        <div class="row">
+          <BaseButton variant="primary" size="sm" :loading="changingPassword" @click="changeMyPassword">
+            Update Password
           </BaseButton>
         </div>
       </BaseCard>
@@ -874,11 +955,17 @@ onMounted(() => void loadAll());
           </div>
         </div>
 
-        <div v-if="pairPreview" class="stack" style="padding: 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm)">
-          <div class="row-between">
+        <div v-if="pairPreview" class="stack" style="padding: 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); align-items: center">
+          <div class="row-between" style="width: 100%">
             <strong>Device Pairing Code for {{ pairPreview.display_name }} (60s)</strong>
             <BaseButton variant="ghost" size="sm" @click="pairPreview = null">Dismiss</BaseButton>
           </div>
+          <img
+            v-if="pairPreview.qr_data_url"
+            :src="pairPreview.qr_data_url"
+            alt="User pairing QR code"
+            style="width: 180px; height: 180px; background: #fff; padding: 6px; border-radius: 6px"
+          />
           <code style="word-break: break-all">{{ JSON.stringify({ base_url: pairPreview.base_url, pair_code: pairPreview.pair_code }) }}</code>
         </div>
       </BaseCard>
@@ -899,6 +986,23 @@ onMounted(() => void loadAll());
           <BaseInput v-model="editPersonForm.avatar_color" label="Avatar Color" monospace />
         </div>
         <BaseInput v-model="editPersonForm.notes" label="Notes" />
+        <div class="grid-3">
+          <BaseInput v-model="editPersonForm.telegram_user_id" label="Telegram User ID" placeholder="123456789" monospace />
+          <label v-if="editingPerson.id !== 'usr_primary'" class="stack" style="gap: 4px">
+            <span class="field-label">Account Role</span>
+            <select v-model="editPersonForm.role" class="model-select">
+              <option value="adult">adult</option>
+              <option value="child">child</option>
+            </select>
+          </label>
+          <BaseInput
+            v-if="editingPerson.id !== 'usr_primary'"
+            v-model="editPersonForm.password"
+            label="Reset Password (optional)"
+            type="password"
+            placeholder="Leave blank to keep"
+          />
+        </div>
         <label class="stack">
           <span class="muted">personality.md</span>
           <textarea v-model="editPersonPersonality" class="model-select" rows="6" style="width: 100%; font-family: monospace" />

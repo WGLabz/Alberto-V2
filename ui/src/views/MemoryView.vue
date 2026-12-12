@@ -27,6 +27,7 @@ import KnowledgeGraphExplorer, {
   type GraphSnapshotResponse,
 } from '@/components/memory/KnowledgeGraphExplorer.vue';
 import { ApiError, useApi } from '@/composables/useApi';
+import { useAuthStore } from '@/stores/auth';
 import { useUiStore } from '@/stores/ui';
 
 interface MemoryHit {
@@ -99,6 +100,7 @@ const BASELINE_PREDICATES = [
 ];
 
 const { request } = useApi();
+const auth = useAuthStore();
 const ui = useUiStore();
 
 // Center workspace mode
@@ -186,6 +188,7 @@ async function loadDocuments() {
 }
 
 async function loadVectors() {
+  if (!auth.isOwner) return;
   try {
     vectorOverview.value = await request<VectorOverviewResponse>('/api/v1/memory/vectors');
   } catch (err) {
@@ -581,6 +584,7 @@ onMounted(() => {
             Facts ({{ facts.length }})
           </button>
           <button
+            v-if="auth.isOwner"
             type="button"
             role="tab"
             class="mode-tab"
@@ -896,7 +900,7 @@ onMounted(() => {
           </div>
         </div>
 
-        <div class="inspector-footer">
+        <div v-if="auth.isOwner" class="inspector-footer">
           <BaseButton size="sm" variant="secondary" :loading="rebuildingVectors" @click="rebuildVectors">
             <RefreshCw :size="13" />
             Rebuild Vector Index

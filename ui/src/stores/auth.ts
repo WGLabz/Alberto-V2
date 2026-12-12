@@ -24,6 +24,7 @@ export interface UserInfo {
   school_or_work?: string;
   notes?: string;
   avatar_color?: string;
+  telegram_user_id?: string;
   relationships?: UserRelationshipInfo[];
 }
 
@@ -64,7 +65,7 @@ export const useAuthStore = defineStore('auth', () => {
 
   const isAuthenticated = computed(() => Boolean(accessToken.value));
   const currentUser = computed<UserInfo | null>(() => session.value?.user ?? null);
-  const isOwner = computed(() => (currentUser.value?.role ?? 'owner') === 'owner');
+  const isOwner = computed(() => currentUser.value?.role === 'owner');
   const isChild = computed(() => currentUser.value?.role === 'child');
 
   function setTokens(tokens: {
