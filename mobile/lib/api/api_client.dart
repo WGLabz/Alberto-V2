@@ -433,4 +433,60 @@ class AlbertoApiClient {
     );
     return UserInfo.fromJson(resp.data ?? const {});
   }
+
+  Future<UserInfo> updateMyProfile({
+    String? displayName,
+    String? email,
+    String? dob,
+    String? relationshipLabel,
+    String? schoolOrWork,
+    String? notes,
+  }) async {
+    final resp = await _dio.patch<Map<String, dynamic>>(
+      '/api/v1/auth/me/profile',
+      data: {
+        if (displayName != null) 'display_name': displayName,
+        if (email != null) 'email': email,
+        if (dob != null) 'dob': dob,
+        if (relationshipLabel != null) 'relationship_label': relationshipLabel,
+        if (schoolOrWork != null) 'school_or_work': schoolOrWork,
+        if (notes != null) 'notes': notes,
+      },
+    );
+    return UserInfo.fromJson(resp.data ?? const {});
+  }
+
+  Future<String> fetchMyPersonality() async {
+    final resp = await _dio.get<Map<String, dynamic>>('/api/v1/auth/me/personality');
+    return (resp.data?['content'] ?? '').toString();
+  }
+
+  Future<void> saveMyPersonality(String content) async {
+    await _dio.put<Map<String, dynamic>>(
+      '/api/v1/auth/me/personality',
+      data: {'content': content},
+    );
+  }
+
+  Future<UserRelationshipInfo> addUserRelationship({
+    required String userId,
+    required String relatedUserId,
+    required String relationType,
+  }) async {
+    final resp = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/users/$userId/relationships',
+      data: {
+        'related_user_id': relatedUserId,
+        'relation_type': relationType,
+      },
+    );
+    return UserRelationshipInfo.fromJson(resp.data ?? const {});
+  }
+
+  Future<void> deleteUserRelationship({
+    required String userId,
+    required String relId,
+  }) async {
+    await _dio.delete<void>('/api/v1/users/$userId/relationships/$relId');
+  }
 }

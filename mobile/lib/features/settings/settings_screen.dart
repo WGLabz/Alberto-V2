@@ -118,6 +118,130 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     }
   }
 
+  Future<void> _showEditMyProfileDialog(UserInfo user) async {
+    final api = ref.read(apiClientProvider);
+    final initialPers = await api.fetchMyPersonality().catchError((_) => '');
+    if (!mounted) return;
+    final nameCtrl = TextEditingController(text: user.displayName);
+    final emailCtrl = TextEditingController(text: user.email);
+    final dobCtrl = TextEditingController(text: user.dob);
+    final relCtrl = TextEditingController(text: user.relationshipLabel);
+    final schoolCtrl = TextEditingController(text: user.schoolOrWork);
+    final persCtrl = TextEditingController(text: initialPers);
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('My Profile & Personality'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Display Name')),
+              TextField(controller: emailCtrl, decoration: const InputDecoration(labelText: 'Email')),
+              TextField(controller: dobCtrl, decoration: const InputDecoration(labelText: 'DOB (YYYY-MM-DD)')),
+              TextField(controller: relCtrl, decoration: const InputDecoration(labelText: 'Family Role')),
+              TextField(controller: schoolCtrl, decoration: const InputDecoration(labelText: 'School / Class / Work')),
+              const SizedBox(height: 8),
+              TextField(
+                controller: persCtrl,
+                maxLines: 5,
+                decoration: const InputDecoration(
+                  labelText: 'personality.md',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () async {
+              await api.updateMyProfile(
+                displayName: nameCtrl.text.trim().isEmpty ? null : nameCtrl.text.trim(),
+                email: emailCtrl.text.trim(),
+                dob: dobCtrl.text.trim(),
+                relationshipLabel: relCtrl.text.trim(),
+                schoolOrWork: schoolCtrl.text.trim(),
+              );
+              await api.saveMyPersonality(persCtrl.text);
+              if (ctx.mounted) Navigator.pop(ctx, true);
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (saved == true && mounted) {
+      await ref.read(sessionProvider.notifier).syncBootstrap();
+      await _loadMeta();
+    }
+  }
+
+  Future<void> _showAddRelationDialog(UserInfo person) async {
+    final others = _users.where((x) => x.id != person.id).toList();
+    if (others.isEmpty) return;
+    var targetId = others.first.id;
+    var relationType = 'parent_of';
+
+    final added = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text('Add Relationship for ${person.displayName}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<String>(
+                initialValue: relationType,
+                decoration: const InputDecoration(labelText: 'Relation'),
+                items: const [
+                  DropdownMenuItem(value: 'parent_of', child: Text('parent_of')),
+                  DropdownMenuItem(value: 'child_of', child: Text('child_of')),
+                  DropdownMenuItem(value: 'spouse_of', child: Text('spouse_of')),
+                  DropdownMenuItem(value: 'sibling_of', child: Text('sibling_of')),
+                ],
+                onChanged: (v) {
+                  if (v != null) setDialogState(() => relationType = v);
+                },
+              ),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                initialValue: targetId,
+                decoration: const InputDecoration(labelText: 'Person'),
+                items: [
+                  for (final o in others)
+                    DropdownMenuItem(value: o.id, child: Text(o.displayName)),
+                ],
+                onChanged: (v) {
+                  if (v != null) setDialogState(() => targetId = v);
+                },
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () async {
+                await ref.read(apiClientProvider).addUserRelationship(
+                      userId: person.id,
+                      relatedUserId: targetId,
+                      relationType: relationType,
+                    );
+                if (ctx.mounted) Navigator.pop(ctx, true);
+              },
+              child: const Text('Add'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (added == true) {
+      await _loadMeta();
+    }
+  }
+
   Future<void> _confirmSignOut() async {
     final c = context.albertoColors;
     final confirmed = await showDialog<bool>(
@@ -220,6 +344,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             ? BadgeTone.approval
                             : BadgeTone.neutral,
                   ),
+                  IconButton(
+                    icon: const Icon(Icons.edit_outlined, size: 18),
+                    tooltip: 'Edit Profile & Personality',
+                    onPressed: () => _showEditMyProfileDialog(currentUser),
+                  ),
                 ],
               ),
             ),
@@ -249,6 +378,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             ],
                           ),
                         ),
+                        if (_users.length > 1)
+                          IconButton(
+                            icon: const Icon(Icons.link_outlined, size: 18),
+                            tooltip: 'Add Relationship',
+                            onPressed: () => _showAddRelationDialog(u),
+                          ),
                         if (u.id != 'usr_primary')
                           TextButton(
                             onPressed: () async {
@@ -262,6 +397,30 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           ),
                       ],
                     ),
+                    if (u.relationships.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          for (final rel in u.relationships)
+                            InputChip(
+                              label: Text(
+                                '${rel.relationType} ${rel.relatedDisplayName}',
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                              visualDensity: VisualDensity.compact,
+                              onDeleted: () async {
+                                await ref.read(apiClientProvider).deleteUserRelationship(
+                                      userId: u.id,
+                                      relId: rel.id,
+                                    );
+                                await _loadMeta();
+                              },
+                            ),
+                        ],
+                      ),
+                    ],
                     const Divider(height: 12),
                   ],
                   Align(

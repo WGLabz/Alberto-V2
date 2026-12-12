@@ -1,5 +1,31 @@
 // Typed Dart DTOs mirroring Alberto v2 `/api/v1/openapi.json` contract.
 
+class UserRelationshipInfo {
+  const UserRelationshipInfo({
+    required this.id,
+    required this.userId,
+    required this.relatedUserId,
+    required this.relatedDisplayName,
+    required this.relationType,
+  });
+
+  final String id;
+  final String userId;
+  final String relatedUserId;
+  final String relatedDisplayName;
+  final String relationType;
+
+  factory UserRelationshipInfo.fromJson(Map<String, dynamic> json) {
+    return UserRelationshipInfo(
+      id: (json['id'] ?? '').toString(),
+      userId: (json['user_id'] ?? '').toString(),
+      relatedUserId: (json['related_user_id'] ?? '').toString(),
+      relatedDisplayName: (json['related_display_name'] ?? '').toString(),
+      relationType: (json['relation_type'] ?? '').toString(),
+    );
+  }
+}
+
 class UserInfo {
   const UserInfo({
     required this.id,
@@ -7,6 +33,13 @@ class UserInfo {
     required this.displayName,
     required this.role,
     this.isActive = true,
+    this.email = '',
+    this.dob = '',
+    this.relationshipLabel = '',
+    this.schoolOrWork = '',
+    this.notes = '',
+    this.avatarColor = '#38bdf8',
+    this.relationships = const [],
   });
 
   final String id;
@@ -14,17 +47,35 @@ class UserInfo {
   final String displayName;
   final String role;
   final bool isActive;
+  final String email;
+  final String dob;
+  final String relationshipLabel;
+  final String schoolOrWork;
+  final String notes;
+  final String avatarColor;
+  final List<UserRelationshipInfo> relationships;
 
   bool get isOwner => role == 'owner';
   bool get isChild => role == 'child';
 
   factory UserInfo.fromJson(Map<String, dynamic> json) {
+    final rawRels = (json['relationships'] as List<dynamic>? ?? const []);
     return UserInfo(
       id: (json['id'] ?? '').toString(),
       username: (json['username'] ?? '').toString(),
       displayName: (json['display_name'] ?? json['username'] ?? '').toString(),
       role: (json['role'] ?? 'owner').toString(),
       isActive: json['is_active'] != false,
+      email: (json['email'] ?? '').toString(),
+      dob: (json['dob'] ?? '').toString(),
+      relationshipLabel: (json['relationship_label'] ?? '').toString(),
+      schoolOrWork: (json['school_or_work'] ?? '').toString(),
+      notes: (json['notes'] ?? '').toString(),
+      avatarColor: (json['avatar_color'] ?? '#38bdf8').toString(),
+      relationships: rawRels
+          .whereType<Map<String, dynamic>>()
+          .map(UserRelationshipInfo.fromJson)
+          .toList(),
     );
   }
 }
