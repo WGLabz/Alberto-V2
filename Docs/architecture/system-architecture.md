@@ -233,11 +233,10 @@ sequenceDiagram
 Messaging adapters and event listeners are **strictly non-LLM deterministic services** — never LLM bots.
 
 ### 4.1 Messaging Channels
-- **Telegram Adapter (Phase 2):** Outbound long-polling (no public inbound port required on home LAN). Validates `chat_id` against an explicit allowlist in `registry.db`. Supports:
-  - Default messages → `POST /internal/channels/telegram/ingest` routed to `master` (`trust=user_command`).
-  - Optional direct-child prefix (e.g., `/home ...`, `/ops ...`) → routed directly to authorized child via `mesh-hub` (0 Master hops).
-  - Instant non-LLM ack message + `request_id` correlation, editing the ack in place on completion.
-  - Inline keyboard callbacks (`approve:<id>` / `deny:<id>`) signed with HMAC to resolve HITL approvals.
+- **Telegram Adapter (`channels/telegram.py`, single shared household bot):** Outbound long-polling (`TelegramPollingRunner` started in `mesh-hub` lifespan when `ALBERTO_TELEGRAM_BOT_TOKEN` is configured; no public inbound port required on home LAN). Authorizes inbound messages via `ALBERTO_TELEGRAM_ALLOWED_CHAT_IDS` or active household accounts mapped by `users.telegram_user_id` (`auth.db`, self-editable in Settings → My Profile or by Owner in Settings → People). Supports:
+  - Default messages → routed to `master` with per-user session isolation (`tg_<user_id>_<chat_id>`) and `hub.set_active_speaker(...)`.
+  - Optional direct-child prefix (e.g., `/home ...`, `/ops ...`) → routed directly to an authorized specialist via `mesh-hub` (0 Master hops; child visibility rules enforced).
+  - Inline keyboard callbacks (`apr:<id>:<decision>:<hash>:<sig>`) verified with HMAC-SHA256 to resolve HITL approvals (`child` accounts blocked).
 - **Web App (`ui/` — Phase 3) & Flutter Mobile App (`mobile/` — Phase 6) over Phase 0 `/api/v1`:** Both clients consume the **exact same `/api/v1/*` REST, SSE, and WebSocket contract** over home Wi-Fi LAN or the owner's Home VPN (zero public port exposure). Authenticate via unified Bearer access token + revocable per-device refresh token (`client_sessions`). Background HITL approvals when the mobile app is closed route via Telegram initially (with optional FCM/ntfy plug-in later).
 - **Future WhatsApp Adapter (Phase 4):** Plugs into `/internal/channels/whatsapp/ingest` + outbound notification interface with zero changes to Master, Children, or `/api/v1`.
 
@@ -290,3 +289,10 @@ Client buttons on both Web and Flutter (Approve, Restart Bot, Save Config, Direc
    - FastAPI's strict Pydantic v2 schemas drive typed client generation for both TypeScript (`ui/`) and Dart (`mobile/` `dio` models).
 5. **In-App Live Approvals + Telegram Background Continuity:**
    - While Flutter is open over LAN / Home VPN, `WS /api/v1/ws/village` pushes live HITL Approval Cards (`POST /api/v1/approvals/{id}/decision`). When the app is closed/suspended by mobile OS, Telegram handles background push & inline approvals with zero third-party push cloud lock-in (optional FCM/ntfy webhook channel can subscribe to the same `approval.created` event later).
+
+### 5.4 3D Cyber City Districts, Household Residents & Live World Telemetry
+The Web Village view (`/`) renders an interactive 3D Cyber City (`ui/src/village3d/`) with Eco/Hide-3D fallback and live telemetry bindings:
+1. **Homevale Family City (East of East River Bridge):** Separate residential township hosting the 2-story glass-front **Family Residence** (Living/Dining Room, physical East-side staircase, 2nd-floor Home Office PC desks, and bedrooms), **Fresh Veggie Market**, **Homevale Café**, and **Homevale Park**. Each active household member in `auth.db` spawns a 3D avatar respecting their chosen `avatar_style` (`neutral`, `male`, `female`), walks to a Home Office PC desk when actively chatting, performs daily family routines (meals, veggie shopping, strolling), and receives at least one daily visit from **Master Butler** (`owner_house` venue).
+2. **Grand Memory Library (Far-West Outer Meadow):** Outer-city archive campus with a **Graph DB Rotunda** (LadybugDB constellation pulsing on `memory.graph_updated`), **Vector DB Atrium** (Chroma animated bars), **Markdown Vault** (growing 3D book stacks), and a live LED stats board (`BOOKS / FACTS / VECS`).
+3. **Telegram Post Office & Bidirectional Courier (South-West Boulevard):** Displays live `IN / OUT` chat & Telegram volume and physical 3D mailbag stacks. Inbound Telegram messages (`mesh.message_routed` from `telegram-post` → `master`) dispatch a live Telegram Messenger courier to Master Butler; outbound replies (`master` → `telegram-post`) animate the courier carrying the reply envelope back to the Post Office.
+4. **SoulDirector Household Awareness (`hub/soul_director.py`):** Loads active household accounts (`auth.db`) alongside each member's `data/users/<id>/personality.md` snippet into the LLM SoulDirector prompt so resident speech bubbles and autonomous intents reflect real household personalities.
