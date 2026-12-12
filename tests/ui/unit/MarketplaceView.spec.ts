@@ -104,10 +104,17 @@ describe('MarketplaceView (BKL-01 Provider Presets)', () => {
       return {};
     });
 
-    const wrapper = mount(MarketplaceView);
+    const wrapper = mount(MarketplaceView, {
+      global: { stubs: { teleport: true } },
+    });
     await flushPromises();
 
-    expect(wrapper.text()).toContain('Built-In Provider Presets');
+    // Main view shows empty state until "+ Add Integration" is clicked
+    expect(wrapper.text()).toContain('No integrations configured yet');
+    await wrapper.find('[data-testid="add-integration-btn"]').trigger('click');
+    await flushPromises();
+
+    expect(wrapper.text()).toContain('All Categories');
     expect(wrapper.text()).toContain('Gmail');
     expect(wrapper.text()).toContain('Home Assistant');
     expect(wrapper.text()).toContain('Optional');
@@ -126,9 +133,9 @@ describe('MarketplaceView (BKL-01 Provider Presets)', () => {
     // Submit provisioning wizard
     const submitBtn = wrapper
       .findAll('button')
-      .find((b) => b.text().includes('Discover Tools'));
+      .find((b) => b.text().includes('Provision Specialist'));
     expect(submitBtn).toBeDefined();
-    await submitBtn!.trigger('click');
+    await wrapper.find('form').trigger('submit');
     await flushPromises();
 
     const postCall = mockRequest.mock.calls.find(
@@ -141,7 +148,7 @@ describe('MarketplaceView (BKL-01 Provider Presets)', () => {
     expect(sentBody.url_override).toBe('http://homeassistant.local:8123/mcp_server/sse');
     expect(sentBody.secrets).toEqual({ HA_LONG_LIVED_TOKEN: 'ha-long-lived-secret' });
 
-    // Secret field cleared after successful submit
-    expect((wrapper.find('input[type="password"]').element as HTMLInputElement).value).toBe('');
+    // Drawer closes cleanly after successful submit
+    expect(wrapper.find('input[type="password"]').exists()).toBe(false);
   });
 });

@@ -49,7 +49,7 @@ describe('Tool Shed (HelpersView)', () => {
     await flushPromises();
 
     expect(wrapper.text()).toContain('JSON to Markdown Table');
-    expect(wrapper.text()).toContain('Deno Sandbox Ready');
+    expect(wrapper.text()).toContain('Deno · 0 perms · 2s');
 
     await wrapper.find('[data-testid="run-helper-btn"]').trigger('click');
     await flushPromises();
