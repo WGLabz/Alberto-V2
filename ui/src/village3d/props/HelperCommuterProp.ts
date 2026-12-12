@@ -103,8 +103,7 @@ export class HelperCommuterProp implements VillageProp {
     const spark = snapshot.lastHelperSpark;
     if (spark && spark.ts > this.lastSparkTs) {
       this.lastSparkTs = spark.ts;
-      const target =
-        this.commuters.get(spark.helperId) ?? this.commuters.values().next().value;
+      const target = this.commuters.get(spark.helperId);
       if (target) {
         target.state = 'to_workshop';
         target.progress = 0;

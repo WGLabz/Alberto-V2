@@ -220,7 +220,6 @@ function handleHitSelect(hit: RaycastHit) {
     focusMemoryLibrary();
   } else if (hit.type === 'post_office') {
     focusPostOffice();
-    engine?.dispatchTelegramCourier('Telegram for Butler!');
   } else if (hit.type === 'night_market') {
     focusNightMarket();
   } else if (hit.type === 'arcade') {

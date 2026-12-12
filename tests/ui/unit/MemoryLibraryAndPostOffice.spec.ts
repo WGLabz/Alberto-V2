@@ -74,7 +74,7 @@ describe('MemoryLibraryAndPostOfficeProp (Outer Memory Library & Telegram Post O
     }
     expect(['handing_off', 'returning_to_post', 'idle_at_post']).toContain(prop.getCourierPhase());
 
-    // Outbound Telegram reply packet triggers live reply courier run back to Post Office
+    // Outbound Telegram reply packet triggers live reply courier run (walks to pick up if idle, then returns to Post Office)
     const replySnap = makeSnapshot({
       postOfficeStats: { inbound: 5, outbound: 5 },
       activePackets: {
@@ -87,9 +87,16 @@ describe('MemoryLibraryAndPostOfficeProp (Outer Memory Library & Telegram Post O
       },
     });
     prop.onSnapshot(replySnap);
-    expect(prop.getCourierPhase()).toBe('delivering_reply_to_post');
-    for (let i = 0; i < 200; i++) {
+    expect(['fetching_reply', 'delivering_reply_to_post']).toContain(prop.getCourierPhase());
+    for (let i = 0; i < 400; i++) {
       prop.update(0.1, i * 0.1, replySnap);
+    }
+    expect(prop.getCourierPhase()).toBe('idle_at_post');
+
+    // Staying idle for 60s with no new Telegram packets must NOT trigger any fake auto-delivery
+    const idleSnap = makeSnapshot({ postOfficeStats: { inbound: 5, outbound: 5 }, activePackets: {} });
+    for (let i = 0; i < 600; i++) {
+      prop.update(0.1, i * 0.1, idleSnap);
     }
     expect(prop.getCourierPhase()).toBe('idle_at_post');
     prop.dispose();

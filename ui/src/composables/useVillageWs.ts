@@ -318,7 +318,13 @@ export function useVillageWs() {
                     correlationId: corrId,
                     from,
                     to,
-                    label: msg.data.label ? String(msg.data.label) : phase === 'failed' ? 'Failed' : 'Reply',
+                    label: msg.data.label
+                      ? String(msg.data.label)
+                      : msg.data.summary
+                        ? String(msg.data.summary)
+                        : phase === 'failed'
+                          ? 'Failed'
+                          : 'Reply',
                     direction: 'inbound',
                     phase,
                     ts: now,
@@ -343,7 +349,11 @@ export function useVillageWs() {
                   correlationId: corrId,
                   from,
                   to,
-                  label: msg.data.label ? String(msg.data.label) : undefined,
+                  label: msg.data.label
+                    ? String(msg.data.label)
+                    : msg.data.summary
+                      ? String(msg.data.summary)
+                      : undefined,
                   direction: 'outbound',
                   phase: 'sent',
                   ts: now,

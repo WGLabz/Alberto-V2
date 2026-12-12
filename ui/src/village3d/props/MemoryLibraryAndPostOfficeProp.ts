@@ -22,12 +22,36 @@ export const MEMORY_LIBRARY_POS: Vec3Tuple = { x: -78.0, y: 0, z: 8.0 };
 // Telegram Post Office — Open South-West Boulevard plot cleanly west of West Playground (-20.2)
 export const POST_OFFICE_POS: Vec3Tuple = { x: -27.5, y: 0, z: 4.8 };
 export const POST_OFFICE_DOOR: Vec3Tuple = { x: -27.5, y: 0, z: 2.35 };
+const POST_STATS_STORAGE_KEY = 'alberto_village_post_stats_v1';
+
+function loadPersistedPostStats(): { inbound: number; outbound: number } {
+  try {
+    const raw = localStorage.getItem(POST_STATS_STORAGE_KEY);
+    if (!raw) return { inbound: 0, outbound: 0 };
+    const parsed = JSON.parse(raw) as { inbound?: unknown; outbound?: unknown };
+    return {
+      inbound: typeof parsed.inbound === 'number' && Number.isFinite(parsed.inbound) ? parsed.inbound : 0,
+      outbound: typeof parsed.outbound === 'number' && Number.isFinite(parsed.outbound) ? parsed.outbound : 0,
+    };
+  } catch {
+    return { inbound: 0, outbound: 0 };
+  }
+}
+
+function savePersistedPostStats(inbound: number, outbound: number): void {
+  try {
+    localStorage.setItem(POST_STATS_STORAGE_KEY, JSON.stringify({ inbound, outbound }));
+  } catch {
+    // Ignore storage quota/privacy errors
+  }
+}
 
 export type CourierPhase =
   | 'idle_at_post'
   | 'delivering_to_master'
   | 'handing_off'
   | 'returning_to_post'
+  | 'fetching_reply'
   | 'delivering_reply_to_post';
 
 function makeBannerTex(title: string, subtitle: string, bg: string, border: string, fg = '#f8fafc'): THREE.CanvasTexture {
@@ -164,12 +188,20 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
   private courierFacing = Math.PI;
   private courierWaypoints: Vec3Tuple[] = [];
   private handoffRemainingSec = 0;
-  private nextAutoMailSec = 28;
+  private pendingReplySummary = 'Telegram reply sent!';
   private seenTelegramPackets = new Set<string>();
   private getMasterPos: () => Vec3Tuple;
+  private getAgentPos: (agentId: string) => Vec3Tuple | null;
 
-  constructor(options?: { getMasterPos?: () => Vec3Tuple }) {
+  constructor(options?: {
+    getMasterPos?: () => Vec3Tuple;
+    getAgentPos?: (agentId: string) => Vec3Tuple | null;
+  }) {
     this.getMasterPos = options?.getMasterPos ?? (() => ({ x: 10.2, y: 0, z: -9.8 }));
+    this.getAgentPos = options?.getAgentPos ?? (() => null);
+    const saved = loadPersistedPostStats();
+    this.localInboundCount = saved.inbound;
+    this.localOutboundCount = saved.outbound;
   }
 
   mount(ctx: PropMountContext): void {
@@ -430,7 +462,7 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
       type: 'post_office',
       id: 'telegram-post-office',
       label: 'Telegram Post Office',
-      subtitle: 'Click to dispatch a live Telegram Messenger to Master Butler!',
+      subtitle: 'Live Telegram inbound & outbound courier station',
     };
     g.userData.hit = hit;
 
@@ -643,30 +675,38 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
     g.rotation.y = this.courierFacing;
   }
 
-  /** Trigger a live Telegram Messenger delivery run from the Post Office to Master Butler! */
-  dispatchDelivery(summary = 'Telegram for Butler!'): void {
+  /** Trigger a live Telegram Messenger delivery run from the Post Office to the target agent! */
+  dispatchDelivery(summary = 'Telegram for Butler!', targetAgentId = 'master'): void {
     this.localInboundCount += 1;
+    savePersistedPostStats(this.localInboundCount, this.localOutboundCount);
     this.renderPostStats(this.lastSnapshotPostStats);
-    const masterPos = this.getMasterPos() || OFFICE_DOOR_POS;
-    const target: Vec3Tuple = isInsideOffice(masterPos)
+    const rawPos = this.getAgentPos(targetAgentId) ?? this.getMasterPos() ?? OFFICE_DOOR_POS;
+    const target: Vec3Tuple = isInsideOffice(rawPos)
       ? { ...OFFICE_DOOR_POS }
-      : { x: masterPos.x, y: 0, z: masterPos.z };
+      : { x: rawPos.x, y: 0, z: rawPos.z };
     this.courierPhase = 'delivering_to_master';
     this.courierWaypoints = buildRoadRoute(this.courierPos, target);
     this.letterMesh.visible = true;
     this.setBubble(summary);
   }
 
-  /** Trigger a live outbound Telegram reply run from Master Butler back to the Post Office! */
-  dispatchOutboundReply(summary = 'Telegram reply sent!'): void {
+  /** Trigger a live outbound Telegram reply run from the replying agent back to the Post Office! */
+  dispatchOutboundReply(summary = 'Telegram reply sent!', sourceAgentId = 'master'): void {
     this.localOutboundCount += 1;
+    savePersistedPostStats(this.localInboundCount, this.localOutboundCount);
     this.renderPostStats(this.lastSnapshotPostStats);
-    const masterPos = this.getMasterPos() || OFFICE_DOOR_POS;
-    const pickupPos: Vec3Tuple = isInsideOffice(masterPos)
+    const rawPos = this.getAgentPos(sourceAgentId) ?? this.getMasterPos() ?? OFFICE_DOOR_POS;
+    const pickupPos: Vec3Tuple = isInsideOffice(rawPos)
       ? { ...OFFICE_DOOR_POS }
-      : { x: masterPos.x, y: 0, z: masterPos.z };
-    if (this.courierPhase === 'idle_at_post') {
-      this.courierPos = clampOutOfSolids(pickupPos);
+      : { x: rawPos.x, y: 0, z: rawPos.z };
+    this.pendingReplySummary = summary;
+    if (this.courierPhase === 'idle_at_post' || this.courierPhase === 'returning_to_post') {
+      // Walk to the agent to pick up the reply rather than teleporting
+      this.courierPhase = 'fetching_reply';
+      this.courierWaypoints = buildRoadRoute(this.courierPos, pickupPos);
+      this.letterMesh.visible = false;
+      this.setBubble('Picking up reply...');
+      return;
     }
     this.courierPhase = 'delivering_reply_to_post';
     this.courierWaypoints = buildRoadRoute(this.courierPos, POST_OFFICE_DOOR);
@@ -709,12 +749,14 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
       if (this.seenTelegramPackets.has(key)) continue;
       if (pkt.from === 'telegram-post') {
         this.seenTelegramPackets.add(key);
-        const label = (pkt as { summary?: string }).summary || 'Telegram for Butler!';
-        this.dispatchDelivery(label);
+        const label =
+          pkt.label || (pkt as { summary?: string }).summary || 'Telegram for Butler!';
+        this.dispatchDelivery(label, pkt.to || 'master');
       } else if (pkt.to === 'telegram-post') {
         this.seenTelegramPackets.add(key);
-        const label = (pkt as { summary?: string }).summary || 'Telegram reply sent!';
-        this.dispatchOutboundReply(label);
+        const label =
+          pkt.label || (pkt as { summary?: string }).summary || 'Telegram reply sent!';
+        this.dispatchOutboundReply(label, pkt.from || 'master');
       }
     }
   }
@@ -740,20 +782,14 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
       bar.position.y = 0.65 + s * 0.75;
     });
 
-    // 2. Animate Telegram Post Office Beacon & Live Courier Delivery
+    // 2. Animate Telegram Post Office Beacon & Live Courier Delivery (real events only)
     if (this.postBeaconMat) {
       this.postBeaconMat.emissiveIntensity =
-        this.courierPhase === 'delivering_to_master' || this.courierPhase === 'delivering_reply_to_post'
+        this.courierPhase === 'delivering_to_master' ||
+        this.courierPhase === 'fetching_reply' ||
+        this.courierPhase === 'delivering_reply_to_post'
           ? 1.6 + Math.sin(elapsed * 10) * 0.4
           : 0.5 + Math.sin(elapsed * 2.5) * 0.2;
-    }
-
-    if (this.courierPhase === 'idle_at_post') {
-      this.nextAutoMailSec -= safeDt;
-      if (this.nextAutoMailSec <= 0) {
-        this.nextAutoMailSec = 55;
-        this.dispatchDelivery('Telegram mail for Butler!');
-      }
     }
 
     let moving = false;
@@ -763,7 +799,9 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
       const dz = wp.z - this.courierPos.z;
       const dist = Math.hypot(dx, dz);
       const speed =
-        this.courierPhase === 'delivering_to_master' || this.courierPhase === 'delivering_reply_to_post'
+        this.courierPhase === 'delivering_to_master' ||
+        this.courierPhase === 'fetching_reply' ||
+        this.courierPhase === 'delivering_reply_to_post'
           ? 4.8
           : 3.2;
       if (dist <= speed * safeDt + 0.08) {
@@ -782,13 +820,16 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
     } else if (this.courierPhase === 'delivering_to_master') {
       this.courierPhase = 'handing_off';
       this.handoffRemainingSec = 3.2;
-      this.setBubble('Special Delivery for Butler!');
+      this.setBubble('Special Delivery!');
+    } else if (this.courierPhase === 'fetching_reply') {
+      this.courierPhase = 'delivering_reply_to_post';
+      this.letterMesh.visible = true;
+      this.setBubble(this.pendingReplySummary);
+      this.courierWaypoints = buildRoadRoute(this.courierPos, POST_OFFICE_DOOR);
     } else if (this.courierPhase === 'handing_off') {
       this.handoffRemainingSec -= safeDt;
       if (this.handoffRemainingSec <= 0) {
         this.courierPhase = 'returning_to_post';
-        this.localOutboundCount += 1;
-        this.renderPostStats(this.lastSnapshotPostStats);
         this.letterMesh.visible = false;
         this.setBubble('Delivered! Back to Post');
         this.courierWaypoints = buildRoadRoute(this.courierPos, POST_OFFICE_DOOR);

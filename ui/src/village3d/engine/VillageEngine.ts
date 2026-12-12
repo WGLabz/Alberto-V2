@@ -37,7 +37,10 @@ import { ResidentsProp } from './ResidentsProp';
 import { BillboardProp } from '../props/BillboardProp';
 import { BISTRO_SEATS, BOT_COLONY_POS, CommunityProp, MINION_TOWNSHIP_POS } from '../props/CommunityProp';
 import { CyberCityLandmarksProp } from '../props/CyberCityLandmarksProp';
-import { MemoryLibraryAndPostOfficeProp } from '../props/MemoryLibraryAndPostOfficeProp';
+import {
+  MemoryLibraryAndPostOfficeProp,
+  POST_OFFICE_POS,
+} from '../props/MemoryLibraryAndPostOfficeProp';
 import { ZooAndRiverProp } from '../props/ZooAndRiverProp';
 import { WeatherProp, resolveActiveWeather, type ActiveWeather } from '../props/WeatherProp';
 import { HelperCommuterProp } from '../props/HelperCommuterProp';
@@ -292,7 +295,7 @@ export class VillageEngine {
     // 1. Scene & smooth exponential atmospheric horizon haze
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(palette.sky);
-    this.scene.fog = new THREE.FogExp2(palette.fog, palette.isDarkSky ? 0.0062 : 0.0046);
+    this.scene.fog = new THREE.FogExp2(palette.fog, 0.0046);
 
     // 2. Camera (extended far plane for large multi-district Cyber City & distant skyline)
     const width = Math.max(container.clientWidth, 320);
@@ -313,7 +316,7 @@ export class VillageEngine {
     this.renderer.setSize(width, height);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = palette.isDarkSky ? 1.15 : 1.06;
+    this.renderer.toneMappingExposure = palette.isDarkSky ? 1.32 : 1.06;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
@@ -429,6 +432,13 @@ export class VillageEngine {
           return { x: master.currentPosition.x, y: 0, z: master.currentPosition.z };
         }
         return { x: 10.2, y: 0, z: -9.8 };
+      },
+      getAgentPos: (agentId: string) => {
+        const actor = this.actors.get(agentId);
+        if (actor) {
+          return { x: actor.currentPosition.x, y: 0, z: actor.currentPosition.z };
+        }
+        return null;
       },
     });
     this.propRegistry.register(this.libraryAndPostProp);
@@ -648,7 +658,10 @@ export class VillageEngine {
   }
 
   focusPostOffice() {
-    this.flyTo(new THREE.Vector3(-5.8, 8.5, 14.5), new THREE.Vector3(-5.8, 1.4, 4.8));
+    this.flyTo(
+      new THREE.Vector3(POST_OFFICE_POS.x, 8.5, POST_OFFICE_POS.z + 9.7),
+      new THREE.Vector3(POST_OFFICE_POS.x, 1.4, POST_OFFICE_POS.z),
+    );
   }
 
   dispatchTelegramCourier(summary?: string) {
@@ -737,11 +750,11 @@ export class VillageEngine {
     }
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.setHex(p.fog);
-      this.scene.fog.density = 0.0046 + p.starOpacity * 0.0018;
+      this.scene.fog.density = 0.0046;
     } else if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.color.setHex(p.fog);
     }
-    this.renderer.toneMappingExposure = 1.06 + p.starOpacity * 0.1;
+    this.renderer.toneMappingExposure = 1.06 + p.starOpacity * 0.28;
     this.hemiLight.color.setHex(p.hemiSky);
     this.hemiLight.groundColor.setHex(p.hemiGround);
     this.hemiLight.intensity = p.hemiIntensity;
@@ -1081,6 +1094,9 @@ export class VillageEngine {
     }
 
     this.packetTrails.update(this.elapsed, this.snapshot.activePackets, (id) => {
+      if (id === 'telegram-post') {
+        return new THREE.Vector3(POST_OFFICE_POS.x, 1.5, POST_OFFICE_POS.z);
+      }
       const actor = this.actors.get(id);
       return actor ? actor.currentPosition : null;
     });

@@ -186,29 +186,14 @@ const livePendingAgentIds = computed<Set<string>>(() => {
 });
 
 const chattingUserId = computed<string | null>(() => {
-  const anyWorking = liveAgents.value.some((a) => a.status === 'working');
-  return anyWorking ? (auth.currentUser?.id ?? null) : null;
+  const activeAgent = liveAgents.value.find((a) => a.id === activeChatAgentId.value);
+  if (!activeAgent || activeAgent.status !== 'working') return null;
+  const hasTelegramPacket = Object.values(ws.activePackets.value).some(
+    (pkt) => pkt.from === 'telegram-post' || pkt.to === 'telegram-post',
+  );
+  if (hasTelegramPacket) return null;
+  return auth.currentUser?.id ?? null;
 });
-
-// Track inbound/outbound chat turns for the Post Office stats board
-let wasWorking = false;
-watch(
-  () => liveAgents.value.some((a) => a.status === 'working'),
-  (nowWorking) => {
-    if (nowWorking && !wasWorking) {
-      postOfficeStats.value = {
-        ...postOfficeStats.value,
-        inbound: postOfficeStats.value.inbound + 1,
-      };
-    } else if (!nowWorking && wasWorking) {
-      postOfficeStats.value = {
-        ...postOfficeStats.value,
-        outbound: postOfficeStats.value.outbound + 1,
-      };
-    }
-    wasWorking = nowWorking;
-  },
-);
 
 async function discoverModels(endpointId: string) {
   if (!endpointId) return;

@@ -114,8 +114,8 @@ export class BillboardProp implements VillageProp {
     let sleeping = 0;
     for (const a of snapshot.agents) {
       if (a.status === 'working') working++;
-      else if (a.status === 'online') online++;
-      else sleeping++;
+      else if (a.status === 'online' || a.status === 'input_required') online++;
+      else if (a.status === 'sleeping') sleeping++;
     }
     const hitl = snapshot.pendingAgentIds.size;
     const pktList = Object.values(snapshot.activePackets);
