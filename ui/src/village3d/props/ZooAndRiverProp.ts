@@ -87,10 +87,10 @@ function makeBannerTexture(title: string, subtitle: string, bg: string, accent: 
     ctx.font = 'bold 28px ui-sans-serif, system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(title, 128, 36);
+    ctx.fillText(title, 128, 36, 230);
     ctx.fillStyle = '#F8FAFC';
     ctx.font = 'bold 15px ui-monospace, monospace';
-    ctx.fillText(subtitle, 128, 68);
+    ctx.fillText(subtitle, 128, 68, 230);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -340,9 +340,9 @@ export class ZooAndRiverProp implements VillageProp {
     park.add(pad);
 
     const crossNS = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.09, 15.2), pathMat);
-    crossNS.position.set(0, 0.03, 1.3);
+    crossNS.position.set(0, 0.032, 1.3);
     const crossEW = new THREE.Mesh(new THREE.BoxGeometry(20.1, 0.09, 1.8), pathMat);
-    crossEW.position.y = 0.03;
+    crossEW.position.y = 0.042;
     park.add(crossNS, crossEW);
 
     // Central Park Gazebo

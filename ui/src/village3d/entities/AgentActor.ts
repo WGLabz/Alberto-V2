@@ -21,6 +21,7 @@ import {
 } from '../props/CommunityProp';
 import { ZOO_SPOTS } from '../props/ZooAndRiverProp';
 import { ARCADE_SPOTS } from '../props/CyberCityLandmarksProp';
+import { OWNER_HOUSE_VISIT_SPOTS } from '../engine/ResidentsProp';
 import { createCharacterMesh, type CharacterMeshRig } from './CharacterFactory';
 import type { ParkingZone, VehicleManager } from './VehicleManager';
 import type { BuildingSlot, SoulIntent, SoulTraits, TimeOfDayPhase, Vec3Tuple } from '../types';
@@ -37,7 +38,8 @@ export type VenueKind =
   | 'zoo'
   | 'bench'
   | 'home'
-  | 'office_lounge';
+  | 'office_lounge'
+  | 'owner_house';
 
 export type ActorMode =
   | 'sleeping_inside'
@@ -122,7 +124,7 @@ function getActivityBubbleTexture(text: string): THREE.CanvasTexture {
     ctx.font = 'bold 20px ui-sans-serif, system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, 96, 26);
+    ctx.fillText(text, 96, 26, 172);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.minFilter = THREE.LinearFilter;
@@ -168,6 +170,7 @@ export class AgentActor {
   private venueStep = 0;
   private activeVenue: VenueKind = 'bistro';
   private activeSeatIndex = -1;
+  private lastOwnerVisitDayKey: string | null = null;
   private activeSpot: VenueSpot | null = null;
   private interruptedActivity: InterruptedActivity | null = null;
   private returningToVenue = false;
@@ -482,6 +485,10 @@ export class AgentActor {
       const idx = this.pickSpotIndex(ROADSIDE_BENCHES.length, preferredSeat);
       return { spot: ROADSIDE_BENCHES[idx], seatIndex: idx };
     }
+    if (venue === 'owner_house') {
+      const idx = this.pickSpotIndex(OWNER_HOUSE_VISIT_SPOTS.length, preferredSeat);
+      return { spot: OWNER_HOUSE_VISIT_SPOTS[idx], seatIndex: idx };
+    }
     if (venue === 'office_lounge') {
       const idx = this.pickSpotIndex(OFFICE_LOUNGE_SPOTS.length, preferredSeat);
       return { spot: OFFICE_LOUNGE_SPOTS[idx], seatIndex: idx };
@@ -761,6 +768,9 @@ export class AgentActor {
     if (this.activeVenue === 'arcade') {
       return `${this.returningToVenue ? 'BACK TO ARCADE' : 'GAMING · CYBER ARCADE'}${moodTag}`;
     }
+    if (this.activeVenue === 'owner_house') {
+      return `${this.returningToVenue ? 'BACK TO OWNER' : 'VISITING · OWNER HOUSE'}${moodTag}`;
+    }
     if (this.activeVenue === 'zoo') {
       return `${this.returningToVenue ? 'BACK TO ZOO' : 'VISITING · CITY ZOO'}${moodTag}`;
     }
@@ -801,7 +811,7 @@ export class AgentActor {
       {
         finalTarget: { x: spot.x, y: spot.y, z: spot.z },
         parkZone:
-          venue === 'bench'
+          venue === 'bench' || venue === 'owner_house'
             ? 'home'
             : venue === 'office_lounge'
               ? 'office'
@@ -814,17 +824,59 @@ export class AgentActor {
       venue !== 'office_lounge',
     );
     this.refreshPlate(this.venueBadge(this.lastPhase));
+    if (venue === 'owner_house') {
+      const idx = this.pickSpotIndex(OWNER_HOUSE_VISIT_SPOTS.length, preferredSeat);
+      return { spot: OWNER_HOUSE_VISIT_SPOTS[idx], seatIndex: idx };
+    }
     if (venue === 'office_lounge') {
       const loungeSpot = OFFICE_LOUNGE_SPOTS[Math.max(0, this.activeSeatIndex) % OFFICE_LOUNGE_SPOTS.length];
       this.showBubble(loungeSpot.kind === 'play' ? 'Ping-pong!' : 'Coffee break');
     } else if (venue === 'bistro') {
       this.showBubble('Bistro time');
+    } else if (this.activeVenue === 'owner_house') {
+      this.showBubble('Daily visit to Owner house!');
+    }
+  }
+
+  private todayVisitKey(): string {
+    const d = new Date();
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  private hasVisitedOwnerToday(): boolean {
+    const key = this.todayVisitKey();
+    if (this.lastOwnerVisitDayKey === key) return true;
+    try {
+      const saved = window.localStorage?.getItem('alberto_butler_owner_visit_day_v1');
+      if (saved === key) {
+        this.lastOwnerVisitDayKey = key;
+        return true;
+      }
+    } catch {
+      // Ignore storage errors in headless/test environments
+    }
+    return false;
+  }
+
+  private markVisitedOwnerToday(): void {
+    const key = this.todayVisitKey();
+    this.lastOwnerVisitDayKey = key;
+    try {
+      window.localStorage?.setItem('alberto_butler_owner_visit_day_v1', key);
+    } catch {
+      // Ignore storage errors
     }
   }
 
   private headToCommunityVenue() {
     this.currentMood = null;
     this.venueStep++;
+    // Realistic daily ritual: Master Butler visits the Owner's Family Residence in Homevale at least once a day
+    if (this.slot.kind === 'master' && !this.hasVisitedOwnerToday()) {
+      this.markVisitedOwnerToday();
+      this.dispatchToVenue('owner_house', 24, undefined, false);
+      return;
+    }
     // Time-of-day weighted random venue pool (never repeats exact same venue twice in a row)
     const isEvening = this.lastPhase === 'dusk' || this.lastPhase === 'night';
     const basePool: VenueKind[] =
@@ -834,8 +886,8 @@ export class AgentActor {
           : ['zoo', 'arcade', 'playground', 'bench', 'bakery', 'pool', 'bistro', 'home', 'cinema']
         : this.slot.kind === 'master'
           ? isEvening
-            ? ['bistro', 'night_market', 'bench', 'cinema', 'home', 'bookshop']
-            : ['zoo', 'bistro', 'bench', 'bookshop', 'pool', 'bakery', 'home', 'cinema']
+            ? ['owner_house', 'bistro', 'night_market', 'bench', 'cinema', 'home', 'bookshop']
+            : ['owner_house', 'zoo', 'bistro', 'bench', 'bookshop', 'pool', 'bakery', 'home', 'cinema']
           : isEvening
             ? ['night_market', 'arcade', 'bistro', 'bench', 'cinema', 'home', 'bookshop', 'bakery']
             : ['zoo', 'arcade', 'bistro', 'bench', 'pool', 'bookshop', 'bakery', 'playground', 'home', 'cinema'];

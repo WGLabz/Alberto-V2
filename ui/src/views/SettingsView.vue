@@ -291,6 +291,8 @@ const myProfile = reactive({
   school_or_work: '',
   notes: '',
   avatar_color: '#38bdf8',
+  avatar_style: 'neutral' as 'neutral' | 'male' | 'female',
+  telegram_user_id: '',
 });
 const myPersonality = ref('');
 const savingMyProfile = ref(false);
@@ -336,6 +338,8 @@ async function loadMyProfile() {
     myProfile.school_or_work = me.school_or_work || '';
     myProfile.notes = me.notes || '';
     myProfile.avatar_color = me.avatar_color || '#38bdf8';
+    myProfile.avatar_style = me.avatar_style || 'neutral';
+    myProfile.telegram_user_id = me.telegram_user_id || '';
     myPersonality.value = pers.content || '';
   } catch (err) {
     ui.showToast((err as Error).message, 'danger');
@@ -376,6 +380,7 @@ const newUser = reactive({
   school_or_work: '',
   email: '',
   dob: '',
+  avatar_style: 'neutral' as 'neutral' | 'male' | 'female',
 });
 const creatingUser = ref(false);
 const pairPreview = ref<{
@@ -393,6 +398,7 @@ const editPersonForm = reactive({
   school_or_work: '',
   notes: '',
   avatar_color: '#38bdf8',
+  avatar_style: 'neutral' as 'neutral' | 'male' | 'female',
   role: 'adult' as 'adult' | 'child',
   telegram_user_id: '',
   password: '',
@@ -411,6 +417,7 @@ async function openEditPerson(u: UserInfo) {
   editPersonForm.school_or_work = u.school_or_work || '';
   editPersonForm.notes = u.notes || '';
   editPersonForm.avatar_color = u.avatar_color || '#38bdf8';
+  editPersonForm.avatar_style = u.avatar_style || 'neutral';
   editPersonForm.role = u.role === 'child' ? 'child' : 'adult';
   editPersonForm.telegram_user_id = u.telegram_user_id || '';
   editPersonForm.password = '';
@@ -438,6 +445,7 @@ async function saveEditedPerson() {
       school_or_work: editPersonForm.school_or_work,
       notes: editPersonForm.notes,
       avatar_color: editPersonForm.avatar_color,
+      avatar_style: editPersonForm.avatar_style,
       telegram_user_id: editPersonForm.telegram_user_id,
     };
     if (uid !== 'usr_primary') {
@@ -523,6 +531,7 @@ async function createUser() {
         school_or_work: newUser.school_or_work.trim(),
         email: newUser.email.trim(),
         dob: newUser.dob.trim(),
+        avatar_style: newUser.avatar_style,
       }),
     });
     ui.showToast(`Added ${newUser.display_name} (${newUser.role})`, 'success');
@@ -877,7 +886,18 @@ onMounted(() => void loadAll());
           <BaseInput v-model="myProfile.school_or_work" label="School / Class / Work" placeholder="Grade 5 · Oakridge" />
           <BaseInput v-model="myProfile.avatar_color" label="Avatar Color" placeholder="#38bdf8" monospace />
         </div>
-        <BaseInput v-model="myProfile.notes" label="Notes" placeholder="Allergies, preferred calendar, routines..." />
+        <div class="grid-3">
+          <BaseInput v-model="myProfile.notes" label="Notes" placeholder="Allergies, preferred calendar, routines..." />
+          <BaseInput v-model="myProfile.telegram_user_id" label="Telegram User ID" placeholder="123456789" monospace />
+          <label class="stack" style="gap: 4px">
+            <span class="field-label">3D Avatar Style</span>
+            <select v-model="myProfile.avatar_style" class="model-select">
+              <option value="neutral">Neutral</option>
+              <option value="male">Male</option>
+              <option value="female">Female</option>
+            </select>
+          </label>
+        </div>
         <label class="stack">
           <span class="muted">personality.md (saved under data/users/)</span>
           <textarea v-model="myPersonality" class="model-select" rows="7" style="width: 100%; font-family: monospace" />
@@ -985,7 +1005,17 @@ onMounted(() => void loadAll());
           <BaseInput v-model="editPersonForm.school_or_work" label="School / Class / Work" />
           <BaseInput v-model="editPersonForm.avatar_color" label="Avatar Color" monospace />
         </div>
-        <BaseInput v-model="editPersonForm.notes" label="Notes" />
+        <div class="grid-2">
+          <BaseInput v-model="editPersonForm.notes" label="Notes" />
+          <label class="stack" style="gap: 4px">
+            <span class="field-label">3D Avatar Style</span>
+            <select v-model="editPersonForm.avatar_style" class="model-select">
+              <option value="neutral">Neutral</option>
+              <option value="male">Male</option>
+              <option value="female">Female</option>
+            </select>
+          </label>
+        </div>
         <div class="grid-3">
           <BaseInput v-model="editPersonForm.telegram_user_id" label="Telegram User ID" placeholder="123456789" monospace />
           <label v-if="editingPerson.id !== 'usr_primary'" class="stack" style="gap: 4px">

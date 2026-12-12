@@ -106,6 +106,38 @@ export function clampOutOfWater(p: Vec3Tuple): Vec3Tuple {
   return { x, y, z };
 }
 
+// Solid non-walkable building cores (keeps walking characters from clipping through walls)
+export const SOLID_BUILDING_OBSTACLES: ReadonlyArray<WorldObstacleBox> = [
+  { id: 'post-office', minX: -30.2, maxX: -24.8, minZ: 2.7, maxZ: 6.8 },
+  { id: 'bookshop', minX: -12.9, maxX: -9.1, minZ: 3.0, maxZ: 6.0 },
+  { id: 'workshop', minX: 3.8, maxX: 7.35, minZ: 3.0, maxZ: 6.0 },
+  { id: 'bakery', minX: 14.5, maxX: 18.3, minZ: 3.0, maxZ: 6.0 },
+  { id: 'veggie-market', minX: 104.5, maxX: 107.9, minZ: 3.8, maxZ: 5.4 },
+  { id: 'homevale-cafe', minX: 119.6, maxX: 123.6, minZ: 3.1, maxZ: 6.1 },
+  { id: 'memory-library', minX: -88.0, maxX: -68.0, minZ: 2.2, maxZ: 13.8 },
+];
+
+/** Hard physics guard: pushes any outdoor character outside both water basins and solid building cores. */
+export function clampOutOfSolids(p: Vec3Tuple): Vec3Tuple {
+  let out = clampOutOfWater(p);
+  if (out.y > 0.5) return out; // Upper floors handled by interior floor bounds
+  let { x, z } = out;
+  for (const box of SOLID_BUILDING_OBSTACLES) {
+    if (x >= box.minX && x <= box.maxX && z >= box.minZ && z <= box.maxZ) {
+      const dLeft = Math.abs(x - box.minX);
+      const dRight = Math.abs(box.maxX - x);
+      const dTop = Math.abs(z - box.minZ);
+      const dBottom = Math.abs(box.maxZ - z);
+      const m = Math.min(dLeft, dRight, dTop, dBottom);
+      if (m === dLeft) x = box.minX - 0.1;
+      else if (m === dRight) x = box.maxX + 0.1;
+      else if (m === dTop) z = box.minZ - 0.1;
+      else z = box.maxZ + 0.1;
+    }
+  }
+  return { x, y: out.y, z };
+}
+
 export function isInsideOffice(p: Pick<Vec3Tuple, 'x' | 'z'>): boolean {
   return (
     Math.abs(p.x - OFFICE_CENTER.x) <= 2.95 &&

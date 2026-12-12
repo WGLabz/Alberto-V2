@@ -119,7 +119,7 @@ export const BOOKSHOP_SPOTS: ReadonlyArray<VenueSpot> = [
   { x: -11.55, y: 0, z: 2.45, facingAngle: 0, sit: false, indoor: false },
 ];
 
-export const MOBILITY_DOCK_POS = { x: -2.5, y: 0, z: 2.25 } as const;
+export const MOBILITY_DOCK_POS = { x: -2.5, y: 0, z: 2.45 } as const;
 export const MINION_TOWNSHIP_POS = { x: -20.0, y: 0, z: 31.5 } as const;
 export const BOT_COLONY_POS = { x: 56.0, y: 0, z: 30.5 } as const;
 
@@ -171,7 +171,7 @@ function createShopSignTexture(
     ctx.font = 'bold 26px Georgia, serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, 128, 34);
+    ctx.fillText(text, 128, 34, 230);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.minFilter = THREE.LinearFilter;
@@ -1052,12 +1052,9 @@ export class CommunityProp implements VillageProp {
       { a: [7.8, 1.85, 2.95], b: [11.0, 1.85, 2.95], sag: 0.24, count: 9 },
       // Market stall canopy garland
       { a: [-0.95, 1.88, 3.7], b: [1.35, 1.88, 3.7], sag: 0.16, count: 7 },
-      // Minion Township North gateway & central plaza garlands (aligned to expanded x ∈ [-16, +12], gate x = -2.0)
-      { a: [-16.0, 0.85, 10.0], b: [-3.85, 2.55, 10.0], sag: 0.32, count: 11 },
-      { a: [-0.15, 2.55, 10.0], b: [12.0, 0.85, 10.0], sag: 0.32, count: 11 },
-      { a: [-11.5, 2.25, 13.4], b: [-2.0, 1.95, 14.5], sag: 0.3, count: 9 },
-      { a: [-2.0, 1.95, 14.5], b: [7.5, 2.25, 13.4], sag: 0.3, count: 9 },
-      { a: [-11.5, 2.25, 19.9], b: [-2.0, 1.85, 21.0], sag: 0.28, count: 9 },
+      // Minion Township North gateway garlands (aligned to real Minion Township at x = -20, z = 22.5)
+      { a: [-32.0, 0.95, 22.5], b: [-21.85, 2.55, 22.5], sag: 0.32, count: 11 },
+      { a: [-18.15, 2.55, 22.5], b: [-8.0, 0.95, 22.5], sag: 0.32, count: 11 },
       { a: [-2.0, 1.85, 21.0], b: [7.5, 2.25, 19.9], sag: 0.28, count: 9 },
       // Bot Colony North gateway garlands
       { a: [26.0, 0.85, 10.0], b: [36.15, 2.55, 10.0], sag: 0.3, count: 10 },
@@ -1390,11 +1387,15 @@ export class CommunityProp implements VillageProp {
 
     const signTex = createShopSignTexture('MINION TOWNSHIP', '#1E1035', '#A855F7', '#F3E8FF');
     const signGeo = new THREE.PlaneGeometry(3.1, 0.62);
-    const signMat = new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide });
+    const signMat = new THREE.MeshBasicMaterial({ map: signTex, side: THREE.FrontSide });
     const sign = new THREE.Mesh(signGeo, signMat);
-    sign.position.set(0, 2.98, -hd);
+    sign.position.set(0, 2.98, -hd + 0.015);
     sign.userData.hit = hit;
-    mt.add(gL, gR, gTop, sign);
+    const signBack = new THREE.Mesh(signGeo, signMat);
+    signBack.position.set(0, 2.98, -hd - 0.015);
+    signBack.rotation.y = Math.PI;
+    signBack.userData.hit = hit;
+    mt.add(gL, gR, gTop, sign, signBack);
     this.addColonySecurityGate(mt, hd, trimMat, postMat, 'minion', MINION_TOWNSHIP_POS.x, MINION_TOWNSHIP_POS.z - hd);
 
     // Minion Township South Plaza Animated Water Fountain (open cul-de-sac south of Ave 2, clear of all pods & roads)
@@ -1585,11 +1586,15 @@ export class CommunityProp implements VillageProp {
 
     const signTex = createShopSignTexture('BOT COLONY', '#0B1F33', '#38BDF8', '#E0F2FE');
     const signGeo = new THREE.PlaneGeometry(2.85, 0.6);
-    const signMat = new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide });
+    const signMat = new THREE.MeshBasicMaterial({ map: signTex, side: THREE.FrontSide });
     const sign = new THREE.Mesh(signGeo, signMat);
-    sign.position.set(0, 2.98, -hd);
+    sign.position.set(0, 2.98, -hd + 0.015);
     sign.userData.hit = hit;
-    bc.add(gL, gR, gTop, sign);
+    const signBack = new THREE.Mesh(signGeo, signMat);
+    signBack.position.set(0, 2.98, -hd - 0.015);
+    signBack.rotation.y = Math.PI;
+    signBack.userData.hit = hit;
+    bc.add(gL, gR, gTop, sign, signBack);
     this.addColonySecurityGate(bc, hd, trimMat, postMat, 'bot', BOT_COLONY_POS.x, BOT_COLONY_POS.z - hd);
 
     // Bot Colony South Plaza Animated Water Fountain (open cul-de-sac south of Ave 2, clear of all cottages & roads)

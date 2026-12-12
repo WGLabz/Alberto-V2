@@ -487,11 +487,11 @@ export function createNameplateTexture(
     ctx.font = 'bold 20px Inter, system-ui, sans-serif';
     ctx.textBaseline = 'middle';
     const trimmed = label.length > 15 ? `${label.slice(0, 14)}…` : label;
-    ctx.fillText(trimmed, 40, 28);
+    ctx.fillText(trimmed, 40, 28, 204);
 
     ctx.fillStyle = dark ? '#8B949E' : '#59636E';
     ctx.font = '600 14px ui-monospace, monospace';
-    ctx.fillText(badgeText.toUpperCase().slice(0, 20), 40, 50);
+    ctx.fillText(badgeText.toUpperCase().slice(0, 20), 40, 50, 204);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.minFilter = THREE.LinearFilter;

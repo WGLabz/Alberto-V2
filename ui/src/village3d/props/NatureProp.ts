@@ -86,6 +86,8 @@ function createNaturalMountainGeometry(
  * - Grounding bushes & low-poly mossy boulders along park borders (instanced)
  * - Plaza Crystal Fountain, Duck Pond (with swimming rubber duck), and Dev Coffee Cart
  */
+export const HIGHWAY_TUNNEL_XS = [-104.0, 140.0] as const;
+
 export class NatureProp implements VillageProp {
   readonly id = 'village-nature';
   private group = new THREE.Group();
@@ -149,8 +151,8 @@ export class NatureProp implements VillageProp {
       [6, -62, 17, 4.4, 1.2],
       [56, -60, 16, 4.1, 1.2],
       [104, -58, 15, 4.2, 1.3],
-      [-118, -14, 14, 3.8, 1.2],
-      [132, -14, 14, 3.8, 1.2],
+      [-124, -24, 14, 3.8, 1.2],
+      [148, -24, 14, 3.8, 1.2],
       [-74, 72, 15, 3.4, 1.2],
       [14, 74, 15, 3.2, 1.2],
       [96, 72, 15, 3.4, 1.2],
@@ -221,6 +223,9 @@ export class NatureProp implements VillageProp {
       if (Math.abs(x + 54.0) < 2.8 && z > 7.5 && z < 26.0) return true; // Minion West Expressway
       if (x > 86.0 && x < 110.0 && z > 18.0 && z < 35.0) return true; // Riverside Bot Township
       if (x > 86.0 && x < 110.0 && z > -18.5 && z < -2.5) return true; // Harbor Heights Satellite Township
+      if (x > 101.0 && x < 129.0 && z > 1.5 && z < 8.0) return true; // Homevale Family City (Owner Residence)
+      if (x > -90.0 && x < -66.0 && z > 1.5 && z < 14.8) return true; // Grand Memory Library Campus
+      if (x > -31.2 && x < -23.8 && z > 1.8 && z < 7.6) return true; // Telegram Post Office
       if (x > 30.0 && x < 66.0 && z > 56.0 && z < 69.0) return true; // South-East Riverbend Farmstead
       if (x > 85.0 && x < 116.0 && z > 38.0 && z < 58.0) return true; // East Bank Pastures & Orchard
       if (x > -36.0 && x < -8.0 && z > 56.0 && z < 69.0) return true; // South-West Valley Crop Fields
@@ -233,6 +238,10 @@ export class NatureProp implements VillageProp {
       if (Math.abs(x) < 5.0 && z > -7.2 && z < -0.5) return true; // Central Plaza
       if (x > 1.6 && x < 7.6 && z > -15.0 && z < -9.0) return true; // Hub Spire (x=4.6, z=-12.0)
       if (x > -13.8 && x < -7.2 && z > -14.0 && z < -7.5) return true; // Memory Vault
+      if (x > -24.8 && x < -20.2 && z > -13.6 && z < -9.8) return true; // Westside Library
+      if (x > -19.8 && x < -15.8 && z > -13.6 && z < -9.8) return true; // Village Post Office
+      if (x > -3.6 && x < 1.2 && z > -13.6 && z < -9.8) return true; // Civic Art Gallery
+      if (x > 19.8 && x < 23.8 && z > -13.6 && z < -9.8) return true; // Eastside Pharmacy
       if (x > 7.4 && x < 13.2 && z > -15.0 && z < -8.2) return true; // Master Manor
       if (x > 19.0 && x < 30.0 && z > -8.6 && z < -0.5) return true; // Office Campus + Approvals Beacon
       if (x > -37.2 && x < -29.2 && z > -7.2 && z < -1.0) return true; // Night Market & Ramen Bar
@@ -241,12 +250,13 @@ export class NatureProp implements VillageProp {
       if (x > 18.0 && x < 24.4 && z > 1.5 && z < 7.8) return true; // East Pool
       if (x > 26.8 && x < 33.2 && z > 2.0 && z < 7.6) return true; // Lakeside Inn
       if (x > -23.8 && x < -16.8 && z > 1.5 && z < 8.0) return true; // West Playground
+      if (x > -4.4 && x < 2.0 && z > 1.6 && z < 5.6) return true; // Mobility Dock & Farmer's Market
       if (z > 1.5 && z < 6.5 && (Math.abs(x - 9.4) < 2.6 || Math.abs(x - 16.4) < 2.4 || Math.abs(x + 11.0) < 2.4 || Math.abs(x - 5.6) < 2.4)) return true; // Bistro, Bakery, Bookshop, Workshop
       if (x > -6.0 && x < 2.2 && z > 10.5 && z < 17.8) return true; // Midtown Cyber Arcade
       if (x > -36.5 && x < -3.5 && z > 22.0 && z < 43.0) return true; // Minion Valley Colony
       if (x > 42.0 && x < 70.5 && z > 20.0 && z < 43.0) return true; // Bot Residential Heights
       if (Math.abs(z + 16.8) < 2.6 && x > -170 && x < 198) return true; // Elevated Monorail corridor
-      if (Math.abs(z) < 5.8 && (Math.abs(x + 92.0) < 9.0 || Math.abs(x - 124.0) < 9.0)) return true; // Highway Tunnels
+      if (Math.abs(z) < 9.5 && (Math.abs(x - HIGHWAY_TUNNEL_XS[0]) < 8.5 || Math.abs(x - HIGHWAY_TUNNEL_XS[1]) < 8.5)) return true; // Highway Tunnels
       return false;
     };
 
@@ -310,7 +320,7 @@ export class NatureProp implements VillageProp {
           outerBushCoords.push([bx, bz, 0.55 + hash01(i * 7 + 3) * 0.45]);
         }
       }
-      if (i % 19 === 0) {
+      if (i % 19 === 0 && !isInsideCityClearance(ox + 1.4, oz + 0.8)) {
         fallenLogCoords.push([
           ox + 1.4,
           oz + 0.8,
@@ -448,19 +458,21 @@ export class NatureProp implements VillageProp {
     this.disposables.push(pineTrunkGeo, tier1Geo, tier2Geo, tier3Geo, this.pineLeafMat, pTrunks, t1, t2, t3);
 
     // 3. Low Bushes, Mossy Boulders & Fallen Logs grounding the trees & outer forest (3 instanced draw calls)
-    const bushCoords: Array<[number, number, number]> = [
-      [-12.2, -10.8, 0.65],
-      [-5.6, -11.2, 0.58],
-      [6.1, -11.2, 0.62],
-      [12.8, -10.9, 0.7],
-      [-3.4, 5.2, 0.48],
-      [4.2, 6.9, 0.52],
-      [-11.8, 6.9, 0.62],
-      [11.4, 6.9, 0.6],
-      [-8.5, 7.1, 0.54],
-      [8.5, 7.1, 0.52],
-      ...outerBushCoords,
-    ];
+    const bushCoords: Array<[number, number, number]> = (
+      [
+        [-12.2, -10.8, 0.65],
+        [-5.6, -11.2, 0.58],
+        [6.1, -11.2, 0.62],
+        [12.8, -10.9, 0.7],
+        [-3.4, 5.2, 0.48],
+        [4.2, 6.9, 0.52],
+        [-11.8, 6.9, 0.62],
+        [11.4, 6.9, 0.6],
+        [-8.5, 7.1, 0.54],
+        [8.5, 7.1, 0.52],
+        ...outerBushCoords,
+      ] as Array<[number, number, number]>
+    ).filter(([x, z]) => !isInsideCityClearance(x, z));
     const bushGeo = new THREE.DodecahedronGeometry(0.55, 0);
     this.bushMat = new THREE.MeshLambertMaterial({ color: palette.treeColor });
     const bushes = new THREE.InstancedMesh(bushGeo, this.bushMat, bushCoords.length);
@@ -478,15 +490,17 @@ export class NatureProp implements VillageProp {
     if (bushes.instanceColor) bushes.instanceColor.needsUpdate = true;
     this.group.add(bushes);
 
-    const rockCoords: Array<[number, number, number]> = [
-      [-16.4, -10.2, 0.55],
-      [15.4, -10.2, 0.5],
-      [-3.6, 6.2, 0.4],
-      [4.3, 6.2, 0.38],
-      [-11.4, 7.2, 0.48],
-      [11.4, 7.2, 0.52],
-      ...outerRockCoords,
-    ];
+    const rockCoords: Array<[number, number, number]> = (
+      [
+        [-16.4, -10.2, 0.55],
+        [15.4, -10.2, 0.5],
+        [-3.6, 6.2, 0.4],
+        [4.3, 6.2, 0.38],
+        [-11.4, 7.2, 0.48],
+        [11.4, 7.2, 0.52],
+        ...outerRockCoords,
+      ] as Array<[number, number, number]>
+    ).filter(([x, z]) => !isInsideCityClearance(x, z));
     const rockGeo = new THREE.DodecahedronGeometry(0.45, 0);
     const rockMat = new THREE.MeshLambertMaterial({ color: 0x64748b });
     const rocks = new THREE.InstancedMesh(rockGeo, rockMat, rockCoords.length);
@@ -1046,7 +1060,7 @@ export class NatureProp implements VillageProp {
 
     const hillMat = this.hillMat ?? stoneMat;
 
-    for (const centerX of [-92.0, 124.0]) {
+    for (const centerX of HIGHWAY_TUNNEL_XS) {
       const tGroup = new THREE.Group();
       tGroup.position.set(centerX, 0, 0);
 

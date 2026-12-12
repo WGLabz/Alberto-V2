@@ -1,15 +1,15 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import BaseBadge from '@/components/base/BaseBadge.vue';
 import BaseButton from '@/components/base/BaseButton.vue';
 import BaseCard from '@/components/base/BaseCard.vue';
 import BaseDrawer from '@/components/base/BaseDrawer.vue';
 import Village3DMap from '@/village3d/Village3DMap.vue';
-import type { HelperSummary, SoulTraits } from '@/village3d/types';
+import type { HelperSummary, MemoryLibraryStats, PostOfficeStats, SoulTraits } from '@/village3d/types';
 import ChatView from '@/views/ChatView.vue';
 import { useApi } from '@/composables/useApi';
-import { type UserInfo } from '@/stores/auth';
+import { useAuthStore, type UserInfo } from '@/stores/auth';
 import { useUiStore } from '@/stores/ui';
 import { embedHiddenParts } from '@/embed/useEmbedOptions';
 import { useVillageWs, type VillageAgent } from '@/composables/useVillageWs';
@@ -24,6 +24,7 @@ const SPLIT_STORAGE_KEY = 'alberto_hq_split_pct_v1';
 
 const route = useRoute();
 const { request } = useApi();
+const auth = useAuthStore();
 const ui = useUiStore();
 const hideChat = embedHiddenParts().includes('chat');
 const isEmbed = window.location.pathname.startsWith('/embed/');
@@ -31,7 +32,10 @@ const ws = useVillageWs();
 
 const agents = ref<VillageAgent[]>([]);
 const residents = ref<UserInfo[]>([]);
+const memoryStats = ref<MemoryLibraryStats>({ docs: 0, facts: 0, entities: 0, vectors: 0 });
+const postOfficeStats = ref<PostOfficeStats>({ inbound: 0, outbound: 0 });
 const selectedResident = ref<UserInfo | null>(null);
+const villageMapRef = ref<{ focusFamilyCity: () => void } | null>(null);
 const residentPersonality = ref('');
 const helpers = ref<HelperSummary[]>([]);
 const pendingAgentIds = ref<Set<string>>(new Set());
@@ -85,6 +89,38 @@ function focusChatWith(agent: VillageAgent) {
   activeChatAgentId.value = agent.id;
 }
 
+async function loadMemoryStats() {
+  try {
+    const [docsRes, graphRes, vecRes] = await Promise.all([
+      request<{ items: unknown[] }>('/api/v1/memory/documents').catch(() => ({ items: [] })),
+      request<{ nodes?: unknown[]; facts?: unknown[] }>('/api/v1/memory/graph').catch(() => ({
+        nodes: [],
+        facts: [],
+      })),
+      auth.isOwner
+        ? request<{ total_vectors?: number }>('/api/v1/memory/vectors?limit=1').catch(() => ({
+            total_vectors: 0,
+          }))
+        : Promise.resolve({ total_vectors: 0 }),
+    ]);
+    memoryStats.value = {
+      docs: docsRes.items?.length ?? 0,
+      entities: graphRes.nodes?.length ?? 0,
+      facts: graphRes.facts?.length ?? 0,
+      vectors: vecRes.total_vectors ?? 0,
+    };
+  } catch {
+    // Non-critical visual telemetry
+  }
+}
+
+watch(
+  () => ws.lastGraphPulseTs.value,
+  () => {
+    void loadMemoryStats();
+  },
+);
+
 async function loadBootstrap() {
   loading.value = true;
   try {
@@ -97,10 +133,16 @@ async function loadBootstrap() {
       request<{ items: HelperSummary[] }>('/api/v1/helpers').catch(() => ({ items: [] })),
     ]);
     agents.value = agentRes.items;
-    residents.value = boot.residents ?? [];
+    residents.value =
+      boot.residents && boot.residents.length > 0
+        ? boot.residents
+        : auth.currentUser
+          ? [auth.currentUser]
+          : [];
     helpers.value = helperRes.items ?? [];
     pendingAgentIds.value = new Set(boot.pending_approvals.map((a) => a.agent_id));
     endpoints.value = eps.items;
+    void loadMemoryStats();
     if (eps.items.length > 0 && !selectedEndpointId.value) {
       selectedEndpointId.value = eps.items[0].id;
       selectedModel.value = eps.items[0].default_model;
@@ -113,6 +155,7 @@ async function loadBootstrap() {
 }
 
 async function openResidentDrawer(person: UserInfo) {
+  villageMapRef.value?.focusFamilyCity();
   selectedAgent.value = null;
   selectedResident.value = person;
   residentPersonality.value = '';
@@ -141,6 +184,31 @@ const livePendingAgentIds = computed<Set<string>>(() => {
   }
   return pendingAgentIds.value;
 });
+
+const chattingUserId = computed<string | null>(() => {
+  const anyWorking = liveAgents.value.some((a) => a.status === 'working');
+  return anyWorking ? (auth.currentUser?.id ?? null) : null;
+});
+
+// Track inbound/outbound chat turns for the Post Office stats board
+let wasWorking = false;
+watch(
+  () => liveAgents.value.some((a) => a.status === 'working'),
+  (nowWorking) => {
+    if (nowWorking && !wasWorking) {
+      postOfficeStats.value = {
+        ...postOfficeStats.value,
+        inbound: postOfficeStats.value.inbound + 1,
+      };
+    } else if (!nowWorking && wasWorking) {
+      postOfficeStats.value = {
+        ...postOfficeStats.value,
+        outbound: postOfficeStats.value.outbound + 1,
+      };
+    }
+    wasWorking = nowWorking;
+  },
+);
 
 async function discoverModels(endpointId: string) {
   if (!endpointId) return;
@@ -326,9 +394,13 @@ onUnmounted(() => {
       <div v-if="loading" class="skeleton" style="width: 100%; height: 100%" />
       <Village3DMap
         v-else
+        ref="villageMapRef"
         :agents="liveAgents"
         :helpers="helpers"
         :residents="residents"
+        :chatting-user-id="chattingUserId"
+        :memory-stats="memoryStats"
+        :post-office-stats="postOfficeStats"
         :pending-agent-ids="livePendingAgentIds"
         :active-packets="ws.activePackets.value"
         @select="openDrawer"

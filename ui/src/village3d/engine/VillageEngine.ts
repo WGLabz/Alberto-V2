@@ -37,6 +37,7 @@ import { ResidentsProp } from './ResidentsProp';
 import { BillboardProp } from '../props/BillboardProp';
 import { BISTRO_SEATS, BOT_COLONY_POS, CommunityProp, MINION_TOWNSHIP_POS } from '../props/CommunityProp';
 import { CyberCityLandmarksProp } from '../props/CyberCityLandmarksProp';
+import { MemoryLibraryAndPostOfficeProp } from '../props/MemoryLibraryAndPostOfficeProp';
 import { ZooAndRiverProp } from '../props/ZooAndRiverProp';
 import { WeatherProp, resolveActiveWeather, type ActiveWeather } from '../props/WeatherProp';
 import { HelperCommuterProp } from '../props/HelperCommuterProp';
@@ -168,6 +169,7 @@ export class VillageEngine {
   private workshop: WorkshopRig | null = null;
   private vehicleManager = new VehicleManager();
   private communityProp = new CommunityProp();
+  private libraryAndPostProp!: MemoryLibraryAndPostOfficeProp;
   private packetTrails = new PacketTrailSystem();
   private propRegistry = new PropRegistry();
   private audio = new VillageAudio();
@@ -295,13 +297,14 @@ export class VillageEngine {
     // 2. Camera (extended far plane for large multi-district Cyber City & distant skyline)
     const width = Math.max(container.clientWidth, 320);
     const height = Math.max(container.clientHeight, 240);
-    this.camera = new THREE.PerspectiveCamera(40, width / height, 0.5, 520);
+    this.camera = new THREE.PerspectiveCamera(40, width / height, 0.8, 540);
     this.camera.position.copy(DEFAULT_CAM_POS);
 
-    // 3. Fast WebGLRenderer with Filmic ACES Tone Mapping for studio-grade color & highlight rolloff
+    // 3. Fast WebGLRenderer with Logarithmic Depth Buffer + Filmic ACES Tone Mapping (zero Z-fighting flicker!)
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       alpha: false,
+      logarithmicDepthBuffer: true,
       powerPreference: 'high-performance',
       stencil: false,
       preserveDrawingBuffer: false,
@@ -342,14 +345,14 @@ export class VillageEngine {
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 2;
-    this.sunLight.shadow.camera.far = 175;
-    const d = 66;
+    this.sunLight.shadow.camera.far = 260;
+    const d = 128;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.shadow.bias = -0.0005;
-    this.sunLight.shadow.normalBias = 0.035;
+    this.sunLight.shadow.bias = -0.0006;
+    this.sunLight.shadow.normalBias = 0.045;
     this.scene.add(this.hemiLight, this.sunLight);
 
     // 6. Tactile ground hover ring
@@ -419,6 +422,16 @@ export class VillageEngine {
     this.propRegistry.register(new HelperCommuterProp());
     this.propRegistry.register(new NatureProp());
     this.propRegistry.register(new ResidentsProp());
+    this.libraryAndPostProp = new MemoryLibraryAndPostOfficeProp({
+      getMasterPos: () => {
+        const master = this.actors.get('master');
+        if (master) {
+          return { x: master.currentPosition.x, y: 0, z: master.currentPosition.z };
+        }
+        return { x: 10.2, y: 0, z: -9.8 };
+      },
+    });
+    this.propRegistry.register(this.libraryAndPostProp);
     this.propRegistry.register(new AmbienceProp());
     this.propRegistry.mountAll({
       scene: this.scene,
@@ -626,6 +639,22 @@ export class VillageEngine {
     this.flyTo(new THREE.Vector3(18.0, 17.5, 52.5), new THREE.Vector3(18.0, 1.0, 33.5));
   }
 
+  focusFamilyCity() {
+    this.flyTo(new THREE.Vector3(114.0, 11.5, 19.0), new THREE.Vector3(114.0, 1.8, 5.0));
+  }
+
+  focusMemoryLibrary() {
+    this.flyTo(new THREE.Vector3(-78.0, 14.0, 23.5), new THREE.Vector3(-78.0, 2.2, 6.5));
+  }
+
+  focusPostOffice() {
+    this.flyTo(new THREE.Vector3(-5.8, 8.5, 14.5), new THREE.Vector3(-5.8, 1.4, 4.8));
+  }
+
+  dispatchTelegramCourier(summary?: string) {
+    this.libraryAndPostProp?.dispatchDelivery(summary);
+  }
+
   focusCentralPark() {
     this.flyTo(new THREE.Vector3(18.0, 14.5, 30.5), new THREE.Vector3(18.0, 0.8, 16.0));
   }
@@ -666,6 +695,8 @@ export class VillageEngine {
       () => this.focusMinions(),
       () => this.focusBots(),
       () => this.focusRiversideBots(),
+      () => this.focusFamilyCity(),
+      () => this.focusMemoryLibrary(),
       () => this.focusFarmlands(),
     ];
     stops[this.autoTourIdx % stops.length]();

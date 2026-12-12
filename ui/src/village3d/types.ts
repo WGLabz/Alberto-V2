@@ -62,12 +62,28 @@ export interface ResidentSummary {
   role: 'owner' | 'adult' | 'child';
   relationship_label?: string;
   avatar_color?: string;
+  avatar_style?: 'neutral' | 'male' | 'female';
+}
+
+export interface MemoryLibraryStats {
+  docs: number;
+  facts: number;
+  entities: number;
+  vectors: number;
+}
+
+export interface PostOfficeStats {
+  inbound: number;
+  outbound: number;
 }
 
 export interface VillageWorldSnapshot {
   agents: VillageAgent[];
   helpers: HelperSummary[];
   residents?: ResidentSummary[];
+  chattingUserId?: string | null;
+  memoryStats?: MemoryLibraryStats;
+  postOfficeStats?: PostOfficeStats;
   pendingAgentIds: Set<string>;
   activePackets: Record<string, ActivePacket>;
   lastHelperSpark: HelperSpark | null;
@@ -124,6 +140,10 @@ export interface RaycastHit {
     | 'zoo'
     | 'night_market'
     | 'arcade'
+    | 'family_apartment'
+    | 'veggie_market'
+    | 'memory_library'
+    | 'post_office'
     | 'district';
   id: string;
   label: string;

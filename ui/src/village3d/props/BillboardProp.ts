@@ -149,7 +149,7 @@ export class BillboardProp implements VillageProp {
     const modelTag = masterAgent?.model_name ? ` · ${masterAgent.model_name.slice(0, 18)}` : '';
     ctx.fillStyle = '#38BDF8';
     ctx.font = 'bold 23px ui-monospace, monospace';
-    ctx.fillText(`ALBERTO HQ${modelTag}`, 26, 44);
+    ctx.fillText(`ALBERTO HQ${modelTag}`, 26, 44, 460);
 
     // Status pills
     const stats = [
@@ -180,7 +180,7 @@ export class BillboardProp implements VillageProp {
     ctx.fillRect(26, 174, 460, 52);
     ctx.fillStyle = pktList.length > 0 ? '#38BDF8' : '#E2E8F0';
     ctx.font = '600 18px ui-monospace, monospace';
-    ctx.fillText(activeLine.slice(0, 42), 40, 206);
+    ctx.fillText(activeLine.slice(0, 42), 40, 206, 432);
 
     this.texture.needsUpdate = true;
   }

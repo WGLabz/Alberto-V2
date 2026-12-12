@@ -44,6 +44,9 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   const roadGeo = new THREE.BoxGeometry(1, 0.072, 3.1);
   const roadMat = new THREE.MeshLambertMaterial({
     map: getAsphaltRoadTexture(initialPhase),
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
   });
   const walkMat = new THREE.MeshLambertMaterial({
     map: getCobblestoneRoadTexture(initialPhase),
@@ -89,9 +92,9 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   const southLaneEast = new THREE.Mesh(southLaneEastGeo, roadMat);
   southLaneEast.position.set(95.0, 0.024, SOUTH_PARK_LANE_Z);
   // East-Bank Satellite Avenue (x = 98: Harbor Heights <-> Main Blvd <-> South Park Lane <-> Riverside Bot Town <-> Farmlands)
-  const eastBankAveGeo = new THREE.BoxGeometry(2.2, 0.07, 48.0);
+  const eastBankAveGeo = new THREE.BoxGeometry(2.2, 0.07, 45.0);
   const eastBankAve = new THREE.Mesh(eastBankAveGeo, roadMat);
-  eastBankAve.position.set(98.0, 0.018, 18.5);
+  eastBankAve.position.set(98.0, 0.018, 17.5);
   // Bridge approach road connecting East River Bridge (x = 78, z = 26.5) to Riverside Bot Town (x = 88, z = 26.5)
   const riverBotBridgeApproachGeo = new THREE.BoxGeometry(8.0, 0.072, 2.1);
   const riverBotBridgeApproach = new THREE.Mesh(riverBotBridgeApproachGeo, roadMat);
@@ -228,8 +231,8 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
     crosswalkMesh,
   );
 
-  // Central HQ Square Plaza Pad
-  const plazaGeo = new THREE.BoxGeometry(7.2, 0.12, 5.4);
+  // Central HQ Square Plaza Pad (cleanly between Main Blvd north curb -1.73 & Uptown Ave -7.05)
+  const plazaGeo = new THREE.BoxGeometry(7.2, 0.12, 5.1);
   const plazaMat = new THREE.MeshLambertMaterial({ color: palette.plaza });
   const plaza = new THREE.Mesh(plazaGeo, plazaMat);
   plaza.position.set(OFFICE_CENTER.x, 0.04, OFFICE_CENTER.z);
@@ -237,7 +240,7 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   disposables.push(plazaGeo, plazaMat);
 
   // Etched Plaza Hub Seal Decal
-  const sealGeo = new THREE.PlaneGeometry(6.9, 5.1);
+  const sealGeo = new THREE.PlaneGeometry(6.9, 4.8);
   const sealMat = new THREE.MeshBasicMaterial({
     map: getPlazaSealTexture(),
     transparent: true,

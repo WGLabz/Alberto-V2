@@ -9,6 +9,8 @@ import { useVillageWs, type ActivePacket, type VillageAgent } from '@/composable
 import type {
   CityClockState,
   HelperSummary,
+  MemoryLibraryStats,
+  PostOfficeStats,
   RaycastHit,
   ResidentSummary,
   SkyMode,
@@ -32,11 +34,17 @@ const props = withDefaults(
     activePackets?: Record<string, ActivePacket>;
     helpers?: HelperSummary[];
     residents?: ResidentSummary[];
+    chattingUserId?: string | null;
+    memoryStats?: MemoryLibraryStats;
+    postOfficeStats?: PostOfficeStats;
   }>(),
   {
     activePackets: () => ({}),
     helpers: () => [],
     residents: () => [],
+    chattingUserId: null,
+    memoryStats: () => ({ docs: 0, facts: 0, entities: 0, vectors: 0 }),
+    postOfficeStats: () => ({ inbound: 0, outbound: 0 }),
   },
 );
 
@@ -121,6 +129,9 @@ function buildSnapshot(): VillageWorldSnapshot {
     agents: props.agents,
     helpers: props.helpers,
     residents: props.residents,
+    chattingUserId: props.chattingUserId ?? null,
+    memoryStats: props.memoryStats,
+    postOfficeStats: props.postOfficeStats,
     pendingAgentIds: props.pendingAgentIds,
     activePackets: props.activePackets ?? {},
     lastHelperSpark: villageWs.lastHelperSpark.value,
@@ -203,6 +214,13 @@ function handleHitSelect(hit: RaycastHit) {
     void router.push('/settings');
   } else if (hit.type === 'zoo') {
     focusZoo();
+  } else if (hit.type === 'family_apartment' || hit.type === 'veggie_market' || hit.id === 'homevale') {
+    focusFamilyCity();
+  } else if (hit.type === 'memory_library') {
+    focusMemoryLibrary();
+  } else if (hit.type === 'post_office') {
+    focusPostOffice();
+    engine?.dispatchTelegramCourier('Telegram for Butler!');
   } else if (hit.type === 'night_market') {
     focusNightMarket();
   } else if (hit.type === 'arcade') {
@@ -348,6 +366,23 @@ function focusZoo() {
   engine?.focusZoo();
 }
 
+function focusFamilyCity() {
+  autoTour.value = false;
+  engine?.focusFamilyCity();
+}
+
+function focusMemoryLibrary() {
+  autoTour.value = false;
+  engine?.focusMemoryLibrary();
+}
+
+function focusPostOffice() {
+  autoTour.value = false;
+  engine?.focusPostOffice();
+}
+
+defineExpose({ focusFamilyCity, focusMemoryLibrary, focusPostOffice });
+
 function focusCentralPark() {
   autoTour.value = false;
   engine?.focusCentralPark();
@@ -377,6 +412,10 @@ watch(
   [
     () => props.agents,
     () => props.helpers,
+    () => props.residents,
+    () => props.chattingUserId,
+    () => props.memoryStats,
+    () => props.postOfficeStats,
     () => props.pendingAgentIds,
     () => props.activePackets,
     () => villageWs.lastHelperSpark.value,
@@ -638,6 +677,15 @@ const embedHide = embedHiddenParts().join(' ');
         <button type="button" class="hud-btn floor-btn" title="2nd Floor · Office Café & Play" @click="focusOfficeFloor(2)">2F</button>
         <button type="button" class="hud-btn floor-btn" title="3rd Floor · Master Penthouse" @click="focusOfficeFloor(3)">3F</button>
       </span>
+      <button type="button" class="hud-btn" title="Focus Homevale (Owner & Family City across East River)" @click="focusFamilyCity">
+        Homevale
+      </button>
+      <button type="button" class="hud-btn" title="Focus Grand Memory Library (Graph DB · Vector DB · Markdown)" @click="focusMemoryLibrary">
+        Library
+      </button>
+      <button type="button" class="hud-btn" title="Focus Telegram Post Office & Live Courier" @click="focusPostOffice">
+        Post Office
+      </button>
       <button type="button" class="hud-btn" title="Focus South-East Bot Colony (20+ plots)" @click="focusBots">
         Bots
       </button>

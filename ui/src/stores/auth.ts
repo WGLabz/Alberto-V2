@@ -24,6 +24,7 @@ export interface UserInfo {
   school_or_work?: string;
   notes?: string;
   avatar_color?: string;
+  avatar_style?: 'neutral' | 'male' | 'female';
   telegram_user_id?: string;
   relationships?: UserRelationshipInfo[];
 }
