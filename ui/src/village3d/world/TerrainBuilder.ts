@@ -326,9 +326,75 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   const planWalk = new THREE.Mesh(planWalkGeo, walkMat);
   planWalk.position.set(TOWN_PLANNING_OFFICE_POS.x, 0.014, -2.6);
 
-  planningGroup.add(planPad, planBody, planRoof, planWalk);
+  // Front glass panoramic window + Soul Director seated at glowing city-control console inside
+  const planWinGeo = new THREE.BoxGeometry(3.8, 1.85, 0.08);
+  const planWinMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x0ea5e9,
+    emissiveIntensity: 0.25,
+    transparent: true,
+    opacity: 0.35,
+    roughness: 0.1,
+  });
+  const planWin = new THREE.Mesh(planWinGeo, planWinMat);
+  planWin.position.set(TOWN_PLANNING_OFFICE_POS.x, 1.45, TOWN_PLANNING_OFFICE_POS.z + 1.82);
+
+  const dirDeskGeo = new THREE.BoxGeometry(2.1, 0.72, 0.85);
+  const dirDeskMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45 });
+  const dirDesk = new THREE.Mesh(dirDeskGeo, dirDeskMat);
+  dirDesk.position.set(TOWN_PLANNING_OFFICE_POS.x, 0.42, TOWN_PLANNING_OFFICE_POS.z + 1.05);
+
+  const dirScreenGeo = new THREE.BoxGeometry(1.4, 0.48, 0.08);
+  const dirScreenMat = new THREE.MeshStandardMaterial({
+    color: 0x38bdf8,
+    emissive: 0x38bdf8,
+    emissiveIntensity: 0.9,
+  });
+  const dirScreen = new THREE.Mesh(dirScreenGeo, dirScreenMat);
+  dirScreen.position.set(TOWN_PLANNING_OFFICE_POS.x, 1.02, TOWN_PLANNING_OFFICE_POS.z + 1.18);
+
+  // Stylized Soul Director seated behind the console
+  const dirTorsoGeo = new THREE.CylinderGeometry(0.26, 0.32, 0.72, 8);
+  const dirTorsoMat = new THREE.MeshStandardMaterial({ color: 0x6366f1, roughness: 0.4 });
+  const dirTorso = new THREE.Mesh(dirTorsoGeo, dirTorsoMat);
+  dirTorso.position.set(TOWN_PLANNING_OFFICE_POS.x, 0.96, TOWN_PLANNING_OFFICE_POS.z + 0.55);
+
+  const dirHeadGeo = new THREE.SphereGeometry(0.24, 10, 8);
+  const dirHeadMat = new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.45 });
+  const dirHead = new THREE.Mesh(dirHeadGeo, dirHeadMat);
+  dirHead.position.set(TOWN_PLANNING_OFFICE_POS.x, 1.52, TOWN_PLANNING_OFFICE_POS.z + 0.55);
+
+  planningGroup.add(
+    planPad,
+    planBody,
+    planRoof,
+    planWalk,
+    planWin,
+    dirDesk,
+    dirScreen,
+    dirTorso,
+    dirHead,
+  );
   group.add(planningGroup);
-  disposables.push(planPadGeo, planPadMat, planBodyGeo, planBodyMat, planRoofGeo, planRoofMat, planWalkGeo);
+  disposables.push(
+    planPadGeo,
+    planPadMat,
+    planBodyGeo,
+    planBodyMat,
+    planRoofGeo,
+    planRoofMat,
+    planWalkGeo,
+    planWinGeo,
+    planWinMat,
+    dirDeskGeo,
+    dirDeskMat,
+    dirScreenGeo,
+    dirScreenMat,
+    dirTorsoGeo,
+    dirTorsoMat,
+    dirHeadGeo,
+    dirHeadMat,
+  );
 
   const dummy = new THREE.Object3D();
 

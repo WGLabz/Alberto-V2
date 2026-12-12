@@ -48,7 +48,7 @@ const allNavItems = [
   { name: 'village', path: '/', label: 'HQ & Village', icon: Map, hideForChild: false },
   { name: 'approvals', path: '/approvals', label: 'Approvals', icon: CheckSquare, hideForChild: true },
   { name: 'schedules', path: '/schedules', label: 'Schedules', icon: Clock, hideForChild: false },
-  { name: 'souls', path: '/souls', label: 'Souls', icon: Sparkles, hideForChild: true },
+  { name: 'agents', path: '/agents', label: 'Agents', icon: Sparkles, hideForChild: true },
   { name: 'observability', path: '/observability', label: 'Observability', icon: Activity, hideForChild: false },
   { name: 'memory', path: '/memory', label: 'Memory', icon: Brain, hideForChild: false },
   { name: 'marketplace', path: '/marketplace', label: 'Marketplace', icon: Store, hideForChild: false },

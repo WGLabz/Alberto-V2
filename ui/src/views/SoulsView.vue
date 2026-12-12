@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import {
+  Cpu,
   GitCompare,
   History,
   Map as MapIcon,
@@ -10,7 +11,9 @@ import {
   RefreshCw,
   RotateCcw,
   Save,
+  Search,
   Send,
+  Sliders,
   Sparkles,
   Undo2,
   Check,
@@ -30,7 +33,11 @@ interface SoulItem {
   is_person: boolean;
   summary: string;
   prompt_md?: string;
+  skills_md?: string;
   content: string;
+  llm_endpoint_id?: string | null;
+  model_name?: string | null;
+  lifecycle_status?: string;
   traits?: {
     archetype?: string;
     accent_color?: string;
@@ -58,15 +65,49 @@ const route = useRoute();
 const { request } = useApi();
 const ui = useUiStore();
 
+interface EndpointOption {
+  id: string;
+  display_name: string;
+  default_model?: string;
+  enabled: boolean;
+}
+
+interface SoulDirectorState {
+  mode: 'off' | 'events_only' | 'live';
+  llm_endpoint_id?: string | null;
+  model_name?: string | null;
+  interval_sec?: number;
+  last_tick_at?: string | null;
+}
+
 const items = ref<SoulItem[]>([]);
+const llmEndpoints = ref<EndpointOption[]>([]);
 const loading = ref(true);
 const selectedId = ref<string>('');
+const searchQuery = ref('');
+const categoryFilter = ref<'all' | SoulItem['group']>('all');
+const centerTab = ref<'soul' | 'prompt' | 'skills' | 'llm'>('soul');
+
 const draftContent = ref('');
+const draftPrompt = ref('');
+const draftSkills = ref('');
+const draftEndpointId = ref('');
+const draftModelName = ref('');
 const undoStack = ref<string[]>([]);
 const redoStack = ref<string[]>([]);
 const showDiff = ref(false);
 const saving = ref(false);
 const generating = ref(false);
+
+// Soul Director modal
+const directorOpen = ref(false);
+const directorSaving = ref(false);
+const directorState = ref<SoulDirectorState>({
+  mode: 'live',
+  llm_endpoint_id: '',
+  model_name: '',
+  interval_sec: 45,
+});
 
 interface SoulVersion {
   version_id: string;
@@ -108,14 +149,24 @@ const groupOrder: Array<{ key: SoulItem['group']; label: string }> = [
 
 const selectedItem = computed(() => items.value.find((i) => i.id === selectedId.value) ?? null);
 
-const groupedItems = computed(() =>
-  groupOrder
+const groupedItems = computed(() => {
+  const q = searchQuery.value.trim().toLowerCase();
+  return groupOrder
+    .filter((g) => categoryFilter.value === 'all' || g.key === categoryFilter.value)
     .map((g) => ({
       ...g,
-      items: items.value.filter((i) => i.group === g.key),
+      items: items.value.filter((i) => {
+        if (i.group !== g.key) return false;
+        if (!q) return true;
+        return (
+          i.name.toLowerCase().includes(q) ||
+          i.id.toLowerCase().includes(q) ||
+          (i.summary || '').toLowerCase().includes(q)
+        );
+      }),
     }))
-    .filter((g) => g.items.length > 0),
-);
+    .filter((g) => g.items.length > 0);
+});
 
 interface DiffLine {
   kind: 'same' | 'add' | 'del';
@@ -213,20 +264,108 @@ function onEditorKeydown(e: KeyboardEvent) {
 function selectItem(item: SoulItem) {
   selectedId.value = item.id;
   draftContent.value = item.content || '';
+  draftPrompt.value = item.prompt_md || '';
+  draftSkills.value = item.skills_md || '';
+  draftEndpointId.value = item.llm_endpoint_id || '';
+  draftModelName.value = item.model_name || '';
   undoStack.value = [];
   redoStack.value = [];
   showDiff.value = false;
+  if (item.is_person) centerTab.value = 'soul';
+}
+
+async function openDirectorModal() {
+  directorOpen.value = true;
+  try {
+    const res = await request<SoulDirectorState>('/api/v1/village/soul-director');
+    directorState.value = {
+      mode: res.mode ?? 'live',
+      llm_endpoint_id: res.llm_endpoint_id ?? '',
+      model_name: res.model_name ?? '',
+      interval_sec: res.interval_sec ?? 45,
+      last_tick_at: res.last_tick_at ?? null,
+    };
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  }
+}
+
+async function saveDirectorConfig() {
+  directorSaving.value = true;
+  try {
+    await request('/api/v1/village/soul-director', {
+      method: 'PUT',
+      body: JSON.stringify({
+        mode: directorState.value.mode,
+        llm_endpoint_id: directorState.value.llm_endpoint_id || null,
+        model_name: directorState.value.model_name?.trim() || null,
+        interval_sec: Number(directorState.value.interval_sec) || 45,
+      }),
+    });
+    directorOpen.value = false;
+    ui.showToast('Soul Director settings updated', 'success');
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    directorSaving.value = false;
+  }
+}
+
+async function savePromptOrSkills() {
+  const cur = selectedItem.value;
+  if (!cur || cur.is_person) return;
+  saving.value = true;
+  try {
+    await request(`/api/v1/agents/${encodeURIComponent(cur.id)}/files`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        prompt_md: draftPrompt.value,
+        skills_md: draftSkills.value,
+      }),
+    });
+    cur.prompt_md = draftPrompt.value;
+    cur.skills_md = draftSkills.value;
+    ui.showToast(`Saved prompt.md & skills.md for ${cur.name}`, 'success');
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function saveLlmConfig() {
+  const cur = selectedItem.value;
+  if (!cur || cur.is_person) return;
+  saving.value = true;
+  try {
+    await request(`/api/v1/agents/${encodeURIComponent(cur.id)}/runtime`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        llm_endpoint_id: draftEndpointId.value || null,
+        model_name: draftModelName.value.trim() || null,
+      }),
+    });
+    cur.llm_endpoint_id = draftEndpointId.value || null;
+    cur.model_name = draftModelName.value.trim() || null;
+    ui.showToast(`Updated LLM model for ${cur.name}`, 'success');
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    saving.value = false;
+  }
 }
 
 async function loadSouls() {
   loading.value = true;
   try {
-    const [soulsRes, regRes] = await Promise.all([
+    const [soulsRes, regRes, epsRes] = await Promise.all([
       request<{ items: SoulItem[] }>('/api/v1/souls'),
       request<{ places: TownPlace[] }>('/api/v1/town/registry'),
+      request<{ items: EndpointOption[] }>('/api/v1/llm-endpoints'),
     ]);
     items.value = soulsRes.items ?? [];
     townPlaces.value = regRes.places ?? [];
+    llmEndpoints.value = (epsRes.items ?? []).filter((e) => e.enabled);
 
     const qId = typeof route.query.id === 'string' ? route.query.id : '';
     const match = items.value.find((i) => i.id === qId) ?? items.value[0] ?? null;
@@ -386,15 +525,19 @@ onMounted(() => void loadSouls());
     <div class="page-header">
       <div>
         <div class="row">
-          <h1 class="page-header-title">Souls &amp; Town Planner</h1>
-          <BaseBadge tone="working">{{ items.length }} Residents</BaseBadge>
+          <h1 class="page-header-title">Agents &amp; Souls</h1>
+          <BaseBadge tone="working">{{ items.length }} Total</BaseBadge>
         </div>
         <p class="page-header-sub">
-          Single home for all <code>soul.md</code> &amp; <code>personality.md</code> files, powered by
-          your isolated Town Planner.
+          Configure <code>soul.md</code>, <code>prompt.md</code>, <code>skills.md</code>, and LLM
+          models for all agents &amp; household residents.
         </p>
       </div>
       <div class="row">
+        <BaseButton size="sm" @click="openDirectorModal">
+          <Sliders :size="14" />
+          Soul Director
+        </BaseButton>
         <BaseButton size="sm" @click="registryOpen = true">
           <MapIcon :size="14" />
           Town Registry ({{ townPlaces.length }})
@@ -409,6 +552,34 @@ onMounted(() => void loadSouls());
     <div class="souls-grid">
       <!-- LEFT: RESIDENT LIST -->
       <BaseCard class="roster-card" padding="sm">
+        <div class="roster-filters stack">
+          <div class="search-wrap">
+            <Search :size="13" class="search-ico" />
+            <input
+              v-model="searchQuery"
+              class="filter-input"
+              placeholder="Search agents..."
+            />
+          </div>
+          <select v-model="categoryFilter" class="filter-select">
+            <option value="all">All Categories</option>
+            <option value="master">Master Butler</option>
+            <option value="town_planner">Town Planner</option>
+            <option value="bots">Bots</option>
+            <option value="minions">Minions</option>
+            <option value="scouts">Scouts</option>
+            <option value="people">People (Household)</option>
+          </select>
+        </div>
+
+        <div v-if="groupedItems.length === 0" class="muted-sm" style="padding: 12px 6px">
+          <template v-if="categoryFilter === 'scouts'">
+            No scouts configured yet. Create one in
+            <a href="#" @click.prevent="$router.push('/schedules')">Schedules → Scouts</a>.
+          </template>
+          <template v-else>No matching agents found.</template>
+        </div>
+
         <div v-for="grp in groupedItems" :key="grp.key" class="roster-group">
           <div class="group-label">{{ grp.label }}</div>
           <button
@@ -440,7 +611,7 @@ onMounted(() => void loadSouls());
               {{ selectedItem.is_person ? 'data/users/' + selectedItem.id + '/personality.md' : 'soul.md' }}
             </div>
           </div>
-          <div class="row">
+          <div v-if="centerTab === 'soul' || selectedItem.is_person" class="row">
             <BaseButton
               size="sm"
               variant="ghost"
@@ -477,55 +648,130 @@ onMounted(() => void loadSouls());
             </BaseButton>
             <BaseButton size="sm" :loading="generating" @click="generateWithPlanner">
               <Sparkles :size="13" />
-              Generate with Town Planner
+              Generate
             </BaseButton>
             <BaseButton variant="primary" size="sm" :loading="saving" @click="saveCurrent">
               <Save :size="13" />
               Save
             </BaseButton>
           </div>
-        </div>
-
-        <div v-if="selectedItem.traits" class="trait-bar row">
-          <BaseBadge v-if="selectedItem.traits.archetype" tone="neutral">
-            {{ selectedItem.traits.archetype }}
-          </BaseBadge>
-          <BaseBadge v-if="selectedItem.traits.chronotype" tone="neutral">
-            {{ selectedItem.traits.chronotype }}
-          </BaseBadge>
-          <BaseBadge
-            v-for="v in selectedItem.traits.favorite_venues || []"
-            :key="v"
-            tone="working"
-          >
-            {{ v }}
-          </BaseBadge>
-        </div>
-
-        <details v-if="!selectedItem.is_person && selectedItem.prompt_md" class="prompt-preview">
-          <summary class="muted-sm">Configured prompt.md (read-only)</summary>
-          <pre class="mono prompt-pre">{{ selectedItem.prompt_md }}</pre>
-        </details>
-
-        <div v-if="showDiff" class="diff-view mono">
-          <div
-            v-for="(line, idx) in diffLines"
-            :key="idx"
-            class="diff-line"
-            :class="line.kind"
-          >
-            <span class="diff-prefix">{{ line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ' ' }}</span>
-            <span class="diff-text">{{ line.text || ' ' }}</span>
+          <div v-else-if="centerTab === 'prompt' || centerTab === 'skills'" class="row">
+            <BaseButton variant="primary" size="sm" :loading="saving" @click="savePromptOrSkills">
+              <Save :size="13" />
+              Save {{ centerTab === 'prompt' ? 'prompt.md' : 'skills.md' }}
+            </BaseButton>
+          </div>
+          <div v-else-if="centerTab === 'llm'" class="row">
+            <BaseButton variant="primary" size="sm" :loading="saving" @click="saveLlmConfig">
+              <Save :size="13" />
+              Save LLM Config
+            </BaseButton>
           </div>
         </div>
+
+        <div v-if="!selectedItem.is_person" class="editor-tabs row">
+          <button
+            class="etab"
+            :class="{ active: centerTab === 'soul' }"
+            @click="centerTab = 'soul'"
+          >
+            soul.md
+          </button>
+          <button
+            class="etab"
+            :class="{ active: centerTab === 'prompt' }"
+            @click="centerTab = 'prompt'"
+          >
+            prompt.md
+          </button>
+          <button
+            class="etab"
+            :class="{ active: centerTab === 'skills' }"
+            @click="centerTab = 'skills'"
+          >
+            skills.md
+          </button>
+          <button
+            class="etab"
+            :class="{ active: centerTab === 'llm' }"
+            @click="centerTab = 'llm'"
+          >
+            <Cpu :size="12" />
+            LLM &amp; Model
+          </button>
+        </div>
+
+        <template v-if="centerTab === 'soul' || selectedItem.is_person">
+          <div v-if="selectedItem.traits" class="trait-bar row">
+            <BaseBadge v-if="selectedItem.traits.archetype" tone="neutral">
+              {{ selectedItem.traits.archetype }}
+            </BaseBadge>
+            <BaseBadge v-if="selectedItem.traits.chronotype" tone="neutral">
+              {{ selectedItem.traits.chronotype }}
+            </BaseBadge>
+            <BaseBadge
+              v-for="v in selectedItem.traits.favorite_venues || []"
+              :key="v"
+              tone="working"
+            >
+              {{ v }}
+            </BaseBadge>
+          </div>
+
+          <div v-if="showDiff" class="diff-view mono">
+            <div
+              v-for="(line, idx) in diffLines"
+              :key="idx"
+              class="diff-line"
+              :class="line.kind"
+            >
+              <span class="diff-prefix">{{ line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ' ' }}</span>
+              <span class="diff-text">{{ line.text || ' ' }}</span>
+            </div>
+          </div>
+          <textarea
+            v-else
+            :value="draftContent"
+            class="soul-textarea mono"
+            placeholder="Write soul.md or click 'Generate'..."
+            @input="pushDraft(($event.target as HTMLTextAreaElement).value)"
+            @keydown="onEditorKeydown"
+          />
+        </template>
+
         <textarea
-          v-else
-          :value="draftContent"
+          v-else-if="centerTab === 'prompt'"
+          v-model="draftPrompt"
           class="soul-textarea mono"
-          placeholder="Write soul.md or click 'Generate with Town Planner'..."
-          @input="pushDraft(($event.target as HTMLTextAreaElement).value)"
-          @keydown="onEditorKeydown"
+          placeholder="Agent system prompt (prompt.md)..."
         />
+
+        <textarea
+          v-else-if="centerTab === 'skills'"
+          v-model="draftSkills"
+          class="soul-textarea mono"
+          placeholder="Agent domain skills & playbooks (skills.md)..."
+        />
+
+        <div v-else-if="centerTab === 'llm'" class="stack llm-panel">
+          <label class="stack" style="gap: 4px">
+            <span class="muted-sm">LLM Endpoint</span>
+            <select v-model="draftEndpointId" class="filter-select">
+              <option value="">Default Endpoint</option>
+              <option v-for="ep in llmEndpoints" :key="ep.id" :value="ep.id">
+                {{ ep.display_name }} ({{ ep.default_model || ep.id }})
+              </option>
+            </select>
+          </label>
+          <label class="stack" style="gap: 4px">
+            <span class="muted-sm">Model Name Override (optional)</span>
+            <input
+              v-model="draftModelName"
+              class="filter-select mono"
+              placeholder="Leave blank to use endpoint default model"
+            />
+          </label>
+        </div>
       </BaseCard>
 
       <!-- RIGHT: EXCLUSIVE TOWN PLANNER CHAT -->
@@ -570,6 +816,57 @@ onMounted(() => void loadSouls());
         </form>
       </BaseCard>
     </div>
+
+    <!-- SOUL DIRECTOR SETTINGS MODAL -->
+    <BaseModal
+      :open="directorOpen"
+      title="Soul Director Settings (Town Planning Office)"
+      @close="directorOpen = false"
+    >
+      <div class="stack">
+        <label class="stack" style="gap: 4px">
+          <span class="muted-sm">Director Mode</span>
+          <select v-model="directorState.mode" class="filter-select">
+            <option value="live">Live (LLM-directed city life)</option>
+            <option value="events_only">Events Only</option>
+            <option value="off">Off (programmatic idle only)</option>
+          </select>
+        </label>
+        <label class="stack" style="gap: 4px">
+          <span class="muted-sm">LLM Endpoint</span>
+          <select v-model="directorState.llm_endpoint_id" class="filter-select">
+            <option value="">Default Endpoint</option>
+            <option v-for="ep in llmEndpoints" :key="ep.id" :value="ep.id">
+              {{ ep.display_name }}
+            </option>
+          </select>
+        </label>
+        <label class="stack" style="gap: 4px">
+          <span class="muted-sm">Model Override (optional)</span>
+          <input
+            v-model="directorState.model_name"
+            class="filter-select mono"
+            placeholder="Endpoint default model"
+          />
+        </label>
+        <label class="stack" style="gap: 4px">
+          <span class="muted-sm">Tick Interval (seconds)</span>
+          <input
+            v-model.number="directorState.interval_sec"
+            type="number"
+            min="15"
+            max="600"
+            class="filter-select mono"
+          />
+        </label>
+      </div>
+      <template #footer>
+        <BaseButton @click="directorOpen = false">Cancel</BaseButton>
+        <BaseButton variant="primary" :loading="directorSaving" @click="saveDirectorConfig">
+          Save Director Settings
+        </BaseButton>
+      </template>
+    </BaseModal>
 
     <!-- VERSION HISTORY MODAL -->
     <BaseModal
@@ -670,6 +967,77 @@ onMounted(() => void loadSouls());
   display: flex;
   flex-direction: column;
   min-height: 0;
+}
+
+.roster-filters {
+  gap: 6px;
+  margin-bottom: var(--space-2);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+
+.search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.search-ico {
+  position: absolute;
+  left: 8px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.filter-input {
+  width: 100%;
+  padding: 5px 8px 5px 26px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text);
+  font-size: var(--text-xs);
+}
+
+.filter-select {
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text);
+  font-size: var(--text-xs);
+}
+
+.editor-tabs {
+  gap: 4px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 6px;
+}
+
+.etab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.etab.active {
+  background: var(--bg-elevated);
+  border-color: var(--border);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.llm-panel {
+  max-width: 460px;
+  padding-top: 8px;
 }
 
 .roster-group {

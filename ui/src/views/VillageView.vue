@@ -51,7 +51,6 @@ const soulMd = ref('');
 const soulTraits = ref<SoulTraits | null>(null);
 const journalEntries = ref<string[]>([]);
 const filesDir = ref('');
-const fileTab = ref<'prompt' | 'skills' | 'soul' | 'journal'>('soul');
 const loading = ref(true);
 const saving = ref(false);
 
@@ -242,56 +241,12 @@ async function loadBotFiles(agentId: string) {
   }
 }
 
-async function saveBotFiles() {
-  if (!selectedAgent.value) return;
-  saving.value = true;
-  try {
-    const res = await request<{ soul?: SoulTraits }>(
-      `/api/v1/agents/${encodeURIComponent(selectedAgent.value.id)}/files`,
-      {
-        method: 'PUT',
-        body: JSON.stringify({
-          prompt_md: promptMd.value,
-          skills_md: skillsMd.value,
-          soul_md: soulMd.value,
-        }),
-      },
-    );
-    if (res?.soul) soulTraits.value = res.soul;
-    ui.showToast(`Saved ${selectedAgent.value.id} soul.md, prompt.md & skills.md`, 'success');
-  } catch (err) {
-    ui.showToast((err as Error).message, 'danger');
-  } finally {
-    saving.value = false;
-  }
-}
-
 function openDrawer(agent: VillageAgent) {
   selectedAgent.value = agent;
   if (agent.llm_endpoint_id) selectedEndpointId.value = agent.llm_endpoint_id;
   if (agent.model_name) selectedModel.value = agent.model_name;
   if (selectedEndpointId.value) void discoverModels(selectedEndpointId.value);
   void loadBotFiles(agent.id);
-}
-
-async function saveRuntime() {
-  if (!selectedAgent.value) return;
-  saving.value = true;
-  try {
-    await request(`/api/v1/agents/${encodeURIComponent(selectedAgent.value.id)}/runtime`, {
-      method: 'PATCH',
-      body: JSON.stringify({
-        llm_endpoint_id: selectedEndpointId.value,
-        model_name: selectedModel.value,
-      }),
-    });
-    ui.showToast(`Updated ${selectedAgent.value.name} model`, 'success');
-    await loadBootstrap();
-  } catch (err) {
-    ui.showToast((err as Error).message, 'danger');
-  } finally {
-    saving.value = false;
-  }
 }
 
 async function runSelectedScout(dryRun: boolean) {
@@ -506,68 +461,25 @@ onUnmounted(() => {
         </div>
 
         <BaseCard elevated class="stack">
-          <strong>Per-Bot LLM Endpoint & Model</strong>
-          <label class="stack" style="gap: 4px">
-            <span class="muted">Endpoint</span>
-            <select
-              v-model="selectedEndpointId"
-              class="select-input"
-              @change="discoverModels(selectedEndpointId)"
+          <div class="row-between">
+            <strong>Agent Configuration</strong>
+            <BaseButton
+              variant="primary"
+              size="sm"
+              @click="$router.push(`/agents?id=${encodeURIComponent(selectedAgent.id)}`)"
             >
-              <option v-for="ep in endpoints" :key="ep.id" :value="ep.id">
-                {{ ep.display_name }} ({{ ep.id }})
-              </option>
-            </select>
-          </label>
-          <label class="stack" style="gap: 4px">
-            <span class="muted">Model</span>
-            <select v-model="selectedModel" class="select-input mono">
-              <option v-if="models.length === 0 && selectedModel" :value="selectedModel">
-                {{ selectedModel }}
-              </option>
-              <option v-for="m in models" :key="m" :value="m">{{ m }}</option>
-            </select>
-          </label>
-          <BaseButton variant="primary" size="sm" :loading="saving" @click="saveRuntime">
-            Save Model Binding
-          </BaseButton>
+              Configure Agent →
+            </BaseButton>
+          </div>
+          <p class="muted" style="font-size: 12px; margin: 0">
+            Edit <code>soul.md</code>, <code>prompt.md</code>, <code>skills.md</code>, and LLM model
+            bindings in the unified Agents page.
+          </p>
         </BaseCard>
 
         <BaseCard elevated class="stack">
-          <div class="row-between">
-            <strong>Prompt &amp; Skills</strong>
-            <div class="row" style="gap: 4px">
-              <BaseButton
-                size="sm"
-                variant="ghost"
-                @click="$router.push(`/souls?id=${encodeURIComponent(selectedAgent.id)}`)"
-              >
-                Edit Soul →
-              </BaseButton>
-              <BaseButton
-                size="sm"
-                :variant="fileTab === 'prompt' ? 'primary' : 'ghost'"
-                @click="fileTab = 'prompt'"
-              >
-                prompt.md
-              </BaseButton>
-              <BaseButton
-                size="sm"
-                :variant="fileTab === 'skills' ? 'primary' : 'ghost'"
-                @click="fileTab = 'skills'"
-              >
-                skills.md
-              </BaseButton>
-              <BaseButton
-                size="sm"
-                :variant="fileTab === 'journal' ? 'primary' : 'ghost'"
-                @click="fileTab = 'journal'"
-              >
-                Journal
-              </BaseButton>
-            </div>
-          </div>
-          <div v-if="fileTab === 'soul' && soulTraits" class="row" style="gap: 6px; flex-wrap: wrap">
+          <strong>City Life &amp; Daily Journal</strong>
+          <div v-if="soulTraits" class="row" style="gap: 6px; flex-wrap: wrap">
             <span
               class="mono"
               style="display: inline-flex; align-items: center; gap: 4px; font-size: 11px; padding: 2px 6px; border-radius: 999px; border: 1px solid var(--border)"
@@ -589,7 +501,7 @@ onUnmounted(() => {
               {{ v }}
             </BaseBadge>
           </div>
-          <div v-if="fileTab === 'journal'" class="stack" style="gap: 6px; max-height: 220px; overflow-y: auto">
+          <div class="stack" style="gap: 6px; max-height: 220px; overflow-y: auto">
             <div v-if="journalEntries.length === 0" class="muted" style="font-size: 12px">
               No daily reflections yet — SoulDirector records highlights here as this agent lives in the city.
             </div>
@@ -601,39 +513,6 @@ onUnmounted(() => {
             >
               {{ line.replace(/^- /, '') }}
             </div>
-          </div>
-          <template v-else>
-          <span class="mono muted" style="font-size: 11px; word-break: break-all">
-            {{ filesDir || `data/bots/${selectedAgent.id}` }}/{{
-              fileTab === 'soul' ? 'soul.md' : fileTab === 'prompt' ? 'prompt.md' : 'skills.md'
-            }}
-          </span>
-          <textarea
-            v-if="fileTab === 'soul'"
-            v-model="soulMd"
-            rows="10"
-            class="md-area mono"
-          />
-          <textarea
-            v-else-if="fileTab === 'prompt'"
-            v-model="promptMd"
-            rows="8"
-            class="md-area mono"
-          />
-          <textarea
-            v-else
-            v-model="skillsMd"
-            rows="8"
-            class="md-area mono"
-          />
-          </template>
-          <div class="row">
-            <BaseButton variant="primary" size="sm" :loading="saving" @click="saveBotFiles">
-              Save Markdown
-            </BaseButton>
-            <BaseButton size="sm" :loading="saving" @click="saveBotFiles().then(restartBot)">
-              Save &amp; Restart
-            </BaseButton>
           </div>
         </BaseCard>
       </div>
