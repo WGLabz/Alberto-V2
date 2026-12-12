@@ -56,9 +56,18 @@ export interface HelperSpark {
   ts: number;
 }
 
+export interface ResidentSummary {
+  id: string;
+  display_name: string;
+  role: 'owner' | 'adult' | 'child';
+  relationship_label?: string;
+  avatar_color?: string;
+}
+
 export interface VillageWorldSnapshot {
   agents: VillageAgent[];
   helpers: HelperSummary[];
+  residents?: ResidentSummary[];
   pendingAgentIds: Set<string>;
   activePackets: Record<string, ActivePacket>;
   lastHelperSpark: HelperSpark | null;
@@ -106,6 +115,7 @@ export interface RaycastHit {
   type:
     | 'agent'
     | 'helper'
+    | 'resident'
     | 'office'
     | 'billboard'
     | 'approvals'

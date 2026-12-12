@@ -9,6 +9,7 @@ import Village3DMap from '@/village3d/Village3DMap.vue';
 import type { HelperSummary, SoulTraits } from '@/village3d/types';
 import ChatView from '@/views/ChatView.vue';
 import { useApi } from '@/composables/useApi';
+import { type UserInfo } from '@/stores/auth';
 import { useUiStore } from '@/stores/ui';
 import { embedHiddenParts } from '@/embed/useEmbedOptions';
 import { useVillageWs, type VillageAgent } from '@/composables/useVillageWs';
@@ -29,6 +30,9 @@ const isEmbed = window.location.pathname.startsWith('/embed/');
 const ws = useVillageWs();
 
 const agents = ref<VillageAgent[]>([]);
+const residents = ref<UserInfo[]>([]);
+const selectedResident = ref<UserInfo | null>(null);
+const residentPersonality = ref('');
 const helpers = ref<HelperSummary[]>([]);
 const pendingAgentIds = ref<Set<string>>(new Set());
 const endpoints = ref<LlmEndpoint[]>([]);
@@ -86,11 +90,14 @@ async function loadBootstrap() {
   try {
     const [agentRes, boot, eps, helperRes] = await Promise.all([
       request<{ items: VillageAgent[] }>('/api/v1/agents'),
-      request<{ pending_approvals: Array<{ agent_id: string }> }>('/api/v1/bootstrap'),
+      request<{ pending_approvals: Array<{ agent_id: string }>; residents?: UserInfo[] }>(
+        '/api/v1/bootstrap',
+      ),
       request<{ items: LlmEndpoint[] }>('/api/v1/llm-endpoints'),
       request<{ items: HelperSummary[] }>('/api/v1/helpers').catch(() => ({ items: [] })),
     ]);
     agents.value = agentRes.items;
+    residents.value = boot.residents ?? [];
     helpers.value = helperRes.items ?? [];
     pendingAgentIds.value = new Set(boot.pending_approvals.map((a) => a.agent_id));
     endpoints.value = eps.items;
@@ -102,6 +109,20 @@ async function loadBootstrap() {
     ui.showToast((err as Error).message, 'danger');
   } finally {
     loading.value = false;
+  }
+}
+
+async function openResidentDrawer(person: UserInfo) {
+  selectedAgent.value = null;
+  selectedResident.value = person;
+  residentPersonality.value = '';
+  try {
+    const res = await request<{ content: string }>(
+      `/api/v1/users/${encodeURIComponent(person.id)}/personality`,
+    );
+    residentPersonality.value = res.content;
+  } catch {
+    residentPersonality.value = '';
   }
 }
 
@@ -284,18 +305,73 @@ onUnmounted(() => {
     </div>
 
     <!-- Right Pane: Live Interactive Bot Village -->
-    <div class="pane village-pane">
+    <div class="pane village-pane" style="position: relative">
+      <div v-if="residents.length > 0" class="residents-hud" data-testid="cyber-city-residents">
+        <button
+          v-for="r in residents"
+          :key="r.id"
+          type="button"
+          class="resident-pill"
+          :title="`${r.display_name} (${r.relationship_label || r.role})`"
+          @click="openResidentDrawer(r)"
+        >
+          <span
+            class="resident-dot"
+            :style="{ background: r.avatar_color || '#38bdf8' }"
+          />
+          <span>{{ r.display_name }}</span>
+          <span class="resident-role">{{ r.relationship_label || r.role }}</span>
+        </button>
+      </div>
       <div v-if="loading" class="skeleton" style="width: 100%; height: 100%" />
       <Village3DMap
         v-else
         :agents="liveAgents"
         :helpers="helpers"
+        :residents="residents"
         :pending-agent-ids="livePendingAgentIds"
         :active-packets="ws.activePackets.value"
         @select="openDrawer"
         @chat="focusChatWith"
+        @select-resident="(id) => { const r = residents.find((x) => x.id === id); if (r) void openResidentDrawer(r); }"
       />
     </div>
+
+    <!-- Slide-over Resident Drawer -->
+    <BaseDrawer
+      :open="Boolean(selectedResident)"
+      :title="selectedResident?.display_name ?? 'Resident'"
+      @close="selectedResident = null"
+    >
+      <div v-if="selectedResident" class="stack">
+        <div class="row-between">
+          <code class="muted">@{{ selectedResident.username }}</code>
+          <BaseBadge :tone="selectedResident.role === 'owner' ? 'online' : selectedResident.role === 'child' ? 'approval' : 'neutral'">
+            {{ selectedResident.role }}
+          </BaseBadge>
+        </div>
+        <BaseCard class="stack">
+          <strong>Profile</strong>
+          <div v-if="selectedResident.relationship_label" class="muted">Family Role: {{ selectedResident.relationship_label }}</div>
+          <div v-if="selectedResident.school_or_work" class="muted">School / Work: {{ selectedResident.school_or_work }}</div>
+          <div v-if="selectedResident.email" class="muted">Email: {{ selectedResident.email }}</div>
+          <div v-if="selectedResident.dob" class="muted">DOB: {{ selectedResident.dob }}</div>
+          <div v-if="selectedResident.notes" class="muted">{{ selectedResident.notes }}</div>
+        </BaseCard>
+        <BaseCard v-if="(selectedResident.relationships?.length ?? 0) > 0" class="stack">
+          <strong>Relationships</strong>
+          <div class="row" style="flex-wrap: wrap; gap: 6px">
+            <BaseBadge v-for="rel in selectedResident.relationships" :key="rel.id" tone="neutral">
+              {{ rel.relation_type }} {{ rel.related_display_name }}
+            </BaseBadge>
+          </div>
+        </BaseCard>
+        <BaseCard v-if="residentPersonality" class="stack">
+          <strong>personality.md</strong>
+          <pre class="mono" style="white-space: pre-wrap; font-size: 12px; margin: 0">{{ residentPersonality }}</pre>
+        </BaseCard>
+      </div>
+    </BaseDrawer>
 
     <!-- Slide-over Villager Drawer -->
     <BaseDrawer
@@ -486,6 +562,41 @@ onUnmounted(() => {
 }
 .village-pane {
   flex: 1 1 0;
+}
+.residents-hud {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 12;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: calc(100% - 24px);
+}
+.resident-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--bg-surface) 88%, transparent);
+  backdrop-filter: blur(8px);
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+}
+.resident-pill:hover {
+  border-color: var(--accent-primary);
+}
+.resident-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+.resident-role {
+  color: var(--text-secondary);
+  font-size: 11px;
 }
 .splitter {
   width: 12px;

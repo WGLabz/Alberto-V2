@@ -48,14 +48,18 @@ const { request } = useApi();
 const auth = useAuthStore();
 const ui = useUiStore();
 
-type TabId = 'models' | 'people';
+type TabId = 'models' | 'profile' | 'people';
 const tabs = computed<{ id: TabId; label: string }[]>(() =>
   auth.isOwner
     ? [
         { id: 'models', label: 'Models' },
+        { id: 'profile', label: 'My Profile' },
         { id: 'people', label: 'People' },
       ]
-    : [{ id: 'models', label: 'Models' }],
+    : [
+        { id: 'models', label: 'Models' },
+        { id: 'profile', label: 'My Profile' },
+      ],
 );
 const activeTab = ref<TabId>('models');
 
@@ -277,6 +281,62 @@ const rerankModel = ref('BAAI/bge-reranker-v2-m3');
 const rerankTopK = ref('20');
 const savingRerank = ref(false);
 
+// ---- My Profile & Personality tab (all users) --------------------------
+const myProfile = reactive({
+  display_name: '',
+  email: '',
+  dob: '',
+  relationship_label: '',
+  school_or_work: '',
+  notes: '',
+  avatar_color: '#38bdf8',
+});
+const myPersonality = ref('');
+const savingMyProfile = ref(false);
+
+async function loadMyProfile() {
+  try {
+    const [me, pers] = await Promise.all([
+      request<UserInfo>('/api/v1/auth/me'),
+      request<{ content: string }>('/api/v1/auth/me/personality'),
+    ]);
+    auth.updateCurrentUser(me);
+    myProfile.display_name = me.display_name || '';
+    myProfile.email = me.email || '';
+    myProfile.dob = me.dob || '';
+    myProfile.relationship_label = me.relationship_label || '';
+    myProfile.school_or_work = me.school_or_work || '';
+    myProfile.notes = me.notes || '';
+    myProfile.avatar_color = me.avatar_color || '#38bdf8';
+    myPersonality.value = pers.content || '';
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  }
+}
+
+async function saveMyProfile() {
+  savingMyProfile.value = true;
+  try {
+    const [updated] = await Promise.all([
+      request<UserInfo>('/api/v1/auth/me/profile', {
+        method: 'PATCH',
+        body: JSON.stringify(myProfile),
+      }),
+      request('/api/v1/auth/me/personality', {
+        method: 'PUT',
+        body: JSON.stringify({ content: myPersonality.value }),
+      }),
+    ]);
+    auth.updateCurrentUser(updated);
+    ui.showToast('Profile & personality.md saved', 'success');
+    if (auth.isOwner) await loadUsers();
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    savingMyProfile.value = false;
+  }
+}
+
 // ---- People tab (Owner-only) ------------------------------------------
 const users = ref<UserInfo[]>([]);
 const newUser = reactive({
@@ -284,9 +344,103 @@ const newUser = reactive({
   username: '',
   password: '',
   role: 'adult' as 'adult' | 'child',
+  relationship_label: '',
+  school_or_work: '',
+  email: '',
+  dob: '',
 });
 const creatingUser = ref(false);
 const pairPreview = ref<{ display_name: string; pair_code: string; base_url: string } | null>(null);
+const editingPerson = ref<UserInfo | null>(null);
+const editPersonForm = reactive({
+  display_name: '',
+  email: '',
+  dob: '',
+  relationship_label: '',
+  school_or_work: '',
+  notes: '',
+  avatar_color: '#38bdf8',
+});
+const editPersonPersonality = ref('');
+const savingPerson = ref(false);
+const newRelTargetId = ref('');
+const newRelType = ref('parent_of');
+
+async function openEditPerson(u: UserInfo) {
+  editingPerson.value = u;
+  editPersonForm.display_name = u.display_name || '';
+  editPersonForm.email = u.email || '';
+  editPersonForm.dob = u.dob || '';
+  editPersonForm.relationship_label = u.relationship_label || '';
+  editPersonForm.school_or_work = u.school_or_work || '';
+  editPersonForm.notes = u.notes || '';
+  editPersonForm.avatar_color = u.avatar_color || '#38bdf8';
+  newRelTargetId.value = users.value.find((x) => x.id !== u.id)?.id ?? '';
+  try {
+    const res = await request<{ content: string }>(
+      `/api/v1/users/${encodeURIComponent(u.id)}/personality`,
+    );
+    editPersonPersonality.value = res.content || '';
+  } catch {
+    editPersonPersonality.value = '';
+  }
+}
+
+async function saveEditedPerson() {
+  if (!editingPerson.value) return;
+  savingPerson.value = true;
+  const uid = editingPerson.value.id;
+  try {
+    await Promise.all([
+      request<UserInfo>(`/api/v1/users/${encodeURIComponent(uid)}`, {
+        method: 'PATCH',
+        body: JSON.stringify(editPersonForm),
+      }),
+      request(`/api/v1/users/${encodeURIComponent(uid)}/personality`, {
+        method: 'PUT',
+        body: JSON.stringify({ content: editPersonPersonality.value }),
+      }),
+    ]);
+    ui.showToast(`Saved ${editPersonForm.display_name}'s profile & personality.md`, 'success');
+    await loadUsers();
+    if (uid === auth.currentUser?.id) await loadMyProfile();
+    editingPerson.value = users.value.find((x) => x.id === uid) ?? null;
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    savingPerson.value = false;
+  }
+}
+
+async function addRelationship() {
+  if (!editingPerson.value || !newRelTargetId.value) return;
+  const uid = editingPerson.value.id;
+  try {
+    await request(`/api/v1/users/${encodeURIComponent(uid)}/relationships`, {
+      method: 'POST',
+      body: JSON.stringify({
+        related_user_id: newRelTargetId.value,
+        relation_type: newRelType.value,
+      }),
+    });
+    await loadUsers();
+    editingPerson.value = users.value.find((x) => x.id === uid) ?? null;
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  }
+}
+
+async function removeRelationship(uid: string, relId: string) {
+  try {
+    await request(`/api/v1/users/${encodeURIComponent(uid)}/relationships/${encodeURIComponent(relId)}`, {
+      method: 'DELETE',
+    });
+    await loadUsers();
+    editingPerson.value = users.value.find((x) => x.id === uid) ?? null;
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  }
+}
 
 async function loadUsers() {
   if (!auth.isOwner) return;
@@ -309,12 +463,20 @@ async function createUser() {
         display_name: newUser.display_name.trim(),
         password: newUser.password,
         role: newUser.role,
+        relationship_label: newUser.relationship_label.trim(),
+        school_or_work: newUser.school_or_work.trim(),
+        email: newUser.email.trim(),
+        dob: newUser.dob.trim(),
       }),
     });
     ui.showToast(`Added ${newUser.display_name} (${newUser.role})`, 'success');
     newUser.display_name = '';
     newUser.username = '';
     newUser.password = '';
+    newUser.relationship_label = '';
+    newUser.school_or_work = '';
+    newUser.email = '';
+    newUser.dob = '';
     await loadUsers();
   } catch (err) {
     ui.showToast((err as Error).message, 'danger');
@@ -356,6 +518,7 @@ async function loadAll() {
   try {
     const epRes = await request<{ items: EndpointRow[] }>('/api/v1/llm-endpoints');
     endpoints.value = epRes.items;
+    await loadMyProfile();
     if (auth.isOwner) {
       const [vec, rrk] = await Promise.all([
         request<VectorConfigState>('/api/v1/memory/vectors?limit=1'),
@@ -631,6 +794,37 @@ onMounted(() => void loadAll());
       </BaseCard>
     </div>
 
+    <div v-else-if="activeTab === 'profile'" class="stack" data-testid="my-profile-panel">
+      <BaseCard class="stack">
+        <div>
+          <h3 class="section-title">My Profile &amp; Personality</h3>
+          <p class="muted">
+            Curate your details and <code>personality.md</code> on disk — Butler uses this to personalize responses for you.
+          </p>
+        </div>
+        <div class="grid-3">
+          <BaseInput v-model="myProfile.display_name" label="Display Name" placeholder="Alex" />
+          <BaseInput v-model="myProfile.email" label="Email" placeholder="alex@example.com" />
+          <BaseInput v-model="myProfile.dob" label="Date of Birth" placeholder="1990-05-14" />
+        </div>
+        <div class="grid-3">
+          <BaseInput v-model="myProfile.relationship_label" label="Family Role" placeholder="Father / Mother / Student" />
+          <BaseInput v-model="myProfile.school_or_work" label="School / Class / Work" placeholder="Grade 5 · Oakridge" />
+          <BaseInput v-model="myProfile.avatar_color" label="Avatar Color" placeholder="#38bdf8" monospace />
+        </div>
+        <BaseInput v-model="myProfile.notes" label="Notes" placeholder="Allergies, preferred calendar, routines..." />
+        <label class="stack">
+          <span class="muted">personality.md (saved under data/users/)</span>
+          <textarea v-model="myPersonality" class="model-select" rows="7" style="width: 100%; font-family: monospace" />
+        </label>
+        <div class="row">
+          <BaseButton variant="primary" size="sm" :loading="savingMyProfile" @click="saveMyProfile">
+            Save Profile &amp; Personality
+          </BaseButton>
+        </div>
+      </BaseCard>
+    </div>
+
     <div v-else-if="activeTab === 'people' && auth.isOwner" class="stack" data-testid="people-panel">
       <BaseCard class="stack">
         <div>
@@ -642,15 +836,29 @@ onMounted(() => void loadAll());
 
         <div class="stack" data-testid="people-list">
           <div v-for="u in users" :key="u.id" class="row-between" style="padding: 8px 0; border-bottom: 1px solid var(--border-subtle)">
-            <div class="row">
-              <strong>{{ u.display_name }}</strong>
-              <code class="muted">@{{ u.username }}</code>
-              <BaseBadge :tone="u.role === 'owner' ? 'online' : u.role === 'adult' ? 'neutral' : 'approval'">
-                {{ u.role }}
-              </BaseBadge>
-              <BaseBadge v-if="!u.is_active" tone="offline">inactive</BaseBadge>
+            <div class="stack" style="gap: 4px">
+              <div class="row">
+                <span :style="{ width: '10px', height: '10px', borderRadius: '50%', background: u.avatar_color || '#38bdf8', display: 'inline-block' }" />
+                <strong>{{ u.display_name }}</strong>
+                <code class="muted">@{{ u.username }}</code>
+                <BaseBadge :tone="u.role === 'owner' ? 'online' : u.role === 'adult' ? 'neutral' : 'approval'">
+                  {{ u.role }}
+                </BaseBadge>
+                <BaseBadge v-if="u.relationship_label" tone="neutral">{{ u.relationship_label }}</BaseBadge>
+                <BaseBadge v-if="!u.is_active" tone="offline">inactive</BaseBadge>
+              </div>
+              <div v-if="(u.relationships?.length ?? 0) > 0 || u.school_or_work || u.email" class="row muted" style="font-size: 12px; gap: 8px">
+                <span v-if="u.school_or_work">{{ u.school_or_work }}</span>
+                <span v-if="u.email">{{ u.email }}</span>
+                <span v-for="rel in u.relationships" :key="rel.id">
+                  · {{ rel.relation_type }} {{ rel.related_display_name }}
+                </span>
+              </div>
             </div>
             <div class="row">
+              <BaseButton variant="ghost" size="sm" @click="openEditPerson(u)">
+                Profile &amp; Relations
+              </BaseButton>
               <BaseButton v-if="u.is_active" variant="ghost" size="sm" @click="generateUserQr(u)">
                 Pair Device
               </BaseButton>
@@ -675,12 +883,68 @@ onMounted(() => void loadAll());
         </div>
       </BaseCard>
 
+      <BaseCard v-if="editingPerson" class="stack" data-testid="edit-person-card">
+        <div class="row-between">
+          <h3 class="section-title">Edit {{ editingPerson.display_name }}</h3>
+          <BaseButton variant="ghost" size="sm" @click="editingPerson = null">Close</BaseButton>
+        </div>
+        <div class="grid-3">
+          <BaseInput v-model="editPersonForm.display_name" label="Display Name" />
+          <BaseInput v-model="editPersonForm.email" label="Email" />
+          <BaseInput v-model="editPersonForm.dob" label="DOB" placeholder="YYYY-MM-DD" />
+        </div>
+        <div class="grid-3">
+          <BaseInput v-model="editPersonForm.relationship_label" label="Family Role" placeholder="Father / Daughter" />
+          <BaseInput v-model="editPersonForm.school_or_work" label="School / Class / Work" />
+          <BaseInput v-model="editPersonForm.avatar_color" label="Avatar Color" monospace />
+        </div>
+        <BaseInput v-model="editPersonForm.notes" label="Notes" />
+        <label class="stack">
+          <span class="muted">personality.md</span>
+          <textarea v-model="editPersonPersonality" class="model-select" rows="6" style="width: 100%; font-family: monospace" />
+        </label>
+        <div class="row">
+          <BaseButton variant="primary" size="sm" :loading="savingPerson" @click="saveEditedPerson">
+            Save Profile &amp; Personality
+          </BaseButton>
+        </div>
+
+        <div class="stack" style="padding-top: 8px; border-top: 1px solid var(--border-subtle)">
+          <strong>Relationships</strong>
+          <div class="row" style="flex-wrap: wrap; gap: 8px">
+            <span v-for="rel in editingPerson.relationships ?? []" :key="rel.id" class="row" style="gap: 4px">
+              <BaseBadge tone="neutral">{{ rel.relation_type }} {{ rel.related_display_name }}</BaseBadge>
+              <BaseButton variant="ghost" size="sm" @click="removeRelationship(editingPerson.id, rel.id)">×</BaseButton>
+            </span>
+          </div>
+          <div class="row">
+            <select v-model="newRelType" class="model-select" style="min-width: 140px">
+              <option value="parent_of">parent_of</option>
+              <option value="child_of">child_of</option>
+              <option value="spouse_of">spouse_of</option>
+              <option value="sibling_of">sibling_of</option>
+            </select>
+            <select v-model="newRelTargetId" class="model-select" style="min-width: 160px">
+              <option v-for="other in users.filter((x) => x.id !== editingPerson?.id)" :key="other.id" :value="other.id">
+                {{ other.display_name }}
+              </option>
+            </select>
+            <BaseButton variant="ghost" size="sm" @click="addRelationship">Add Relation</BaseButton>
+          </div>
+        </div>
+      </BaseCard>
+
       <BaseCard class="stack">
         <h3 class="section-title">Add Person</h3>
         <div class="grid-3">
           <BaseInput v-model="newUser.display_name" label="Display Name" placeholder="Sam" />
           <BaseInput v-model="newUser.username" label="Username" placeholder="sam" monospace />
           <BaseInput v-model="newUser.password" label="Password" type="password" placeholder="••••••" />
+        </div>
+        <div class="grid-3">
+          <BaseInput v-model="newUser.relationship_label" label="Family Role" placeholder="Mother / Son" />
+          <BaseInput v-model="newUser.school_or_work" label="School / Class / Work" placeholder="Grade 4" />
+          <BaseInput v-model="newUser.dob" label="DOB" placeholder="2016-08-20" />
         </div>
         <div class="row-between">
           <label class="row">

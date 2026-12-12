@@ -33,6 +33,7 @@ import {
 } from '../entities/VehicleManager';
 import { PacketTrailSystem } from '../entities/PacketTrail';
 import { PropRegistry } from '../props/PropRegistry';
+import { ResidentsProp } from './ResidentsProp';
 import { BillboardProp } from '../props/BillboardProp';
 import { BISTRO_SEATS, BOT_COLONY_POS, CommunityProp, MINION_TOWNSHIP_POS } from '../props/CommunityProp';
 import { CyberCityLandmarksProp } from '../props/CyberCityLandmarksProp';
@@ -417,6 +418,7 @@ export class VillageEngine {
     this.propRegistry.register(new WeatherProp());
     this.propRegistry.register(new HelperCommuterProp());
     this.propRegistry.register(new NatureProp());
+    this.propRegistry.register(new ResidentsProp());
     this.propRegistry.register(new AmbienceProp());
     this.propRegistry.mountAll({
       scene: this.scene,

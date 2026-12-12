@@ -24,6 +24,7 @@ export interface ChatMessage {
 
 export interface AgentSessionRow {
   id: string;
+  user_id?: string;
   title: string;
   status: string;
   updated_at: string;

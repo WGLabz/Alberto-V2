@@ -20,6 +20,7 @@ import BaseButton from '@/components/base/BaseButton.vue';
 import MarkdownViewer from '@/components/base/MarkdownViewer.vue';
 import { useApi } from '@/composables/useApi';
 import { useChatStream, type AgentSessionRow } from '@/composables/useChatStream';
+import { useAuthStore, type UserInfo } from '@/stores/auth';
 import { useUiStore } from '@/stores/ui';
 import { useVillageWs, type VillageAgent } from '@/composables/useVillageWs';
 
@@ -29,12 +30,15 @@ const props = defineProps<{
 
 const route = useRoute();
 const { request } = useApi();
+const auth = useAuthStore();
 const ui = useUiStore();
 const chat = useChatStream();
 const ws = useVillageWs();
 
 const agents = ref<VillageAgent[]>([]);
 const sessions = ref<AgentSessionRow[]>([]);
+const residents = ref<UserInfo[]>([]);
+const sessionFilterUserId = ref<string>('all');
 const activeAgentId = ref<string>(
   props.selectedAgentId || String(route.query.agent ?? 'master'),
 );
@@ -122,10 +126,33 @@ async function loadAgents() {
   }
 }
 
+async function loadResidents() {
+  if (auth.isChild) return;
+  try {
+    const res = await request<{ items: UserInfo[] }>('/api/v1/users/directory');
+    residents.value = res.items;
+  } catch {
+    residents.value = [];
+  }
+}
+
+function residentNameFor(userId?: string): string {
+  if (!userId) return '';
+  const match = residents.value.find((r) => r.id === userId);
+  return match ? match.display_name : '';
+}
+
 async function loadSessions(agentId: string) {
   try {
+    const uid =
+      sessionFilterUserId.value === 'mine'
+        ? auth.currentUser?.id
+        : sessionFilterUserId.value !== 'all'
+          ? sessionFilterUserId.value
+          : undefined;
+    const qs = uid ? `&user_id=${encodeURIComponent(uid)}` : '';
     const res = await request<{ items?: AgentSessionRow[]; sessions?: AgentSessionRow[] }>(
-      `/api/v1/agents/${encodeURIComponent(agentId)}/sessions?limit=25`,
+      `/api/v1/agents/${encodeURIComponent(agentId)}/sessions?limit=25${qs}`,
     );
     sessions.value = res.items ?? res.sessions ?? [];
   } catch {
@@ -264,7 +291,7 @@ watch(
 onMounted(async () => {
   window.addEventListener('mousedown', onDocClick);
   window.addEventListener('keydown', onDocKeydown);
-  await loadAgents();
+  await Promise.all([loadAgents(), loadResidents()]);
   await loadSessions(activeAgentId.value);
 });
 
@@ -285,6 +312,20 @@ onUnmounted(() => {
 
       <div class="rail-heading">CHAT HISTORY</div>
 
+      <select
+        v-if="!auth.isChild && residents.length > 1"
+        v-model="sessionFilterUserId"
+        class="sess-filter"
+        data-testid="chat-history-filter"
+        @change="void loadSessions(activeAgentId)"
+      >
+        <option value="all">All People</option>
+        <option value="mine">My Chats</option>
+        <option v-for="r in residents" :key="r.id" :value="r.id">
+          {{ r.display_name }}
+        </option>
+      </select>
+
       <div class="session-list">
         <div v-if="sessions.length === 0" class="empty-sess muted">No prior chats yet.</div>
         <button
@@ -296,7 +337,9 @@ onUnmounted(() => {
           @click="openSession(s.id)"
         >
           <span class="sess-title">{{ s.title || s.id.slice(0, 14) }}</span>
-          <span class="sess-time mono">{{ formatTime(s.updated_at) }}</span>
+          <span class="sess-time mono">
+            <template v-if="!auth.isChild && residentNameFor(s.user_id)">{{ residentNameFor(s.user_id) }} · </template>{{ formatTime(s.updated_at) }}
+          </span>
         </button>
       </div>
     </aside>
@@ -576,6 +619,15 @@ onUnmounted(() => {
   font-weight: 700;
   letter-spacing: 0.06em;
   color: var(--text-secondary);
+}
+.sess-filter {
+  width: 100%;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-size: 12px;
 }
 .agent-dd {
   position: relative;

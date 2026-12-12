@@ -3,12 +3,28 @@ import { ref, computed } from 'vue';
 
 export type UserRole = 'owner' | 'adult' | 'child';
 
+export interface UserRelationshipInfo {
+  id: string;
+  user_id: string;
+  related_user_id: string;
+  related_display_name: string;
+  relation_type: string;
+  created_at?: string;
+}
+
 export interface UserInfo {
   id: string;
   username: string;
   display_name: string;
   role: UserRole;
   is_active: boolean;
+  email?: string;
+  dob?: string;
+  relationship_label?: string;
+  school_or_work?: string;
+  notes?: string;
+  avatar_color?: string;
+  relationships?: UserRelationshipInfo[];
 }
 
 export interface SessionInfo {
@@ -69,6 +85,19 @@ export const useAuthStore = defineStore('auth', () => {
     );
   }
 
+  function updateCurrentUser(user: UserInfo) {
+    if (!session.value) return;
+    session.value = { ...session.value, user };
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        accessToken: accessToken.value,
+        refreshToken: refreshToken.value,
+        session: session.value,
+      }),
+    );
+  }
+
   function clear() {
     accessToken.value = null;
     refreshToken.value = null;
@@ -85,6 +114,7 @@ export const useAuthStore = defineStore('auth', () => {
     isOwner,
     isChild,
     setTokens,
+    updateCurrentUser,
     clear,
   };
 });

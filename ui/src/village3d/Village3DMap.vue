@@ -10,6 +10,7 @@ import type {
   CityClockState,
   HelperSummary,
   RaycastHit,
+  ResidentSummary,
   SkyMode,
   SoulDirectorMode,
   VillageWorldSnapshot,
@@ -30,16 +31,19 @@ const props = withDefaults(
     pendingAgentIds: Set<string>;
     activePackets?: Record<string, ActivePacket>;
     helpers?: HelperSummary[];
+    residents?: ResidentSummary[];
   }>(),
   {
     activePackets: () => ({}),
     helpers: () => [],
+    residents: () => [],
   },
 );
 
 const emit = defineEmits<{
   (e: 'select', agent: VillageAgent): void;
   (e: 'chat', agent: VillageAgent): void;
+  (e: 'select-resident', residentId: string): void;
 }>();
 
 const router = useRouter();
@@ -116,6 +120,7 @@ function buildSnapshot(): VillageWorldSnapshot {
   return {
     agents: props.agents,
     helpers: props.helpers,
+    residents: props.residents,
     pendingAgentIds: props.pendingAgentIds,
     activePackets: props.activePackets ?? {},
     lastHelperSpark: villageWs.lastHelperSpark.value,
@@ -184,6 +189,8 @@ function handleHitSelect(hit: RaycastHit) {
       lastClickedAgentId.value = found.id;
       emit('select', found);
     }
+  } else if (hit.type === 'resident') {
+    emit('select-resident', hit.id);
   } else if (hit.type === 'helper') {
     void router.push('/helpers');
   } else if (hit.type === 'office') {
