@@ -298,3 +298,217 @@ async def test_multi_user_roles_qr_isolation_and_revocation(tmp_path: Path) -> N
             deact = await cli.delete(f"/api/v1/users/{mia_id}", headers=owner_hdrs)
             assert deact.status_code == 200
             assert (await cli.get("/api/v1/auth/me", headers=mia_hdrs)).status_code == 401
+
+
+async def test_multi_user_hardening_gaps(tmp_path: Path) -> None:
+    """Verify entity ACL, password change/reset revocation, rate limit, QR hint, vector rebuild & backup."""
+    from alberto.core.backup import create_encrypted_backup, restore_encrypted_backup
+
+    cfg = Settings(
+        _env_file=None,
+        data_dir=tmp_path / "data",
+        backup_dir=tmp_path / "backups",
+        auth_username="owner",
+        auth_password=SecretStr("owner-secret-pass-42"),
+        public_base_url="https://alberto.home.vpn",
+        auth_rate_limit_max_attempts=4,
+        auth_rate_limit_window_sec=60,
+    )
+    app = create_hub_app(cfg)
+
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://localhost:8000"
+        ) as cli:
+            owner_login = await cli.post(
+                "/api/v1/auth/login",
+                json={"username": "owner", "password": "owner-secret-pass-42"},
+            )
+            assert owner_login.status_code == 200
+            owner_hdrs = {"Authorization": f"Bearer {owner_login.json()['access_token']}"}
+
+            # Create adult Sam and child Mia
+            sam_id = (
+                await cli.post(
+                    "/api/v1/users",
+                    headers=owner_hdrs,
+                    json={
+                        "username": "sam",
+                        "display_name": "Sam",
+                        "password": "sam-init-pass",
+                        "role": "adult",
+                    },
+                )
+            ).json()["id"]
+            mia_id = (
+                await cli.post(
+                    "/api/v1/users",
+                    headers=owner_hdrs,
+                    json={
+                        "username": "mia",
+                        "display_name": "Mia",
+                        "password": "mia-init-pass",
+                        "role": "child",
+                    },
+                )
+            ).json()["id"]
+
+            sam_login = await cli.post(
+                "/api/v1/auth/login",
+                json={"username": "sam", "password": "sam-init-pass"},
+            )
+            assert sam_login.status_code == 200
+            sam_hdrs = {"Authorization": f"Bearer {sam_login.json()['access_token']}"}
+
+            mia_login = await cli.post(
+                "/api/v1/auth/login",
+                json={"username": "mia", "password": "mia-init-pass"},
+            )
+            assert mia_login.status_code == 200
+            mia_hdrs = {"Authorization": f"Bearer {mia_login.json()['access_token']}"}
+
+            # 1. Entity detail ACL: Child cannot read Owner's entity (404), Owner & Adult can
+            await cli.post(
+                "/api/v1/users/usr_primary/relationships",
+                headers=owner_hdrs,
+                json={"related_user_id": sam_id, "relation_type": "spouse_of"},
+            )
+            assert (await cli.get("/api/v1/memory/entities/owner", headers=owner_hdrs)).status_code == 200
+            assert (await cli.get("/api/v1/memory/entities/owner", headers=sam_hdrs)).status_code == 200
+            assert (await cli.get("/api/v1/memory/entities/owner", headers=mia_hdrs)).status_code == 404
+
+            # 2. Vector rebuild includes non-primary user facts (user:<sam_id>)
+            sam_fact = await cli.post(
+                "/api/v1/memory/facts",
+                headers=sam_hdrs,
+                json={
+                    "subject_id": f"person_{sam_id.lower()}",
+                    "predicate": "PREFERS",
+                    "statement": "Sam enjoys mountain biking.",
+                    "scope": "user",
+                    "owner_id": sam_id,
+                },
+            )
+            assert sam_fact.status_code == 200
+            rebuilt = await cli.post("/api/v1/memory/admin/rebuild-vectors", headers=owner_hdrs)
+            assert rebuilt.status_code == 200
+            assert rebuilt.json()["vector_count"] >= 2
+
+            # 3. QR pair response respects ALBERTO_PUBLIC_BASE_URL and returns lan_vpn_hint
+            qr_resp = await cli.post("/api/v1/auth/pair/qr", headers=owner_hdrs)
+            assert qr_resp.status_code == 200
+            assert qr_resp.json()["base_url"] == "https://alberto.home.vpn"
+            assert "alberto.home.vpn" in qr_resp.json()["lan_vpn_hint"]
+
+            # 4. Primary owner password cannot be changed via API (managed via .env)
+            assert (
+                await cli.post(
+                    "/api/v1/auth/me/password",
+                    headers=owner_hdrs,
+                    json={"current_password": "owner-secret-pass-42", "new_password": "new-pass-1"},
+                )
+            ).status_code == 403
+            assert (
+                await cli.patch(
+                    "/api/v1/users/usr_primary",
+                    headers=owner_hdrs,
+                    json={"password": "new-pass-1"},
+                )
+            ).status_code == 403
+
+            # 5. Self-service password change revokes existing sessions for Sam
+            pw_change = await cli.post(
+                "/api/v1/auth/me/password",
+                headers=sam_hdrs,
+                json={"current_password": "sam-init-pass", "new_password": "sam-new-pass-2"},
+            )
+            assert pw_change.status_code == 200
+            assert (await cli.get("/api/v1/auth/me", headers=sam_hdrs)).status_code == 401
+            sam_relogin = await cli.post(
+                "/api/v1/auth/login",
+                json={"username": "sam", "password": "sam-new-pass-2"},
+            )
+            assert sam_relogin.status_code == 200
+
+            # 6. Owner resetting Mia's password revokes Mia's active session
+            reset = await cli.patch(
+                f"/api/v1/users/{mia_id}",
+                headers=owner_hdrs,
+                json={"password": "mia-reset-pass-2"},
+            )
+            assert reset.status_code == 200
+            assert (await cli.get("/api/v1/auth/me", headers=mia_hdrs)).status_code == 401
+
+            # 7. Backup & restore preserves data/users/<id>/personality.md
+            await cli.put(
+                f"/api/v1/users/{mia_id}/personality",
+                headers=owner_hdrs,
+                json={"content": "# Mia\nLoves astronomy and chess."},
+            )
+            archive = create_encrypted_backup(cfg, "backup-passphrase-123")
+            mia_pfile = cfg.data_dir / "users" / mia_id / "personality.md"
+            mia_pfile.unlink()
+            assert not mia_pfile.exists()
+            restore_encrypted_backup(archive, "backup-passphrase-123", cfg)
+            assert mia_pfile.exists()
+            assert "astronomy" in mia_pfile.read_text(encoding="utf-8")
+
+            # 8. Login rate limit triggers 429 RATE_LIMITED after max_attempts
+            for _ in range(4):
+                r = await cli.post(
+                    "/api/v1/auth/login",
+                    json={"username": "brute_target", "password": "wrong"},
+                )
+                assert r.status_code == 401
+            blocked = await cli.post(
+                "/api/v1/auth/login",
+                json={"username": "brute_target", "password": "wrong"},
+            )
+            assert blocked.status_code == 429
+            assert blocked.json()["detail"]["error"]["code"] == "RATE_LIMITED"
+
+            # 9. TelegramAdapter resolves household users and blocks child HITL callbacks
+            from alberto.channels.telegram import (
+                TelegramAdapter,
+                TelegramAuthError,
+                sign_approval_callback,
+            )
+
+            await cli.patch(
+                f"/api/v1/users/{mia_id}",
+                headers=owner_hdrs,
+                json={"telegram_user_id": "555001", "is_active": True},
+            )
+            tg = TelegramAdapter(
+                allowed_chat_ids=set(),
+                alias_map={"home": "home-bot"},
+                hmac_secret="test-tg-hmac-secret",
+                user_resolver=app.state.auth.resolve_telegram_user,
+            )
+
+            async def _fake_route(agent_id: str, msg: str, sess: str) -> str:
+                return f"{agent_id}:{sess}:{msg}"
+
+            tg_res = await tg.handle_text_message(
+                chat_id=555001,
+                text="Hello Butler",
+                route_fn=_fake_route,
+            )
+            assert tg_res["user_id"] == mia_id
+            assert tg_res["role"] == "child"
+
+            signed = sign_approval_callback(
+                "test-tg-hmac-secret",
+                approval_id="apr_1",
+                decision="approved",
+                tool_args_hash="abcdef1234567890",
+            )
+            try:
+                await tg.handle_callback_query(
+                    chat_id=555001,
+                    callback_data=signed,
+                    approval_fn=lambda a, d, h: None,  # type: ignore[arg-type,return-value]
+                )
+                raise AssertionError("Child should not resolve Telegram HITL approvals")
+            except TelegramAuthError:
+                pass

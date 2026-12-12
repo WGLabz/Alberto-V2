@@ -69,15 +69,18 @@ class Settings(BaseSettings):
     memory_rerank_model: str = "BAAI/bge-reranker-v2-m3"
     memory_rerank_top_k: int = Field(default=20, ge=1, le=50)
 
-    # Single-owner .env auth & session lifetimes
+    # Household .env primary owner auth, rate limits & session lifetimes
     auth_username: str = "admin"
     auth_password: SecretStr = SecretStr("change-me-strong-password")
     access_token_ttl_min: int = Field(default=15, ge=1, le=1440)
     refresh_token_ttl_days: int = Field(default=90, ge=1, le=365)
     ws_ticket_ttl_sec: int = Field(default=30, ge=5, le=300)
     qr_pair_ttl_sec: int = Field(default=60, ge=15, le=600)
+    auth_rate_limit_max_attempts: int = Field(default=10, ge=1, le=1000)
+    auth_rate_limit_window_sec: int = Field(default=60, ge=5, le=3600)
 
-    # OAuth, CORS, webhooks & timezone
+    # OAuth, LAN/VPN public URL, CORS, webhooks & timezone
+    public_base_url: str = ""
     public_callback_url: str = "http://localhost:8000/api/v1/oauth/callback"
     mobile_callback_scheme: str = "butler://oauth/callback"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"

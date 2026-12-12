@@ -320,7 +320,7 @@ def create_internal_router(
         )
         return {"source": body.source, "outcomes": outcomes}
 
-    def _internal_scope_token(agent_id: str) -> CallerScopeToken:
+    async def _internal_scope_token(agent_id: str) -> CallerScopeToken:
         speaker = hub.get_active_speaker()
         if speaker is not None and getattr(speaker, "role", None) == "child":
             return scope_token_for_user(
@@ -328,6 +328,22 @@ def create_internal_router(
                 role="child",
                 caller_agent_id=agent_id,
             )
+        if settings is not None:
+            try:
+                from alberto.stores.auth import list_users as repo_list_users
+
+                rows = await repo_list_users(settings.control_db_path("auth"))
+                all_uids = [str(r["id"]) for r in rows if r.get("id")]
+                speaker_uid = str(getattr(speaker, "id", "usr_primary") or "usr_primary")
+                speaker_role = str(getattr(speaker, "role", "owner") or "owner")
+                return scope_token_for_user(
+                    speaker_uid,
+                    role=speaker_role,
+                    caller_agent_id=agent_id,
+                    all_user_ids=all_uids,
+                )
+            except Exception:  # noqa: BLE001
+                pass
         return default_owner_scope_token(agent_id)
 
     @router.post("/memory/search")
@@ -338,7 +354,7 @@ def create_internal_router(
         if retrieval is None:
             raise HTTPException(status_code=503, detail="Memory retrieval unavailable")
         return await retrieval.retrieve(
-            _internal_scope_token(caller.agent_id),
+            await _internal_scope_token(caller.agent_id),
             query=body.query,
             include_historical=body.include_historical,
             max_tokens=body.max_tokens,
@@ -384,7 +400,7 @@ def create_internal_router(
                 )
             norm_pred = await ensure_predicate_registered(settings, body.predicate)
             res = await memory_api.update_memory_fact(
-                _internal_scope_token(caller.agent_id),
+                await _internal_scope_token(caller.agent_id),
                 subject_id=subj_id,
                 object_id=obj_id,
                 predicate=norm_pred,
@@ -450,7 +466,7 @@ def create_internal_router(
         if memory_api is None:
             raise HTTPException(status_code=503, detail="Memory API unavailable")
         return await memory_api.delete_memory(
-            _internal_scope_token(caller.agent_id),
+            await _internal_scope_token(caller.agent_id),
             target_id=body.fact_id,
             target_kind="fact",
             scope="global",
@@ -467,7 +483,7 @@ def create_internal_router(
             raise HTTPException(status_code=503, detail="Deep knowledge synthesis unavailable")
         try:
             res = await synthesizer.synthesize(
-                _internal_scope_token(caller.agent_id),
+                await _internal_scope_token(caller.agent_id),
                 topic=body.topic,
                 include_historical=body.include_historical,
                 save_note=body.save_note,

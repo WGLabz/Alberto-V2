@@ -108,6 +108,13 @@ def create_encrypted_backup(
         if tmb_file.is_file():
             tar.add(tmb_file, arcname="memory/journal/tombstones.jsonl")
 
+        # 5. Household user personality.md files (data/users/<id>/personality.md)
+        users_dir = settings.data_dir / "users"
+        if users_dir.is_dir():
+            for pfile in users_dir.rglob("*.md"):
+                rel = pfile.relative_to(settings.data_dir).as_posix()
+                tar.add(pfile, arcname=rel)
+
     salt = secrets.token_bytes(16)
     key = _derive_fernet_key(passphrase, salt)
     ciphertext = Fernet(key).encrypt(buf.getvalue())

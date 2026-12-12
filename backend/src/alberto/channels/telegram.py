@@ -10,6 +10,7 @@ from typing import Any
 
 ChatRouteFn = Callable[[str, str, str], Awaitable[str]]
 ApprovalCallbackFn = Callable[[str, str, str], Awaitable[dict[str, Any]]]
+TelegramUserResolver = Callable[[str], Awaitable[Any | None]]
 
 
 class TelegramAuthError(PermissionError):
@@ -61,10 +62,20 @@ class TelegramAdapter:
         allowed_chat_ids: set[int],
         alias_map: dict[str, str],
         hmac_secret: str,
+        user_resolver: TelegramUserResolver | None = None,
     ) -> None:
         self._allowed_chat_ids = set(allowed_chat_ids)
         self._alias_map = {k.lower().lstrip("/"): v for k, v in alias_map.items()}
         self._hmac_secret = hmac_secret
+        self._user_resolver = user_resolver
+
+    async def _resolve_user(
+        self, chat_id: int, from_user_id: str | int | None = None
+    ) -> Any | None:
+        if self._user_resolver is None:
+            return None
+        lookup = str(from_user_id if from_user_id is not None else chat_id)
+        return await self._user_resolver(lookup)
 
     def parse_route(self, text: str) -> TelegramRouteTarget:
         """Route '/<alias> <msg>' directly to specialist (0 Master hops), else to 'master'."""
@@ -87,13 +98,20 @@ class TelegramAdapter:
         chat_id: int,
         text: str,
         route_fn: ChatRouteFn,
+        from_user_id: str | int | None = None,
     ) -> dict[str, Any]:
-        if chat_id not in self._allowed_chat_ids:
+        resolved_user = await self._resolve_user(chat_id, from_user_id)
+        if chat_id not in self._allowed_chat_ids and resolved_user is None:
             raise TelegramAuthError(f"Unauthorized Telegram chat_id: {chat_id}")
         target = self.parse_route(text)
-        reply = await route_fn(target.agent_id, target.message_text, f"tg_{chat_id}")
+        session_key = (
+            f"tg_{resolved_user.id}_{chat_id}" if resolved_user is not None else f"tg_{chat_id}"
+        )
+        reply = await route_fn(target.agent_id, target.message_text, session_key)
         return {
             "chat_id": chat_id,
+            "user_id": str(resolved_user.id) if resolved_user is not None else "usr_primary",
+            "role": str(resolved_user.role) if resolved_user is not None else "owner",
             "agent_id": target.agent_id,
             "direct_child": target.direct_child,
             "reply": reply,
@@ -105,9 +123,13 @@ class TelegramAdapter:
         chat_id: int,
         callback_data: str,
         approval_fn: ApprovalCallbackFn,
+        from_user_id: str | int | None = None,
     ) -> dict[str, Any]:
-        if chat_id not in self._allowed_chat_ids:
+        resolved_user = await self._resolve_user(chat_id, from_user_id)
+        if chat_id not in self._allowed_chat_ids and resolved_user is None:
             raise TelegramAuthError(f"Unauthorized Telegram chat_id: {chat_id}")
+        if resolved_user is not None and getattr(resolved_user, "role", None) == "child":
+            raise TelegramAuthError("Child accounts cannot resolve HITL approvals")
         approval_id, decision, short_hash = verify_approval_callback(
             self._hmac_secret, callback_data
         )

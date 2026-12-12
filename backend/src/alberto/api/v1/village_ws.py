@@ -114,6 +114,16 @@ def create_village_ws_router(
     from alberto.hub.auth import AuthError
 
     router = APIRouter(prefix="/api/v1", tags=["village-ws"])
+    active_sockets: set[tuple[WebSocket, str, str]] = set()
+
+    def _on_auth_revoked(revoked_session_id: str | None, revoked_user_id: str | None) -> None:
+        for ws, sid, uid in list(active_sockets):
+            if (revoked_session_id and sid == revoked_session_id) or (
+                revoked_user_id and uid == revoked_user_id
+            ):
+                asyncio.create_task(ws.close(code=4401, reason="Session or user revoked"))
+
+    auth.register_revocation_listener(_on_auth_revoked)
 
     @router.websocket("/ws/village")
     async def village_stream(
@@ -134,13 +144,17 @@ def create_village_ws_router(
         from alberto.stores.auth import get_client_session
 
         sess_row = await get_client_session(settings.control_db_path("auth"), session_id)
-        viewer = (
-            await auth.get_user(str(sess_row.get("user_id") or "usr_primary"))
-            if sess_row is not None
-            else None
-        )
+        if sess_row is None or sess_row.get("revoked_at") is not None:
+            await websocket.close(code=4401, reason="Session revoked or invalid")
+            return
+        viewer = await auth.get_user(str(sess_row.get("user_id") or "usr_primary"))
+        if viewer is None or not viewer.is_active:
+            await websocket.close(code=4401, reason="User disabled or missing")
+            return
 
         await websocket.accept()
+        ws_entry = (websocket, session_id, viewer.id)
+        active_sockets.add(ws_entry)
         queue = bus.subscribe()
         from alberto.hub.approvals import ApprovalService
 
@@ -162,13 +176,18 @@ def create_village_ws_router(
                     hidden_agent_ids.add(str(r["id"]))
 
             def _event_allowed(ev: dict[str, Any]) -> bool:
-                if viewer is None or viewer.role != "child":
+                if viewer.role != "child":
                     return True
                 ev_type = str(ev.get("type") or "")
-                if ev_type in ("approval.created", "approval.resolved"):
+                if ev_type in ("approval.created", "approval.resolved", "memory.graph_updated"):
                     return False
                 data = ev.get("data")
                 if isinstance(data, dict):
+                    ev_uid = data.get("user_id") or data.get("owner_user_id")
+                    if ev_uid and str(ev_uid) != viewer.id:
+                        return False
+                    if ev_type in ("agent.alert", "activity.appended") and not ev_uid:
+                        return False
                     for key in ("agent_id", "from", "to", "caller_bot"):
                         if str(data.get(key) or "") in hidden_agent_ids:
                             return False
@@ -263,6 +282,7 @@ def create_village_ws_router(
             for t in (read_task, write_task):
                 if t is not None and not t.done():
                     t.cancel()
+            active_sockets.discard(ws_entry)
             bus.unsubscribe(queue)
 
     return router

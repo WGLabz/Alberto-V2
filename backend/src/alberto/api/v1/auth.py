@@ -13,6 +13,7 @@ from alberto.models.api.auth import (
     AuthTokenResponse,
     ClientSessionInfo,
     LoginRequest,
+    PasswordChangeRequest,
     QrPairClaimRequest,
     QrPairCreateRequest,
     QrPairCreateResponse,
@@ -97,13 +98,15 @@ def create_auth_router(auth: AuthService) -> APIRouter:
     require_user = make_require_user(auth)
 
     @router.post("/login", response_model=AuthTokenResponse)
-    async def login(body: LoginRequest) -> AuthTokenResponse:
+    async def login(body: LoginRequest, request: Request) -> AuthTokenResponse:
+        client_ip = request.client.host if request.client else "unknown"
         try:
             return await auth.login(
                 username=body.username,
                 password=body.password,
                 device_name=body.device_name,
                 platform=body.platform,
+                client_key=client_ip,
             )
         except AuthError as exc:
             raise _auth_http_error(exc) from exc
@@ -146,6 +149,21 @@ def create_auth_router(auth: AuthService) -> APIRouter:
         if updated is None:
             raise _auth_http_error(AuthError("USER_NOT_FOUND", "User not found"), status_code=404)
         return updated
+
+    @router.post("/me/password")
+    async def change_my_password(
+        body: PasswordChangeRequest,
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
+    ) -> dict[str, Any]:
+        try:
+            await auth.change_my_password(
+                user_id=session.user_id,
+                current_password=body.current_password,
+                new_password=body.new_password,
+            )
+        except AuthError as exc:
+            raise _auth_http_error(exc) from exc
+        return {"changed": True, "sessions_revoked": True}
 
     @router.get("/me/personality")
     async def get_my_personality(
@@ -196,12 +214,14 @@ def create_auth_router(auth: AuthService) -> APIRouter:
         return auth.create_qr_pair(base_url=base_url, target_user_id=target_uid)
 
     @router.post("/pair/claim", response_model=AuthTokenResponse)
-    async def claim_qr_pair(body: QrPairClaimRequest) -> AuthTokenResponse:
+    async def claim_qr_pair(body: QrPairClaimRequest, request: Request) -> AuthTokenResponse:
+        client_ip = request.client.host if request.client else "unknown"
         try:
             return await auth.claim_qr_pair(
                 pair_code=body.pair_code,
                 device_name=body.device_name,
                 platform=body.platform,
+                client_key=client_ip,
             )
         except AuthError as exc:
             raise _auth_http_error(exc) from exc

@@ -6,9 +6,12 @@ import hashlib
 import hmac
 import secrets
 import time
+from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from urllib.parse import urlparse
 
 import jwt
 from argon2 import PasswordHasher
@@ -113,7 +116,40 @@ class AuthService:
         self._owner_synced = False
         self._qr_codes: dict[str, _PendingCode] = {}
         self._ws_tickets: dict[str, _PendingCode] = {}
+        self._rate_buckets: dict[str, deque[float]] = {}
+        self._revocation_listeners: list[Callable[[str | None, str | None], None]] = []
         register_secret_for_redaction(self._settings.auth_password.get_secret_value())
+
+    def register_revocation_listener(
+        self, callback: Callable[[str | None, str | None], None]
+    ) -> None:
+        """Register callback(session_id, user_id) invoked when sessions or users are revoked."""
+        self._revocation_listeners.append(callback)
+
+    def _notify_revocation(
+        self, *, session_id: str | None = None, user_id: str | None = None
+    ) -> None:
+        for cb in list(self._revocation_listeners):
+            try:
+                cb(session_id, user_id)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _check_rate_limit(self, bucket_key: str) -> None:
+        """Sliding-window rate limit for auth endpoints (login & QR claim)."""
+        now = time.monotonic()
+        window = float(self._settings.auth_rate_limit_window_sec)
+        limit = int(self._settings.auth_rate_limit_max_attempts)
+        bucket = self._rate_buckets.setdefault(bucket_key, deque())
+        while bucket and now - bucket[0] > window:
+            bucket.popleft()
+        if len(bucket) >= limit:
+            raise AuthError(
+                "RATE_LIMITED",
+                "Too many authentication attempts. Please wait and try again.",
+                status_code=429,
+            )
+        bucket.append(now)
 
     async def _get_signing_key(self) -> str:
         if self._signing_key is not None:
@@ -224,8 +260,15 @@ class AuthService:
         )
 
     async def login(
-        self, *, username: str, password: str, device_name: str, platform: ClientPlatform
+        self,
+        *,
+        username: str,
+        password: str,
+        device_name: str,
+        platform: ClientPlatform,
+        client_key: str = "default",
     ) -> AuthTokenResponse:
+        self._check_rate_limit(f"login:{client_key}:{username.strip().lower()}")
         owner = await self.ensure_primary_owner()
         if self.verify_owner_credentials(username, password):
             return await self._create_session(
@@ -352,7 +395,10 @@ class AuthService:
                     status_code=403,
                 )
         now_iso = _iso_utc(datetime.now(UTC))
-        return await revoke_client_session(auth_db, session_id, now_iso)
+        ok = await revoke_client_session(auth_db, session_id, now_iso)
+        if ok:
+            self._notify_revocation(session_id=session_id)
+        return ok
 
     async def list_users(self, *, viewer: UserInfo | None = None) -> list[UserInfo]:
         await self.ensure_primary_owner()
@@ -452,6 +498,12 @@ class AuthService:
                 raise AuthError("FORBIDDEN", "Cannot change primary owner role", status_code=403)
             if is_active is False:
                 raise AuthError("FORBIDDEN", "Cannot deactivate primary owner", status_code=403)
+            if password is not None:
+                raise AuthError(
+                    "FORBIDDEN",
+                    "Primary owner password is managed via root .env (ALBERTO_AUTH_PASSWORD)",
+                    status_code=403,
+                )
         if role == "owner" and user_id != "usr_primary":
             raise AuthError("FORBIDDEN", "Cannot promote user to owner", status_code=403)
 
@@ -478,10 +530,42 @@ class AuthService:
         )
         if row is None:
             return None
-        if is_active is False:
+        if is_active is False or password is not None:
             await revoke_user_sessions(auth_db, user_id, now_iso)
+            self._notify_revocation(user_id=user_id)
         rels = [UserRelationshipInfo(**r) for r in await list_user_relationships(auth_db, user_id=user_id)]
         return _row_to_user(row, rels)
+
+    async def change_my_password(
+        self,
+        *,
+        user_id: str,
+        current_password: str,
+        new_password: str,
+    ) -> None:
+        """Allow non-owner household users to change their own password (revokes all sessions)."""
+        await self.ensure_primary_owner()
+        if user_id == "usr_primary":
+            raise AuthError(
+                "FORBIDDEN",
+                "Primary owner password is managed via root .env (ALBERTO_AUTH_PASSWORD)",
+                status_code=403,
+            )
+        auth_db = self._settings.control_db_path("auth")
+        row = await get_user_by_id(auth_db, user_id)
+        if row is None or not bool(row["is_active"]):
+            raise AuthError("USER_NOT_FOUND", "User not found or inactive", status_code=404)
+        if not self._verify_password(str(row["password_hash"]), current_password):
+            raise AuthError("INVALID_CREDENTIALS", "Current password is incorrect", status_code=401)
+        now_iso = _iso_utc(datetime.now(UTC))
+        await update_user(
+            auth_db,
+            user_id,
+            password_hash=_PASSWORD_HASHER.hash(new_password),
+            now_iso=now_iso,
+        )
+        await revoke_user_sessions(auth_db, user_id, now_iso)
+        self._notify_revocation(user_id=user_id)
 
     async def get_personality(self, user_id: str) -> str:
         user = await self.get_user(user_id)
@@ -553,9 +637,17 @@ class AuthService:
             expires_at_iso=exp_iso,
             user_id=target_user_id,
         )
+        effective_base = (self._settings.public_base_url or base_url).strip().rstrip("/")
+        host = (urlparse(effective_base).hostname or "").lower()
+        lan_vpn_hint = (
+            "Set ALBERTO_PUBLIC_BASE_URL to your LAN or Home VPN URL so phones can reach the Hub."
+            if host in ("localhost", "127.0.0.1", "::1", "")
+            else f"Reachable on LAN/VPN at {effective_base}"
+        )
         return QrPairCreateResponse(
             pair_code=code,
-            base_url=base_url.rstrip("/"),
+            base_url=effective_base,
+            lan_vpn_hint=lan_vpn_hint,
             target_user_id=target_user_id,
             expires_at=exp_iso,
             ttl_sec=ttl_sec,
@@ -568,8 +660,10 @@ class AuthService:
         device_name: str,
         platform: ClientPlatform,
         now_monotonic: float | None = None,
+        client_key: str = "default",
     ) -> AuthTokenResponse:
         """Atomically consume a single-use QR code and issue a new device session."""
+        self._check_rate_limit(f"qr_claim:{client_key}")
         await self.ensure_primary_owner()
         now = now_monotonic if now_monotonic is not None else time.monotonic()
         pending = self._qr_codes.pop(pair_code, None)

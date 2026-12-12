@@ -195,9 +195,13 @@ def create_memory_v1_router(
     @router.get("/entities/{entity_id}")
     async def get_entity(
         entity_id: str,
-        _session: ClientSessionInfo = Depends(require_user),  # noqa: B008
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
-        detail = graph.get_entity_detail(entity_id)
+        token = await _user_token(session)
+        detail = graph.get_entity_detail(
+            entity_id,
+            authorized_scope_keys=set(token.authorized_scope_keys),
+        )
         if detail is None:
             raise HTTPException(status_code=404, detail=f"Entity '{entity_id}' not found")
         return detail
@@ -366,11 +370,14 @@ def create_memory_v1_router(
     async def rebuild_vectors(
         _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
     ) -> dict[str, Any]:
+        all_scopes = {"global:system", "household:adults", "user:usr_primary"}
+        for u in await auth.list_users():
+            all_scopes.add(f"user:{u.id}")
         facts = graph.query_facts(
-            authorized_scope_keys={"global:system", "user:usr_primary"},
+            authorized_scope_keys=all_scopes,
             include_historical=False,
             include_restricted=True,
-            limit=500,
+            limit=2000,
         )
         records = [
             {

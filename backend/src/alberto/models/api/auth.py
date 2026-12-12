@@ -85,6 +85,11 @@ class UserUpdateRequest(BaseModel):
     telegram_user_id: str | None = Field(default=None, max_length=64)
 
 
+class PasswordChangeRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=256)
+    new_password: str = Field(..., min_length=4, max_length=256)
+
+
 class LoginRequest(BaseModel):
     username: str = Field(..., min_length=1)
     password: str = Field(..., min_length=1)
@@ -123,6 +128,7 @@ class QrPairCreateRequest(BaseModel):
 class QrPairCreateResponse(BaseModel):
     pair_code: str
     base_url: str
+    lan_vpn_hint: str = ""
     target_user_id: str = "usr_primary"
     expires_at: str
     ttl_sec: int

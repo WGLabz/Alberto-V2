@@ -642,15 +642,31 @@ class GraphRepository:
                 break
         return matched
 
-    def get_entity_detail(self, entity_id: str) -> dict[str, Any] | None:
+    def get_entity_detail(
+        self,
+        entity_id: str,
+        *,
+        authorized_scope_keys: set[str] | None = None,
+    ) -> dict[str, Any] | None:
         row = self._conn.execute("SELECT * FROM Entity WHERE id = ?", (entity_id,)).fetchone()
         if row is None:
             return None
+        if (
+            authorized_scope_keys is not None
+            and f"{row['scope']}:{row['owner_id']}" not in authorized_scope_keys
+        ):
+            return None
         facts = self._conn.execute(
-            "SELECT id, predicate, statement, status, source_tier, valid_from, valid_to "
+            "SELECT id, predicate, statement, scope, owner_id, status, source_tier, valid_from, valid_to "
             "FROM Fact WHERE subject_id = ? ORDER BY recorded_at DESC",
             (entity_id,),
         ).fetchall()
+        filtered_facts = [
+            dict(f)
+            for f in facts
+            if authorized_scope_keys is None
+            or f"{f['scope']}:{f['owner_id']}" in authorized_scope_keys
+        ]
         related = self._conn.execute(
             "SELECT dst_entity_id, predicate, active_fact_count FROM RELATED "
             "WHERE src_entity_id = ? LIMIT 25",
@@ -658,7 +674,7 @@ class GraphRepository:
         ).fetchall()
         return {
             **dict(row),
-            "facts": [dict(f) for f in facts],
+            "facts": filtered_facts,
             "related": [dict(r) for r in related],
         }
 

@@ -148,7 +148,7 @@ def create_core_v1_router(
             visibility=str(match.get("visibility") or "shared"),
         ):
             raise _api_error(403, "AGENT_FORBIDDEN", f"Agent '{agent_id}' is not accessible")
-    bg_tasks: dict[str, asyncio.Task[Any]] = {}
+    bg_tasks: dict[str, tuple[asyncio.Task[Any], str]] = {}
     approvals_svc = ApprovalService.from_settings(
         settings,
         on_event=(
@@ -203,6 +203,20 @@ def create_core_v1_router(
             )
         ]
         events, latest_event_id = await list_activity_delta(since_event_id, settings=settings)
+        if viewer.role == "child":
+            events = [
+                ev
+                for ev in events
+                if (
+                    str(ev.get("agent_id") or "") in allowed_ids
+                    and str(ev.get("event_type") or "") not in ("approval.created", "approval.resolved")
+                    and (
+                        not isinstance(ev.get("payload"), dict)
+                        or not ev["payload"].get("user_id")
+                        or str(ev["payload"].get("user_id")) == viewer.id
+                    )
+                )
+            ]
 
         residents = [u.model_dump() for u in await auth.list_users(viewer=viewer) if u.is_active]
 
@@ -254,6 +268,13 @@ def create_core_v1_router(
                 "AGENT_UNAVAILABLE",
                 f"Agent '{agent_id}' is {state} right now.",
                 retryable=(state in ("offline", "sleeping")),
+            )
+        if viewer.role == "child" and body.session_id:
+            # Verify existing session belongs to this child before appending a turn
+            await _proxy_worker_get(
+                agent_id,
+                f"/internal/sessions/{body.session_id}/messages",
+                params={"limit": 1, "viewer_user_id": viewer.id},
             )
         hub.touch_activity(agent_id)
 
@@ -551,7 +572,7 @@ def create_core_v1_router(
 
         hub.set_active_speaker(session_id, viewer)
         bg_task = asyncio.create_task(_execute_worker_turn())
-        bg_tasks[task_id] = bg_task
+        bg_tasks[task_id] = (bg_task, viewer.id)
 
         def _cleanup_done(_t: asyncio.Task[Any]) -> None:
             bg_tasks.pop(task_id, None)
@@ -583,10 +604,16 @@ def create_core_v1_router(
     @router.post("/tasks/{task_id}/cancel")
     async def cancel_task(
         task_id: str,
-        _session: ClientSessionInfo = Depends(require_user),  # noqa: B008
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
-        task = bg_tasks.get(task_id)
-        if task is None or task.done():
+        viewer = session_user(session)
+        entry = bg_tasks.get(task_id)
+        if entry is None:
+            return {"canceled": False, "task_id": task_id}
+        task, owner_uid = entry
+        if viewer.role != "owner" and owner_uid != viewer.id:
+            raise _api_error(403, "TASK_FORBIDDEN", "Cannot cancel another user's task")
+        if task.done():
             return {"canceled": False, "task_id": task_id}
         task.cancel()
         return {"canceled": True, "task_id": task_id}
@@ -615,6 +642,19 @@ def create_core_v1_router(
                 504,
                 "AGENT_TIMEOUT",
                 f"Agent '{agent_id}' timed out responding to {path}",
+                retryable=True,
+            ) from exc
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 403:
+                raise _api_error(
+                    403,
+                    "SESSION_FORBIDDEN",
+                    "Session belongs to another user",
+                ) from exc
+            raise _api_error(
+                503,
+                "AGENT_OFFLINE",
+                f"Agent '{agent_id}' returned error {exc.response.status_code}",
                 retryable=True,
             ) from exc
         except httpx.HTTPError as exc:
@@ -714,6 +754,19 @@ def create_core_v1_router(
             data = resp.json().get("data", [])
             models = [str(m["id"]) for m in data if isinstance(m, dict) and "id" in m]
             return {"endpoint_id": endpoint_id, "models": models}
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 403:
+                raise _api_error(
+                    403,
+                    "SESSION_FORBIDDEN",
+                    "Session belongs to another user",
+                ) from exc
+            raise _api_error(
+                503,
+                "AGENT_OFFLINE",
+                f"Agent '{agent_id}' returned error {exc.response.status_code}",
+                retryable=True,
+            ) from exc
         except httpx.HTTPError as exc:
             raise _api_error(
                 502,
