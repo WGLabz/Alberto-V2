@@ -64,6 +64,8 @@ class DeterministicScheduler:
         action_mode: str = "deterministic_notify",
         target_agent_id: str | None = None,
         created_by: str = "master",
+        owner_user_id: str | None = None,
+        visibility: str = "shared",
     ) -> dict[str, Any]:
         job_id = new_ulid("sch")
         if schedule_kind == "cron":
@@ -86,6 +88,8 @@ class DeterministicScheduler:
             prompt_or_message=prompt_or_message,
             created_by=created_by,
             next_run_at=next_run,
+            owner_user_id=owner_user_id,
+            visibility=visibility,
         )
 
     async def list_jobs(

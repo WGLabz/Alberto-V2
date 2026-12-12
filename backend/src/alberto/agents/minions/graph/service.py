@@ -212,6 +212,8 @@ class GraphMinionService:
         *,
         caller_agent_id: str,
         text: str,
+        user_id: str | None = None,
+        display_name: str | None = None,
     ) -> dict[str, Any]:
         """Extract typed E-R graph nodes/edges via graph-minion and emit live Village events."""
         self._working = True
@@ -233,11 +235,14 @@ class GraphMinionService:
                 "active": True,
             },
         )
+        target_scope = "user" if user_id else "global"
+        target_owner_id = user_id if user_id else "system"
+        target_scope_key = f"{target_scope}:{target_owner_id}"
         saved_entities: list[str] = []
         saved_facts: list[str] = []
         try:
             existing_entities = self._graph.list_entity_index(
-                authorized_scope_keys=set(DEFAULT_OWNER_SCOPES),
+                authorized_scope_keys=set(DEFAULT_OWNER_SCOPES) | {target_scope_key},
                 limit=50,
             )
             if existing_entities:
@@ -250,20 +255,29 @@ class GraphMinionService:
                 extraction_input = text
 
             batch = await self._run_llm_extraction(extraction_input)
-            token = default_owner_scope_token(GRAPH_MINION_ID)
+            token = default_owner_scope_token(
+                GRAPH_MINION_ID,
+                scopes=set(DEFAULT_OWNER_SCOPES) | {target_scope_key},
+            )
 
             id_map: dict[str, str] = {}
             for ent in batch.entities:
-                eid = normalize_entity_id(ent.id or ent.canonical_name)
+                eid = normalize_entity_id(
+                    ent.id or ent.canonical_name,
+                    speaker_user_id=user_id,
+                    speaker_display_name=display_name,
+                )
                 id_map[ent.id] = eid
                 id_map[eid] = eid
                 etype = await ensure_entity_type_registered(self._settings, ent.entity_type)
-                name = canonical_entity_label(ent.canonical_name, eid)
+                name = canonical_entity_label(
+                    ent.canonical_name, eid, speaker_display_name=display_name
+                )
                 await self._graph.upsert_entity(
                     entity_type=etype,
                     canonical_name=name,
-                    scope="global",
-                    owner_id="system",
+                    scope=target_scope,
+                    owner_id=target_owner_id,
                     entity_id=eid,
                     summary=ent.summary,
                 )
@@ -285,8 +299,8 @@ class GraphMinionService:
                             object_id="",
                             predicate=attr_pred,
                             statement=clean_attr,
-                            scope="global",
-                            owner_id="system",
+                            scope=target_scope,
+                            owner_id=target_owner_id,
                             source_tier=2,
                             confidence=0.9,
                         )
@@ -294,13 +308,14 @@ class GraphMinionService:
                             vec_id=f"vec_{res.fact_id}",
                             source_id=res.fact_id,
                             source_kind="fact",
-                            scope_key="global:system",
+                            scope_key=target_scope_key,
                             document_text=f"{name}: {clean_attr}",
                             metadata={
                                 "subject_id": eid,
                                 "object_id": "",
                                 "predicate": attr_pred,
                                 "source_tier": 2,
+                                "user_id": target_owner_id,
                             },
                         )
                         saved_facts.append(res.fact_id)
@@ -308,8 +323,22 @@ class GraphMinionService:
                         logger.warning("graph_minion_secret_blocked", subject_id=eid)
 
             for rel in batch.relationships:
-                src_id = id_map.get(rel.source_id, normalize_entity_id(rel.source_id))
-                dst_id = id_map.get(rel.target_id, normalize_entity_id(rel.target_id))
+                src_id = id_map.get(
+                    rel.source_id,
+                    normalize_entity_id(
+                        rel.source_id,
+                        speaker_user_id=user_id,
+                        speaker_display_name=display_name,
+                    ),
+                )
+                dst_id = id_map.get(
+                    rel.target_id,
+                    normalize_entity_id(
+                        rel.target_id,
+                        speaker_user_id=user_id,
+                        speaker_display_name=display_name,
+                    ),
+                )
                 if not src_id or not dst_id or src_id == dst_id:
                     continue
                 norm_pred = await ensure_predicate_registered(self._settings, rel.predicate)
@@ -320,8 +349,8 @@ class GraphMinionService:
                         object_id=dst_id,
                         predicate=norm_pred,
                         statement=rel.statement,
-                        scope="global",
-                        owner_id="system",
+                        scope=target_scope,
+                        owner_id=target_owner_id,
                         source_tier=2,
                         confidence=rel.confidence,
                     )
@@ -329,10 +358,11 @@ class GraphMinionService:
                         vec_id=f"vec_{res.fact_id}",
                         source_id=res.fact_id,
                         source_kind="fact",
-                        scope_key="global:system",
+                        scope_key=target_scope_key,
                         document_text=rel.statement,
                         metadata={
                             "subject_id": src_id,
+                            "user_id": target_owner_id,
                             "object_id": dst_id,
                             "predicate": norm_pred,
                             "source_tier": 2,

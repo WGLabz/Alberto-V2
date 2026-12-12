@@ -213,6 +213,8 @@ async def insert_scheduled_job(
     prompt_or_message: str,
     created_by: str,
     next_run_at: str | None,
+    owner_user_id: str | None = None,
+    visibility: str = "shared",
 ) -> dict[str, Any]:
     async with open_sqlite(db) as conn:
         await conn.execute("BEGIN IMMEDIATE;")
@@ -222,8 +224,8 @@ async def insert_scheduled_job(
                 INSERT INTO scheduled_jobs(
                     id, title, schedule_kind, run_at, cron_expr, timezone,
                     action_mode, target_agent_id, prompt_or_message,
-                    created_by, status, next_run_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)
+                    created_by, status, next_run_at, owner_user_id, visibility
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)
                 """,
                 (
                     job_id,
@@ -237,6 +239,8 @@ async def insert_scheduled_job(
                     prompt_or_message,
                     created_by,
                     next_run_at,
+                    owner_user_id,
+                    visibility,
                 ),
             )
             await conn.execute("COMMIT;")

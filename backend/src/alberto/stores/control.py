@@ -20,6 +20,8 @@ async def record_uploaded_file(
     sha256: str,
     storage_rel_path: str,
     purpose: str,
+    owner_user_id: str | None = None,
+    visibility: str = "shared",
     settings: Settings | None = None,
 ) -> None:
     """Persist uploaded_files metadata in automation.db."""
@@ -30,10 +32,21 @@ async def record_uploaded_file(
             await conn.execute(
                 """
                 INSERT INTO uploaded_files(
-                    id, filename, mime_type, byte_size, sha256, storage_rel_path, purpose
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    id, filename, mime_type, byte_size, sha256, storage_rel_path, purpose,
+                    owner_user_id, visibility
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (file_id, filename, mime_type, byte_size, sha256, storage_rel_path, purpose),
+                (
+                    file_id,
+                    filename,
+                    mime_type,
+                    byte_size,
+                    sha256,
+                    storage_rel_path,
+                    purpose,
+                    owner_user_id,
+                    visibility,
+                ),
             )
             await conn.execute("COMMIT;")
         except Exception:
@@ -49,7 +62,10 @@ async def get_uploaded_file(
     cfg = settings or get_settings()
     async with open_sqlite(cfg.control_db_path("automation")) as conn:
         async with conn.execute(
-            "SELECT filename, mime_type, storage_rel_path FROM uploaded_files WHERE id = ?",
+            """
+            SELECT filename, mime_type, storage_rel_path, owner_user_id, visibility
+            FROM uploaded_files WHERE id = ?
+            """,
             (file_id,),
         ) as cur:
             row = await cur.fetchone()

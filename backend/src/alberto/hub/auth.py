@@ -17,29 +17,39 @@ from argon2.exceptions import VerifyMismatchError
 from alberto.core.config import Settings, get_settings
 from alberto.core.ids import new_ulid
 from alberto.core.logging import register_secret_for_redaction
+from alberto.core.user_files import (
+    ensure_user_personality_file,
+    read_user_personality,
+    write_user_personality,
+)
 from alberto.models.api.auth import (
     AuthTokenResponse,
     ClientPlatform,
     ClientSessionInfo,
     QrPairCreateResponse,
     UserInfo,
+    UserRelationshipInfo,
     UserRole,
     WsTicketResponse,
 )
 from alberto.stores.auth import (
+    delete_user_relationship,
     get_client_session,
     get_or_create_jwt_signing_key,
     get_user_by_id,
+    get_user_by_telegram_id,
     get_user_by_username,
     insert_client_session,
     insert_user,
     list_active_client_sessions,
+    list_user_relationships,
     list_users,
     revoke_client_session,
     revoke_user_sessions,
     rotate_client_session_refresh,
     update_user,
     upsert_primary_owner,
+    upsert_user_relationship,
 )
 
 _JWT_ALGO = "HS256"
@@ -64,13 +74,23 @@ def _iso_utc(dt: datetime) -> str:
     return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
-def _row_to_user(row: dict[str, Any]) -> UserInfo:
+def _row_to_user(
+    row: dict[str, Any], relationships: list[UserRelationshipInfo] | None = None
+) -> UserInfo:
     return UserInfo(
         id=str(row["id"]),
         username=str(row["username"]),
         display_name=str(row["display_name"]),
         role=row["role"],
         is_active=bool(row["is_active"]),
+        email=str(row.get("email") or ""),
+        dob=str(row.get("dob") or ""),
+        relationship_label=str(row.get("relationship_label") or ""),
+        school_or_work=str(row.get("school_or_work") or ""),
+        notes=str(row.get("notes") or ""),
+        avatar_color=str(row.get("avatar_color") or "#38bdf8"),
+        telegram_user_id=str(row.get("telegram_user_id") or ""),
+        relationships=relationships or [],
         created_at=str(row.get("created_at") or ""),
         updated_at=str(row.get("updated_at") or ""),
     )
@@ -120,6 +140,12 @@ class AuthService:
             display_name=expected_user.capitalize(),
             password_hash=pw_hash,
             now_iso=_iso_utc(datetime.now(UTC)),
+        )
+        ensure_user_personality_file(
+            "usr_primary",
+            display_name=str(row["display_name"]),
+            role="owner",
+            settings=self._settings,
         )
         self._owner_synced = True
         return _row_to_user(row)
@@ -328,16 +354,28 @@ class AuthService:
         now_iso = _iso_utc(datetime.now(UTC))
         return await revoke_client_session(auth_db, session_id, now_iso)
 
-    async def list_users(self) -> list[UserInfo]:
+    async def list_users(self, *, viewer: UserInfo | None = None) -> list[UserInfo]:
         await self.ensure_primary_owner()
         auth_db = self._settings.control_db_path("auth")
-        return [_row_to_user(r) for r in await list_users(auth_db)]
+        rows = await list_users(auth_db)
+        rel_rows = await list_user_relationships(auth_db)
+        rels_by_uid: dict[str, list[UserRelationshipInfo]] = {}
+        for r in rel_rows:
+            info = UserRelationshipInfo(**r)
+            rels_by_uid.setdefault(info.user_id, []).append(info)
+        users = [_row_to_user(r, rels_by_uid.get(str(r["id"]))) for r in rows]
+        if viewer is not None and viewer.role == "child":
+            return [u for u in users if u.id == viewer.id]
+        return users
 
     async def get_user(self, user_id: str) -> UserInfo | None:
         await self.ensure_primary_owner()
         auth_db = self._settings.control_db_path("auth")
         row = await get_user_by_id(auth_db, user_id)
-        return _row_to_user(row) if row is not None else None
+        if row is None:
+            return None
+        rels = [UserRelationshipInfo(**r) for r in await list_user_relationships(auth_db, user_id=user_id)]
+        return _row_to_user(row, rels)
 
     async def create_user(
         self,
@@ -346,6 +384,13 @@ class AuthService:
         display_name: str,
         password: str,
         role: UserRole = "adult",
+        email: str = "",
+        dob: str = "",
+        relationship_label: str = "",
+        school_or_work: str = "",
+        notes: str = "",
+        avatar_color: str = "#38bdf8",
+        telegram_user_id: str = "",
     ) -> UserInfo:
         await self.ensure_primary_owner()
         if role == "owner":
@@ -360,14 +405,28 @@ class AuthService:
                 status_code=409,
             )
         pw_hash = _PASSWORD_HASHER.hash(password)
+        uid = new_ulid("usr")
         row = await insert_user(
             auth_db,
-            user_id=new_ulid("usr"),
+            user_id=uid,
             username=clean_username,
             display_name=display_name.strip(),
             password_hash=pw_hash,
             role=role,
             now_iso=_iso_utc(datetime.now(UTC)),
+            email=email.strip(),
+            dob=dob.strip(),
+            relationship_label=relationship_label.strip(),
+            school_or_work=school_or_work.strip(),
+            notes=notes.strip(),
+            avatar_color=avatar_color.strip() or "#38bdf8",
+            telegram_user_id=telegram_user_id.strip(),
+        )
+        ensure_user_personality_file(
+            uid,
+            display_name=display_name.strip(),
+            role=role,
+            settings=self._settings,
         )
         return _row_to_user(row)
 
@@ -379,6 +438,13 @@ class AuthService:
         password: str | None = None,
         role: UserRole | None = None,
         is_active: bool | None = None,
+        email: str | None = None,
+        dob: str | None = None,
+        relationship_label: str | None = None,
+        school_or_work: str | None = None,
+        notes: str | None = None,
+        avatar_color: str | None = None,
+        telegram_user_id: str | None = None,
     ) -> UserInfo | None:
         await self.ensure_primary_owner()
         if user_id == "usr_primary":
@@ -399,13 +465,76 @@ class AuthService:
             password_hash=pw_hash,
             role=role,
             is_active=is_active,
+            email=email.strip() if email is not None else None,
+            dob=dob.strip() if dob is not None else None,
+            relationship_label=(
+                relationship_label.strip() if relationship_label is not None else None
+            ),
+            school_or_work=school_or_work.strip() if school_or_work is not None else None,
+            notes=notes.strip() if notes is not None else None,
+            avatar_color=avatar_color.strip() if avatar_color is not None else None,
+            telegram_user_id=telegram_user_id.strip() if telegram_user_id is not None else None,
             now_iso=now_iso,
         )
         if row is None:
             return None
         if is_active is False:
             await revoke_user_sessions(auth_db, user_id, now_iso)
-        return _row_to_user(row)
+        rels = [UserRelationshipInfo(**r) for r in await list_user_relationships(auth_db, user_id=user_id)]
+        return _row_to_user(row, rels)
+
+    async def get_personality(self, user_id: str) -> str:
+        user = await self.get_user(user_id)
+        if user is None:
+            raise AuthError("USER_NOT_FOUND", f"User '{user_id}' not found", status_code=404)
+        ensure_user_personality_file(
+            user_id,
+            display_name=user.display_name,
+            role=user.role,
+            settings=self._settings,
+        )
+        return read_user_personality(user_id, self._settings)
+
+    async def save_personality(self, user_id: str, content: str) -> str:
+        user = await self.get_user(user_id)
+        if user is None:
+            raise AuthError("USER_NOT_FOUND", f"User '{user_id}' not found", status_code=404)
+        write_user_personality(user_id, content, self._settings)
+        return content
+
+    async def add_relationship(
+        self, *, user_id: str, related_user_id: str, relation_type: str
+    ) -> UserRelationshipInfo:
+        if user_id == related_user_id:
+            raise AuthError(
+                "INVALID_RELATIONSHIP",
+                "Cannot create a relationship to the same user",
+                status_code=422,
+            )
+        u1 = await self.get_user(user_id)
+        u2 = await self.get_user(related_user_id)
+        if u1 is None or u2 is None:
+            raise AuthError("USER_NOT_FOUND", "User not found", status_code=404)
+        auth_db = self._settings.control_db_path("auth")
+        row = await upsert_user_relationship(
+            auth_db,
+            rel_id=new_ulid("rel"),
+            user_id=user_id,
+            related_user_id=related_user_id,
+            relation_type=relation_type.strip(),
+            now_iso=_iso_utc(datetime.now(UTC)),
+        )
+        return UserRelationshipInfo(**row)
+
+    async def remove_relationship(self, *, user_id: str, rel_id: str) -> bool:
+        auth_db = self._settings.control_db_path("auth")
+        return await delete_user_relationship(auth_db, rel_id, user_id)
+
+    async def resolve_telegram_user(self, telegram_user_id: str) -> UserInfo | None:
+        await self.ensure_primary_owner()
+        auth_db = self._settings.control_db_path("auth")
+        row = await get_user_by_telegram_id(auth_db, telegram_user_id)
+        return _row_to_user(row) if row is not None else None
 
     async def deactivate_user(self, user_id: str) -> bool:
         updated = await self.update_user(user_id, is_active=False)

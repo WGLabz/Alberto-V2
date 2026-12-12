@@ -96,7 +96,9 @@ async def list_users(auth_db: Path) -> list[dict[str, Any]]:
     async with open_sqlite(auth_db, secure_file=True) as conn:
         async with conn.execute(
             """
-            SELECT id, username, display_name, role, is_active, created_at, updated_at
+            SELECT id, username, display_name, role, is_active,
+                   email, dob, relationship_label, school_or_work, notes, avatar_color,
+                   telegram_user_id, created_at, updated_at
             FROM users
             ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'adult' THEN 1 ELSE 2 END, created_at ASC
             """
@@ -113,6 +115,13 @@ async def insert_user(
     password_hash: str,
     role: str,
     now_iso: str,
+    email: str = "",
+    dob: str = "",
+    relationship_label: str = "",
+    school_or_work: str = "",
+    notes: str = "",
+    avatar_color: str = "#38bdf8",
+    telegram_user_id: str = "",
 ) -> dict[str, Any]:
     async with open_sqlite(auth_db, secure_file=True) as conn:
         await conn.execute("BEGIN IMMEDIATE;")
@@ -120,10 +129,27 @@ async def insert_user(
             await conn.execute(
                 """
                 INSERT INTO users(
-                    id, username, display_name, password_hash, role, is_active, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, 1, ?, ?)
+                    id, username, display_name, password_hash, role, is_active,
+                    email, dob, relationship_label, school_or_work, notes, avatar_color,
+                    telegram_user_id, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (user_id, username, display_name, password_hash, role, now_iso, now_iso),
+                (
+                    user_id,
+                    username,
+                    display_name,
+                    password_hash,
+                    role,
+                    email,
+                    dob,
+                    relationship_label,
+                    school_or_work,
+                    notes,
+                    avatar_color,
+                    telegram_user_id,
+                    now_iso,
+                    now_iso,
+                ),
             )
             await conn.execute("COMMIT;")
         except Exception:
@@ -144,6 +170,13 @@ async def update_user(
     password_hash: str | None = None,
     role: str | None = None,
     is_active: bool | None = None,
+    email: str | None = None,
+    dob: str | None = None,
+    relationship_label: str | None = None,
+    school_or_work: str | None = None,
+    notes: str | None = None,
+    avatar_color: str | None = None,
+    telegram_user_id: str | None = None,
     now_iso: str,
 ) -> dict[str, Any] | None:
     assignments: list[str] = ["updated_at = ?"]
@@ -160,6 +193,27 @@ async def update_user(
     if is_active is not None:
         assignments.append("is_active = ?")
         params.append(1 if is_active else 0)
+    if email is not None:
+        assignments.append("email = ?")
+        params.append(email)
+    if dob is not None:
+        assignments.append("dob = ?")
+        params.append(dob)
+    if relationship_label is not None:
+        assignments.append("relationship_label = ?")
+        params.append(relationship_label)
+    if school_or_work is not None:
+        assignments.append("school_or_work = ?")
+        params.append(school_or_work)
+    if notes is not None:
+        assignments.append("notes = ?")
+        params.append(notes)
+    if avatar_color is not None:
+        assignments.append("avatar_color = ?")
+        params.append(avatar_color)
+    if telegram_user_id is not None:
+        assignments.append("telegram_user_id = ?")
+        params.append(telegram_user_id)
     params.append(user_id)
 
     async with open_sqlite(auth_db, secure_file=True) as conn:
@@ -179,6 +233,101 @@ async def update_user(
         async with conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)) as cur2:
             row = await cur2.fetchone()
             return dict(row) if row is not None else None
+
+
+async def get_user_by_telegram_id(auth_db: Path, telegram_user_id: str) -> dict[str, Any] | None:
+    clean = telegram_user_id.strip()
+    if not clean:
+        return None
+    async with open_sqlite(auth_db, secure_file=True) as conn:
+        async with conn.execute(
+            "SELECT * FROM users WHERE telegram_user_id = ? AND is_active = 1", (clean,)
+        ) as cur:
+            row = await cur.fetchone()
+    return dict(row) if row is not None else None
+
+
+async def list_user_relationships(
+    auth_db: Path, *, user_id: str | None = None
+) -> list[dict[str, Any]]:
+    async with open_sqlite(auth_db, secure_file=True) as conn:
+        if user_id is not None:
+            sql = """
+                SELECT r.id, r.user_id, r.related_user_id, u.display_name AS related_display_name,
+                       r.relation_type, r.created_at
+                FROM user_relationships r
+                JOIN users u ON u.id = r.related_user_id
+                WHERE r.user_id = ?
+                ORDER BY r.created_at ASC
+            """
+            params: tuple[Any, ...] = (user_id,)
+        else:
+            sql = """
+                SELECT r.id, r.user_id, r.related_user_id, u.display_name AS related_display_name,
+                       r.relation_type, r.created_at
+                FROM user_relationships r
+                JOIN users u ON u.id = r.related_user_id
+                ORDER BY r.created_at ASC
+            """
+            params = ()
+        async with conn.execute(sql, params) as cur:
+            return [dict(r) for r in await cur.fetchall()]
+
+
+async def upsert_user_relationship(
+    auth_db: Path,
+    *,
+    rel_id: str,
+    user_id: str,
+    related_user_id: str,
+    relation_type: str,
+    now_iso: str,
+) -> dict[str, Any]:
+    async with open_sqlite(auth_db, secure_file=True) as conn:
+        await conn.execute("BEGIN IMMEDIATE;")
+        try:
+            await conn.execute(
+                """
+                INSERT INTO user_relationships(id, user_id, related_user_id, relation_type, created_at)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(user_id, related_user_id, relation_type) DO NOTHING
+                """,
+                (rel_id, user_id, related_user_id, relation_type, now_iso),
+            )
+            await conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                await conn.execute("ROLLBACK;")
+            raise
+        async with conn.execute(
+            """
+            SELECT r.id, r.user_id, r.related_user_id, u.display_name AS related_display_name,
+                   r.relation_type, r.created_at
+            FROM user_relationships r
+            JOIN users u ON u.id = r.related_user_id
+            WHERE r.user_id = ? AND r.related_user_id = ? AND r.relation_type = ?
+            """,
+            (user_id, related_user_id, relation_type),
+        ) as cur:
+            row = await cur.fetchone()
+            assert row is not None
+            return dict(row)
+
+
+async def delete_user_relationship(auth_db: Path, rel_id: str, user_id: str) -> bool:
+    async with open_sqlite(auth_db, secure_file=True) as conn:
+        await conn.execute("BEGIN IMMEDIATE;")
+        try:
+            cur = await conn.execute(
+                "DELETE FROM user_relationships WHERE id = ? AND user_id = ?",
+                (rel_id, user_id),
+            )
+            await conn.execute("COMMIT;")
+            return cur.rowcount > 0
+        except Exception:
+            if conn.in_transaction:
+                await conn.execute("ROLLBACK;")
+            raise
 
 
 async def revoke_user_sessions(auth_db: Path, user_id: str, now_iso: str) -> int:

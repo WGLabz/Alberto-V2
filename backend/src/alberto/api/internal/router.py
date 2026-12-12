@@ -21,7 +21,10 @@ from alberto.agents.bots.memory import (
     canonical_entity_label,
     default_owner_scope_token,
     normalize_entity_id,
+    scope_token_for_user,
 )
+from alberto.hub.visibility import can_access_record
+from alberto.stores.registry import list_agents as repo_list_agents
 from alberto.agents.bots.memory.ops_db import (
     ensure_entity_type_registered,
     ensure_predicate_registered,
@@ -160,6 +163,7 @@ def create_internal_router(
         body: MasterToolCallRequest,
         caller: RegisteredWorker = Depends(_require_master),  # noqa: B008
     ) -> dict[str, Any]:
+        speaker = hub.get_active_speaker(body.arguments.get("context_id"))
         if body.tool == "discover_agents":
             agents = await hub.discover_agents(
                 category=body.arguments.get("category"),
@@ -167,6 +171,18 @@ def create_internal_router(
                 capability=body.arguments.get("capability"),
                 include_unavailable=bool(body.arguments.get("include_unavailable", True)),
             )
+            if speaker is not None and getattr(speaker, "role", None) == "child" and settings is not None:
+                rows = await repo_list_agents(settings, include_helpers=True)
+                allowed_ids = {
+                    str(r["id"])
+                    for r in rows
+                    if can_access_record(
+                        speaker,
+                        owner_user_id=r.get("owner_user_id"),
+                        visibility=str(r.get("visibility") or "shared"),
+                    )
+                }
+                agents = [a for a in agents if a.agent_id in allowed_ids]
             return {"tool": "discover_agents", "agents": [a.model_dump() for a in agents]}
 
         target = str(body.arguments.get("agent_id", "")).strip()
@@ -175,6 +191,18 @@ def create_internal_router(
             raise HTTPException(
                 status_code=422, detail="ask_bot requires 'agent_id' and 'instruction'"
             )
+        if speaker is not None and getattr(speaker, "role", None) == "child" and settings is not None:
+            rows = await repo_list_agents(settings, include_helpers=True)
+            match = next((r for r in rows if r["id"] == target), None)
+            if match is not None and not can_access_record(
+                speaker,
+                owner_user_id=match.get("owner_user_id"),
+                visibility=str(match.get("visibility") or "shared"),
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Agent '{target}' is not accessible to child speaker",
+                )
         try:
             result = await hub.ask_bot(
                 target_agent_id=target,
@@ -293,6 +321,13 @@ def create_internal_router(
         return {"source": body.source, "outcomes": outcomes}
 
     def _internal_scope_token(agent_id: str) -> CallerScopeToken:
+        speaker = hub.get_active_speaker()
+        if speaker is not None and getattr(speaker, "role", None) == "child":
+            return scope_token_for_user(
+                str(speaker.id),
+                role="child",
+                caller_agent_id=agent_id,
+            )
         return default_owner_scope_token(agent_id)
 
     @router.post("/memory/search")

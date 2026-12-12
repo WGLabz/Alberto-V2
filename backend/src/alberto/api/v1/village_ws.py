@@ -125,10 +125,20 @@ def create_village_ws_router(
             await websocket.close(code=4401, reason="Missing ws-ticket")
             return
         try:
-            auth.consume_ws_ticket(ticket)
+            session_id = auth.consume_ws_ticket(ticket)
         except AuthError:
             await websocket.close(code=4401, reason="Invalid or expired ws-ticket")
             return
+
+        from alberto.hub.visibility import can_access_record
+        from alberto.stores.auth import get_client_session
+
+        sess_row = await get_client_session(settings.control_db_path("auth"), session_id)
+        viewer = (
+            await auth.get_user(str(sess_row.get("user_id") or "usr_primary"))
+            if sess_row is not None
+            else None
+        )
 
         await websocket.accept()
         queue = bus.subscribe()
@@ -138,7 +148,32 @@ def create_village_ws_router(
         read_task: asyncio.Task[None] | None = None
         write_task: asyncio.Task[None] | None = None
         try:
-            agent_rows = await repo_list_agents(settings)
+            all_agent_rows = await repo_list_agents(settings)
+            hidden_agent_ids: set[str] = set()
+            agent_rows: list[dict[str, Any]] = []
+            for r in all_agent_rows:
+                if can_access_record(
+                    viewer,
+                    owner_user_id=r.get("owner_user_id"),
+                    visibility=str(r.get("visibility") or "shared"),
+                ):
+                    agent_rows.append(r)
+                else:
+                    hidden_agent_ids.add(str(r["id"]))
+
+            def _event_allowed(ev: dict[str, Any]) -> bool:
+                if viewer is None or viewer.role != "child":
+                    return True
+                ev_type = str(ev.get("type") or "")
+                if ev_type in ("approval.created", "approval.resolved"):
+                    return False
+                data = ev.get("data")
+                if isinstance(data, dict):
+                    for key in ("agent_id", "from", "to", "caller_bot"):
+                        if str(data.get(key) or "") in hidden_agent_ids:
+                            return False
+                return True
+
             await hub.resolve_all_agent_states(
                 agent_rows, graph_minion=graph_minion, minions=minions
             )
@@ -151,7 +186,15 @@ def create_village_ws_router(
                         )
                     except Exception:
                         pass
-            approvals = await approvals_svc.list_approvals(status="pending")
+            approvals = [
+                a
+                for a in await approvals_svc.list_approvals(status="pending")
+                if can_access_record(
+                    viewer,
+                    owner_user_id=a.get("owner_user_id"),
+                    visibility=str(a.get("visibility") or "adults"),
+                )
+            ]
 
             snapshot_seq = bus.latest_event_id
             snapshot = {
@@ -178,6 +221,8 @@ def create_village_ws_router(
                     if ev_id <= snapshot_seq and missed.get("type") == "bot.status_changed":
                         # Snapshot already holds the fresher live status; skip stale status flips.
                         continue
+                    if not _event_allowed(missed):
+                        continue
                     await websocket.send_json(missed)
                     if ev_id > last_sent_id:
                         last_sent_id = ev_id
@@ -200,6 +245,8 @@ def create_village_ws_router(
                         continue
                     if ev_id > last_sent_id:
                         last_sent_id = ev_id
+                    if not _event_allowed(event):
+                        continue
                     await websocket.send_json(event)
 
             read_task = asyncio.create_task(_reader())

@@ -250,6 +250,8 @@ def create_hub_app(
         user_msg = str(ev.payload.get("user_msg") or "")
         bot_reply = str(ev.payload.get("bot_reply") or "")
         sess_id = str(ev.payload.get("session_id") or "default")
+        user_id = str(ev.payload.get("user_id") or "usr_primary")
+        display_name = str(ev.payload.get("display_name") or "Owner")
         cleaned_user = user_msg.strip()
         if src_agent == "memory-agent" or len(cleaned_user) < 8:
             return
@@ -264,6 +266,7 @@ def create_hub_app(
                 obs_prompt = (
                     "[Conversation Observer]\n"
                     f"Source Agent: {src_agent}\n"
+                    f"Speaker: {display_name} (user_id={user_id})\n"
                     f"User: {user_msg}\n"
                     f"Assistant: {bot_reply[:800]}\n\n"
                     "Evaluate if this turn contains ANY new durable personal fact, entity, "
@@ -297,8 +300,10 @@ def create_hub_app(
                     correlation_id=ev.correlation_id,
                     causation_id=ev.event_id,
                     payload={
-                        "text": f"User: {user_msg}\nAssistant ({src_agent}): {bot_reply[:800]}",
+                        "text": f"Speaker ({display_name}): {user_msg}\nAssistant ({src_agent}): {bot_reply[:800]}",
                         "source_agent": src_agent,
+                        "user_id": user_id,
+                        "display_name": display_name,
                     },
                 )
 
@@ -307,7 +312,14 @@ def create_hub_app(
         if not text:
             return
         caller = str(ev.payload.get("source_agent") or ev.publisher_id)
-        res = await graph_minion.extract_and_persist(caller_agent_id=caller, text=text)
+        user_id = ev.payload.get("user_id")
+        display_name = ev.payload.get("display_name")
+        res = await graph_minion.extract_and_persist(
+            caller_agent_id=caller,
+            text=text,
+            user_id=str(user_id) if user_id else None,
+            display_name=str(display_name) if display_name else None,
+        )
         if res.get("ok") and (res.get("entities_saved", 0) or res.get("facts_saved", 0)):
             event_bus.publish(
                 "memory.graph_updated",
@@ -533,7 +545,7 @@ def create_hub_app(
     app.add_middleware(IdempotencyMiddleware)
 
     app.include_router(create_auth_router(auth))
-    app.include_router(create_users_router(auth))
+    app.include_router(create_users_router(auth, memory_api=memory_api, graph=graph))
     app.include_router(
         create_core_v1_router(
             settings=cfg,

@@ -28,6 +28,7 @@ from alberto.core.config import Settings
 from alberto.core.fs import atomic_write_bytes
 from alberto.core.ids import new_ulid
 from alberto.core.logging import get_logger
+from alberto.core.user_files import read_user_personality
 from alberto.core.vault import CredentialVault
 from alberto.events.scheduler import DeterministicScheduler
 from alberto.hub.approvals import ApprovalError, ApprovalService, ApprovalTamperError
@@ -203,8 +204,11 @@ def create_core_v1_router(
         ]
         events, latest_event_id = await list_activity_delta(since_event_id, settings=settings)
 
+        residents = [u.model_dump() for u in await auth.list_users(viewer=viewer) if u.is_active]
+
         return {
             "user": viewer.model_dump(),
+            "residents": residents,
             "agents": [{"id": a.agent_id, **a.model_dump()} for a in agents],
             "pending_approvals": approvals,
             "active_schedules": schedules,
@@ -284,6 +288,33 @@ def create_core_v1_router(
                 "ok",
                 "okay",
             }
+            def _build_speaker_block() -> str:
+                parts = [
+                    f"[Speaker: {viewer.display_name} "
+                    f"(user_id={viewer.id}, role={viewer.role})]"
+                ]
+                profile_bits: list[str] = []
+                if viewer.relationship_label:
+                    profile_bits.append(f"Role in family: {viewer.relationship_label}")
+                if viewer.school_or_work:
+                    profile_bits.append(f"School/Work: {viewer.school_or_work}")
+                if viewer.dob:
+                    profile_bits.append(f"DOB: {viewer.dob}")
+                if viewer.email:
+                    profile_bits.append(f"Email: {viewer.email}")
+                if viewer.relationships:
+                    rel_str = ", ".join(
+                        f"{r.relation_type} {r.related_display_name}"
+                        for r in viewer.relationships[:6]
+                    )
+                    profile_bits.append(f"Relationships: {rel_str}")
+                personality_md = read_user_personality(viewer.id, settings).strip()
+                if personality_md:
+                    profile_bits.append(f"Personality:\n{personality_md[:1200]}")
+                if profile_bits:
+                    parts.append("[Speaker Profile]\n" + "\n".join(profile_bits))
+                return "\n\n".join(parts)
+
             if agent_id == "master" and retrieval is not None and not _skip_recall:
                 t_mem0 = time.perf_counter()
                 try:
@@ -310,10 +341,7 @@ def create_core_v1_router(
                         for h in hits[:4]
                         if h.get("statement") or h.get("text")
                     ]
-                    speaker_hdr = (
-                        f"[Speaker: {viewer.display_name} "
-                        f"(user_id={viewer.id}, role={viewer.role})]"
-                    )
+                    speaker_hdr = _build_speaker_block()
                     if lines:
                         outbound_text = (
                             "[Relevant Memory Context]\n"
@@ -328,10 +356,7 @@ def create_core_v1_router(
                 finally:
                     t_mem_ms = int(round((time.perf_counter() - t_mem0) * 1000.0))
             elif agent_id == "master":
-                speaker_hdr = (
-                    f"[Speaker: {viewer.display_name} "
-                    f"(user_id={viewer.id}, role={viewer.role})]"
-                )
+                speaker_hdr = _build_speaker_block()
                 outbound_text = f"{speaker_hdr}\n\n[User Message]\n{body.message}"
 
             payload = {
@@ -478,6 +503,9 @@ def create_core_v1_router(
                         payload={
                             "session_id": session_id,
                             "agent_id": agent_id,
+                            "user_id": viewer.id,
+                            "display_name": viewer.display_name,
+                            "role": viewer.role,
                             "user_msg": body.message,
                             "bot_reply": reply_text,
                         },
@@ -521,11 +549,13 @@ def create_core_v1_router(
                         "bot.status_changed", {"agent_id": agent_id, "status": "online"}
                     )
 
+        hub.set_active_speaker(session_id, viewer)
         bg_task = asyncio.create_task(_execute_worker_turn())
         bg_tasks[task_id] = bg_task
 
         def _cleanup_done(_t: asyncio.Task[Any]) -> None:
             bg_tasks.pop(task_id, None)
+            hub.clear_active_speaker(session_id)
 
         bg_task.add_done_callback(_cleanup_done)
 
@@ -599,6 +629,7 @@ def create_core_v1_router(
     async def list_agent_sessions(
         agent_id: str,
         limit: int = 25,
+        user_id: str | None = None,
         session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
         await _require_agent_access(agent_id, session)
@@ -606,6 +637,8 @@ def create_core_v1_router(
         params: dict[str, Any] = {"limit": limit}
         if viewer.role == "child":
             params["user_id"] = viewer.id
+        elif user_id:
+            params["user_id"] = user_id
         return await _proxy_worker_get(agent_id, "/internal/sessions", params=params)
 
     @router.get("/sessions/{session_id}/messages")
@@ -812,8 +845,9 @@ def create_core_v1_router(
     async def upload_file(
         file: UploadFile = File(...),  # noqa: B008
         purpose: str = Form(default="chat_attachment"),  # noqa: B008
-        _session: ClientSessionInfo = Depends(require_user),  # noqa: B008
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
+        viewer = session_user(session)
         if purpose not in ("chat_attachment", "memory_import"):
             raise _api_error(
                 422, "INVALID_PURPOSE", "purpose must be chat_attachment or memory_import"
@@ -837,6 +871,8 @@ def create_core_v1_router(
             sha256=sha256,
             storage_rel_path=rel_path,
             purpose=purpose,
+            owner_user_id=viewer.id,
+            visibility=default_personal_visibility(viewer),
             settings=settings,
         )
         return {
@@ -851,11 +887,18 @@ def create_core_v1_router(
     @router.get("/files/{file_id}")
     async def download_file(
         file_id: str,
-        _session: ClientSessionInfo = Depends(require_user),  # noqa: B008
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> FileResponse:
+        viewer = session_user(session)
         row = await get_uploaded_file(file_id, settings)
         if row is None:
             raise _api_error(404, "FILE_NOT_FOUND", f"File '{file_id}' not found")
+        if not can_access_record(
+            viewer,
+            owner_user_id=row.get("owner_user_id"),
+            visibility=str(row.get("visibility") or "shared"),
+        ):
+            raise _api_error(403, "FILE_FORBIDDEN", f"File '{file_id}' is not accessible")
         full_path = settings.files_dir / str(row["storage_rel_path"])
         if not full_path.exists():
             raise _api_error(404, "FILE_MISSING", "Uploaded file missing on disk")
@@ -885,8 +928,9 @@ def create_core_v1_router(
     @router.post("/schedules")
     async def create_schedule(
         body: ScheduleCreateRequest,
-        _session: ClientSessionInfo = Depends(require_user),  # noqa: B008
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
+        viewer = session_user(session)
         try:
             return await scheduler_svc.create_job(
                 title=body.title,
@@ -898,6 +942,8 @@ def create_core_v1_router(
                 target_agent_id=body.target_agent_id,
                 prompt_or_message=body.prompt_or_message,
                 created_by=body.created_by,
+                owner_user_id=viewer.id,
+                visibility=default_personal_visibility(viewer),
             )
         except ValueError as exc:
             raise _api_error(422, "INVALID_SCHEDULE", str(exc)) from exc
@@ -906,8 +952,14 @@ def create_core_v1_router(
     async def patch_schedule(
         schedule_id: str,
         body: SchedulePatchRequest,
-        _session: ClientSessionInfo = Depends(require_user),  # noqa: B008
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
+        viewer = session_user(session)
+        if viewer.role == "child":
+            jobs = await scheduler_svc.list_jobs(limit=500)
+            match = next((j for j in jobs if j["id"] == schedule_id), None)
+            if match is not None and match.get("owner_user_id") != viewer.id:
+                raise _api_error(403, "SCHEDULE_FORBIDDEN", "Cannot modify another person's schedule")
         updated = await scheduler_svc.patch_job(
             schedule_id,
             title=body.title,
@@ -923,8 +975,14 @@ def create_core_v1_router(
     @router.delete("/schedules/{schedule_id}")
     async def delete_schedule(
         schedule_id: str,
-        _session: ClientSessionInfo = Depends(require_user),  # noqa: B008
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
+        viewer = session_user(session)
+        if viewer.role == "child":
+            jobs = await scheduler_svc.list_jobs(limit=500)
+            match = next((j for j in jobs if j["id"] == schedule_id), None)
+            if match is not None and match.get("owner_user_id") != viewer.id:
+                raise _api_error(403, "SCHEDULE_FORBIDDEN", "Cannot delete another person's schedule")
         deleted = await scheduler_svc.delete_job(schedule_id)
         if not deleted:
             raise _api_error(404, "SCHEDULE_NOT_FOUND", f"Schedule '{schedule_id}' not found")

@@ -10,12 +10,29 @@ ClientPlatform = Literal["web", "ios", "android", "cli"]
 UserRole = Literal["owner", "adult", "child"]
 
 
+class UserRelationshipInfo(BaseModel):
+    id: str
+    user_id: str
+    related_user_id: str
+    related_display_name: str = ""
+    relation_type: str
+    created_at: str = ""
+
+
 class UserInfo(BaseModel):
     id: str
     username: str
     display_name: str
     role: UserRole
     is_active: bool = True
+    email: str = ""
+    dob: str = ""
+    relationship_label: str = ""
+    school_or_work: str = ""
+    notes: str = ""
+    avatar_color: str = "#38bdf8"
+    telegram_user_id: str = ""
+    relationships: list[UserRelationshipInfo] = Field(default_factory=list)
     created_at: str = ""
     updated_at: str = ""
 
@@ -25,6 +42,33 @@ class UserCreateRequest(BaseModel):
     display_name: str = Field(..., min_length=1, max_length=80)
     password: str = Field(..., min_length=4, max_length=256)
     role: Literal["adult", "child"] = "adult"
+    email: str = Field(default="", max_length=160)
+    dob: str = Field(default="", max_length=32)
+    relationship_label: str = Field(default="", max_length=80)
+    school_or_work: str = Field(default="", max_length=160)
+    notes: str = Field(default="", max_length=1000)
+    avatar_color: str = Field(default="#38bdf8", max_length=32)
+    telegram_user_id: str = Field(default="", max_length=64)
+
+
+class UserProfileUpdateRequest(BaseModel):
+    display_name: str | None = Field(default=None, min_length=1, max_length=80)
+    email: str | None = Field(default=None, max_length=160)
+    dob: str | None = Field(default=None, max_length=32)
+    relationship_label: str | None = Field(default=None, max_length=80)
+    school_or_work: str | None = Field(default=None, max_length=160)
+    notes: str | None = Field(default=None, max_length=1000)
+    avatar_color: str | None = Field(default=None, max_length=32)
+    telegram_user_id: str | None = Field(default=None, max_length=64)
+
+
+class UserRelationshipCreateRequest(BaseModel):
+    related_user_id: str = Field(..., min_length=1)
+    relation_type: str = Field(..., min_length=1, max_length=64)
+
+
+class UserPersonalityPutRequest(BaseModel):
+    content: str = Field(..., max_length=32768)
 
 
 class UserUpdateRequest(BaseModel):
@@ -32,6 +76,13 @@ class UserUpdateRequest(BaseModel):
     password: str | None = Field(default=None, min_length=4, max_length=256)
     role: Literal["adult", "child"] | None = None
     is_active: bool | None = None
+    email: str | None = Field(default=None, max_length=160)
+    dob: str | None = Field(default=None, max_length=32)
+    relationship_label: str | None = Field(default=None, max_length=80)
+    school_or_work: str | None = Field(default=None, max_length=160)
+    notes: str | None = Field(default=None, max_length=1000)
+    avatar_color: str | None = Field(default=None, max_length=32)
+    telegram_user_id: str | None = Field(default=None, max_length=64)
 
 
 class LoginRequest(BaseModel):

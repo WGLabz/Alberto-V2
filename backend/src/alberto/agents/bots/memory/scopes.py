@@ -74,17 +74,36 @@ def default_owner_scope_token(
     )
 
 
-def normalize_entity_id(raw: str) -> str:
-    """Normalize an entity name or alias into a stable canonical slug (maps owner aliases)."""
+def normalize_entity_id(
+    raw: str,
+    *,
+    speaker_user_id: str | None = None,
+    speaker_display_name: str | None = None,
+) -> str:
+    """Normalize an entity name or alias into a stable canonical slug (per-person aware)."""
     cleaned = " ".join(raw.strip().split()).lower()
     if cleaned in OWNER_ALIASES:
+        if speaker_user_id and speaker_user_id != "usr_primary":
+            return f"person_{speaker_user_id.lower()}"
         return "owner"
+    if speaker_display_name and cleaned == " ".join(speaker_display_name.strip().split()).lower():
+        if speaker_user_id and speaker_user_id != "usr_primary":
+            return f"person_{speaker_user_id.lower()}"
     slug = "".join(ch if ch.isalnum() else "_" for ch in cleaned).strip("_")
     while "__" in slug:
         slug = slug.replace("__", "_")
     return slug or "entity"
 
 
-def canonical_entity_label(raw: str, entity_id: str) -> str:
-    """Return 'Owner' for the canonical owner entity, else normalized display name."""
-    return "Owner" if entity_id == "owner" else " ".join(raw.strip().split())
+def canonical_entity_label(
+    raw: str,
+    entity_id: str,
+    *,
+    speaker_display_name: str | None = None,
+) -> str:
+    """Return 'Owner' for primary owner, speaker_display_name for person nodes, else clean name."""
+    if entity_id == "owner":
+        return "Owner"
+    if entity_id.startswith("person_usr_") and speaker_display_name:
+        return speaker_display_name.strip()
+    return " ".join(raw.strip().split())

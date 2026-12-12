@@ -63,6 +63,24 @@ class MeshHub:
         self._on_event = on_event
         self._wake_worker = wake_worker
         self._workers: dict[str, RegisteredWorker] = {}
+        self._active_speakers: dict[str, Any] = {}
+
+    def set_active_speaker(self, session_id: str, user: Any) -> None:
+        self._active_speakers[session_id] = user
+
+    def clear_active_speaker(self, session_id: str) -> None:
+        self._active_speakers.pop(session_id, None)
+
+    def get_active_speaker(self, session_id: str | None = None) -> Any | None:
+        if session_id and session_id in self._active_speakers:
+            return self._active_speakers[session_id]
+        # Fail closed: if any active turn belongs to a child, apply child ceiling
+        for user in self._active_speakers.values():
+            if getattr(user, "role", None) == "child":
+                return user
+        if self._active_speakers:
+            return next(iter(self._active_speakers.values()))
+        return None
 
     def register_worker(
         self,
