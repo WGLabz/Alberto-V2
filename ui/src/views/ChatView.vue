@@ -6,6 +6,7 @@ import {
   Brain,
   Check,
   ChevronDown,
+  Copy,
   Cpu,
   Globe,
   History,
@@ -104,6 +105,77 @@ function agentIcon(a: VillageAgent) {
   return Bot;
 }
 
+const copiedMsgId = ref<string | null>(null);
+
+async function copyMessage(id: string, content: string) {
+  try {
+    await navigator.clipboard.writeText(content);
+    copiedMsgId.value = id;
+    setTimeout(() => {
+      if (copiedMsgId.value === id) copiedMsgId.value = null;
+    }, 1500);
+  } catch {
+    ui.showToast('Failed to copy message', 'danger');
+  }
+}
+
+const approvalStates = ref<Record<string, 'busy' | 'approved' | 'denied'>>({});
+
+function extractApprovalId(role: string, content: string): string | null {
+  if (role !== 'assistant') return null;
+  const m = content.match(/\b(apr_[0-9A-Za-z]+)\b/);
+  return m ? m[1] : null;
+}
+
+async function decideInlineApproval(approvalId: string, decision: 'approve' | 'deny') {
+  approvalStates.value[approvalId] = 'busy';
+  try {
+    const list = await request<{ items: Array<{ id: string; tool_args_hash: string }> }>('/api/v1/approvals');
+    const row = (list.items ?? []).find((a) => a.id === approvalId);
+    if (!row) {
+      throw new Error('Approval no longer pending or already resolved');
+    }
+    const apiDecision = decision === 'approve' ? 'approved' : 'denied';
+    const res = await request<{ reply?: string; resume_error?: string }>(
+      `/api/v1/approvals/${encodeURIComponent(approvalId)}/resolve`,
+      {
+        method: 'POST',
+        idempotent: true,
+        body: JSON.stringify({
+          decision: apiDecision,
+          tool_args_hash: row.tool_args_hash,
+        }),
+      },
+    );
+    approvalStates.value[approvalId] = apiDecision;
+    if (res.reply) {
+      chat.messages.value.push({
+        id: `apr-reply-${Date.now()}`,
+        role: 'assistant',
+        content: res.reply,
+        ts: new Date().toISOString(),
+      });
+      scrollToBottom();
+    }
+    if (res.resume_error) {
+      ui.showToast(`Approval saved, but resume failed: ${res.resume_error}`, 'danger');
+    } else {
+      ui.showToast(
+        decision === 'approve' ? 'Approved and executed' : 'Action denied',
+        decision === 'approve' ? 'success' : 'info',
+      );
+    }
+  } catch (err) {
+    delete approvalStates.value[approvalId];
+    ui.showToast((err as Error).message, 'danger');
+  }
+}
+
+function cleanDisplayContent(role: string, content: string): string {
+  if (role !== 'assistant') return content;
+  return content.replace(/^\s*\[Speaker:[^\]]*\]\s*\n?/i, '');
+}
+
 function formatTime(iso: string): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
@@ -200,6 +272,13 @@ async function openSession(sessId: string) {
   scrollToBottom();
 }
 
+const queuedMessages = ref<Array<{ id: number; text: string }>>([]);
+let nextQueueId = 1;
+
+function removeQueued(id: number) {
+  queuedMessages.value = queuedMessages.value.filter((q) => q.id !== id);
+}
+
 async function sendText(override?: string) {
   const base = (override ?? draft.value).trim();
   if (!base && attachments.value.length === 0) return;
@@ -211,6 +290,12 @@ async function sendText(override?: string) {
 
   draft.value = '';
   attachments.value = [];
+
+  if (chat.streaming.value) {
+    queuedMessages.value.push({ id: nextQueueId++, text: fullText });
+    return;
+  }
+
   scrollToBottom();
 
   await chat.send(activeAgentId.value, fullText, () => {
@@ -218,6 +303,18 @@ async function sendText(override?: string) {
   });
   scrollToBottom();
 }
+
+watch(
+  () => chat.streaming.value,
+  (isStreaming, wasStreaming) => {
+    if (wasStreaming && !isStreaming && queuedMessages.value.length > 0) {
+      const next = queuedMessages.value.shift();
+      if (next) {
+        void sendText(next.text);
+      }
+    }
+  },
+);
 
 function onComposerKeydown(ev: KeyboardEvent) {
   if (ev.key === 'Enter' && !ev.shiftKey) {
@@ -469,14 +566,30 @@ onUnmounted(() => {
                 v-if="chat.streaming.value && m.id === chat.streamingMessageId.value"
                 class="mono typing-label"
               >
-                typing…<template v-if="m.tokens"> · TTFT {{ m.ttftSec ?? 0 }}s · {{ m.tokens }} tok · {{ m.tokensPerSec }} tok/s</template>
+                typing…<template v-if="m.tokens"> · {{ m.tokensPerSec }} tok/s</template>
               </span>
-              <span v-else class="mono">
-                <template v-if="m.role === 'assistant' && m.tokens">
-                  <template v-if="m.ttftSec !== undefined">TTFT {{ m.ttftSec }}s · </template><template v-if="m.promptTokens">{{ m.promptTokens }} in · </template>{{ m.tokensExact ? '' : '~' }}{{ m.tokens }} out · {{ m.tokensPerSec }} tok/s ·
-                </template>
+              <span v-else class="mono msg-telemetry">
+                <span
+                  v-if="m.role === 'assistant' && m.tokens"
+                  class="tok-chip"
+                  :data-tooltip="`${m.ttftSec !== undefined ? `TTFT ${m.ttftSec}s · ` : ''}${m.promptTokens ? `${m.promptTokens} in · ` : ''}${m.tokensExact ? '' : '~'}${m.tokens} out · ${m.tokensPerSec} tok/s`"
+                >
+                  {{ m.tokensPerSec }} tok/s
+                </span>
+                <template v-if="m.role === 'assistant' && m.tokens"> · </template>
                 {{ formatTime(m.ts) }}
               </span>
+              <button
+                v-if="m.content && !(chat.streaming.value && m.id === chat.streamingMessageId.value)"
+                type="button"
+                class="msg-copy-btn"
+                :class="{ copied: copiedMsgId === m.id }"
+                :title="copiedMsgId === m.id ? 'Copied!' : 'Copy message'"
+                @click="copyMessage(m.id, m.content)"
+              >
+                <Check v-if="copiedMsgId === m.id" :size="12" />
+                <Copy v-else :size="12" />
+              </button>
             </div>
             <details v-if="m.role === 'assistant' && m.steps && m.steps.length > 0" class="timeline-pill mono">
               <summary>{{ m.steps.length }} tool / delegation {{ m.steps.length === 1 ? 'step' : 'steps' }}</summary>
@@ -488,8 +601,37 @@ onUnmounted(() => {
                 </li>
               </ul>
             </details>
-            <div class="msg-bubble">
-              <MarkdownViewer :content="m.content" />
+            <div v-if="m.content && m.content.trim()" class="msg-bubble">
+              <MarkdownViewer :content="cleanDisplayContent(m.role, m.content)" />
+              <div
+                v-if="extractApprovalId(m.role, m.content)"
+                class="inline-approval-bar"
+              >
+                <template v-if="approvalStates[extractApprovalId(m.role, m.content)!] === 'approved'">
+                  <BaseBadge tone="online">Approved</BaseBadge>
+                </template>
+                <template v-else-if="approvalStates[extractApprovalId(m.role, m.content)!] === 'denied'">
+                  <BaseBadge tone="danger">Denied</BaseBadge>
+                </template>
+                <template v-else>
+                  <BaseButton
+                    variant="primary"
+                    size="sm"
+                    :loading="approvalStates[extractApprovalId(m.role, m.content)!] === 'busy'"
+                    @click="decideInlineApproval(extractApprovalId(m.role, m.content)!, 'approve')"
+                  >
+                    Approve
+                  </BaseButton>
+                  <BaseButton
+                    variant="danger"
+                    size="sm"
+                    :disabled="approvalStates[extractApprovalId(m.role, m.content)!] === 'busy'"
+                    @click="decideInlineApproval(extractApprovalId(m.role, m.content)!, 'deny')"
+                  >
+                    Deny
+                  </BaseButton>
+                </template>
+              </div>
             </div>
           </div>
 
@@ -521,6 +663,16 @@ onUnmounted(() => {
 
       <!-- Docked Composer -->
       <form class="composer-wrap" @submit.prevent="sendText()">
+        <div v-if="queuedMessages.length > 0" class="queue-strip">
+          <div v-for="q in queuedMessages" :key="q.id" class="queue-item">
+            <span class="queue-badge mono">Queued</span>
+            <span class="queue-text">{{ q.text }}</span>
+            <button type="button" class="att-rm" title="Remove queued message" @click="removeQueued(q.id)">
+              ×
+            </button>
+          </div>
+        </div>
+
         <div v-if="attachments.length > 0" class="att-row">
           <span v-for="att in attachments" :key="att.file_id" class="att-chip mono">
             {{ att.filename }}
@@ -544,8 +696,11 @@ onUnmounted(() => {
             v-model="draft"
             rows="1"
             class="composer-textarea"
-            :placeholder="`Message ${activeAgent?.name ?? activeAgentId}… (Enter to send, Shift+Enter for newline)`"
-            :disabled="chat.streaming.value"
+            :placeholder="
+              chat.streaming.value
+                ? `Queue a follow-up for ${activeAgent?.name ?? activeAgentId}… (Enter to queue)`
+                : `Message ${activeAgent?.name ?? activeAgentId}… (Enter to send, Shift+Enter for newline)`
+            "
             @keydown="onComposerKeydown"
           />
 
@@ -1070,5 +1225,103 @@ onUnmounted(() => {
   .chat-rail {
     display: none;
   }
+}
+.msg-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  opacity: 0.55;
+  transition: opacity var(--transition-fast), background var(--transition-fast), color var(--transition-fast);
+}
+.msg-row:hover .msg-copy-btn,
+.msg-copy-btn:focus-visible,
+.msg-copy-btn.copied {
+  opacity: 1;
+}
+.msg-copy-btn:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+.msg-copy-btn.copied {
+  color: var(--status-online);
+}
+.queue-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.queue-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  font-size: var(--text-xs);
+}
+.queue-badge {
+  color: var(--accent-primary);
+  font-weight: 600;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  flex-shrink: 0;
+}
+.queue-text {
+  flex: 1;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tok-chip {
+  position: relative;
+  cursor: help;
+  border-bottom: 1px dotted var(--border-strong);
+  transition: color var(--transition-fast);
+}
+.tok-chip:hover {
+  color: var(--text-primary);
+}
+.tok-chip::after {
+  content: attr(data-tooltip);
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  white-space: nowrap;
+  padding: 5px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 11px;
+  box-shadow: var(--highlight-top), var(--shadow-md);
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(2px);
+  transition: opacity var(--transition-fast), transform var(--transition-fast);
+  z-index: var(--z-sticky);
+}
+.tok-chip:hover::after {
+  opacity: 1;
+  transform: translateY(0);
+}
+.inline-approval-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
 }
 </style>

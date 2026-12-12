@@ -9,6 +9,7 @@ import BaseInput from '@/components/base/BaseInput.vue';
 import BaseModal from '@/components/base/BaseModal.vue';
 import BaseSelect from '@/components/base/BaseSelect.vue';
 import { useApi } from '@/composables/useApi';
+import { useAuthStore } from '@/stores/auth';
 import { useUiStore } from '@/stores/ui';
 
 interface IntegrationRow {
@@ -115,6 +116,50 @@ function removeCustomHeaderRow(idx: number) {
 // Disconnect confirmation modal
 const disconnectTarget = ref<IntegrationRow | null>(null);
 
+// Household member ownership selector
+const auth = useAuthStore();
+const householdUsers = ref<Array<{ id: string; display_name: string; role: string }>>([]);
+const ownerUserId = ref<string>('');
+
+const ownerUserOptions = computed(() => [
+  { value: '', label: 'Shared (Household)' },
+  ...householdUsers.value.map((u) => ({
+    value: u.id,
+    label: `${u.display_name} (${u.role})`,
+  })),
+]);
+
+function stagingSlugFor(label: string, fallback: string): string {
+  return (
+    (label || fallback)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '') || fallback
+  );
+}
+
+function restoreStagedOAuth() {
+  if (!activePreset.value || activePreset.value.auth_method !== 'oauth2_pkce') {
+    oauthConnected.value = false;
+    oauthStagingId.value = '';
+    return;
+  }
+  const slug = stagingSlugFor(displayLabel.value, activePreset.value.provider_id);
+  const saved = sessionStorage.getItem(`alberto_oauth_staging:${slug}`);
+  oauthConnected.value = Boolean(saved);
+  oauthStagingId.value = saved || '';
+}
+
+function onOwnerUserChange(nextId: string) {
+  ownerUserId.value = nextId;
+  if (!activePreset.value) return;
+  const user = householdUsers.value.find((u) => u.id === nextId);
+  displayLabel.value = user
+    ? `${user.display_name} — ${activePreset.value.default_display_label}`
+    : activePreset.value.default_display_label;
+  restoreStagedOAuth();
+}
+
 const categories = computed(() => {
   const set = new Set<string>();
   for (const p of presets.value) {
@@ -168,10 +213,18 @@ function openAddDrawer() {
 }
 
 function selectPreset(preset: ProviderPreset) {
+  const defaultOwner = auth.currentUser;
   activePreset.value = preset;
   providerId.value = preset.provider_id;
-  displayLabel.value = preset.default_display_label;
+  if (preset.auth_method === 'oauth2_pkce' && defaultOwner) {
+    ownerUserId.value = defaultOwner.id;
+    displayLabel.value = `${defaultOwner.display_name} — ${preset.default_display_label}`;
+  } else {
+    ownerUserId.value = '';
+    displayLabel.value = preset.default_display_label;
+  }
   mcpUrl.value = preset.default_url ?? '';
+  restoreStagedOAuth();
   resetDynamicFields();
   for (const field of preset.config_fields) configValues[field.key] = '';
   for (const field of preset.secret_fields) secretValues[field.key] = '';
@@ -196,12 +249,16 @@ function closeAddDrawer() {
 async function loadAll() {
   loading.value = true;
   try {
-    const [cat, ints] = await Promise.all([
+    const [cat, ints, usr] = await Promise.all([
       request<{ items: ProviderPreset[] }>('/api/v1/integrations/catalog'),
       request<{ items: IntegrationRow[] }>('/api/v1/integrations'),
+      request<{ items: Array<{ id: string; display_name: string; role: string }> }>('/api/v1/users').catch(
+        () => ({ items: auth.currentUser ? [auth.currentUser] : [] }),
+      ),
     ]);
     presets.value = cat.items ?? [];
     integrations.value = ints.items ?? [];
+    householdUsers.value = usr.items ?? [];
   } catch (err) {
     ui.showToast((err as Error).message, 'danger');
   } finally {
@@ -214,6 +271,8 @@ async function connectIntegration() {
   try {
     const preset = activePreset.value;
     const cleanConfig: Record<string, string> = {};
+    if (ownerUserId.value) cleanConfig.OWNER_USER_ID = ownerUserId.value;
+    if (oauthStagingId.value) cleanConfig.OAUTH_STAGING_ID = oauthStagingId.value;
     for (const [k, v] of Object.entries(configValues)) {
       if (v.trim()) cleanConfig[k] = v.trim();
     }
@@ -284,6 +343,90 @@ async function connectIntegration() {
     ui.showToast((err as Error).message, 'danger');
   } finally {
     busy.value = false;
+  }
+}
+
+const oauthBusy = ref(false);
+const oauthConnected = ref(false);
+const oauthStagingId = ref<string>('');
+const showOAuthGuide = ref(false);
+const showManualOAuth = ref(false);
+
+const OAUTH_CRED_KEYS = new Set([
+  'OAUTH_CLIENT_ID',
+  'OAUTH_CLIENT_SECRET',
+  'OAUTH_ACCESS_TOKEN',
+  'OAUTH_REFRESH_TOKEN',
+]);
+
+const visibleConfigFields = computed(() =>
+  (activePreset.value?.config_fields ?? []).filter(
+    (f) => activePreset.value?.auth_method !== 'oauth2_pkce' || !OAUTH_CRED_KEYS.has(f.key),
+  ),
+);
+
+const visibleSecretFields = computed(() =>
+  (activePreset.value?.secret_fields ?? []).filter(
+    (f) => activePreset.value?.auth_method !== 'oauth2_pkce' || !OAUTH_CRED_KEYS.has(f.key),
+  ),
+);
+
+const manualOAuthConfigFields = computed(() =>
+  (activePreset.value?.config_fields ?? []).filter((f) => OAUTH_CRED_KEYS.has(f.key)),
+);
+
+const manualOAuthSecretFields = computed(() =>
+  (activePreset.value?.secret_fields ?? []).filter((f) => OAUTH_CRED_KEYS.has(f.key)),
+);
+
+async function copyRedirectUri() {
+  const uri = 'http://localhost:8000/api/v1/oauth/callback';
+  try {
+    await navigator.clipboard.writeText(uri);
+    ui.showToast('Redirect URI copied to clipboard', 'success');
+  } catch {
+    ui.showToast(uri, 'info');
+  }
+}
+
+async function startOAuthConnect() {
+  if (!activePreset.value) return;
+  oauthBusy.value = true;
+  try {
+    const instId =
+      (displayLabel.value || activePreset.value.default_display_label || activePreset.value.provider_id)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '') || activePreset.value.provider_id;
+    const res = await request<{ authorization_url: string; state: string }>('/api/v1/oauth/start', {
+      method: 'POST',
+      body: JSON.stringify({
+        provider_id: activePreset.value.provider_id,
+        integration_instance_id: instId,
+        client_id: configValues.OAUTH_CLIENT_ID || undefined,
+        client_secret: secretValues.OAUTH_CLIENT_SECRET || undefined,
+      }),
+    });
+    const popup = window.open(res.authorization_url, 'alberto_oauth', 'width=520,height=640');
+    const onMsg = (ev: MessageEvent) => {
+      if (ev.data?.type !== 'alberto_oauth_complete') return;
+      window.removeEventListener('message', onMsg);
+      if (ev.data.ok) {
+        const sid = String(ev.data.integration_instance_id || instId);
+        oauthConnected.value = true;
+        oauthStagingId.value = sid;
+        sessionStorage.setItem(`alberto_oauth_staging:${instId}`, sid);
+        ui.showToast('Google OAuth connected — tokens saved in Vault', 'success');
+      } else {
+        ui.showToast('Google OAuth did not complete', 'danger');
+      }
+      popup?.close();
+    };
+    window.addEventListener('message', onMsg);
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    oauthBusy.value = false;
   }
 }
 
@@ -472,6 +615,15 @@ onMounted(() => void loadAll());
           {{ activePreset.setup_hint }}
         </p>
 
+        <BaseSelect
+          v-if="householdUsers.length > 0"
+          :model-value="ownerUserId"
+          label="Belongs to"
+          :options="ownerUserOptions"
+          hint="Assign this integration to a specific household member or keep it shared."
+          @update:model-value="onOwnerUserChange"
+        />
+
         <BaseInput
           v-if="!activePreset"
           v-model="providerId"
@@ -570,7 +722,7 @@ onMounted(() => void loadAll());
         </div>
 
         <BaseInput
-          v-for="field in activePreset?.config_fields ?? []"
+          v-for="field in visibleConfigFields"
           :key="field.key"
           v-model="configValues[field.key]"
           :label="field.label"
@@ -578,8 +730,73 @@ onMounted(() => void loadAll());
           :hint="field.help_text"
         />
 
+        <div
+          v-if="activePreset?.auth_method === 'oauth2_pkce'"
+          class="oauth-guide-box"
+        >
+          <button
+            type="button"
+            class="oauth-guide-toggle row-between"
+            @click="showOAuthGuide = !showOAuthGuide"
+          >
+            <span>Need Google OAuth credentials? Step-by-step setup guide</span>
+            <span class="muted">{{ showOAuthGuide ? '▲' : '▼' }}</span>
+          </button>
+          <ol v-if="showOAuthGuide" class="oauth-guide-steps">
+            <li>
+              Open
+              <a href="https://console.cloud.google.com/" target="_blank" rel="noopener noreferrer">
+                Google Cloud Console
+              </a>
+              and create (or select) a free project.
+            </li>
+            <li>
+              Go to <strong>APIs &amp; Services → Library</strong> and enable
+              <strong>{{ activePreset.name }} API</strong> (you can also enable Gmail, Drive, or other
+              Google APIs in this same project).
+            </li>
+            <li>
+              Go to <strong>Google Auth Platform → Audience</strong>, choose <strong>External</strong>,
+              add your family Gmail addresses under <strong>Test users</strong>, and optionally click
+              <strong>Publish App</strong> (unverified is fine for personal use and prevents 7-day token expiry).
+            </li>
+            <li>
+              Go to <strong>Clients → + Create Client → Web application</strong> and add this exact
+              <strong>Authorized redirect URI</strong>:
+              <div class="redirect-copy-row">
+                <code class="mono">http://localhost:8000/api/v1/oauth/callback</code>
+                <BaseButton type="button" variant="ghost" size="sm" @click="copyRedirectUri">
+                  Copy
+                </BaseButton>
+              </div>
+            </li>
+            <li>
+              Copy the <strong>Client ID</strong> and <strong>Client Secret</strong> once into
+              <code class="mono">.env</code> (shared by all household Google integrations) or paste below,
+              then click <strong>Sign in with Google</strong>.
+            </li>
+          </ol>
+        </div>
+
+        <div
+          v-if="activePreset?.auth_method === 'oauth2_pkce'"
+          class="oauth-callout row-between"
+          style="padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); background: var(--bg-elevated);"
+        >
+          <div>
+            <div style="font-weight: 600; font-size: var(--text-sm);">OAuth 2.1 PKCE</div>
+            <div class="muted" style="font-size: var(--text-xs);">
+              {{ oauthConnected ? 'Tokens saved securely in Vault.' : 'Enter Client ID/Secret or set in .env, then authorize.' }}
+            </div>
+          </div>
+          <BaseBadge v-if="oauthConnected" tone="online">Connected</BaseBadge>
+          <BaseButton v-else variant="secondary" size="sm" :loading="oauthBusy" @click="startOAuthConnect">
+            Sign in with Google
+          </BaseButton>
+        </div>
+
         <BaseInput
-          v-for="field in activePreset?.secret_fields ?? []"
+          v-for="field in visibleSecretFields"
           :key="field.key"
           v-model="secretValues[field.key]"
           :label="field.label"
@@ -587,6 +804,39 @@ onMounted(() => void loadAll());
           :hint="field.help_text"
           type="password"
         />
+
+        <div
+          v-if="activePreset?.auth_method === 'oauth2_pkce' && (manualOAuthConfigFields.length || manualOAuthSecretFields.length)"
+          class="oauth-guide-box"
+        >
+          <button
+            type="button"
+            class="oauth-guide-toggle row-between"
+            @click="showManualOAuth = !showManualOAuth"
+          >
+            <span>Advanced: Override Client ID / Secret or paste tokens manually</span>
+            <span class="muted">{{ showManualOAuth ? '▲' : '▼' }}</span>
+          </button>
+          <div v-if="showManualOAuth" class="stack" style="padding: 10px 12px; border-top: 1px solid var(--border-subtle);">
+            <BaseInput
+              v-for="field in manualOAuthConfigFields"
+              :key="field.key"
+              v-model="configValues[field.key]"
+              :label="field.label"
+              :placeholder="field.placeholder"
+              :hint="field.help_text"
+            />
+            <BaseInput
+              v-for="field in manualOAuthSecretFields"
+              :key="field.key"
+              v-model="secretValues[field.key]"
+              :label="field.label"
+              :placeholder="field.placeholder"
+              :hint="field.help_text"
+              type="password"
+            />
+          </div>
+        </div>
 
         <div class="row" style="justify-content: flex-end; margin-top: 8px">
           <BaseButton variant="ghost" size="sm" @click="closeAddDrawer">Cancel</BaseButton>
@@ -684,5 +934,57 @@ onMounted(() => void loadAll());
   color: var(--text-secondary);
   cursor: pointer;
   white-space: nowrap;
+}
+.oauth-guide-box {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  overflow: hidden;
+}
+
+.oauth-guide-toggle {
+  width: 100%;
+  padding: 8px 12px;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+}
+
+.oauth-guide-toggle:hover {
+  background: var(--bg-hover);
+}
+
+.oauth-guide-steps {
+  margin: 0;
+  padding: 6px 14px 12px 26px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.oauth-guide-steps strong {
+  color: var(--text-primary);
+}
+
+.redirect-copy-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 4px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  font-size: 11px;
+  color: var(--text-primary);
 }
 </style>
