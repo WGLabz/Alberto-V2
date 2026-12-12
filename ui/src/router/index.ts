@@ -46,6 +46,12 @@ const router = createRouter({
       meta: { title: 'Schedules' },
     },
     {
+      path: '/souls',
+      name: 'souls',
+      component: () => import('@/views/SoulsView.vue'),
+      meta: { title: 'Souls' },
+    },
+    {
       path: '/observability',
       name: 'observability',
       component: () => import('@/views/ObservabilityView.vue'),

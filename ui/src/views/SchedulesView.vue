@@ -126,7 +126,6 @@ const llmEndpoints = ref<EndpointOption[]>([]);
 const scoutModalOpen = ref(false);
 const editingScoutId = ref<string | null>(null);
 const savingScout = ref(false);
-const generatingSoul = ref(false);
 
 const sName = ref('');
 const sCron = ref('0 2 * * *');
@@ -245,30 +244,6 @@ function openEditScout(scout: ScoutRow) {
   sEndpointId.value = scout.llm_endpoint_id || '';
   sModelName.value = scout.model_name || '';
   scoutModalOpen.value = true;
-}
-
-async function generatePersonalityWithButler() {
-  if (!sName.value.trim()) {
-    ui.showToast('Enter a unique Scout name first', 'danger');
-    return;
-  }
-  generatingSoul.value = true;
-  try {
-    const res = await request<{ soul_md: string }>('/api/v1/scouts/generate-soul', {
-      method: 'POST',
-      body: JSON.stringify({
-        name: sName.value.trim(),
-        target_integration_bot_id: sTargetBot.value.trim(),
-        prompt: sAnalysisPrompt.value.trim(),
-      }),
-    });
-    sSoulMd.value = res.soul_md;
-    ui.showToast('Master Butler drafted a personality for this Scout', 'success');
-  } catch (err) {
-    ui.showToast((err as Error).message, 'danger');
-  } finally {
-    generatingSoul.value = false;
-  }
 }
 
 async function saveScout() {
@@ -667,21 +642,18 @@ onMounted(() => void loadAll());
           <div class="row-between">
             <label class="field-label">Personality (soul.md)</label>
             <BaseButton
+              v-if="editingScoutId"
               type="button"
               size="sm"
-              :loading="generatingSoul"
-              @click="generatePersonalityWithButler"
+              @click="$router.push(`/souls?id=${encodeURIComponent(editingScoutId)}`)"
             >
               <Sparkles :size="13" />
-              Generate with Butler
+              Edit Soul in Souls →
             </BaseButton>
           </div>
-          <textarea
-            v-model="sSoulMd"
-            rows="5"
-            class="field-input mono"
-            placeholder="Leave blank for default, or click 'Generate with Butler'..."
-          />
+          <p class="empty-sub" style="text-align: left">
+            Personalities are managed in the dedicated <strong>Souls</strong> page with your Town Planner.
+          </p>
         </div>
 
         <div class="two-col">

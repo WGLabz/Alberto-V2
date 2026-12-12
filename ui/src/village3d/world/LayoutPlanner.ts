@@ -157,6 +157,10 @@ export const SCOUT_GATE_X = 171.0;
 export const SCOUT_AVE_Z = 14.0;
 export const SCOUT_BLOCK_PITCH = 13.5;
 export const SCOUT_BLOCK_CAPACITY = 12;
+export const TOWN_PLANNING_OFFICE_POS: Vec3Tuple = { x: 166.0, y: 0, z: -6.2 };
+export const TOWN_PLANNING_OFFICE_DOOR: Vec3Tuple = { x: 166.0, y: 0, z: -3.2 };
+export const SOUL_AGENT_HOME_POS: Vec3Tuple = { x: 176.5, y: 0, z: -6.2 };
+export const SOUL_AGENT_PORCH_POS: Vec3Tuple = { x: 176.5, y: 0, z: -3.8 };
 export const BOT_GATE_X = 56.0;
 export const BOT_AVE_Z = 26.5;
 export const BOT_AVE2_Z = 34.5;
@@ -601,8 +605,10 @@ export function computeVillageLayout(
     a.category === 'minion' || a.role === 'minion' || a.id.includes('minion');
   const isScoutAgent = (a: VillageAgent) =>
     a.category === 'scout' || a.id.startsWith('scout_');
+  const soulAgent =
+    agents.find((a) => a.id === 'soul-agent' || a.category === 'soul_planner') ?? null;
   const bots = agents.filter(
-    (a) => a.id !== master?.id && !isMinionAgent(a) && !isScoutAgent(a),
+    (a) => a.id !== master?.id && a.id !== soulAgent?.id && !isMinionAgent(a) && !isScoutAgent(a),
   );
   const minions = agents.filter(isMinionAgent);
   const scouts = agents.filter(isScoutAgent);
@@ -620,6 +626,20 @@ export function computeVillageLayout(
       facingAngle: 0, // Facing South onto Uptown Avenue
       // Master sits at Top Floor executive center desk (slot 10, y = 7.63) and rides glass lift
       officeDeskPos: OFFICE_DESK_SLOTS[10],
+    });
+  }
+
+  // 1b. Town Planner (soul-agent) — Own Home & Dedicated Town Planning Office in East Gate North
+  // Strictly clear of elevated metro (z = -16.8), East Tunnel (x = 224), and Scout Town (z >= 8.5).
+  if (soulAgent) {
+    maxAbsX = Math.max(maxAbsX, 182);
+    agentSlots.set(soulAgent.id, {
+      id: soulAgent.id,
+      kind: 'bot',
+      homePos: SOUL_AGENT_HOME_POS,
+      porchPos: SOUL_AGENT_PORCH_POS,
+      facingAngle: 0, // Facing South onto Main Boulevard
+      officeDeskPos: TOWN_PLANNING_OFFICE_DOOR,
     });
   }
 

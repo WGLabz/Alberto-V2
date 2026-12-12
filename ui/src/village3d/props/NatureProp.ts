@@ -235,6 +235,7 @@ export class NatureProp implements VillageProp {
       if (x > -36.0 && x < -8.0 && z > 56.0 && z < 69.0) return true; // South-West Valley Crop Fields
       if (z < -21.5 && z > -39.5 && x > -64 && x < 112) return true; // Tall Uptown Cyber Skyline
       if (x > 152.0 && x < 192.0 && z > 1.7 && z < 64.0) return true; // Scout Town (East Gate District)
+      if (x > 158.0 && x < 184.0 && z > -11.5 && z < -1.5) return true; // Town Planning Office & soul-agent home
 
       if (z > -10 && z < 10 && (Math.abs(x + 14.2) < 2.4 || Math.abs(x - 13.2) < 2.4 || Math.abs(x - 56.0) < 2.8)) return true; // Cross streets
       if (Math.abs(x + 20.0) < 2.8 && z > 7.5 && z < 26.0) return true; // Minion Valley Expressway

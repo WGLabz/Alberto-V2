@@ -465,6 +465,16 @@ onUnmounted(() => {
         <div v-if="selectedAgent.category === 'minion'" class="row">
           <BaseBadge tone="working">Background Minion · No Direct Chat</BaseBadge>
         </div>
+        <div v-else-if="selectedAgent.category === 'soul_planner'" class="stack" style="gap: 8px">
+          <div class="row">
+            <BaseBadge tone="working">Town Planner · Chat exclusively on /souls</BaseBadge>
+          </div>
+          <div class="row">
+            <BaseButton variant="primary" size="sm" @click="$router.push('/souls')">
+              Open Souls &amp; Town Planner →
+            </BaseButton>
+          </div>
+        </div>
         <div v-else-if="selectedAgent.category === 'scout'" class="stack" style="gap: 8px">
           <div class="row">
             <BaseBadge tone="working">Periodic Scout · No Direct Chat</BaseBadge>
@@ -525,14 +535,14 @@ onUnmounted(() => {
 
         <BaseCard elevated class="stack">
           <div class="row-between">
-            <strong>Soul, Prompt &amp; Skills</strong>
+            <strong>Prompt &amp; Skills</strong>
             <div class="row" style="gap: 4px">
               <BaseButton
                 size="sm"
-                :variant="fileTab === 'soul' ? 'primary' : 'ghost'"
-                @click="fileTab = 'soul'"
+                variant="ghost"
+                @click="$router.push(`/souls?id=${encodeURIComponent(selectedAgent.id)}`)"
               >
-                soul.md
+                Edit Soul →
               </BaseButton>
               <BaseButton
                 size="sm"

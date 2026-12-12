@@ -39,7 +39,23 @@ export type VenueKind =
   | 'bench'
   | 'home'
   | 'office_lounge'
-  | 'owner_house';
+  | 'owner_house'
+  | 'scout_town'
+  | 'town_planning_office';
+
+const SCOUT_TOWN_VISIT_SPOTS: ReadonlyArray<{
+  x: number;
+  y: number;
+  z: number;
+  facingAngle: number;
+  sit: boolean;
+  indoor: boolean;
+}> = [
+  { x: 168.5, y: 0, z: 14.0, facingAngle: 0, sit: false, indoor: false },
+  { x: 173.5, y: 0, z: 14.0, facingAngle: Math.PI, sit: false, indoor: false },
+  { x: 164.0, y: 0, z: 14.0, facingAngle: Math.PI / 2, sit: false, indoor: false },
+  { x: 178.0, y: 0, z: 14.0, facingAngle: -Math.PI / 2, sit: false, indoor: false },
+];
 
 export type ActorMode =
   | 'sleeping_inside'
@@ -489,6 +505,16 @@ export class AgentActor {
       const idx = this.pickSpotIndex(OWNER_HOUSE_VISIT_SPOTS.length, preferredSeat);
       return { spot: OWNER_HOUSE_VISIT_SPOTS[idx], seatIndex: idx };
     }
+    if (venue === 'scout_town') {
+      const idx = this.pickSpotIndex(SCOUT_TOWN_VISIT_SPOTS.length, preferredSeat);
+      return { spot: SCOUT_TOWN_VISIT_SPOTS[idx], seatIndex: idx };
+    }
+    if (venue === 'town_planning_office') {
+      return {
+        spot: { x: 166.0, y: 0, z: -3.2, facingAngle: 0, sit: false, indoor: false },
+        seatIndex: 0,
+      };
+    }
     if (venue === 'office_lounge') {
       const idx = this.pickSpotIndex(OFFICE_LOUNGE_SPOTS.length, preferredSeat);
       return { spot: OFFICE_LOUNGE_SPOTS[idx], seatIndex: idx };
@@ -771,6 +797,12 @@ export class AgentActor {
     if (this.activeVenue === 'owner_house') {
       return `${this.returningToVenue ? 'BACK TO OWNER' : 'VISITING · OWNER HOUSE'}${moodTag}`;
     }
+    if (this.activeVenue === 'scout_town') {
+      return `${this.returningToVenue ? 'BACK TO SCOUT TOWN' : 'VISITING · SCOUT TOWN'}${moodTag}`;
+    }
+    if (this.activeVenue === 'town_planning_office') {
+      return `${this.returningToVenue ? 'BACK TO PLANNING' : 'TOWN PLANNING OFFICE'}${moodTag}`;
+    }
     if (this.activeVenue === 'zoo') {
       return `${this.returningToVenue ? 'BACK TO ZOO' : 'VISITING · CITY ZOO'}${moodTag}`;
     }
@@ -811,7 +843,7 @@ export class AgentActor {
       {
         finalTarget: { x: spot.x, y: spot.y, z: spot.z },
         parkZone:
-          venue === 'bench' || venue === 'owner_house'
+          venue === 'bench' || venue === 'owner_house' || venue === 'scout_town' || venue === 'town_planning_office'
             ? 'home'
             : venue === 'office_lounge'
               ? 'office'
@@ -827,6 +859,16 @@ export class AgentActor {
     if (venue === 'owner_house') {
       const idx = this.pickSpotIndex(OWNER_HOUSE_VISIT_SPOTS.length, preferredSeat);
       return { spot: OWNER_HOUSE_VISIT_SPOTS[idx], seatIndex: idx };
+    }
+    if (venue === 'scout_town') {
+      const idx = this.pickSpotIndex(SCOUT_TOWN_VISIT_SPOTS.length, preferredSeat);
+      return { spot: SCOUT_TOWN_VISIT_SPOTS[idx], seatIndex: idx };
+    }
+    if (venue === 'town_planning_office') {
+      return {
+        spot: { x: 166.0, y: 0, z: -3.2, facingAngle: 0, sit: false, indoor: false },
+        seatIndex: 0,
+      };
     }
     if (venue === 'office_lounge') {
       const loungeSpot = OFFICE_LOUNGE_SPOTS[Math.max(0, this.activeSeatIndex) % OFFICE_LOUNGE_SPOTS.length];

@@ -896,13 +896,15 @@ onMounted(() => void loadAll());
             </select>
           </label>
         </div>
-        <label class="stack">
-          <span class="muted">personality.md (saved under data/users/)</span>
-          <textarea v-model="myPersonality" class="model-select" rows="7" style="width: 100%; font-family: monospace" />
-        </label>
+        <div class="row-between">
+          <span class="muted">Personality (personality.md) is managed in the dedicated Souls page.</span>
+          <BaseButton size="sm" @click="$router.push('/souls')">
+            Edit Personality in Souls →
+          </BaseButton>
+        </div>
         <div class="row">
           <BaseButton variant="primary" size="sm" :loading="savingMyProfile" @click="saveMyProfile">
-            Save Profile &amp; Personality
+            Save Profile
           </BaseButton>
         </div>
       </BaseCard>

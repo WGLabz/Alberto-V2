@@ -8,6 +8,7 @@ import {
   SCOUT_BLOCK_PITCH,
   SCOUT_GATE_X,
   SOUTH_PARK_LANE_Z,
+  TOWN_PLANNING_OFFICE_POS,
   UPTOWN_AVE_Z,
   WEST_CROSS_ST_X,
 } from './LayoutPlanner';
@@ -297,6 +298,37 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   scoutTownGroup.add(scoutGateRoad);
   group.add(scoutTownGroup);
   disposables.push(scoutPadGeo, scoutPadMat, scoutGateRoadGeo, scoutAveGeo);
+
+  // Town Planning Office — Dedicated studio for soul-agent on North side of Main Boulevard (x = 166, z = -6.2)
+  const planningGroup = new THREE.Group();
+  planningGroup.name = 'town-planning-office';
+  const planPadGeo = new THREE.BoxGeometry(6.4, 0.08, 5.2);
+  const planPadMat = new THREE.MeshLambertMaterial({ color: palette.plaza });
+  const planPad = new THREE.Mesh(planPadGeo, planPadMat);
+  planPad.position.set(TOWN_PLANNING_OFFICE_POS.x, 0.02, TOWN_PLANNING_OFFICE_POS.z);
+
+  const planBodyGeo = new THREE.BoxGeometry(5.0, 3.2, 3.6);
+  const planBodyMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.25 });
+  const planBody = new THREE.Mesh(planBodyGeo, planBodyMat);
+  planBody.position.set(TOWN_PLANNING_OFFICE_POS.x, 1.64, TOWN_PLANNING_OFFICE_POS.z);
+
+  const planRoofGeo = new THREE.BoxGeometry(5.5, 0.28, 4.1);
+  const planRoofMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    emissive: 0xd97706,
+    emissiveIntensity: 0.35,
+    roughness: 0.3,
+  });
+  const planRoof = new THREE.Mesh(planRoofGeo, planRoofMat);
+  planRoof.position.set(TOWN_PLANNING_OFFICE_POS.x, 3.38, TOWN_PLANNING_OFFICE_POS.z);
+
+  const planWalkGeo = new THREE.BoxGeometry(1.6, 0.06, 2.2);
+  const planWalk = new THREE.Mesh(planWalkGeo, walkMat);
+  planWalk.position.set(TOWN_PLANNING_OFFICE_POS.x, 0.014, -2.6);
+
+  planningGroup.add(planPad, planBody, planRoof, planWalk);
+  group.add(planningGroup);
+  disposables.push(planPadGeo, planPadMat, planBodyGeo, planBodyMat, planRoofGeo, planRoofMat, planWalkGeo);
 
   const dummy = new THREE.Object3D();
 
