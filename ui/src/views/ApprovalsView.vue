@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
-import { RefreshCw, ShieldCheck } from 'lucide-vue-next';
+import { computed, onMounted, ref } from 'vue';
+import { Clock, RefreshCw, ShieldCheck } from 'lucide-vue-next';
 import ApprovalCard, { type ApprovalItem } from '@/components/base/ApprovalCard.vue';
 import BaseBadge from '@/components/base/BaseBadge.vue';
 import BaseButton from '@/components/base/BaseButton.vue';
@@ -8,18 +8,53 @@ import BaseCard from '@/components/base/BaseCard.vue';
 import { useApi } from '@/composables/useApi';
 import { useUiStore } from '@/stores/ui';
 
+interface ApprovalHistoryRow extends ApprovalItem {
+  decided_by?: string | null;
+  decided_at?: string | null;
+  created_at?: string | null;
+}
+
 const { request } = useApi();
 const ui = useUiStore();
 
-const approvals = ref<ApprovalItem[]>([]);
+const allApprovals = ref<ApprovalHistoryRow[]>([]);
+const activeTab = ref<'pending' | 'history'>('pending');
 const loading = ref(true);
 const busyId = ref<string | null>(null);
+
+const pendingApprovals = computed(() =>
+  allApprovals.value.filter((a) => !a.status || a.status === 'pending'),
+);
+const historyApprovals = computed(() =>
+  allApprovals.value.filter((a) => a.status && a.status !== 'pending'),
+);
+
+function historyTone(status?: string): 'online' | 'danger' | 'offline' | 'neutral' {
+  if (status === 'approved') return 'online';
+  if (status === 'denied') return 'danger';
+  if (status === 'expired') return 'offline';
+  return 'neutral';
+}
+
+function formatArgs(row: ApprovalHistoryRow): string {
+  try {
+    return JSON.stringify(JSON.parse(row.tool_args_json || '{}'), null, 2);
+  } catch {
+    return row.tool_args_json || '{}';
+  }
+}
+
+function formatWhen(iso?: string | null): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+}
 
 async function loadApprovals() {
   loading.value = true;
   try {
-    const boot = await request<{ pending_approvals: ApprovalItem[] }>('/api/v1/bootstrap');
-    approvals.value = boot.pending_approvals ?? [];
+    const res = await request<{ items: ApprovalHistoryRow[] }>('/api/v1/approvals');
+    allApprovals.value = res.items ?? [];
   } catch (err) {
     ui.showToast((err as Error).message, 'danger');
   } finally {
@@ -30,16 +65,23 @@ async function loadApprovals() {
 async function decide(payload: { id: string; decision: 'approved' | 'denied'; tool_args_hash: string }) {
   busyId.value = payload.id;
   try {
-    await request(`/api/v1/approvals/${encodeURIComponent(payload.id)}/resolve`, {
-      method: 'POST',
-      idempotent: true,
-      body: JSON.stringify({
-        decision: payload.decision,
-        tool_args_hash: payload.tool_args_hash,
-      }),
-    });
-    approvals.value = approvals.value.filter((a) => a.id !== payload.id);
-    ui.showToast(`Approval ${payload.decision}`, 'success');
+    const res = await request<{ resume_error?: string }>(
+      `/api/v1/approvals/${encodeURIComponent(payload.id)}/resolve`,
+      {
+        method: 'POST',
+        idempotent: true,
+        body: JSON.stringify({
+          decision: payload.decision,
+          tool_args_hash: payload.tool_args_hash,
+        }),
+      },
+    );
+    if (res.resume_error) {
+      ui.showToast(`Approval ${payload.decision}, but resume failed: ${res.resume_error}`, 'danger');
+    } else {
+      ui.showToast(`Approval ${payload.decision}`, 'success');
+    }
+    await loadApprovals();
   } catch (err) {
     ui.showToast((err as Error).message, 'danger');
   } finally {
@@ -51,57 +93,122 @@ onMounted(() => void loadApprovals());
 </script>
 
 <template>
-  <div class="approvals-page stack">
+  <div class="approvals-page page-container stack">
     <div class="page-header">
       <div>
         <div class="row">
           <h1 class="page-header-title">Approvals</h1>
-          <BaseBadge :tone="approvals.length > 0 ? 'approval' : 'online'">
-            {{ approvals.length }} Pending
+          <BaseBadge :tone="pendingApprovals.length > 0 ? 'approval' : 'online'">
+            {{ pendingApprovals.length }} Pending
           </BaseBadge>
         </div>
         <p class="page-header-sub">
           Human-in-the-loop review for high-risk tool executions (anti-TOCTOU verified).
         </p>
       </div>
-      <BaseButton size="sm" :loading="loading" @click="loadApprovals">
-        <RefreshCw :size="14" />
-        Refresh
-      </BaseButton>
-    </div>
-
-    <div v-if="loading && approvals.length === 0" class="stack">
-      <div class="skeleton" style="height: 110px" />
-      <div class="skeleton" style="height: 110px" />
-    </div>
-
-    <BaseCard v-else-if="approvals.length === 0" padding="lg">
-      <div class="empty-state">
-        <ShieldCheck :size="28" style="color: var(--status-online)" />
-        <p class="empty-state-title">Inbox clear</p>
-        <p class="muted">No agents are waiting on high-risk tool approval right now.</p>
+      <div class="row">
+        <div class="segmented" role="tablist">
+          <button
+            type="button"
+            class="segmented-btn"
+            :class="{ active: activeTab === 'pending' }"
+            @click="activeTab = 'pending'"
+          >
+            Pending ({{ pendingApprovals.length }})
+          </button>
+          <button
+            type="button"
+            class="segmented-btn"
+            :class="{ active: activeTab === 'history' }"
+            @click="activeTab = 'history'"
+          >
+            History ({{ historyApprovals.length }})
+          </button>
+        </div>
+        <BaseButton size="sm" :loading="loading" @click="loadApprovals">
+          <RefreshCw :size="14" />
+          Refresh
+        </BaseButton>
       </div>
-    </BaseCard>
-
-    <div v-else class="approval-list stack">
-      <ApprovalCard
-        v-for="a in approvals"
-        :key="a.id"
-        :approval="a"
-        :busy="busyId === a.id"
-        @decide="decide"
-      />
     </div>
+
+    <div v-if="loading && allApprovals.length === 0" class="stack">
+      <div class="skeleton" style="height: 110px" />
+      <div class="skeleton" style="height: 110px" />
+    </div>
+
+    <!-- Pending Tab -->
+    <template v-else-if="activeTab === 'pending'">
+      <BaseCard v-if="pendingApprovals.length === 0" padding="lg">
+        <div class="empty-state">
+          <ShieldCheck :size="28" style="color: var(--status-online)" />
+          <p class="empty-state-title">Inbox clear</p>
+          <p class="muted">No agents are waiting on high-risk tool approval right now.</p>
+        </div>
+      </BaseCard>
+
+      <div v-else class="approval-list stack">
+        <ApprovalCard
+          v-for="a in pendingApprovals"
+          :key="a.id"
+          :approval="a"
+          :busy="busyId === a.id"
+          @decide="decide"
+        />
+      </div>
+    </template>
+
+    <!-- History Tab -->
+    <template v-else>
+      <BaseCard v-if="historyApprovals.length === 0" padding="lg">
+        <div class="empty-state">
+          <Clock :size="26" class="muted" />
+          <p class="empty-state-title">No approval history yet</p>
+          <p class="muted">Approved, denied, and expired tool requests will appear here.</p>
+        </div>
+      </BaseCard>
+
+      <div v-else class="approval-list stack">
+        <BaseCard v-for="h in historyApprovals" :key="h.id" padding="md">
+          <div class="row-between" style="gap: 12px; flex-wrap: wrap;">
+            <div class="row" style="gap: 8px;">
+              <BaseBadge :tone="historyTone(h.status)">{{ h.status }}</BaseBadge>
+              <code class="mono" style="font-weight: 600;">{{ h.tool_name }}</code>
+              <span class="muted mono" style="font-size: 11px;">{{ h.agent_id }}</span>
+            </div>
+            <div class="muted mono" style="font-size: 11px;">
+              <template v-if="h.decided_by">{{ h.decided_by }} · </template>
+              {{ formatWhen(h.decided_at || h.created_at) }}
+            </div>
+          </div>
+          <details class="hist-args">
+            <summary class="muted" style="font-size: 12px; cursor: pointer;">View tool arguments</summary>
+            <pre class="mono hist-pre">{{ formatArgs(h) }}</pre>
+          </details>
+        </BaseCard>
+      </div>
+    </template>
   </div>
 </template>
 
 <style scoped>
 .approvals-page {
   width: 100%;
-  max-width: var(--page-max-width);
   margin: 0 auto;
 }
 .approval-list {
   gap: var(--space-3);
+}
+.hist-args {
+  margin-top: 8px;
+}
+.hist-pre {
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  font-size: 11px;
+  overflow-x: auto;
 }
 </style>
