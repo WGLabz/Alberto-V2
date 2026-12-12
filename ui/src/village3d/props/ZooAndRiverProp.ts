@@ -226,20 +226,21 @@ export class ZooAndRiverProp implements VillageProp {
     const waterMesh = new THREE.Mesh(waterGeo, waterMat);
     this.group.add(waterMesh);
 
-    // Arched River Bridges at Main Boulevard (78, 0), South Park Lane (76.5, 8.6), and Riverside Township (78, 26.5)
+    // Flush neon-lit River Bridges at Main Boulevard (78, 0), South Park Lane (76.5, 8.6), and Riverside Township (78, 26.5)
+    // Deck top sits at y = 0.07 (flush with road y = 0.06) so vehicles & humans ride cleanly OVER the deck!
     for (const [bx, bz] of [[78, 0], [76.5, 8.6], [78, 26.5]] as Array<[number, number]>) {
       const bridge = new THREE.Group();
       bridge.position.set(bx, 0, bz);
-      const deck = new THREE.Mesh(new THREE.BoxGeometry(11.4, 0.24, 3.4), bridgeMat);
-      deck.position.y = 0.26;
+      const deck = new THREE.Mesh(new THREE.BoxGeometry(11.4, 0.1, 3.4), bridgeMat);
+      deck.position.y = 0.02;
       bridge.add(deck);
 
       for (const rz of [-1.58, 1.58]) {
         const rail = new THREE.Mesh(new THREE.BoxGeometry(11.4, 0.52, 0.16), bridgeMat);
-        rail.position.set(0, 0.58, rz);
+        rail.position.set(0, 0.34, rz);
         bridge.add(rail);
         const strip = new THREE.Mesh(new THREE.BoxGeometry(11.0, 0.1, 0.08), railNeonMat);
-        strip.position.set(0, 0.86, rz);
+        strip.position.set(0, 0.62, rz);
         bridge.add(strip);
       }
       this.group.add(bridge);
@@ -248,15 +249,15 @@ export class ZooAndRiverProp implements VillageProp {
     // South River Bridge leading south of Zoo (x = 18, z = 52)
     const southBridge = new THREE.Group();
     southBridge.position.set(18, 0, RIVER_SOUTH_Z);
-    const sDeck = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.24, 11.4), bridgeMat);
-    sDeck.position.y = 0.26;
+    const sDeck = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.1, 11.4), bridgeMat);
+    sDeck.position.y = 0.02;
     southBridge.add(sDeck);
     for (const rx of [-1.75, 1.75]) {
       const rail = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.52, 11.4), bridgeMat);
-      rail.position.set(rx, 0.58, 0);
+      rail.position.set(rx, 0.34, 0);
       southBridge.add(rail);
       const strip = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.1, 11.0), railNeonMat);
-      strip.position.set(rx, 0.86, 0);
+      strip.position.set(rx, 0.62, 0);
       southBridge.add(strip);
     }
     this.group.add(southBridge);
@@ -463,6 +464,8 @@ export class ZooAndRiverProp implements VillageProp {
     zoo.add(savanna);
     this.addGiraffe(zoo, -9.2, -4.5, 0);
     this.addGiraffe(zoo, -5.8, -3.8, 1.8);
+    this.addGiraffe(zoo, -10.4, -2.9, 3.2);
+    this.addGiraffe(zoo, -7.2, -5.6, 4.7);
 
     // Habitat 2 (NE): Elephant Meadow
     const meadow = new THREE.Mesh(
@@ -473,10 +476,13 @@ export class ZooAndRiverProp implements VillageProp {
     zoo.add(meadow);
     this.addElephant(zoo, 6.0, -4.2, 0.6);
     this.addElephant(zoo, 9.4, -4.8, 2.4);
+    this.addElephant(zoo, 7.6, -2.6, 4.1);
 
     // Habitat 3 (SW): Panda Bamboo Grove
     this.addPanda(zoo, -8.5, 4.4, 0.2);
     this.addPanda(zoo, -5.8, 5.1, 1.9);
+    this.addPanda(zoo, -10.0, 5.6, 3.5);
+    this.addPanda(zoo, -7.1, 3.2, 5.0);
     const bambooMat = new THREE.MeshLambertMaterial({ color: 0x22c55e });
     for (let b = 0; b < 8; b++) {
       const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 2.2 + (b % 3) * 0.4, 5), bambooMat);
@@ -498,6 +504,9 @@ export class ZooAndRiverProp implements VillageProp {
     this.addFlamingo(zoo, 4.8, 4.3, 0.4);
     this.addFlamingo(zoo, 6.1, 4.9, 1.7);
     this.addFlamingo(zoo, 5.4, 5.4, 3.0);
+    this.addFlamingo(zoo, 4.1, 5.2, 4.2);
+    this.addFlamingo(zoo, 6.6, 3.9, 5.3);
+    this.addFlamingo(zoo, 5.1, 3.7, 2.5);
 
     // Lion Rock
     const rock = new THREE.Mesh(
@@ -508,6 +517,8 @@ export class ZooAndRiverProp implements VillageProp {
     rock.position.set(10.5, 0.55, 4.6);
     zoo.add(rock);
     this.addLion(zoo, 10.5, 4.6, 1.0);
+    this.addLion(zoo, 9.2, 3.4, 2.9);
+    this.addLion(zoo, 11.4, 5.6, 4.6);
 
     this.group.add(zoo);
   }
@@ -961,17 +972,43 @@ export class ZooAndRiverProp implements VillageProp {
     }
     for (const a of this.animals) {
       const t = elapsed + a.phase;
-      if (a.kind === 'giraffe' && a.neckOrHead) {
-        a.neckOrHead.rotation.x = Math.sin(t * 0.9) * 0.18;
-      } else if (a.kind === 'elephant' && a.neckOrHead) {
-        a.neckOrHead.rotation.y = Math.sin(t * 0.7) * 0.22;
-      } else if (a.kind === 'panda' && a.neckOrHead) {
-        a.neckOrHead.rotation.z = Math.sin(t * 1.5) * 0.16;
+      if (a.kind === 'giraffe') {
+        const dx = Math.sin(t * 0.45) * 0.85;
+        const dz = Math.cos(t * 0.35) * 0.55;
+        a.group.position.x = a.baseX + dx;
+        a.group.position.z = a.baseZ + dz;
+        a.group.position.y = Math.abs(Math.sin(t * 2.2)) * 0.04;
+        a.group.rotation.y = Math.atan2(Math.cos(t * 0.45) * 0.45, -Math.sin(t * 0.35) * 0.35);
+        if (a.neckOrHead) a.neckOrHead.rotation.x = Math.sin(t * 1.1) * 0.28;
+      } else if (a.kind === 'elephant') {
+        const dx = Math.sin(t * 0.32) * 0.9;
+        const dz = Math.cos(t * 0.28) * 0.45;
+        a.group.position.x = a.baseX + dx;
+        a.group.position.z = a.baseZ + dz;
+        a.group.rotation.y = Math.atan2(Math.cos(t * 0.32) * 0.32, -Math.sin(t * 0.28) * 0.28);
+        a.group.rotation.z = Math.sin(t * 1.4) * 0.04;
+        if (a.neckOrHead) a.neckOrHead.rotation.y = Math.sin(t * 0.9) * 0.32;
+      } else if (a.kind === 'panda') {
+        const dx = Math.sin(t * 0.6) * 0.7;
+        const dz = Math.cos(t * 0.5) * 0.5;
+        a.group.position.x = a.baseX + dx;
+        a.group.position.z = a.baseZ + dz;
+        a.group.position.y = Math.abs(Math.sin(t * 3.0)) * 0.07;
+        a.group.rotation.y = Math.atan2(Math.cos(t * 0.6) * 0.6, -Math.sin(t * 0.5) * 0.5);
+        if (a.neckOrHead) a.neckOrHead.rotation.z = Math.sin(t * 2.1) * 0.22;
       } else if (a.kind === 'flamingo') {
-        a.group.position.x = a.baseX + Math.sin(t * 0.6) * 0.35;
-        a.group.rotation.y = Math.sin(t * 0.6) * 0.8;
-      } else if (a.kind === 'lion' && a.neckOrHead) {
-        a.neckOrHead.rotation.y = Math.sin(t * 0.5) * 0.35;
+        a.group.position.x = a.baseX + Math.sin(t * 0.75) * 0.48;
+        a.group.position.z = a.baseZ + Math.cos(t * 0.65) * 0.38;
+        a.group.position.y = Math.abs(Math.sin(t * 2.6)) * 0.05;
+        a.group.rotation.y = Math.atan2(Math.cos(t * 0.75), -Math.sin(t * 0.65));
+      } else if (a.kind === 'lion') {
+        const dx = Math.sin(t * 0.55) * 0.95;
+        const dz = Math.cos(t * 0.42) * 0.55;
+        a.group.position.x = a.baseX + dx;
+        a.group.position.z = a.baseZ + dz;
+        a.group.position.y = Math.abs(Math.sin(t * 2.8)) * 0.05;
+        a.group.rotation.y = Math.atan2(Math.cos(t * 0.55) * 0.55, -Math.sin(t * 0.42) * 0.42);
+        if (a.neckOrHead) a.neckOrHead.rotation.y = Math.sin(t * 0.8) * 0.35;
       }
     }
   }

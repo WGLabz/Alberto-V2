@@ -388,6 +388,7 @@ export class ResidentsProp implements VillageProp {
   private marketGroup = new THREE.Group();
   private residentsGroup = new THREE.Group();
   private states = new Map<string, ResidentState>();
+  private lastGreetedByAgent = new Map<string, number>();
   private pcMonitorMats: THREE.MeshStandardMaterial[] = [];
   private roomLampMats: THREE.MeshStandardMaterial[] = [];
   private lastSignature = '';
@@ -963,6 +964,32 @@ export class ResidentsProp implements VillageProp {
     const allStates = Array.from(this.states.values());
     let activePcDesks = new Set<number>();
 
+    // Homevale Greeting: when Master Butler (or any agent) visits owner_house, send a resident to greet them!
+    if (snapshot.soulIntents && allStates.length > 0) {
+      for (const [agentId, intent] of Object.entries(snapshot.soulIntents)) {
+        if (intent.target_venue !== 'owner_house') continue;
+        const ts = intent.ts ?? 1;
+        if (this.lastGreetedByAgent.get(agentId) === ts) continue;
+        this.lastGreetedByAgent.set(agentId, ts);
+        const host =
+          allStates.find((r) => r.summary.role === 'owner' && r.summary.id !== chattingUid) ??
+          allStates.find((r) => r.summary.id !== chattingUid) ??
+          allStates[0];
+        if (host) {
+          const visitorLabel = agentId === 'master' ? 'Alberto' : agentId;
+          this.setDestination(
+            host,
+            { x: FAMILY_APARTMENT_POS.x, y: 0, z: FAMILY_APARTMENT_POS.z - 2.4 },
+            Math.PI,
+            'relaxing_room',
+            `Welcome, ${visitorLabel}!`,
+            false,
+            28,
+          );
+        }
+      }
+    }
+
     allStates.forEach((st, idx) => {
       const isChatting = Boolean(chattingUid && st.summary.id === chattingUid);
       if (isChatting) {
@@ -1004,6 +1031,14 @@ export class ResidentsProp implements VillageProp {
           this.setDestination(st, { x: POOL_POS.x + pairOffset, y: 0, z: POOL_POS.z - 1.9 }, 0, 'strolling_together', soulIntent.bubble || 'At Pool', false, stay);
         } else if (venue === 'night_market') {
           this.setDestination(st, { x: NIGHT_MARKET_POS.x + pairOffset, y: 0, z: NIGHT_MARKET_POS.z + 2.1 }, 0, 'strolling_together', soulIntent.bubble || 'At Night Market', false, stay);
+        } else if (venue === 'zoo') {
+          this.setDestination(st, { x: 18.0 + pairOffset, y: 0, z: 24.5 }, 0, 'strolling_together', soulIntent.bubble || 'At City Zoo', false, stay);
+        } else if (venue === 'cinema') {
+          this.setDestination(st, { x: -18.2 + pairOffset, y: 0, z: -2.2 }, Math.PI, 'strolling_together', soulIntent.bubble || 'At Cinema', false, stay);
+        } else if (venue === 'arcade') {
+          this.setDestination(st, { x: -2.0 + pairOffset, y: 0, z: 12.2 }, 0, 'strolling_together', soulIntent.bubble || 'At Arcade', false, stay);
+        } else if (venue === 'scout_town') {
+          this.setDestination(st, { x: 171.0 + pairOffset, y: 0, z: 14.0 }, 0, 'strolling_together', soulIntent.bubble || 'Visiting Scout Town', false, stay);
         } else if (venue === 'home' || venue === 'owner_house') {
           const room = APARTMENT_ROOMS[st.roomIndex];
           this.setDestination(st, room.pos, room.facingAngle, 'relaxing_room', soulIntent.bubble || `Home · ${room.name}`, true, stay);
