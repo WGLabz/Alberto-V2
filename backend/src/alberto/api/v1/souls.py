@@ -98,8 +98,12 @@ def create_souls_v1_router(
                     "is_person": False,
                     "summary": str(a.get("summary") or ""),
                     "prompt_md": str(files.get("prompt_md") or ""),
+                    "skills_md": str(files.get("skills_md") or ""),
                     "content": str(files.get("soul_md") or ""),
                     "traits": files.get("soul") or {},
+                    "llm_endpoint_id": a.get("llm_endpoint_id"),
+                    "model_name": a.get("model_name"),
+                    "lifecycle_status": str(a.get("lifecycle_status") or "active"),
                 }
             )
 
