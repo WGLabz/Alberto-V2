@@ -334,6 +334,10 @@ class MeshHub:
             )
         if target_agent_id == "master":
             raise StarTopologyViolationError("Self-delegation to master is forbidden")
+        if target_agent_id == "soul-agent" or caller_agent_id == "soul-agent":
+            raise StarTopologyViolationError(
+                "soul-agent is strictly isolated to /souls and cannot participate in A2A delegation"
+            )
 
         state = await self.resolve_agent_state(target_agent_id)
         if state == "sleeping":

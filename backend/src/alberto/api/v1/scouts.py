@@ -152,7 +152,7 @@ def create_scouts_v1_router(
 
     def _notify_roster_changed() -> None:
         if village_bus is not None:
-            village_bus.publish("village.roster_changed", {"source": "scouts"})
+            village_bus.publish("agent.soul_updated", {"source": "scouts"})
 
     @router.get("/scouts")
     async def list_scouts_endpoint(
@@ -173,6 +173,36 @@ def create_scouts_v1_router(
             prompt=body.prompt.strip(),
         )
         return {"soul_md": soul_md}
+
+    @router.post("/agents/{agent_id}/generate-soul")
+    async def generate_agent_soul_endpoint(
+        agent_id: str,
+        body: ScoutGenerateSoulRequest,
+        _owner: dict[str, Any] = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        soul_md = await scout_service.generate_soul_with_butler(
+            name=body.name.strip() or agent_id,
+            target_integration_bot_id=body.target_integration_bot_id.strip() or agent_id,
+            prompt=body.prompt.strip(),
+        )
+        return {"soul_md": soul_md}
+
+    @router.post("/auth/me/generate-personality")
+    async def generate_user_personality_endpoint(
+        user: dict[str, Any] = Depends(require_user),  # noqa: B008
+    ) -> dict[str, Any]:
+        display_name = str(user.get("display_name") or user.get("username") or "Resident")
+        role = str(user.get("role") or "adult")
+        content = await scout_service.generate_soul_with_butler(
+            name=display_name,
+            target_integration_bot_id=f"household_{role}",
+            prompt=(
+                f"Household {role} resident living in Homevale. "
+                "Write a warm, grounded personality.md describing communication style, "
+                "interests, daily rhythm, and favorite places in Alberto's city."
+            ),
+        )
+        return {"content": content}
 
     @router.post("/scouts")
     async def create_scout_endpoint(
@@ -368,8 +398,8 @@ def create_scouts_v1_router(
     ) -> dict[str, Any]:
         if await repo_get_scout(auto_db, scout_id) is None:
             raise _api_error(404, "SCOUT_NOT_FOUND", f"Scout '{scout_id}' not found.")
-        doc = read_bot_soul(scout_id, settings=settings)
-        return {"soul_md": doc.raw_markdown, "traits": doc.traits.model_dump()}
+        files = read_bot_prompt_files(scout_id, settings=settings)
+        return {"soul_md": str(files.get("soul_md") or ""), "traits": files.get("soul") or {}}
 
     @router.put("/scouts/{scout_id}/soul")
     async def put_scout_soul_endpoint(
@@ -379,10 +409,9 @@ def create_scouts_v1_router(
     ) -> dict[str, Any]:
         if await repo_get_scout(auto_db, scout_id) is None:
             raise _api_error(404, "SCOUT_NOT_FOUND", f"Scout '{scout_id}' not found.")
-        write_bot_prompt_files(scout_id, soul_md=body.soul_md, settings=settings)
-        doc = read_bot_soul(scout_id, settings=settings)
+        files = write_bot_prompt_files(scout_id, soul_md=body.soul_md, settings=settings)
         _notify_roster_changed()
-        return {"soul_md": doc.raw_markdown, "traits": doc.traits.model_dump()}
+        return {"soul_md": str(files.get("soul_md") or ""), "traits": files.get("soul") or {}}
 
     @router.post("/scouts/{scout_id}/test")
     async def test_scout_endpoint(

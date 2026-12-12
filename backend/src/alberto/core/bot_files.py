@@ -26,6 +26,7 @@ OOB_AGENT_DIRS: dict[str, Path] = {
     "admin-agent": _AGENTS_ROOT / "bots" / "admin",
     "browser-agent": _AGENTS_ROOT / "bots" / "browser",
     "memory-agent": _AGENTS_ROOT / "bots" / "memory",
+    "soul-agent": _AGENTS_ROOT / "bots" / "soul",
     "graph-minion": _AGENTS_ROOT / "minions" / "graph",
     "synthesis-minion": _AGENTS_ROOT / "minions" / "synthesis",
 }

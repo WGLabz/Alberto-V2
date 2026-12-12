@@ -170,7 +170,7 @@ class ScoutService:
         ep_row: dict[str, Any] | None = None
         model_name: str | None = None
         if rt and rt.get("llm_endpoint_id"):
-            ep_row = await get_llm_endpoint(reg_db, str(rt["llm_endpoint_id"]))
+            ep_row = await get_llm_endpoint(str(rt["llm_endpoint_id"]), settings=self._cfg)
             model_name = rt.get("model_name")
         if ep_row is None:
             eps = await list_llm_endpoints(self._cfg)
@@ -181,25 +181,25 @@ class ScoutService:
         if ep_row is None:
             raise RuntimeError("No enabled LLM endpoint configured for Scout analysis")
 
+        api_key: SecretStr | None = None
+        try:
+            vault = CredentialVault.from_settings(self._cfg)
+            secret_raw = await vault.get_secret("llm_provider", str(ep_row["id"]), "api_key")
+            if secret_raw:
+                api_key = SecretStr(secret_raw)
+        except Exception:  # noqa: BLE001
+            api_key = None
+        if api_key is None and str(ep_row["id"]) == self._cfg.default_llm_endpoint_id:
+            api_key = self._cfg.default_llm_api_key
         ep = LLMEndpointConfig(
-            id=str(ep_row["id"]),
-            display_name=str(ep_row["display_name"]),
-            provider_type=ep_row["provider_type"],
-            base_url=ep_row.get("base_url"),
-            default_model=ep_row.get("default_model"),
-            is_default_master=bool(ep_row.get("is_default_master")),
-            is_default_specialist=bool(ep_row.get("is_default_specialist")),
-            enabled=bool(ep_row.get("enabled", True)),
-        )
-        vault = CredentialVault(self._cfg)
-        secret_raw = await vault.get_secret(f"llm_endpoint:{ep.id}")
-        api_key = SecretStr(secret_raw) if secret_raw else None
-        model = ModelFactory.create(
-            ep,
+            endpoint_id=str(ep_row["id"]),
+            provider_type=str(ep_row["provider_type"]),  # type: ignore[arg-type]
+            model_name=model_name or str(ep_row.get("default_model") or self._cfg.default_llm_model),
+            base_url=str(ep_row["base_url"]) if ep_row.get("base_url") else None,
             api_key=api_key,
-            model_name=model_name or ep.default_model,
-            temperature=0.2,
+            model_params={"temperature": 0.2},
         )
+        model = ModelFactory.build_chat_model(ep)
         resp = await model.ainvoke(
             [SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)]
         )

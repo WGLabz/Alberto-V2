@@ -27,6 +27,7 @@ from alberto.agents.bots.memory import (
     VectorRepository,
     migrate_memory_ops,
 )
+from alberto.agents.bots.soul import SoulPlannerService, seed_builtin_soul_agent
 from alberto.agents.helpers import JSHelperRunner, seed_builtin_helpers
 from alberto.agents.minions import GraphMinionService, seed_builtin_minions
 from alberto.agents.scouts import ScoutService
@@ -36,6 +37,7 @@ from alberto.api.v1.auth import create_auth_router, create_users_router
 from alberto.api.v1.core import create_core_v1_router
 from alberto.api.v1.helpers import create_helpers_v1_router
 from alberto.api.v1.scouts import create_scouts_v1_router
+from alberto.api.v1.souls import create_souls_v1_router
 from alberto.api.v1.idempotency import IdempotencyMiddleware
 from alberto.api.v1.memory import create_memory_v1_router
 from alberto.api.v1.village_ws import VillageEventBus, create_village_ws_router
@@ -423,6 +425,7 @@ def create_hub_app(
         timeout_sec=5.0,
         max_retries=0,
     )
+    soul_planner = SoulPlannerService(cfg, village_bus=village_bus)
     scout_service = ScoutService(
         cfg,
         hub=hub,
@@ -497,7 +500,7 @@ def create_hub_app(
         rows = await list_agents(cfg)
 
         async def _boot_one(row: dict[str, object]) -> None:
-            if row.get("lifecycle_status") != "active" or row.get("category") in ("minion", "scout"):
+            if row.get("lifecycle_status") != "active" or row.get("category") in ("minion", "scout", "soul_planner"):
                 return
             aid = str(row["id"])
             if cfg.lazy_boot_specialists and aid != "master":
@@ -573,6 +576,7 @@ def create_hub_app(
         await seed_builtin_browser_agent(cfg)
         await seed_builtin_helpers(cfg)
         await seed_builtin_minions(cfg)
+        await seed_builtin_soul_agent(cfg)
         event_bus.start()
         if cfg.env != "test":
             soul_director.start()
@@ -757,6 +761,14 @@ def create_hub_app(
             retrieval=retrieval,
             synthesizer=synthesizer,
             reranker=reranker,
+        )
+    )
+    app.include_router(
+        create_souls_v1_router(
+            settings=cfg,
+            auth=auth,
+            soul_planner=soul_planner,
+            village_bus=village_bus,
         )
     )
     app.include_router(
