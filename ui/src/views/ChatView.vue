@@ -18,6 +18,7 @@ import {
 import BaseBadge from '@/components/base/BaseBadge.vue';
 import BaseButton from '@/components/base/BaseButton.vue';
 import MarkdownViewer from '@/components/base/MarkdownViewer.vue';
+import ChatStarterPrompts from '@/components/chat/ChatStarterPrompts.vue';
 import { useApi } from '@/composables/useApi';
 import { useChatStream, type AgentSessionRow } from '@/composables/useChatStream';
 import { useAuthStore, type UserInfo } from '@/stores/auth';
@@ -442,27 +443,15 @@ onUnmounted(() => {
         </div>
 
         <!-- Empty State + Starter Chips -->
-        <div v-else-if="chat.messages.value.length === 0" class="empty-state">
-          <div class="empty-icon">
-            <component :is="activeAgent ? agentIcon(activeAgent) : Cpu" :size="26" />
-          </div>
-          <h3>{{ activeAgent?.name ?? activeAgentId }}</h3>
-          <p class="muted">
-            {{ activeAgent?.summary || 'Start a direct conversation over /api/v1 SSE.' }}
-          </p>
-          <div class="starter-grid">
-            <button
-              v-for="prompt in starterPrompts"
-              :key="prompt"
-              type="button"
-              class="starter-chip"
-              :disabled="chat.streaming.value"
-              @click="sendText(prompt)"
-            >
-              {{ prompt }}
-            </button>
-          </div>
-        </div>
+        <ChatStarterPrompts
+          v-else-if="chat.messages.value.length === 0"
+          :title="activeAgent?.name ?? activeAgentId"
+          :summary="activeAgent?.summary || 'Start a direct conversation over /api/v1 SSE.'"
+          :icon="activeAgent ? agentIcon(activeAgent) : Cpu"
+          :prompts="starterPrompts"
+          :disabled="chat.streaming.value"
+          @select="sendText"
+        />
 
         <!-- Messages -->
         <div v-else class="thread-inner">

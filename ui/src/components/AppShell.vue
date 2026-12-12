@@ -1,23 +1,29 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
   Activity,
+  AlertCircle,
   Brain,
+  CheckCircle2,
   CheckSquare,
   Clock,
+  Info,
   LogOut,
   Map,
   Menu,
   Moon,
   QrCode,
+  Search,
   Settings,
   Store,
   Sun,
   Wrench,
+  X,
 } from 'lucide-vue-next';
 import BaseBadge from './base/BaseBadge.vue';
 import BaseButton from './base/BaseButton.vue';
+import CommandPalette from './CommandPalette.vue';
 import NotificationCenter from './NotificationCenter.vue';
 import QrPairModal from './QrPairModal.vue';
 import { useApi } from '@/composables/useApi';
@@ -35,6 +41,7 @@ const auth = useAuthStore();
 const ui = useUiStore();
 const { request } = useApi();
 const qrOpen = ref(false);
+const cmdOpen = ref(false);
 
 const allNavItems = [
   { name: 'village', path: '/', label: 'HQ & Village', icon: Map, hideForChild: false },
@@ -52,6 +59,16 @@ const navItems = computed(() =>
 const settingsNavItem = { name: 'settings', path: '/settings', label: 'Settings', icon: Settings };
 
 const viewTitle = computed(() => String(route.meta.title ?? 'Alberto v2'));
+
+function onGlobalKeydown(e: KeyboardEvent) {
+  if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    cmdOpen.value = !cmdOpen.value;
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', onGlobalKeydown));
+onUnmounted(() => window.removeEventListener('keydown', onGlobalKeydown));
 
 async function handleLogout() {
   const sid = auth.session?.id;
@@ -83,7 +100,19 @@ async function handleLogout() {
       </div>
 
       <div class="row">
-        <BaseBadge v-if="auth.currentUser" tone="neutral" data-testid="user-badge">
+        <button
+          type="button"
+          class="cmd-trigger"
+          aria-label="Open quick switcher"
+          data-testid="cmd-palette-trigger"
+          @click="cmdOpen = true"
+        >
+          <Search :size="13" />
+          <span class="cmd-trigger-text">Quick jump</span>
+          <kbd class="cmd-trigger-kbd">⌘K</kbd>
+        </button>
+
+        <BaseBadge v-if="auth.currentUser" tone="neutral" class="hide-sm" data-testid="user-badge">
           {{ auth.currentUser.display_name }} · {{ auth.currentUser.role }}
         </BaseBadge>
 
@@ -165,9 +194,30 @@ async function handleLogout() {
     </main>
 
     <QrPairModal :open="qrOpen" @close="qrOpen = false" />
+    <CommandPalette :open="cmdOpen" @close="cmdOpen = false" @open-qr="qrOpen = true" />
 
-    <div v-if="ui.toastMessage" class="toast" :class="`toast-${ui.toastTone}`">
-      {{ ui.toastMessage }}
+    <div class="toast-stack" role="status" aria-live="polite">
+      <TransitionGroup name="toast-slide">
+        <div
+          v-for="t in ui.toasts"
+          :key="t.id"
+          class="toast"
+          :class="`toast-${t.tone}`"
+        >
+          <CheckCircle2 v-if="t.tone === 'success'" :size="15" class="toast-icon" />
+          <AlertCircle v-else-if="t.tone === 'danger'" :size="15" class="toast-icon" />
+          <Info v-else :size="15" class="toast-icon" />
+          <span class="toast-text">{{ t.message }}</span>
+          <button
+            type="button"
+            class="toast-close"
+            aria-label="Dismiss notification"
+            @click="ui.dismissToast(t.id)"
+          >
+            <X :size="13" />
+          </button>
+        </div>
+      </TransitionGroup>
     </div>
   </div>
 </template>
@@ -175,6 +225,37 @@ async function handleLogout() {
 <style scoped>
 .view-title {
   font-size: var(--text-lg);
+}
+.cmd-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 28px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: border-color var(--transition-fast), color var(--transition-fast);
+}
+.cmd-trigger:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+.cmd-trigger-kbd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+@media (max-width: 760px) {
+  .cmd-trigger-text {
+    display: none;
+  }
 }
 .nav-item {
   display: flex;
@@ -201,7 +282,7 @@ async function handleLogout() {
   padding: 0 5px;
   border-radius: var(--radius-sm);
   background: var(--status-approval);
-  color: #1a1408;
+  color: var(--text-on-approval);
   font-size: 10px;
   font-weight: 700;
   display: inline-flex;
@@ -238,24 +319,73 @@ async function handleLogout() {
   font-size: var(--text-sm);
   white-space: nowrap;
 }
-.toast {
+.toast-stack {
   position: fixed;
   right: var(--space-4);
   bottom: var(--space-4);
-  padding: var(--space-2) var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  z-index: var(--z-toast);
+  max-width: 360px;
+  pointer-events: none;
+}
+.toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-md);
   background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-md);
   font-size: var(--text-sm);
-  z-index: var(--z-toast);
+  color: var(--text-primary);
+}
+.toast-icon {
+  flex-shrink: 0;
+}
+.toast-text {
+  flex: 1;
+}
+.toast-close {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+}
+.toast-close:hover {
+  color: var(--text-primary);
+  background: var(--bg-surface);
 }
 .toast-danger {
   border-color: var(--status-danger);
+}
+.toast-danger .toast-icon {
   color: var(--status-danger);
 }
 .toast-success {
   border-color: var(--status-online);
+}
+.toast-success .toast-icon {
   color: var(--status-online);
+}
+.toast-info .toast-icon {
+  color: var(--accent-primary);
+}
+.toast-slide-enter-active,
+.toast-slide-leave-active {
+  transition: all var(--transition-base);
+}
+.toast-slide-enter-from,
+.toast-slide-leave-to {
+  opacity: 0;
+  transform: translateY(8px);
 }
 </style>

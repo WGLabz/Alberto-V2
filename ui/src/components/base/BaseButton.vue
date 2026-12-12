@@ -66,7 +66,7 @@ withDefaults(
 }
 .v-primary {
   background: var(--accent-primary);
-  color: #ffffff;
+  color: var(--text-on-accent);
 }
 .v-primary:hover:not(:disabled) {
   background: var(--accent-primary-hover);
@@ -89,7 +89,7 @@ withDefaults(
 }
 .v-danger {
   background: var(--status-danger);
-  color: #ffffff;
+  color: var(--text-on-accent);
 }
 .v-danger:hover:not(:disabled) {
   opacity: 0.9;

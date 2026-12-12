@@ -5,6 +5,8 @@ import BaseBadge from '@/components/base/BaseBadge.vue';
 import BaseButton from '@/components/base/BaseButton.vue';
 import BaseCard from '@/components/base/BaseCard.vue';
 import BaseInput from '@/components/base/BaseInput.vue';
+import BaseModal from '@/components/base/BaseModal.vue';
+import BaseSelect from '@/components/base/BaseSelect.vue';
 import { useApi } from '@/composables/useApi';
 import { useAuthStore, type UserInfo } from '@/stores/auth';
 import { useUiStore } from '@/stores/ui';
@@ -197,6 +199,7 @@ async function testConnection(id: string) {
 }
 
 const applying = ref<Record<string, boolean>>({});
+const applyAllTarget = ref<EndpointRow | null>(null);
 
 interface AgentRow {
   id: string;
@@ -205,12 +208,15 @@ interface AgentRow {
   llm_endpoint_id?: string | null;
 }
 
-/** Point every LLM-backed agent at this endpoint + its default model. */
-async function applyToAll(ep: EndpointRow) {
-  const ok = window.confirm(
-    `Set ${ep.display_name} / ${ep.default_model} as the model for ALL agents (Butler, bots, minions)?\nOnline bots will be restarted.`,
-  );
-  if (!ok) return;
+/** Open confirmation modal to point every LLM-backed agent at this endpoint + default model. */
+function applyToAll(ep: EndpointRow) {
+  applyAllTarget.value = ep;
+}
+
+async function confirmApplyToAll() {
+  const ep = applyAllTarget.value;
+  if (!ep) return;
+  applyAllTarget.value = null;
   applying.value[ep.id] = true;
   try {
     const { items } = await request<{ items: AgentRow[] }>('/api/v1/agents');
@@ -1070,19 +1076,40 @@ onMounted(() => void loadAll());
           <BaseInput v-model="newUser.dob" label="DOB" placeholder="2016-08-20" />
         </div>
         <div class="row-between">
-          <label class="row">
-            <span class="muted">Role</span>
-            <select v-model="newUser.role" class="model-select">
-              <option value="adult">Adult (sees all household data)</option>
-              <option value="child">Child (shared + own data only)</option>
-            </select>
-          </label>
+          <BaseSelect
+            v-model="newUser.role"
+            label="Role"
+            :options="[
+              { value: 'adult', label: 'Adult (sees all household data)' },
+              { value: 'child', label: 'Child (shared + own data only)' },
+            ]"
+          />
           <BaseButton variant="primary" size="sm" :loading="creatingUser" @click="createUser">
             Create Account
           </BaseButton>
         </div>
       </BaseCard>
     </div>
+
+    <BaseModal
+      :open="Boolean(applyAllTarget)"
+      title="Apply Model to All Agents"
+      destructive
+      @close="applyAllTarget = null"
+    >
+      <p v-if="applyAllTarget" class="muted">
+        Set <strong>{{ applyAllTarget.display_name }}</strong>
+        (<code class="mono">{{ applyAllTarget.default_model }}</code>) as the active model for
+        <strong>all</strong> LLM-backed agents (Butler, specialist bots, and minions)? Online bots
+        will be restarted immediately.
+      </p>
+      <template #footer>
+        <BaseButton variant="ghost" size="sm" @click="applyAllTarget = null">Cancel</BaseButton>
+        <BaseButton variant="danger" size="sm" @click="confirmApplyToAll">
+          Apply &amp; Restart Online Bots
+        </BaseButton>
+      </template>
+    </BaseModal>
   </div>
 </template>
 

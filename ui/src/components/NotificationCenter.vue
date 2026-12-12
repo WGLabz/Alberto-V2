@@ -185,7 +185,7 @@ function goApprovals() {
   padding: 0 4px;
   border-radius: var(--radius-sm);
   background: var(--accent-primary);
-  color: #ffffff;
+  color: var(--text-on-accent);
   font-size: 10px;
   font-weight: 600;
   display: inline-flex;
@@ -195,7 +195,7 @@ function goApprovals() {
 }
 .notif-count.urgent {
   background: var(--status-approval);
-  color: #1a1408;
+  color: var(--text-on-approval);
 }
 .hitl-banner {
   display: flex;

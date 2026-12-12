@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
-import { Plug, Plus, Power, Search, Store, Trash2 } from 'lucide-vue-next';
+import { ArrowLeft, Plug, Plus, Power, Search, Server, Store, Trash2 } from 'lucide-vue-next';
 import BaseBadge from '@/components/base/BaseBadge.vue';
 import BaseButton from '@/components/base/BaseButton.vue';
 import BaseCard from '@/components/base/BaseCard.vue';
+import BaseDrawer from '@/components/base/BaseDrawer.vue';
 import BaseInput from '@/components/base/BaseInput.vue';
 import BaseModal from '@/components/base/BaseModal.vue';
+import BaseSelect from '@/components/base/BaseSelect.vue';
 import { useApi } from '@/composables/useApi';
 import { useUiStore } from '@/stores/ui';
 
@@ -56,17 +58,59 @@ const presets = ref<ProviderPreset[]>([]);
 const loading = ref(true);
 const busy = ref(false);
 
+// Add Integration Drawer state (2-step: 'browse' -> 'configure')
+const addDrawerOpen = ref(false);
+const drawerStep = ref<'browse' | 'configure'>('browse');
 const search = ref('');
 const activeCategory = ref<string>('all');
 
-// Connect modal state
-const connectOpen = ref(false);
 const activePreset = ref<ProviderPreset | null>(null);
 const providerId = ref('custom_mcp');
 const displayLabel = ref('Custom MCP');
 const mcpUrl = ref('http://127.0.0.1:8101/mcp');
 const configValues = reactive<Record<string, string>>({});
 const secretValues = reactive<Record<string, string>>({});
+
+// Custom MCP Authorization state
+type CustomAuthType = 'none' | 'bearer' | 'api_key' | 'basic' | 'custom_headers';
+const customAuthType = ref<CustomAuthType>('none');
+const customBearerToken = ref('');
+const customApiKeyHeader = ref('X-API-Key');
+const customApiKeyValue = ref('');
+const customBasicUser = ref('');
+const customBasicPass = ref('');
+const customHeaders = ref<Array<{ name: string; value: string; secret: boolean }>>([
+  { name: '', value: '', secret: true },
+]);
+
+const customAuthOptions = [
+  { value: 'none', label: 'None (No Auth)' },
+  { value: 'bearer', label: 'Bearer Token' },
+  { value: 'api_key', label: 'API Key / App Key Header' },
+  { value: 'basic', label: 'Basic Auth (Username & Password)' },
+  { value: 'custom_headers', label: 'Custom Headers' },
+];
+
+function resetCustomAuth() {
+  customAuthType.value = 'none';
+  customBearerToken.value = '';
+  customApiKeyHeader.value = 'X-API-Key';
+  customApiKeyValue.value = '';
+  customBasicUser.value = '';
+  customBasicPass.value = '';
+  customHeaders.value = [{ name: '', value: '', secret: true }];
+}
+
+function addCustomHeaderRow() {
+  customHeaders.value.push({ name: '', value: '', secret: true });
+}
+
+function removeCustomHeaderRow(idx: number) {
+  customHeaders.value.splice(idx, 1);
+  if (customHeaders.value.length === 0) {
+    customHeaders.value.push({ name: '', value: '', secret: true });
+  }
+}
 
 // Disconnect confirmation modal
 const disconnectTarget = ref<IntegrationRow | null>(null);
@@ -78,6 +122,13 @@ const categories = computed(() => {
   }
   return ['all', ...Array.from(set)];
 });
+
+const categoryOptions = computed(() =>
+  categories.value.map((cat) => ({
+    value: cat,
+    label: cat === 'all' ? 'All Categories' : cat,
+  })),
+);
 
 const filteredPresets = computed(() => {
   const q = search.value.trim().toLowerCase();
@@ -92,6 +143,13 @@ const filteredPresets = computed(() => {
   });
 });
 
+const drawerTitle = computed(() => {
+  if (drawerStep.value === 'browse') return 'Add Integration';
+  return activePreset.value
+    ? `Configure ${activePreset.value.name}`
+    : 'Connect Custom MCP Server';
+});
+
 function connectedCountFor(pid: string): number {
   return integrations.value.filter((i) => i.provider_id === pid).length;
 }
@@ -101,7 +159,15 @@ function resetDynamicFields() {
   for (const key of Object.keys(secretValues)) delete secretValues[key];
 }
 
-function openPresetModal(preset: ProviderPreset) {
+function openAddDrawer() {
+  drawerStep.value = 'browse';
+  search.value = '';
+  activeCategory.value = 'all';
+  activePreset.value = null;
+  addDrawerOpen.value = true;
+}
+
+function selectPreset(preset: ProviderPreset) {
   activePreset.value = preset;
   providerId.value = preset.provider_id;
   displayLabel.value = preset.default_display_label;
@@ -109,16 +175,22 @@ function openPresetModal(preset: ProviderPreset) {
   resetDynamicFields();
   for (const field of preset.config_fields) configValues[field.key] = '';
   for (const field of preset.secret_fields) secretValues[field.key] = '';
-  connectOpen.value = true;
+  drawerStep.value = 'configure';
 }
 
-function openCustomModal() {
+function selectCustomMcp() {
   activePreset.value = null;
   providerId.value = 'custom_mcp';
   displayLabel.value = 'Custom MCP';
   mcpUrl.value = 'http://127.0.0.1:8101/mcp';
   resetDynamicFields();
-  connectOpen.value = true;
+  resetCustomAuth();
+  drawerStep.value = 'configure';
+}
+
+function closeAddDrawer() {
+  addDrawerOpen.value = false;
+  drawerStep.value = 'browse';
 }
 
 async function loadAll() {
@@ -160,10 +232,40 @@ async function connectIntegration() {
     if (preset && preset.provider_id === providerId.value.trim()) {
       body.url_override = mcpUrl.value.trim() || undefined;
     } else {
+      const headers: Record<string, string> = {};
+      if (customAuthType.value === 'bearer' && customBearerToken.value.trim()) {
+        cleanSecrets.MCP_AUTH_TOKEN = customBearerToken.value.trim();
+        headers.Authorization = 'Bearer ${MCP_AUTH_TOKEN}';
+      } else if (customAuthType.value === 'api_key' && customApiKeyValue.value.trim()) {
+        const hdr = customApiKeyHeader.value.trim() || 'X-API-Key';
+        cleanSecrets.MCP_API_KEY = customApiKeyValue.value.trim();
+        headers[hdr] = '${MCP_API_KEY}';
+      } else if (
+        customAuthType.value === 'basic' &&
+        (customBasicUser.value.trim() || customBasicPass.value.trim())
+      ) {
+        cleanSecrets.MCP_BASIC_AUTH = btoa(`${customBasicUser.value}:${customBasicPass.value}`);
+        headers.Authorization = 'Basic ${MCP_BASIC_AUTH}';
+      } else if (customAuthType.value === 'custom_headers') {
+        customHeaders.value.forEach((row, idx) => {
+          const name = row.name.trim();
+          const val = row.value.trim();
+          if (!name || !val) return;
+          if (row.secret) {
+            const key = `MCP_HEADER_${idx + 1}`;
+            cleanSecrets[key] = val;
+            headers[name] = `\${${key}}`;
+          } else {
+            headers[name] = val;
+          }
+        });
+      }
+
       body.server_cfg = {
         server_id: providerId.value.trim() || 'custom_mcp',
         transport: 'http',
         url: mcpUrl.value.trim(),
+        headers,
         env: cleanConfig,
       };
     }
@@ -174,7 +276,8 @@ async function connectIntegration() {
       body: JSON.stringify(body),
     });
     for (const key of Object.keys(secretValues)) secretValues[key] = '';
-    connectOpen.value = false;
+    resetCustomAuth();
+    closeAddDrawer();
     ui.showToast(`Provisioned ${res.agent_id} — ready to activate`, 'success');
     await loadAll();
   } catch (err) {
@@ -225,117 +328,146 @@ onMounted(() => void loadAll());
     <div class="page-header">
       <div>
         <div class="row">
-          <h1 class="page-header-title">Marketplace</h1>
-          <BaseBadge tone="neutral">{{ integrations.length }} Connected</BaseBadge>
+          <h1 class="page-header-title">Integrations</h1>
+          <BaseBadge tone="neutral">{{ integrations.length }} Configured</BaseBadge>
         </div>
         <p class="page-header-sub">
-          Connect external services or custom MCP servers — each instance provisions one isolated specialist bot.
+          Manage your connected services and specialist bots. Add new providers from the catalog anytime.
         </p>
       </div>
-      <BaseButton variant="primary" size="sm" @click="openCustomModal">
+      <BaseButton variant="primary" size="sm" data-testid="add-integration-btn" @click="openAddDrawer">
         <Plus :size="14" />
-        Custom MCP
+        Add Integration
       </BaseButton>
     </div>
 
-    <!-- Connected Integrations Strip -->
-    <section v-if="integrations.length > 0" class="stack">
-      <div class="row-between">
-        <strong class="section-label">Connected Instances</strong>
-        <span class="muted">{{ integrations.length }} active</span>
-      </div>
-      <div class="grid-auto">
-        <BaseCard v-for="item in integrations" :key="item.id" class="connected-card stack">
-          <div class="row-between">
-            <strong>{{ item.display_label }}</strong>
-            <BaseBadge :tone="item.status === 'active' ? 'online' : 'approval'">
-              {{ item.status }}
-            </BaseBadge>
-          </div>
-          <div class="mono muted" style="font-size: 12px">
-            {{ item.provider_id }} · {{ item.agent_id }}
-          </div>
-          <div class="row card-actions">
-            <BaseButton
-              v-if="item.status !== 'active'"
-              variant="primary"
-              size="sm"
-              :loading="busy"
-              @click="activateBot(item.agent_id)"
-            >
-              <Power :size="13" />
-              Activate
-            </BaseButton>
-            <BaseButton variant="ghost" size="sm" @click="disconnectTarget = item">
-              <Trash2 :size="13" />
-              Disconnect
-            </BaseButton>
-          </div>
-        </BaseCard>
-      </div>
-    </section>
-
-    <!-- Catalog Filter Toolbar -->
-    <div class="row-between toolbar">
-      <div class="chip-row">
-        <button
-          v-for="cat in categories"
-          :key="cat"
-          type="button"
-          class="filter-chip"
-          :class="{ active: activeCategory === cat }"
-          @click="activeCategory = cat"
-        >
-          {{ cat === 'all' ? 'All Providers' : cat }}
-        </button>
-      </div>
-      <div class="search-box">
-        <Search :size="14" class="search-ic" />
-        <BaseInput v-model="search" placeholder="Search integrations..." />
-      </div>
+    <!-- Loading Skeleton -->
+    <div v-if="loading && integrations.length === 0" class="grid-auto">
+      <div class="skeleton" style="height: 132px" />
+      <div class="skeleton" style="height: 132px" />
+      <div class="skeleton" style="height: 132px" />
     </div>
 
-    <!-- Provider Catalog Grid -->
-    <div v-if="loading && presets.length === 0" class="grid-auto">
-      <div class="skeleton" style="height: 150px" />
-      <div class="skeleton" style="height: 150px" />
-      <div class="skeleton" style="height: 150px" />
-    </div>
-
-    <BaseCard v-else-if="filteredPresets.length === 0" padding="lg">
+    <!-- Calm Empty State -->
+    <BaseCard v-else-if="integrations.length === 0" padding="lg">
       <div class="empty-state">
-        <Store :size="26" />
-        <p class="empty-state-title">No matching integrations</p>
-        <p class="muted">Try a different search term or connect a Custom MCP server.</p>
+        <Store :size="28" style="color: var(--accent-primary)" />
+        <p class="empty-state-title">No integrations configured yet</p>
+        <p class="muted">
+          Connect external services or custom MCP servers — each instance provisions one isolated specialist bot.
+        </p>
+        <BaseButton variant="primary" size="sm" style="margin-top: 6px" @click="openAddDrawer">
+          <Plus :size="14" />
+          Add Integration
+        </BaseButton>
       </div>
     </BaseCard>
 
+    <!-- Configured Integrations Grid -->
     <div v-else class="grid-auto">
-      <BaseCard v-for="preset in filteredPresets" :key="preset.provider_id" class="preset-card stack">
+      <BaseCard v-for="item in integrations" :key="item.id" class="connected-card stack">
         <div class="row-between">
-          <strong>{{ preset.name }}</strong>
-          <BaseBadge :tone="preset.trust_zone === 'untrusted_input' ? 'approval' : 'neutral'">
-            {{ preset.category }}
+          <strong>{{ item.display_label }}</strong>
+          <BaseBadge :tone="item.status === 'active' ? 'online' : 'approval'">
+            {{ item.status }}
           </BaseBadge>
         </div>
-        <p class="muted preset-desc">{{ preset.description }}</p>
-        <div class="row-between preset-footer">
-          <span class="mono muted" style="font-size: 11px">{{ preset.auth_method }}</span>
-          <BaseButton variant="secondary" size="sm" @click="openPresetModal(preset)">
-            <Plug :size="13" />
-            {{ connectedCountFor(preset.provider_id) > 0 && preset.multi_instance ? 'Add Instance' : 'Connect' }}
+        <div class="mono muted" style="font-size: 12px">
+          {{ item.provider_id }} · {{ item.agent_id }}
+        </div>
+        <div class="row card-actions">
+          <BaseButton
+            v-if="item.status !== 'active'"
+            variant="primary"
+            size="sm"
+            :loading="busy"
+            @click="activateBot(item.agent_id)"
+          >
+            <Power :size="13" />
+            Activate
+          </BaseButton>
+          <BaseButton variant="ghost" size="sm" @click="disconnectTarget = item">
+            <Trash2 :size="13" />
+            Disconnect
           </BaseButton>
         </div>
       </BaseCard>
     </div>
 
-    <!-- Connect / Provisioning Modal -->
-    <BaseModal
-      :open="connectOpen"
-      :title="activePreset ? `Connect ${activePreset.name}` : 'Connect Custom MCP Server'"
-      @close="connectOpen = false"
-    >
-      <form class="stack" @submit.prevent="connectIntegration">
+    <!-- Add Integration Slide-Over Drawer (Step 1: Browse Catalog -> Step 2: Configure) -->
+    <BaseDrawer :open="addDrawerOpen" :title="drawerTitle" width="540px" @close="closeAddDrawer">
+      <!-- Step 1: Browse Available Providers -->
+      <div v-if="drawerStep === 'browse'" class="stack">
+        <div class="drawer-filter-row">
+          <div class="search-box">
+            <Search :size="14" class="search-ic" />
+            <BaseInput v-model="search" placeholder="Search integrations..." />
+          </div>
+          <BaseSelect v-model="activeCategory" :options="categoryOptions" />
+        </div>
+
+        <!-- Custom MCP Option -->
+        <BaseCard interactive padding="sm" class="custom-mcp-card" @click="selectCustomMcp">
+          <div class="row-between">
+            <div class="row">
+              <Server :size="16" style="color: var(--accent-primary)" />
+              <div>
+                <strong style="font-size: var(--text-sm)">Custom MCP Server</strong>
+                <p class="muted" style="font-size: var(--text-xs)">
+                  Connect any self-hosted HTTP MCP endpoint
+                </p>
+              </div>
+            </div>
+            <BaseButton variant="secondary" size="sm">Configure</BaseButton>
+          </div>
+        </BaseCard>
+
+        <div v-if="filteredPresets.length === 0" class="empty-state">
+          <p class="empty-state-title">No matching providers</p>
+          <p class="muted">Try another search term or connect a Custom MCP Server above.</p>
+        </div>
+
+        <div v-else class="stack">
+          <BaseCard
+            v-for="preset in filteredPresets"
+            :key="preset.provider_id"
+            class="preset-card stack"
+            padding="sm"
+          >
+            <div class="row-between">
+              <div class="row">
+                <strong>{{ preset.name }}</strong>
+                <BaseBadge v-if="connectedCountFor(preset.provider_id) > 0" tone="online">
+                  {{ connectedCountFor(preset.provider_id) }} connected
+                </BaseBadge>
+              </div>
+              <BaseBadge :tone="preset.trust_zone === 'untrusted_input' ? 'approval' : 'neutral'">
+                {{ preset.category }}
+              </BaseBadge>
+            </div>
+            <p class="muted preset-desc">{{ preset.description }}</p>
+            <div class="row-between preset-footer">
+              <span class="mono muted" style="font-size: 11px">
+                {{ preset.auth_method }}{{ preset.optional ? ' · Optional' : '' }}
+              </span>
+              <BaseButton variant="secondary" size="sm" @click="selectPreset(preset)">
+                <Plug :size="13" />
+                {{ connectedCountFor(preset.provider_id) > 0 && preset.multi_instance ? 'Add Instance' : 'Connect' }}
+              </BaseButton>
+            </div>
+          </BaseCard>
+        </div>
+      </div>
+
+      <!-- Step 2: Configure Selected Provider -->
+      <form v-else class="stack" @submit.prevent="connectIntegration">
+        <div>
+          <BaseButton variant="ghost" size="sm" @click="drawerStep = 'browse'">
+            <ArrowLeft :size="14" />
+            All Providers
+          </BaseButton>
+        </div>
+
         <p v-if="activePreset?.setup_hint" class="setup-hint muted">
           {{ activePreset.setup_hint }}
         </p>
@@ -355,6 +487,87 @@ onMounted(() => void loadAll());
           placeholder="http://127.0.0.1:8101/mcp"
           monospace
         />
+
+        <!-- Custom MCP Authorization Section -->
+        <div v-if="!activePreset" class="auth-section stack">
+          <BaseSelect
+            v-model="customAuthType"
+            label="Authorization"
+            :options="customAuthOptions"
+            hint="Credentials are stored encrypted in Vault and injected via ${SECRET} placeholders."
+          />
+
+          <BaseInput
+            v-if="customAuthType === 'bearer'"
+            v-model="customBearerToken"
+            label="Bearer Token"
+            type="password"
+            placeholder="eyJhbGciOi..."
+            monospace
+          />
+
+          <div v-else-if="customAuthType === 'api_key'" class="stack">
+            <BaseInput
+              v-model="customApiKeyHeader"
+              label="Header Name"
+              placeholder="X-API-Key or X-App-Key"
+              monospace
+            />
+            <BaseInput
+              v-model="customApiKeyValue"
+              label="API Key / App Key"
+              type="password"
+              placeholder="sk-..."
+              monospace
+            />
+          </div>
+
+          <div v-else-if="customAuthType === 'basic'" class="grid-2">
+            <BaseInput
+              v-model="customBasicUser"
+              label="Username"
+              placeholder="admin"
+              autocomplete="off"
+            />
+            <BaseInput
+              v-model="customBasicPass"
+              label="Password"
+              type="password"
+              placeholder="••••••••"
+              autocomplete="new-password"
+            />
+          </div>
+
+          <div v-else-if="customAuthType === 'custom_headers'" class="stack">
+            <div v-for="(hdr, idx) in customHeaders" :key="idx" class="custom-hdr-row">
+              <BaseInput v-model="hdr.name" placeholder="Header (e.g. X-App-Key)" monospace />
+              <BaseInput
+                v-model="hdr.value"
+                :type="hdr.secret ? 'password' : 'text'"
+                placeholder="Value"
+                monospace
+              />
+              <label class="hdr-secret-toggle" title="Store value encrypted in Vault">
+                <input v-model="hdr.secret" type="checkbox" />
+                <span>Secret</span>
+              </label>
+              <BaseButton
+                variant="ghost"
+                size="sm"
+                aria-label="Remove header"
+                @click="removeCustomHeaderRow(idx)"
+              >
+                <Trash2 :size="13" />
+              </BaseButton>
+            </div>
+            <div>
+              <BaseButton variant="secondary" size="sm" @click="addCustomHeaderRow">
+                <Plus :size="13" />
+                Add Header
+              </BaseButton>
+            </div>
+          </div>
+        </div>
 
         <BaseInput
           v-for="field in activePreset?.config_fields ?? []"
@@ -376,13 +589,13 @@ onMounted(() => void loadAll());
         />
 
         <div class="row" style="justify-content: flex-end; margin-top: 8px">
-          <BaseButton variant="ghost" size="sm" @click="connectOpen = false">Cancel</BaseButton>
+          <BaseButton variant="ghost" size="sm" @click="closeAddDrawer">Cancel</BaseButton>
           <BaseButton variant="primary" size="sm" type="submit" :loading="busy">
             Provision Specialist
           </BaseButton>
         </div>
       </form>
-    </BaseModal>
+    </BaseDrawer>
 
     <!-- Destructive Disconnect Confirmation Modal -->
     <BaseModal
@@ -413,18 +626,15 @@ onMounted(() => void loadAll());
   max-width: var(--page-max-width);
   margin: 0 auto;
 }
-.section-label {
-  font-size: var(--text-sm);
-  color: var(--text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-}
-.toolbar {
-  flex-wrap: wrap;
+.drawer-filter-row {
+  display: grid;
+  grid-template-columns: 1fr 160px;
+  gap: var(--space-2);
+  align-items: center;
 }
 .search-box {
   position: relative;
-  min-width: 240px;
+  width: 100%;
 }
 .search-ic {
   position: absolute;
@@ -440,6 +650,7 @@ onMounted(() => void loadAll());
 }
 .preset-desc {
   flex: 1;
+  font-size: var(--text-xs);
   line-height: 1.45;
 }
 .preset-footer,
@@ -454,5 +665,24 @@ onMounted(() => void loadAll());
   border: 1px solid var(--border-subtle);
   font-size: var(--text-xs);
   line-height: 1.45;
+}
+.auth-section {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--border-subtle);
+}
+.custom-hdr-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto auto;
+  gap: var(--space-2);
+  align-items: center;
+}
+.hdr-secret-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
 }
 </style>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { Moon, Sun } from 'lucide-vue-next';
+import { AlertCircle, Moon, Shield, Sun } from 'lucide-vue-next';
 import BaseButton from '@/components/base/BaseButton.vue';
 import BaseCard from '@/components/base/BaseCard.vue';
 import BaseInput from '@/components/base/BaseInput.vue';
@@ -58,15 +58,34 @@ async function submit() {
 
     <BaseCard padding="lg" class="login-card">
       <form class="stack" @submit.prevent="submit">
-        <div>
-          <h1 class="login-title">Alberto v2</h1>
-          <p class="muted">Household Personal AI Butler</p>
+        <div class="login-brand">
+          <div class="brand-mark" aria-hidden="true">
+            <Shield :size="18" />
+          </div>
+          <div>
+            <h1 class="login-title editorial-title">Alberto v2</h1>
+            <p class="muted">Household Personal AI Butler</p>
+          </div>
         </div>
 
-        <BaseInput v-model="username" label="Username" placeholder="owner" />
-        <BaseInput v-model="password" label="Password" type="password" placeholder="••••••••" />
+        <BaseInput
+          v-model="username"
+          label="Username"
+          placeholder="owner"
+          autocomplete="username"
+        />
+        <BaseInput
+          v-model="password"
+          label="Password"
+          type="password"
+          placeholder="••••••••"
+          autocomplete="current-password"
+        />
 
-        <p v-if="error" class="login-error" role="alert">{{ error }}</p>
+        <div v-if="error" class="login-error" role="alert">
+          <AlertCircle :size="14" class="error-icon" />
+          <span>{{ error }}</span>
+        </div>
 
         <BaseButton type="submit" variant="primary" :loading="loading">
           Sign In
@@ -92,12 +111,40 @@ async function submit() {
 }
 .login-card {
   width: min(360px, 100%);
+  box-shadow: var(--shadow-md);
+}
+.login-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-1);
+}
+.brand-mark {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-md);
+  background: var(--accent-soft);
+  color: var(--accent-primary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 .login-title {
   font-size: var(--text-xl);
 }
 .login-error {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--status-danger);
+  background: color-mix(in srgb, var(--status-danger) 10%, transparent);
   color: var(--status-danger);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
+}
+.error-icon {
+  flex-shrink: 0;
 }
 </style>

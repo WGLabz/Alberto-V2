@@ -1,15 +1,29 @@
 import { defineStore } from 'pinia';
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 
 const THEME_KEY = 'alberto_theme';
 const SIDEBAR_KEY = 'alberto_sidebar_expanded';
+
+export interface ToastItem {
+  id: number;
+  message: string;
+  tone: 'info' | 'danger' | 'success';
+}
 
 export const useUiStore = defineStore('ui', () => {
   const savedTheme = localStorage.getItem(THEME_KEY);
   const theme = ref<'dark' | 'light'>(savedTheme === 'light' ? 'light' : 'dark');
   const sidebarExpanded = ref<boolean>(localStorage.getItem(SIDEBAR_KEY) === 'true');
-  const toastMessage = ref<string | null>(null);
-  const toastTone = ref<'info' | 'danger' | 'success'>('info');
+  const toasts = ref<ToastItem[]>([]);
+  let nextToastId = 1;
+
+  // Backward-compatible computed getters for legacy consumers/tests
+  const toastMessage = computed<string | null>(
+    () => toasts.value[toasts.value.length - 1]?.message ?? null,
+  );
+  const toastTone = computed<'info' | 'danger' | 'success'>(
+    () => toasts.value[toasts.value.length - 1]?.tone ?? 'info',
+  );
 
   function applyTheme(next: 'dark' | 'light') {
     theme.value = next;
@@ -26,14 +40,16 @@ export const useUiStore = defineStore('ui', () => {
     localStorage.setItem(SIDEBAR_KEY, String(sidebarExpanded.value));
   }
 
-  let toastTimer: ReturnType<typeof setTimeout> | null = null;
+  function dismissToast(id: number) {
+    toasts.value = toasts.value.filter((t) => t.id !== id);
+  }
+
   function showToast(msg: string, tone: 'info' | 'danger' | 'success' = 'info') {
-    toastMessage.value = msg;
-    toastTone.value = tone;
-    if (toastTimer) clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => {
-      toastMessage.value = null;
-    }, 3500);
+    const id = nextToastId++;
+    toasts.value = [...toasts.value.slice(-2), { id, message: msg, tone }];
+    setTimeout(() => {
+      dismissToast(id);
+    }, 4000);
   }
 
   // Initialize DOM attribute immediately
@@ -42,11 +58,13 @@ export const useUiStore = defineStore('ui', () => {
   return {
     theme,
     sidebarExpanded,
+    toasts,
     toastMessage,
     toastTone,
     applyTheme,
     toggleTheme,
     toggleSidebar,
     showToast,
+    dismissToast,
   };
 });
