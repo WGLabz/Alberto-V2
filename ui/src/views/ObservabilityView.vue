@@ -1,0 +1,287 @@
+<script setup lang="ts">
+import { computed, onMounted, ref } from 'vue';
+import { Activity, RefreshCw, Search } from 'lucide-vue-next';
+import BaseBadge from '@/components/base/BaseBadge.vue';
+import BaseButton from '@/components/base/BaseButton.vue';
+import BaseCard from '@/components/base/BaseCard.vue';
+import BaseDrawer from '@/components/base/BaseDrawer.vue';
+import BaseInput from '@/components/base/BaseInput.vue';
+import { useApi } from '@/composables/useApi';
+import { useVillageWs } from '@/composables/useVillageWs';
+import { useUiStore } from '@/stores/ui';
+
+interface UnifiedEvent {
+  id: string;
+  type: string;
+  summary: string;
+  ts: string;
+  source: 'live' | 'audit';
+  raw: Record<string, unknown>;
+}
+
+const { request } = useApi();
+const ws = useVillageWs();
+const ui = useUiStore();
+
+const auditRows = ref<UnifiedEvent[]>([]);
+const loading = ref(true);
+const search = ref('');
+const category = ref<'all' | 'mesh' | 'memory' | 'approval' | 'error'>('all');
+const selectedEvent = ref<UnifiedEvent | null>(null);
+
+const onlineAgents = computed(
+  () => ws.agents.value.filter((a) => a.status === 'online' || a.status === 'working').length,
+);
+const sleepingAgents = computed(
+  () => ws.agents.value.filter((a) => a.status === 'sleeping' || a.status === 'offline').length,
+);
+
+const allEvents = computed<UnifiedEvent[]>(() => {
+  const live: UnifiedEvent[] = ws.events.value.map((ev) => ({
+    id: `ws-${ev.event_id}`,
+    type: ev.type,
+    summary: String(ev.data.summary ?? ev.data.agent_id ?? ev.data.tool_name ?? ev.type),
+    ts: ev.ts,
+    source: 'live',
+    raw: ev as unknown as Record<string, unknown>,
+  }));
+  const seen = new Set(live.map((e) => e.id));
+  return [...live, ...auditRows.value.filter((a) => !seen.has(a.id))];
+});
+
+const filteredEvents = computed(() => {
+  const q = search.value.trim().toLowerCase();
+  return allEvents.value.filter((ev) => {
+    if (category.value === 'mesh' && !ev.type.includes('mesh') && !ev.type.includes('agent')) return false;
+    if (category.value === 'memory' && !ev.type.includes('memory')) return false;
+    if (category.value === 'approval' && !ev.type.includes('approval')) return false;
+    if (category.value === 'error' && !ev.type.includes('fail') && !ev.type.includes('error') && !ev.type.includes('alert')) {
+      return false;
+    }
+    if (!q) return true;
+    return ev.type.toLowerCase().includes(q) || ev.summary.toLowerCase().includes(q);
+  });
+});
+
+function badgeTone(type: string): 'online' | 'working' | 'approval' | 'danger' | 'neutral' {
+  if (type.includes('fail') || type.includes('error') || type.includes('alert')) return 'danger';
+  if (type.includes('approval')) return 'approval';
+  if (type.includes('mesh') || type.includes('working')) return 'working';
+  if (type.includes('online') || type.includes('completed')) return 'online';
+  return 'neutral';
+}
+
+async function loadAudit() {
+  loading.value = true;
+  try {
+    const boot = await request<{
+      delta_events: Array<{ id: number; event_type?: string; summary?: string; created_at?: string } & Record<string, unknown>>;
+    }>('/api/v1/bootstrap');
+    auditRows.value = (boot.delta_events ?? [])
+      .slice(-60)
+      .reverse()
+      .map((row) => ({
+        id: `audit-${row.id}`,
+        type: row.event_type || 'event',
+        summary: row.summary || row.event_type || 'Activity recorded',
+        ts: row.created_at || '',
+        source: 'audit',
+        raw: row,
+      }));
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    loading.value = false;
+  }
+}
+
+onMounted(() => void loadAudit());
+</script>
+
+<template>
+  <div class="obs-page stack">
+    <div class="page-header">
+      <div>
+        <h1 class="page-header-title">Observability</h1>
+        <p class="page-header-sub">
+          Live mesh telemetry, agent health, and audit log inspector.
+        </p>
+      </div>
+      <BaseButton size="sm" :loading="loading" @click="loadAudit">
+        <RefreshCw :size="14" />
+        Refresh
+      </BaseButton>
+    </div>
+
+    <!-- Health Summary Strip -->
+    <div class="stats-grid">
+      <BaseCard padding="md">
+        <span class="muted">Mesh Hub</span>
+        <div class="stat-val row" style="margin-top: 4px">
+          <BaseBadge :tone="ws.connected.value ? 'online' : 'offline'">
+            {{ ws.connected.value ? 'Connected' : 'Reconnecting' }}
+          </BaseBadge>
+        </div>
+      </BaseCard>
+      <BaseCard padding="md">
+        <span class="muted">Awake Agents</span>
+        <div class="stat-num">{{ onlineAgents }}</div>
+      </BaseCard>
+      <BaseCard padding="md">
+        <span class="muted">Sleeping Agents</span>
+        <div class="stat-num">{{ sleepingAgents }}</div>
+      </BaseCard>
+      <BaseCard padding="md">
+        <span class="muted">Captured Events</span>
+        <div class="stat-num">{{ allEvents.length }}</div>
+      </BaseCard>
+    </div>
+
+    <!-- Filter Toolbar -->
+    <div class="row-between toolbar">
+      <div class="chip-row">
+        <button
+          v-for="cat in [
+            { id: 'all', label: 'All Events' },
+            { id: 'mesh', label: 'Mesh & Agents' },
+            { id: 'memory', label: 'Memory' },
+            { id: 'approval', label: 'Approvals' },
+            { id: 'error', label: 'Alerts & Errors' },
+          ]"
+          :key="cat.id"
+          type="button"
+          class="filter-chip"
+          :class="{ active: category === cat.id }"
+          @click="category = cat.id as typeof category"
+        >
+          {{ cat.label }}
+        </button>
+      </div>
+      <div class="search-box">
+        <Search :size="14" class="search-ic" />
+        <BaseInput v-model="search" placeholder="Filter events..." />
+      </div>
+    </div>
+
+    <!-- Event Stream Table -->
+    <BaseCard padding="sm" class="log-card">
+      <div v-if="filteredEvents.length === 0" class="empty-state">
+        <Activity :size="24" />
+        <p class="empty-state-title">No matching events</p>
+        <p class="muted">Adjust your filters or wait for live activity from the Mesh Hub.</p>
+      </div>
+      <div v-else class="log-list">
+        <button
+          v-for="ev in filteredEvents"
+          :key="ev.id"
+          type="button"
+          class="log-row"
+          @click="selectedEvent = ev"
+        >
+          <BaseBadge :tone="badgeTone(ev.type)">{{ ev.type }}</BaseBadge>
+          <span class="log-summary">{{ ev.summary }}</span>
+          <span class="mono muted log-ts">{{ ev.ts ? new Date(ev.ts).toLocaleTimeString() : '—' }}</span>
+        </button>
+      </div>
+    </BaseCard>
+
+    <BaseDrawer
+      :open="Boolean(selectedEvent)"
+      :title="selectedEvent?.type || 'Event Details'"
+      @close="selectedEvent = null"
+    >
+      <div v-if="selectedEvent" class="stack">
+        <div class="row-between">
+          <BaseBadge :tone="badgeTone(selectedEvent.type)">{{ selectedEvent.source }}</BaseBadge>
+          <span class="mono muted">{{ selectedEvent.ts }}</span>
+        </div>
+        <p>{{ selectedEvent.summary }}</p>
+        <pre class="json-block mono">{{ JSON.stringify(selectedEvent.raw, null, 2) }}</pre>
+      </div>
+    </BaseDrawer>
+  </div>
+</template>
+
+<style scoped>
+.obs-page {
+  width: 100%;
+  max-width: var(--page-max-width);
+  margin: 0 auto;
+}
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+.stat-num {
+  font-family: var(--font-serif);
+  font-size: var(--text-xl);
+  font-weight: 500;
+  margin-top: 4px;
+}
+.toolbar {
+  flex-wrap: wrap;
+}
+.search-box {
+  position: relative;
+  min-width: 220px;
+}
+.search-ic {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+.log-list {
+  display: flex;
+  flex-direction: column;
+}
+.log-row {
+  width: 100%;
+  text-align: left;
+  display: grid;
+  grid-template-columns: 180px 1fr auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: none;
+  border-bottom: 1px solid var(--border-subtle);
+  background: transparent;
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+.log-row:last-child {
+  border-bottom: none;
+}
+.log-row:hover {
+  background: var(--bg-elevated);
+}
+.log-summary {
+  font-size: var(--text-sm);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.log-ts {
+  font-size: var(--text-xs);
+}
+.json-block {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  font-size: var(--text-xs);
+  overflow-x: auto;
+  margin: 0;
+}
+@media (max-width: 800px) {
+  .stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .log-row {
+    grid-template-columns: 1fr auto;
+  }
+}
+</style>

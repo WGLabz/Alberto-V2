@@ -37,13 +37,25 @@ const router = createRouter({
       path: '/approvals',
       name: 'approvals',
       component: () => import('@/views/ApprovalsView.vue'),
-      meta: { title: 'Approvals & Schedules' },
+      meta: { title: 'Approvals' },
+    },
+    {
+      path: '/schedules',
+      name: 'schedules',
+      component: () => import('@/views/SchedulesView.vue'),
+      meta: { title: 'Schedules' },
+    },
+    {
+      path: '/observability',
+      name: 'observability',
+      component: () => import('@/views/ObservabilityView.vue'),
+      meta: { title: 'Observability' },
     },
     {
       path: '/memory',
       name: 'memory',
       component: () => import('@/views/MemoryView.vue'),
-      meta: { title: 'Memory & Prompts' },
+      meta: { title: 'Memory Vault' },
     },
     {
       path: '/helpers',

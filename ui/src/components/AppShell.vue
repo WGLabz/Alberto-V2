@@ -2,8 +2,10 @@
 import { computed, ref } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import {
+  Activity,
   Brain,
   CheckSquare,
+  Clock,
   LogOut,
   Map,
   Menu,
@@ -16,6 +18,7 @@ import {
 } from 'lucide-vue-next';
 import BaseBadge from './base/BaseBadge.vue';
 import BaseButton from './base/BaseButton.vue';
+import NotificationCenter from './NotificationCenter.vue';
 import QrPairModal from './QrPairModal.vue';
 import { useApi } from '@/composables/useApi';
 import { useAuthStore } from '@/stores/auth';
@@ -35,9 +38,11 @@ const qrOpen = ref(false);
 
 const allNavItems = [
   { name: 'village', path: '/', label: 'HQ & Village', icon: Map, hideForChild: false },
-  { name: 'marketplace', path: '/marketplace', label: 'Marketplace', icon: Store, hideForChild: false },
   { name: 'approvals', path: '/approvals', label: 'Approvals', icon: CheckSquare, hideForChild: true },
+  { name: 'schedules', path: '/schedules', label: 'Schedules', icon: Clock, hideForChild: false },
+  { name: 'observability', path: '/observability', label: 'Observability', icon: Activity, hideForChild: false },
   { name: 'memory', path: '/memory', label: 'Memory', icon: Brain, hideForChild: false },
+  { name: 'marketplace', path: '/marketplace', label: 'Marketplace', icon: Store, hideForChild: false },
   { name: 'helpers', path: '/helpers', label: 'Tool Shed', icon: Wrench, hideForChild: false },
 ];
 const navItems = computed(() =>
@@ -74,7 +79,7 @@ async function handleLogout() {
         >
           <Menu :size="18" />
         </BaseButton>
-        <strong class="view-title">{{ viewTitle }}</strong>
+        <strong class="view-title editorial-title">{{ viewTitle }}</strong>
       </div>
 
       <div class="row">
@@ -89,6 +94,8 @@ async function handleLogout() {
         <RouterLink v-if="!auth.isChild && (pendingApprovalCount ?? 0) > 0" to="/approvals">
           <BaseBadge tone="approval">{{ pendingApprovalCount }} HITL</BaseBadge>
         </RouterLink>
+
+        <NotificationCenter v-if="!auth.isChild" :pending-approval-count="pendingApprovalCount" />
 
         <BaseButton
           variant="ghost"
@@ -133,6 +140,13 @@ async function handleLogout() {
       >
         <component :is="item.icon" :size="20" class="nav-icon" />
         <span v-if="ui.sidebarExpanded" class="nav-label">{{ item.label }}</span>
+        <span
+          v-if="item.name === 'approvals' && (pendingApprovalCount ?? 0) > 0"
+          class="nav-badge"
+          :class="{ compact: !ui.sidebarExpanded }"
+        >
+          {{ pendingApprovalCount }}
+        </span>
       </RouterLink>
 
       <RouterLink
@@ -160,7 +174,7 @@ async function handleLogout() {
 
 <style scoped>
 .view-title {
-  font-size: var(--text-base);
+  font-size: var(--text-lg);
 }
 .nav-item {
   display: flex;
@@ -177,8 +191,32 @@ async function handleLogout() {
   color: var(--text-primary);
 }
 .nav-item.active {
-  background: var(--bg-elevated);
+  background: var(--accent-soft);
   color: var(--accent-primary);
+}
+.nav-badge {
+  margin-left: auto;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-sm);
+  background: var(--status-approval);
+  color: #1a1408;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.nav-badge.compact {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  margin-left: 0;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  font-size: 9px;
 }
 .nav-item-bottom {
   margin-top: auto;
