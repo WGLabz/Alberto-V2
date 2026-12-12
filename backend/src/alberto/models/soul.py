@@ -51,6 +51,7 @@ class SoulTraits(BaseModel):
     home_style: HomeStyle = "cyber_townhouse"
     accessory: AccessoryStyle = "none"
     favorite_venues: list[str] = Field(default_factory=lambda: ["bistro", "bookshop", "bench"])
+    routine: dict[str, str] = Field(default_factory=dict)
     idle_quips: list[str] = Field(default_factory=list)
 
     @field_validator("accent_color", mode="before")

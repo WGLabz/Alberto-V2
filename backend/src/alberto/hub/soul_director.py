@@ -51,7 +51,9 @@ _SOUL_DIRECTOR_SYSTEM_PROMPT = (
     '"target_venue":"bistro|bakery|bookshop|cinema|playground|pool|bench|office_lounge|night_market|arcade|zoo|home|owner_house|scout_town|town_planning_office",'
     '"bubble":"short in-character thought or banter line under 65 chars","social_with":"optional agent_id or null",'
     '"stay_sec":45}]}\n'
-    "Pick 2 to 4 agents per tick. Match their chronotype, favorite_venues, and personality. "
+    "Pick 2 to 4 agents per tick. Match their chronotype, favorite_venues, routine, and personality. "
+    "When an agent has a `routine` venue for the current phase (dawn/day/dusk/night), follow it ~75% of the time "
+    "and add subtle ~25% spontaneity (e.g., visiting another favorite venue or socializing). "
     "Occasionally pair 2 agents at the same venue (bistro, night_market, arcade, zoo, or bookshop) with "
     "social_with pointing to each other and a witty 2-line cosmetic banter exchange in their bubbles. "
     "Keep bubbles grounded and concise. Never include markdown fences or extra text."
@@ -317,6 +319,7 @@ class SoulDirector:
         if not agents:
             return []
 
+        phase, season = _compute_city_phase_label()
         valid_ids: set[str] = set()
         resident_ids: set[str] = set()
         profile_lines: list[str] = []
@@ -332,11 +335,13 @@ class SoulDirector:
                 doc = read_bot_soul(aid, settings=self._settings)
                 t = doc.traits
                 venues = ",".join(t.favorite_venues[:4])
+                routine_venue = t.routine.get(phase, "")
+                routine_str = f", routine({phase})={routine_venue}" if routine_venue else ""
                 persona_hint = (doc.body.splitlines()[0] if doc.body else "").strip()[:70]
                 profile_lines.append(
                     f"- {aid} ({row.get('name', aid)}): archetype={t.archetype}, "
                     f"chronotype={t.chronotype}, sociability={t.sociability:.2f}, "
-                    f"fav=[{venues}], note={persona_hint}"
+                    f"fav=[{venues}]{routine_str}, note={persona_hint}"
                 )
             except Exception:
                 profile_lines.append(f"- {aid} ({row.get('name', aid)}): archetype=citizen")

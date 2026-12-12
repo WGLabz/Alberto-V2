@@ -124,8 +124,18 @@ class SoulPlannerService:
             for p in registry.get("places", [])
             if p.get("visit_allowed")
         ]
+        allowed_ids = ", ".join(registry.get("visitable_venue_ids", []))
         return (
             f"{base_prompt.strip()}\n\n"
+            "## Strict City Infrastructure Constraints\n"
+            f"- Allowed `favorite_venues` IDs ONLY: [{allowed_ids}]\n"
+            "- Allowed `chronotype`: early_bird | day_walker | night_owl\n"
+            "- Allowed `commute_mode`: walk | bike | scooter | car\n"
+            "- Allowed `home_style`: cyber_townhouse | neon_loft | archivist_cottage | minimal_pod\n"
+            "- Allowed `accessory`: none | monocle | visor | shades | glasses | headphones | antenna\n"
+            "- Include a `routine` map for non-working hours with keys `dawn`, `day`, `dusk`, `night` "
+            "(each mapped to ONE valid venue ID from the allowed list above).\n"
+            "- NEVER invent venues, streets, or landmarks outside the Official Town Registry below.\n\n"
             "## Official Town Registry (Visitable Venues)\n"
             + "\n".join(compact_places)
         )
@@ -151,10 +161,15 @@ class SoulPlannerService:
                 )
             else:
                 user_prompt = (
-                    f"Draft a complete `soul.md` for character '{target_name}' (type: {target_kind}).\n"
+                    f"Draft an exhaustive, deeply detailed `soul.md` for character '{target_name}' "
+                    f"(type: {target_kind}).\n"
                     f"Context / role: {context or 'Active citizen of Alberto Cyber City.'}\n"
                     "Return ONLY the raw `soul.md` starting with `---` YAML frontmatter "
-                    "and using ONLY valid venue IDs from the Official Town Registry."
+                    "(including `routine: {dawn, day, dusk, night}`) and using ONLY valid venue IDs "
+                    "from the Official Town Registry. Include rich backstory, domain philosophy, "
+                    "5+ signature phrases, nuanced demeanor under pressure, vivid dawn/day/dusk/night "
+                    "city life across real Town Registry venues, memorable quirks, and social dynamics "
+                    "with other residents."
                 )
             raw = await self._invoke_llm(sys_prompt, user_prompt)
             cleaned = raw.strip()
