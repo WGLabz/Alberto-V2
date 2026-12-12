@@ -24,7 +24,7 @@ withDefaults(
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow-sm);
+  box-shadow: var(--highlight-top), var(--shadow-sm);
 }
 .base-card.elevated {
   background: var(--bg-elevated);

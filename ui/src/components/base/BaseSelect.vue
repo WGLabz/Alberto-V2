@@ -48,14 +48,17 @@ const emit = defineEmits<{ (e: 'update:modelValue', value: string): void }>();
 }
 .field-select {
   width: 100%;
-  padding: var(--space-2) var(--space-3);
+  padding: 7px 32px 7px var(--space-3);
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
-  background: var(--bg-canvas);
+  background-color: var(--bg-input);
   color: var(--text-primary);
   font-size: var(--text-sm);
   cursor: pointer;
   transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+.field-select:hover:not(:disabled):not(:focus) {
+  border-color: var(--border-strong);
 }
 .field-select:focus {
   outline: none;

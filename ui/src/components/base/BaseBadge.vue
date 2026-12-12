@@ -1,17 +1,26 @@
 <script setup lang="ts">
-withDefaults(
+import { computed } from 'vue';
+
+const props = withDefaults(
   defineProps<{
     tone?: 'online' | 'working' | 'approval' | 'offline' | 'danger' | 'neutral';
+    dot?: boolean;
   }>(),
   {
     tone: 'neutral',
+    dot: undefined,
   },
 );
+
+const showDot = computed(() => {
+  if (props.dot !== undefined) return props.dot;
+  return props.tone === 'online' || props.tone === 'working' || props.tone === 'approval' || props.tone === 'danger';
+});
 </script>
 
 <template>
-  <span class="base-badge" :class="`tone-${tone}`">
-    <span class="dot" aria-hidden="true" />
+  <span class="base-badge tabular" :class="`tone-${tone}`">
+    <span v-if="showDot" class="dot" aria-hidden="true" />
     <slot />
   </span>
 </template>

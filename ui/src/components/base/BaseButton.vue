@@ -67,6 +67,7 @@ withDefaults(
 .v-primary {
   background: var(--accent-primary);
   color: var(--text-on-accent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), var(--shadow-sm);
 }
 .v-primary:hover:not(:disabled) {
   background: var(--accent-primary-hover);
@@ -75,21 +76,24 @@ withDefaults(
   background: var(--bg-elevated);
   border-color: var(--border-subtle);
   color: var(--text-primary);
+  box-shadow: var(--highlight-top), var(--shadow-sm);
 }
 .v-secondary:hover:not(:disabled) {
-  border-color: var(--accent-primary);
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
 }
 .v-ghost {
   background: transparent;
   color: var(--text-secondary);
 }
 .v-ghost:hover:not(:disabled) {
-  background: var(--bg-elevated);
+  background: var(--bg-hover);
   color: var(--text-primary);
 }
 .v-danger {
   background: var(--status-danger);
   color: var(--text-on-accent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), var(--shadow-sm);
 }
 .v-danger:hover:not(:disabled) {
   opacity: 0.9;

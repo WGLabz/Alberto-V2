@@ -1,17 +1,20 @@
-/* Alberto v2 Canonical Design Tokens — Warm & Organic (Dark Espresso Default + Light Paper Parity) */
+/* Alberto v2 Canonical Design Tokens — Sleek Espresso (Dark Default + Light Paper Parity) */
 /* Spec: docs/architecture/ui-ux-design-system.md */
 
 :root,
 [data-theme="dark"] {
-  --bg-canvas: #161412;
-  --bg-surface: #1E1B18;
-  --bg-elevated: #282420;
-  --border-subtle: #36312C;
-  --border-strong: #49423B;
+  --bg-canvas: #141210;
+  --bg-surface: #1B1917;
+  --bg-elevated: #24211E;
+  --bg-input: rgba(0, 0, 0, 0.24);
+  --bg-hover: rgba(255, 248, 240, 0.04);
+  --border-subtle: rgba(255, 245, 235, 0.08);
+  --border-strong: rgba(255, 245, 235, 0.16);
+  --highlight-top: inset 0 1px 0 rgba(255, 255, 255, 0.04);
   --text-primary: #F2EDE7;
-  --text-secondary: #A49B91;
+  --text-secondary: #9E968E;
   --accent-primary: #D97757;
-  --accent-primary-hover: #E38A6C;
+  --accent-primary-hover: #E4896B;
   --accent-soft: rgba(217, 119, 87, 0.14);
   --status-online: #5FA878;
   --status-working: #6BA4D9;
@@ -21,23 +24,28 @@
   --text-on-accent: #FFFFFF;
   --text-on-approval: #1A1408;
 
-  --shadow-sm: 0 1px 2px rgba(10, 8, 6, 0.32);
-  --shadow-md: 0 8px 24px rgba(10, 8, 6, 0.44);
-  --scrim-bg: rgba(12, 10, 8, 0.66);
-  --hud-glass: rgba(30, 27, 24, 0.78);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.36);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.48);
+  --scrim-bg: rgba(10, 8, 6, 0.68);
+  --hud-glass: rgba(22, 20, 18, 0.78);
+  --topbar-glass: rgba(27, 25, 23, 0.86);
+  color-scheme: dark;
 }
 
 [data-theme="light"] {
-  --bg-canvas: #FAF8F5;
+  --bg-canvas: #F8F6F3;
   --bg-surface: #FFFFFF;
-  --bg-elevated: #F3EFEA;
-  --border-subtle: #E6DFD6;
-  --border-strong: #D4C9BC;
-  --text-primary: #231F1D;
-  --text-secondary: #6E655D;
+  --bg-elevated: #F2EFEA;
+  --bg-input: #FAF8F5;
+  --bg-hover: rgba(35, 31, 29, 0.035);
+  --border-subtle: rgba(35, 31, 29, 0.09);
+  --border-strong: rgba(35, 31, 29, 0.18);
+  --highlight-top: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  --text-primary: #1F1C1A;
+  --text-secondary: #6B635B;
   --accent-primary: #C45B38;
   --accent-primary-hover: #A8492A;
-  --accent-soft: rgba(196, 91, 56, 0.11);
+  --accent-soft: rgba(196, 91, 56, 0.1);
   --status-online: #2F7A4D;
   --status-working: #2B6CB0;
   --status-approval: #C27803;
@@ -46,24 +54,26 @@
   --text-on-accent: #FFFFFF;
   --text-on-approval: #1A1408;
 
-  --shadow-sm: 0 1px 3px rgba(35, 31, 29, 0.06);
-  --shadow-md: 0 10px 28px rgba(35, 31, 29, 0.11);
+  --shadow-sm: 0 1px 2px rgba(35, 31, 29, 0.06);
+  --shadow-md: 0 8px 24px rgba(35, 31, 29, 0.1);
   --scrim-bg: rgba(35, 31, 29, 0.36);
-  --hud-glass: rgba(255, 255, 255, 0.82);
+  --hud-glass: rgba(255, 255, 255, 0.86);
+  --topbar-glass: rgba(255, 255, 255, 0.88);
+  color-scheme: light;
 }
 
 :root {
-  /* Typography */
-  --font-serif: 'Newsreader', Georgia, 'Times New Roman', serif;
+  /* Typography — Clean Modern Sans + Monospace */
   --font-sans: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-serif: var(--font-sans);
   --font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, monospace;
 
-  --text-xs: 0.75rem;
-  --text-sm: 0.875rem;
-  --text-base: 0.9375rem;
-  --text-lg: 1.125rem;
-  --text-xl: 1.375rem;
-  --text-2xl: 1.75rem;
+  --text-xs: 0.75rem;      /* 12px */
+  --text-sm: 0.8125rem;    /* 13px */
+  --text-base: 0.875rem;   /* 14px */
+  --text-lg: 1rem;         /* 16px */
+  --text-xl: 1.25rem;      /* 20px */
+  --text-2xl: 1.5rem;      /* 24px */
 
   /* 4px Spacing Scale */
   --space-1: 4px;
@@ -92,9 +102,17 @@
   --z-modal: 60;
   --z-toast: 80;
 
+  /* Compatibility aliases for views referencing shorthand tokens */
+  --border: var(--border-subtle);
+  --text: var(--text-primary);
+  --text-muted: var(--text-secondary);
+  --surface: var(--bg-surface);
+  --accent: var(--accent-primary);
+
   /* Compact Shell Dimensions */
   --topbar-height: 48px;
   --sidebar-collapsed: 56px;
   --sidebar-expanded: 220px;
   --page-max-width: 100%;
+  --page-max-width-narrow: 980px;
 }
