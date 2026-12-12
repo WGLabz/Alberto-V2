@@ -31,6 +31,10 @@ function accentColorFor(slot: BuildingSlot): number {
       return 0x38bdf8;
     case 'memory':
       return 0x2ea043;
+    case 'scout': {
+      const scoutPalette = [0xf59e0b, 0x14b8a6, 0x10b981, 0x38bdf8, 0xf97316, 0x84cc16];
+      return scoutPalette[hashString(slot.id) % scoutPalette.length];
+    }
     case 'minion': {
       // Distinct per-minion accent colors across Minion Township!
       const minionPalette = [0xa855f7, 0x06b6d4, 0xf59e0b, 0x10b981, 0xf43f5e, 0x6366f1];
@@ -147,7 +151,7 @@ export function createAgentHome(
 
   // Soft warm ground light spill decal (visible ONLY when awake — zero PointLights!)
   const spillSize =
-    slot.kind === 'master' ? 5.6 : slot.kind === 'minion' ? 2.7 : slot.kind === 'helper' ? 2.0 : 3.8;
+    slot.kind === 'master' ? 5.6 : slot.kind === 'minion' ? 2.7 : slot.kind === 'scout' ? 2.45 : slot.kind === 'helper' ? 2.0 : 3.8;
   const spillGeo = new THREE.PlaneGeometry(spillSize, spillSize);
   const spillMat = new THREE.MeshBasicMaterial({
     map: getRadialGlowTexture('rgba(255, 209, 102, 0.58)'),

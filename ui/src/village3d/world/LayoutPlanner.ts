@@ -153,6 +153,10 @@ export function isInsideBistro(p: Pick<Vec3Tuple, 'x' | 'z'>): boolean {
 export const MINION_GATE_X = -20.0;
 export const MINION_AVE_Z = 28.5;
 export const MINION_AVE2_Z = 35.0;
+export const SCOUT_GATE_X = 171.0;
+export const SCOUT_AVE_Z = 14.0;
+export const SCOUT_BLOCK_PITCH = 13.5;
+export const SCOUT_BLOCK_CAPACITY = 12;
 export const BOT_GATE_X = 56.0;
 export const BOT_AVE_Z = 26.5;
 export const BOT_AVE2_Z = 34.5;
@@ -169,8 +173,17 @@ function botAveZFor(z: number): number {
   return (localZ >= 8.5 ? BOT_AVE2_Z : BOT_AVE_Z) + block * 15.5;
 }
 
+function isInScoutTown(p: Pick<Vec3Tuple, 'x' | 'z'>): boolean {
+  return p.x >= 152.0 && p.x <= 192.0 && p.z >= 7.0;
+}
+
+function scoutAveZFor(z: number): number {
+  const block = Math.max(0, Math.min(3, Math.floor((z - 8.5) / SCOUT_BLOCK_PITCH)));
+  return SCOUT_AVE_Z + block * SCOUT_BLOCK_PITCH;
+}
+
 function southColonyFor(p: Pick<Vec3Tuple, 'x' | 'z'>): 'minion' | 'bot' | null {
-  if (p.z < 20.0) return null;
+  if (p.z < 20.0 || isInScoutTown(p)) return null;
   return p.x >= 20.0 ? 'bot' : 'minion';
 }
 
@@ -240,8 +253,38 @@ export function buildRoadRoute(
 
   const fromNorth = cur.z <= -6.8;
   const toNorth = to.z <= -6.8;
+  const fromScoutTown = isInScoutTown(cur);
+  const toScoutTown = isInScoutTown(to);
   const fromSouthColony = southColonyFor(cur);
   const toSouthColony = southColonyFor(to);
+
+  // 1b. Both inside Scout Town -> local Scout avenue & Scout Gate spine
+  if (fromScoutTown && toScoutTown) {
+    const startAve = scoutAveZFor(cur.z);
+    const endAve = scoutAveZFor(to.z);
+    if (startAve === endAve) {
+      if (Math.abs(cur.x - to.x) > 0.4) {
+        push(cur.x, 0, startAve);
+        push(to.x, 0, startAve);
+      }
+    } else {
+      push(cur.x, 0, startAve);
+      push(SCOUT_GATE_X, 0, startAve);
+      push(SCOUT_GATE_X, 0, endAve);
+      push(to.x, 0, endAve);
+    }
+    push(to.x, to.y, to.z);
+    return raw;
+  }
+
+  // 1c. Leaving Scout Town -> local Scout avenue -> Scout Gate Road -> Main Boulevard
+  if (fromScoutTown) {
+    const startAve = scoutAveZFor(cur.z);
+    push(cur.x, 0, startAve);
+    push(SCOUT_GATE_X, 0, startAve);
+    push(SCOUT_GATE_X, 0, laneZ);
+    cur = { x: SCOUT_GATE_X, y: 0, z: laneZ };
+  }
 
   // 2. Both inside the SAME South Colony (Minion Township or Bot Colony) -> local avenues & central spine
   if (fromSouthColony && fromSouthColony === toSouthColony) {
@@ -379,6 +422,16 @@ export function buildRoadRoute(
     return raw;
   }
 
+  // 5c. Heading into Scout Town -> Main Boulevard -> Scout Gate Road -> local Scout Avenue
+  if (toScoutTown) {
+    const endAve = scoutAveZFor(to.z);
+    push(SCOUT_GATE_X, 0, laneZ);
+    push(SCOUT_GATE_X, 0, endAve);
+    push(to.x, 0, endAve);
+    push(to.x, to.y, to.z);
+    return raw;
+  }
+
   // 6. Travel East-West along Main Boulevard to destination's paved footpath
   if (Math.abs(cur.x - destAccessX) > 0.35) {
     push(destAccessX, 0, laneZ);
@@ -479,6 +532,7 @@ function detourAroundWater(start: Vec3Tuple, waypoints: Vec3Tuple[]): Vec3Tuple[
 
 export function classifyAgentKind(agent: Pick<VillageAgent, 'id' | 'role' | 'category'>): AgentKind {
   if (agent.id === 'master' || agent.role === 'master') return 'master';
+  if (agent.category === 'scout' || agent.id.startsWith('scout_')) return 'scout';
   if (agent.category === 'minion' || agent.role === 'minion' || agent.id.includes('minion')) return 'minion';
   if (agent.id.includes('browser') || agent.category === 'browser') return 'browser';
   if (agent.id.includes('memory') || agent.category === 'memory') return 'memory';
@@ -545,10 +599,13 @@ export function computeVillageLayout(
     agents.find((a) => a.id === 'master' || a.role === 'master') ?? null;
   const isMinionAgent = (a: VillageAgent) =>
     a.category === 'minion' || a.role === 'minion' || a.id.includes('minion');
+  const isScoutAgent = (a: VillageAgent) =>
+    a.category === 'scout' || a.id.startsWith('scout_');
   const bots = agents.filter(
-    (a) => a.id !== master?.id && !isMinionAgent(a),
+    (a) => a.id !== master?.id && !isMinionAgent(a) && !isScoutAgent(a),
   );
   const minions = agents.filter(isMinionAgent);
+  const scouts = agents.filter(isScoutAgent);
 
   let maxAbsX = 12;
 
@@ -628,6 +685,35 @@ export function computeVillageLayout(
       facingAngle: row.facing,
       // Minions sit on Ground Floor (slots 0..4, y = 0.28)
       officeDeskPos: OFFICE_DESK_SLOTS[idx % 5],
+    });
+  });
+
+  // 3b. Scouts — Scout Town in the East Gate District, beyond the old east pass (x ≥ 155), south of Main Boulevard.
+  // Open meadow (no hills/rivers/props); Scout Gate Road leaves Main Boulevard at x = 171. 12 houses per block,
+  // extra blocks stack southward every SCOUT_BLOCK_PITCH (max 4 blocks = 48 Scouts).
+  const scoutColXs = [167.6, 174.4, 162.1, 179.9, 156.6, 185.4];
+  const scoutRows: ReadonlyArray<{ homeZ: number; porchZ: number; facing: number }> = [
+    { homeZ: 10.9, porchZ: 12.3, facing: 0 }, // North row facing South onto Scout Ave
+    { homeZ: 17.1, porchZ: 15.7, facing: Math.PI }, // South row facing North onto Scout Ave
+  ];
+  scouts.forEach((sc, idx) => {
+    const perBlock = scoutColXs.length * scoutRows.length;
+    const block = Math.min(3, Math.floor(idx / perBlock));
+    const inBlock = idx % perBlock;
+    const rowIdx = inBlock % scoutRows.length;
+    const colIdx = Math.floor(inBlock / scoutRows.length);
+    const x = scoutColXs[colIdx];
+    const row = scoutRows[rowIdx];
+    const extraZ = block * SCOUT_BLOCK_PITCH;
+    maxAbsX = Math.max(maxAbsX, Math.abs(x) + 4);
+    const homePos: Vec3Tuple = { x, y: 0, z: row.homeZ + extraZ };
+    agentSlots.set(sc.id, {
+      id: sc.id,
+      kind: 'scout',
+      homePos,
+      porchPos: { x, y: 0, z: row.porchZ + extraZ },
+      facingAngle: row.facing,
+      officeDeskPos: OFFICE_DOOR_POS,
     });
   });
 

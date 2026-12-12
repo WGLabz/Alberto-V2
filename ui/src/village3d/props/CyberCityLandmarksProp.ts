@@ -408,9 +408,9 @@ export class CyberCityLandmarksProp implements VillageProp {
     const railGroup = new THREE.Group();
     const railY = 6.2;
     const railZ = -16.8;
-    // Match Main Boulevard horizon span (-166..+194) so the elevated metro stretches seamlessly into the fog
+    // Match Main Boulevard horizon span (-166..+284) so the elevated metro stretches seamlessly into the fog
     const startX = -166;
-    const endX = 194;
+    const endX = 284;
     const totalLen = endX - startX;
     const midX = (startX + endX) / 2;
 
@@ -536,12 +536,12 @@ export class CyberCityLandmarksProp implements VillageProp {
 
   update(dt: number, elapsed: number, snapshot: VillageWorldSnapshot): void {
     // Continuous one-way twin-track metro trains gliding horizon-to-horizon (-166..+194) just like Main Boulevard
-    const span = 360;
+    const span = 450;
     if (this.monorailTrainEast) {
       this.monorailTrainEast.position.x = -166 + ((elapsed * 16.0) % span);
     }
     if (this.monorailTrainWest) {
-      this.monorailTrainWest.position.x = 194 - ((elapsed * 16.0 + span * 0.5) % span);
+      this.monorailTrainWest.position.x = 284 - ((elapsed * 16.0 + span * 0.5) % span);
     }
     const packetCount = Object.keys(snapshot.activePackets).length;
     const spireBoost = (this.isDarkSky ? 1.35 : 0.65) + Math.min(1.6, packetCount * 0.55);

@@ -294,6 +294,25 @@ async function saveRuntime() {
   }
 }
 
+async function runSelectedScout(dryRun: boolean) {
+  if (!selectedAgent.value) return;
+  saving.value = true;
+  try {
+    const res = await request<{ status: string; summary: string }>(
+      `/api/v1/scouts/${encodeURIComponent(selectedAgent.value.id)}/test`,
+      { method: 'POST', body: JSON.stringify({ dry_run: dryRun }) },
+    );
+    ui.showToast(
+      `${dryRun ? '[Dry-Run] ' : ''}${res.status}: ${res.summary || 'Completed'}`,
+      res.status === 'error' ? 'danger' : 'success',
+    );
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    saving.value = false;
+  }
+}
+
 async function restartBot() {
   if (!selectedAgent.value) return;
   saving.value = true;
@@ -445,6 +464,22 @@ onUnmounted(() => {
 
         <div v-if="selectedAgent.category === 'minion'" class="row">
           <BaseBadge tone="working">Background Minion · No Direct Chat</BaseBadge>
+        </div>
+        <div v-else-if="selectedAgent.category === 'scout'" class="stack" style="gap: 8px">
+          <div class="row">
+            <BaseBadge tone="working">Periodic Scout · No Direct Chat</BaseBadge>
+          </div>
+          <div class="row">
+            <BaseButton size="sm" :loading="saving" @click="runSelectedScout(true)">
+              Test (Dry-Run)
+            </BaseButton>
+            <BaseButton variant="primary" size="sm" :loading="saving" @click="runSelectedScout(false)">
+              Run Live
+            </BaseButton>
+            <BaseButton size="sm" @click="$router.push('/schedules')">
+              Manage in Schedules
+            </BaseButton>
+          </div>
         </div>
         <div v-else class="row">
           <BaseButton

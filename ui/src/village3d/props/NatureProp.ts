@@ -86,7 +86,7 @@ function createNaturalMountainGeometry(
  * - Grounding bushes & low-poly mossy boulders along park borders (instanced)
  * - Plaza Crystal Fountain, Duck Pond (with swimming rubber duck), and Dev Coffee Cart
  */
-export const HIGHWAY_TUNNEL_XS = [-104.0, 140.0] as const;
+export const HIGHWAY_TUNNEL_XS = [-104.0, 224.0] as const;
 
 export class NatureProp implements VillageProp {
   readonly id = 'village-nature';
@@ -191,6 +191,10 @@ export class NatureProp implements VillageProp {
       [96, -62, 13.5, 17.6, false],
       [134, -32, 13.8, 16.8, false],
       [14, -84, 24.5, 42.5, true],
+      // East Pass flanks framing the relocated East Highway Tunnel (x = 224)
+      [226, -30, 13.5, 17.0, false],
+      [226, 34, 13.5, 17.0, false],
+      [262, -40, 18.0, 24.0, true],
     ];
     for (let i = 0; i < mountainSpecs.length; i++) {
       const [mx, mz, rad, h, snow] = mountainSpecs[i];
@@ -230,6 +234,8 @@ export class NatureProp implements VillageProp {
       if (x > 85.0 && x < 116.0 && z > 38.0 && z < 58.0) return true; // East Bank Pastures & Orchard
       if (x > -36.0 && x < -8.0 && z > 56.0 && z < 69.0) return true; // South-West Valley Crop Fields
       if (z < -21.5 && z > -39.5 && x > -64 && x < 112) return true; // Tall Uptown Cyber Skyline
+      if (x > 152.0 && x < 192.0 && z > 1.7 && z < 64.0) return true; // Scout Town (East Gate District)
+
       if (z > -10 && z < 10 && (Math.abs(x + 14.2) < 2.4 || Math.abs(x - 13.2) < 2.4 || Math.abs(x - 56.0) < 2.8)) return true; // Cross streets
       if (Math.abs(x + 20.0) < 2.8 && z > 7.5 && z < 26.0) return true; // Minion Valley Expressway
       if (Math.abs(x - 56.0) < 2.8 && z > 7.5 && z < 24.0) return true; // Bot Heights Parkway
@@ -255,7 +261,7 @@ export class NatureProp implements VillageProp {
       if (x > -6.0 && x < 2.2 && z > 10.5 && z < 17.8) return true; // Midtown Cyber Arcade
       if (x > -36.5 && x < -3.5 && z > 22.0 && z < 43.0) return true; // Minion Valley Colony
       if (x > 42.0 && x < 70.5 && z > 20.0 && z < 43.0) return true; // Bot Residential Heights
-      if (Math.abs(z + 16.8) < 2.6 && x > -170 && x < 198) return true; // Elevated Monorail corridor
+      if (Math.abs(z + 16.8) < 2.6 && x > -170 && x < 288) return true; // Elevated Monorail corridor
       if (Math.abs(z) < 9.5 && (Math.abs(x - HIGHWAY_TUNNEL_XS[0]) < 8.5 || Math.abs(x - HIGHWAY_TUNNEL_XS[1]) < 8.5)) return true; // Highway Tunnels
       return false;
     };

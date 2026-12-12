@@ -3,6 +3,10 @@ import {
   BOULEVARD_Z,
   EAST_CROSS_ST_X,
   OFFICE_CENTER,
+  SCOUT_AVE_Z,
+  SCOUT_BLOCK_CAPACITY,
+  SCOUT_BLOCK_PITCH,
+  SCOUT_GATE_X,
   SOUTH_PARK_LANE_Z,
   UPTOWN_AVE_Z,
   WEST_CROSS_ST_X,
@@ -263,13 +267,54 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   group.add(drivesMesh);
   disposables.push(driveGeo, drivesMesh);
 
+  // Scout Town — East Gate District beyond the old east pass (x ≥ 155), south of Main Boulevard.
+  // One block (avenue + two house rows, 12 houses) per 12 Scouts, stacked southward every SCOUT_BLOCK_PITCH.
+  const scoutTownGroup = new THREE.Group();
+  scoutTownGroup.name = 'scout-town-district';
+  const SCOUT_BLOCKS_MAX = 4;
+
+  const scoutPadGeo = new THREE.BoxGeometry(33.0, 0.04, 11.0);
+  const scoutPadMat = new THREE.MeshLambertMaterial({ color: palette.plaza });
+  const scoutAveGeo = new THREE.BoxGeometry(32.0, 0.072, 2.1);
+  const scoutPads: THREE.Mesh[] = [];
+  const scoutAves: THREE.Mesh[] = [];
+  for (let b = 0; b < SCOUT_BLOCKS_MAX; b++) {
+    const z = SCOUT_AVE_Z + b * SCOUT_BLOCK_PITCH;
+    const pad = new THREE.Mesh(scoutPadGeo, scoutPadMat);
+    pad.position.set(SCOUT_GATE_X, 0.008, z);
+    const ave = new THREE.Mesh(scoutAveGeo, roadMat);
+    ave.position.set(SCOUT_GATE_X, 0.024, z);
+    pad.visible = b === 0;
+    ave.visible = b === 0;
+    scoutPads.push(pad);
+    scoutAves.push(ave);
+    scoutTownGroup.add(pad, ave);
+  }
+
+  // Scout Gate Road: Main Boulevard south curb -> last Scout Avenue (length rescaled per block count)
+  const scoutGateRoadGeo = new THREE.BoxGeometry(2.2, 0.07, 1);
+  const scoutGateRoad = new THREE.Mesh(scoutGateRoadGeo, roadMat);
+  scoutTownGroup.add(scoutGateRoad);
+  group.add(scoutTownGroup);
+  disposables.push(scoutPadGeo, scoutPadMat, scoutGateRoadGeo, scoutAveGeo);
+
   const dummy = new THREE.Object3D();
 
   function updateLayout(slots: BuildingSlot[], halfWidthX: number) {
     void halfWidthX;
+    const scoutCount = slots.filter((s) => s.kind === 'scout').length;
+    const scoutBlocks = Math.min(SCOUT_BLOCKS_MAX, Math.max(1, Math.ceil(scoutCount / SCOUT_BLOCK_CAPACITY)));
+    for (let b = 0; b < SCOUT_BLOCKS_MAX; b++) {
+      scoutPads[b].visible = b < scoutBlocks;
+      scoutAves[b].visible = b < scoutBlocks;
+    }
+    const gateStartZ = BOULEVARD_Z + 1.62;
+    const gateEndZ = SCOUT_AVE_Z + (scoutBlocks - 1) * SCOUT_BLOCK_PITCH;
+    scoutGateRoad.scale.z = gateEndZ - gateStartZ;
+    scoutGateRoad.position.set(SCOUT_GATE_X, 0.018, (gateStartZ + gateEndZ) * 0.5);
     // Bitumen Main Boulevard runs continuously through BOTH outer tunnels to the horizon fog
-    const roadLen = 360;
-    const roadCenterX = 14.0;
+    const roadLen = 450; // Main Boulevard spans x = -166 .. +284 (East Pass tunnel at x = 224)
+    const roadCenterX = 59.0;
     road.scale.x = roadLen;
     road.position.x = roadCenterX;
     northCurb.scale.x = roadLen;
@@ -284,11 +329,13 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
       if (slot.kind === 'master' || slot.kind === 'minion' || slot.homePos.z >= 9.6 || idx >= MAX_DRIVES) continue;
       const startZ = slot.porchPos.z;
       const endZ =
-        startZ < -6.8
-          ? UPTOWN_AVE_Z
-          : startZ < BOULEVARD_Z
-            ? BOULEVARD_Z - 1.55
-            : BOULEVARD_Z + 1.55;
+        slot.kind === 'scout'
+          ? SCOUT_AVE_Z
+          : startZ < -6.8
+            ? UPTOWN_AVE_Z
+            : startZ < BOULEVARD_Z
+              ? BOULEVARD_Z - 1.55
+              : BOULEVARD_Z + 1.55;
       const midZ = (startZ + endZ) * 0.5;
       const len = Math.max(0.8, Math.abs(endZ - startZ) + 0.45);
       const width = slot.id === 'workshop' ? 1.45 : 1.15;
@@ -312,6 +359,7 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
     walkMat.needsUpdate = true;
     plazaMat.color.setHex(p.plaza);
     curbMat.color.setHex(p.plaza);
+    scoutPadMat.color.setHex(p.plaza);
   }
 
   function dispose() {

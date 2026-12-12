@@ -1,7 +1,7 @@
 import type * as THREE from 'three';
 import type { ActivePacket, VillageAgent } from '@/composables/useVillageWs';
 
-export type AgentKind = 'master' | 'browser' | 'memory' | 'bot' | 'minion' | 'helper';
+export type AgentKind = 'master' | 'browser' | 'memory' | 'bot' | 'minion' | 'scout' | 'helper';
 export type TimeOfDayPhase = 'dawn' | 'day' | 'dusk' | 'night';
 export type SkyMode = 'auto' | 'realtime' | TimeOfDayPhase;
 export type SeasonKind = 'spring' | 'summer' | 'autumn' | 'winter';

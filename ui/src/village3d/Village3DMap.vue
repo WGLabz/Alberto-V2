@@ -80,7 +80,7 @@ const soundEnabled = ref(false);
 const minimap = ref<MinimapState | null>(null);
 
 const MINIMAP_MIN_X = -106;
-const MINIMAP_MAX_X = 142;
+const MINIMAP_MAX_X = 232;
 const MINIMAP_MIN_Z = -48;
 const MINIMAP_MAX_Z = 62;
 
@@ -358,6 +358,11 @@ function focusMinions() {
   engine?.focusMinions();
 }
 
+function focusScoutTown() {
+  autoTour.value = false;
+  engine?.flyToWorldPoint(171.0, 14.0);
+}
+
 function focusBots() {
   autoTour.value = false;
   engine?.focusBots();
@@ -383,7 +388,7 @@ function focusPostOffice() {
   engine?.focusPostOffice();
 }
 
-defineExpose({ focusFamilyCity, focusMemoryLibrary, focusPostOffice });
+defineExpose({ focusFamilyCity, focusMemoryLibrary, focusPostOffice, focusScoutTown });
 
 function focusCentralPark() {
   autoTour.value = false;
@@ -694,6 +699,9 @@ const embedHide = embedHiddenParts().join(' ');
       <button type="button" class="hud-btn" title="Focus Minion Valley" @click="focusMinions">
         Minions
       </button>
+      <button type="button" class="hud-btn" title="Focus Scout Town (North-West District)" @click="focusScoutTown">
+        Scouts
+      </button>
       <button type="button" class="hud-btn" title="Focus City Zoo & Wildlife Sanctuary" @click="focusZoo">
         Zoo
       </button>
@@ -778,7 +786,7 @@ const embedHide = embedHiddenParts().join(' ');
           stroke-opacity="0.65"
         />
         <!-- Main roads & bridges -->
-        <line :x1="mapX(-106)" :y1="mapZ(0)" :x2="mapX(142)" :y2="mapZ(0)" class="mm-road" stroke-width="2.6" />
+        <line :x1="mapX(-106)" :y1="mapZ(0)" :x2="mapX(232)" :y2="mapZ(0)" class="mm-road" stroke-width="2.6" />
         <line :x1="mapX(98.0)" :y1="mapZ(-5.0)" :x2="mapX(98.0)" :y2="mapZ(40.0)" class="mm-road" stroke-width="1.4" />
         <line :x1="mapX(-38)" :y1="mapZ(-8.2)" :x2="mapX(64)" :y2="mapZ(-8.2)" class="mm-road" stroke-width="1.6" />
         <line :x1="mapX(-60)" :y1="mapZ(8.6)" :x2="mapX(108)" :y2="mapZ(8.6)" class="mm-road" stroke-width="1.6" />
@@ -786,9 +794,15 @@ const embedHide = embedHiddenParts().join(' ');
         <line :x1="mapX(13.2)" :y1="mapZ(-8.2)" :x2="mapX(13.2)" :y2="mapZ(8.6)" class="mm-road" stroke-width="1.4" />
         <line :x1="mapX(56.0)" :y1="mapZ(-8.2)" :x2="mapX(56.0)" :y2="mapZ(24.0)" class="mm-road" stroke-width="1.4" />
         <line :x1="mapX(-20.0)" :y1="mapZ(8.6)" :x2="mapX(-20.0)" :y2="mapZ(26.0)" class="mm-road" stroke-width="1.4" />
+        <line :x1="mapX(171.0)" :y1="mapZ(1.6)" :x2="mapX(171.0)" :y2="mapZ(14.0)" class="mm-road" stroke-width="1.4" />
+        <line :x1="mapX(155.0)" :y1="mapZ(14.0)" :x2="mapX(187.0)" :y2="mapZ(14.0)" class="mm-road" stroke-width="1.4" />
+        <line :x1="mapX(171.0)" :y1="mapZ(1.6)" :x2="mapX(171.0)" :y2="mapZ(14.0)" class="mm-road" stroke-width="1.4" />
+        <line :x1="mapX(155.0)" :y1="mapZ(14.0)" :x2="mapX(187.0)" :y2="mapZ(14.0)" class="mm-road" stroke-width="1.4" />
         <!-- Key districts & landmarks -->
         <rect :x="mapX(21.0)" :y="mapZ(-6.8)" :width="mapX(28.0) - mapX(21.0)" :height="mapZ(-2.0) - mapZ(-6.8)" class="mm-office" rx="1.5" />
         <rect :x="mapX(-63.0)" :y="mapZ(-13.3)" :width="mapX(-45.0) - mapX(-63.0)" :height="mapZ(-3.7) - mapZ(-13.3)" fill="rgba(245, 158, 11, 0.35)" stroke="#F59E0B" stroke-width="0.7" rx="1.5" />
+        <rect :x="mapX(154.5)" :y="mapZ(8.5)" :width="mapX(187.5) - mapX(154.5)" :height="mapZ(19.5) - mapZ(8.5)" fill="rgba(20, 184, 166, 0.32)" stroke="#14B8A6" stroke-width="0.8" rx="1.5" />
+        <rect :x="mapX(154.5)" :y="mapZ(8.5)" :width="mapX(187.5) - mapX(154.5)" :height="mapZ(19.5) - mapZ(8.5)" fill="rgba(20, 184, 166, 0.32)" stroke="#14B8A6" stroke-width="0.8" rx="1.5" />
         <rect :x="mapX(-34.0)" :y="mapZ(24.0)" :width="mapX(-6.0) - mapX(-34.0)" :height="mapZ(39.0) - mapZ(24.0)" class="mm-minions" rx="1.5" />
         <rect :x="mapX(-64.0)" :y="mapZ(24.75)" :width="mapX(-44.0) - mapX(-64.0)" :height="mapZ(37.25) - mapZ(24.75)" class="mm-minions" rx="1.5" />
         <rect :x="mapX(4.0)" :y="mapZ(25.0)" :width="mapX(32.0) - mapX(4.0)" :height="mapZ(42.0) - mapZ(25.0)" fill="rgba(34, 197, 94, 0.3)" stroke="#22C55E" stroke-width="0.7" rx="1.5" />
@@ -798,6 +812,8 @@ const embedHide = embedHiddenParts().join(' ');
         <rect :x="mapX(-88.0)" :y="mapZ(2.2)" :width="mapX(-68.0) - mapX(-88.0)" :height="mapZ(13.8) - mapZ(2.2)" fill="rgba(168, 85, 247, 0.35)" stroke="#A855F7" stroke-width="0.7" rx="1.5" />
         <rect :x="mapX(-30.2)" :y="mapZ(2.7)" :width="mapX(-24.8) - mapX(-30.2)" :height="mapZ(6.8) - mapZ(2.7)" fill="rgba(56, 189, 248, 0.35)" stroke="#38BDF8" stroke-width="0.7" rx="1" />
         <rect :x="mapX(102.0)" :y="mapZ(1.9)" :width="mapX(128.0) - mapX(102.0)" :height="mapZ(7.4) - mapZ(1.9)" fill="rgba(245, 158, 11, 0.35)" stroke="#F59E0B" stroke-width="0.7" rx="1.5" />
+        <text :x="mapX(171.0)" :y="mapZ(7.2)" font-size="4.4" fill="#99F6E4" text-anchor="middle" font-family="monospace">SCOUT</text>
+        <text :x="mapX(171.0)" :y="mapZ(7.2)" font-size="4.4" fill="#99F6E4" text-anchor="middle" font-family="monospace">SCOUT</text>
         <text :x="mapX(-78.0)" :y="mapZ(10.0)" font-size="4.6" fill="#E9D5FF" text-anchor="middle" font-family="monospace">LIB</text>
         <text :x="mapX(115.0)" :y="mapZ(6.2)" font-size="4.6" fill="#FDE68A" text-anchor="middle" font-family="monospace">HOME</text>
         <text :x="mapX(18.0)" :y="mapZ(35.0)" font-size="5.5" fill="#86EFAC" text-anchor="middle" font-family="monospace">ZOO</text>

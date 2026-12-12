@@ -147,7 +147,7 @@ function applyShadowFlags(root: THREE.Object3D, cast: boolean, receive: boolean)
 }
 
 const WORLD_MIN_X = -112;
-const WORLD_MAX_X = 148;
+const WORLD_MAX_X = 232;
 const WORLD_MIN_Z = -58;
 const WORLD_MAX_Z = 66;
 
