@@ -29,7 +29,7 @@ EXPECTED_CONTROL_TABLES: dict[str, set[str]] = {
         "remote_agents",
     },
     "vault": {"integration_credentials"},
-    "auth": {"system_settings", "users", "client_sessions"},
+    "auth": {"system_settings", "users", "client_sessions", "user_relationships"},
     "automation": {"event_rules", "scheduled_jobs", "approvals", "uploaded_files"},
     "runtime_state": {"worker_instances", "event_bus_dlq"},
     "audit_logs": {"activity_log"},
@@ -38,7 +38,7 @@ EXPECTED_CONTROL_TABLES: dict[str, set[str]] = {
 EXPECTED_CONTROL_VERSIONS: dict[str, int] = {
     "registry": 2,
     "vault": 1,
-    "auth": 2,
+    "auth": 4,
     "automation": 2,
     "runtime_state": 2,
     "audit_logs": 1,
@@ -77,7 +77,7 @@ async def test_migrate_all_six_control_dbs_and_idempotency(tmp_path: Path) -> No
                 assert row is not None and int(row[0]) == 1
             assert await get_user_version(conn) == EXPECTED_CONTROL_VERSIONS[db_name]
 
-    assert total_tables == 20
+    assert total_tables == 21
 
     # Second run must be a clean no-op
     versions_again = await migrate_control_databases(cfg)
