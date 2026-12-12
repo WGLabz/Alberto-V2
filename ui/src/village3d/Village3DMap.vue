@@ -256,8 +256,11 @@ function handleHitDoubleClick(hit: RaycastHit) {
   if (hit.type === 'agent') {
     const found = props.agents.find((a) => a.id === hit.id);
     if (found) {
-      if (found.category === 'minion') emit('select', found);
-      else emit('chat', found);
+      if (found.category === 'minion' || found.role === 'minion' || found.id.includes('minion')) {
+        emit('select', found);
+      } else {
+        emit('chat', found);
+      }
     }
   }
 }
@@ -514,7 +517,7 @@ const embedHide = embedHiddenParts().join(' ');
           <div class="eco-card-sub mono">
             <span>{{ agent.status === 'working' ? 'At Central Office' : agent.status }}</span>
             <button
-              v-if="agent.category !== 'minion'"
+              v-if="agent.category !== 'minion' && agent.role !== 'minion' && !agent.id.includes('minion')"
               type="button"
               class="eco-chat-btn"
               @click.stop="emit('chat', agent)"

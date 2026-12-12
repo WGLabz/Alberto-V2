@@ -44,7 +44,7 @@ export class HelperCommuterProp implements VillageProp {
   }
 
   onSnapshot(snapshot: VillageWorldSnapshot): void {
-    const visibleHelpers = snapshot.helpers.slice(0, 6);
+    const visibleHelpers = snapshot.helpers;
     const keepIds = new Set(visibleHelpers.map((h) => h.id));
 
     for (const [id, c] of this.commuters.entries()) {
@@ -82,8 +82,10 @@ export class HelperCommuterProp implements VillageProp {
       sparkRing.visible = false;
 
       g.add(body, head, visor, sparkRing);
-      const homeX = ARTISAN_QUARTER_POS.x - 6.0 + idx * 2.4;
-      const homeZ = ARTISAN_QUARTER_POS.z;
+      const col = idx % 6;
+      const row = Math.floor(idx / 6);
+      const homeX = ARTISAN_QUARTER_POS.x - 6.0 + col * 2.4;
+      const homeZ = ARTISAN_QUARTER_POS.z - row * 2.2;
       g.position.set(homeX, 0.06, homeZ);
       this.group.add(g);
 

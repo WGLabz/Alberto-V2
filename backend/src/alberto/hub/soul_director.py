@@ -48,7 +48,7 @@ _SOUL_DIRECTOR_SYSTEM_PROMPT = (
     "You are the Cyber City Soul Director. Given short soul profiles of AI agents "
     "and the current city context, output ONLY valid JSON matching:\n"
     '{"intents":[{"agent_id":"...","mood":"calm|curious|energized|reflective|playful|focused",'
-    '"target_venue":"bistro|bakery|bookshop|cinema|playground|pool|bench|office_lounge|night_market|arcade|zoo|home",'
+    '"target_venue":"bistro|bakery|bookshop|cinema|playground|pool|bench|office_lounge|night_market|arcade|zoo|home|owner_house",'
     '"bubble":"short in-character thought or banter line under 65 chars","social_with":"optional agent_id or null",'
     '"stay_sec":45}]}\n'
     "Pick 2 to 4 agents per tick. Match their chronotype, favorite_venues, and personality. "
@@ -318,10 +318,14 @@ class SoulDirector:
             return []
 
         valid_ids: set[str] = set()
+        resident_ids: set[str] = set()
         profile_lines: list[str] = []
         for row in agents:
             aid = str(row.get("id") or "")
             if not aid:
+                continue
+            status = str(row.get("status") or "online").lower()
+            if status in ("disabled", "stopped"):
                 continue
             valid_ids.add(aid)
             try:
@@ -349,6 +353,7 @@ class SoulDirector:
                     if not uid:
                         continue
                     valid_ids.add(uid)
+                    resident_ids.add(uid)
                     disp = str(u.get("display_name") or u.get("username") or uid)
                     rel = str(u.get("relationship_label") or u.get("role") or "resident")
                     pers = read_user_personality(uid, self._settings).strip()
@@ -373,7 +378,7 @@ class SoulDirector:
             f"City time phase: {phase} | Season: {season} | Trigger: {trigger}\n"
             f"{focus_line}{note_line}\n"
             f"Valid venues: {', '.join(KNOWN_VENUES)}\n"
-            "Agents:\n" + "\n".join(profile_lines[:12]) + residents_block
+            "Agents:\n" + "\n".join(profile_lines[:24]) + residents_block
         )
 
         # Re-check chat idleness right before firing LLM call
@@ -407,7 +412,9 @@ class SoulDirector:
             data["trigger"] = trigger
             self._last_intents[intent.agent_id] = data
             self._bus.publish("agent.soul_intent", data)
-            # Record a concise reflection in data/bots/<id>/journal.md (throttled to 1 per 5 min/agent)
+            # Record a concise reflection in data/bots/<id>/journal.md for bots only (never residents)
+            if intent.agent_id in resident_ids:
+                continue
             last_j = self._last_journal_monotonic.get(intent.agent_id, 0.0)
             if intent.bubble and (now_m - last_j) >= 300.0:
                 self._last_journal_monotonic[intent.agent_id] = now_m

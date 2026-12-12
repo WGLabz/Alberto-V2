@@ -82,6 +82,7 @@ interface ResidentState {
   roomIndex: number;
   pcDeskIndex: number;
   phaseOffset: number;
+  lastSoulIntentTs: number;
 }
 
 const APARTMENT_FLOOR_Y = 0.08;
@@ -756,6 +757,7 @@ export class ResidentsProp implements VillageProp {
         roomIndex: idx % APARTMENT_ROOMS.length,
         pcDeskIndex: idx % APARTMENT_PC_SEATS.length,
         phaseOffset: idx * 1.3,
+        lastSoulIntentTs: 0,
       };
       this.states.set(r.id, st);
     });
@@ -983,6 +985,31 @@ export class ResidentsProp implements VillageProp {
         this.pickNextRoutine(st, idx, allStates.length, elapsed);
       }
 
+      // Apply fresh SoulDirector venue directive when resident is not chatting at PC
+      const soulIntent = snapshot.soulIntents?.[st.summary.id];
+      if (!isChatting && soulIntent && (soulIntent.ts ?? 0) > st.lastSoulIntentTs) {
+        st.lastSoulIntentTs = soulIntent.ts ?? Date.now();
+        const stay = Math.max(12, Math.min(90, Number(soulIntent.stay_sec ?? 35)));
+        const pairOffset = (idx - (allStates.length - 1) / 2) * 0.65;
+        const venue = soulIntent.target_venue;
+        if (venue === 'bistro') {
+          this.setDestination(st, { x: BISTRO_POS.x + pairOffset, y: 0, z: BISTRO_POS.z - 1.85 }, 0, 'dining_bistro', soulIntent.bubble || 'At Bistro', false, stay);
+        } else if (venue === 'bakery') {
+          this.setDestination(st, { x: BAKERY_POS.x + pairOffset, y: 0, z: BAKERY_POS.z - 1.85 }, 0, 'shopping_bakery', soulIntent.bubble || 'At Bakery', false, stay);
+        } else if (venue === 'bookshop') {
+          this.setDestination(st, { x: BOOKSHOP_POS.x + pairOffset, y: 0, z: BOOKSHOP_POS.z - 1.8 }, 0, 'strolling_together', soulIntent.bubble || 'At Bookshop', false, stay);
+        } else if (venue === 'playground') {
+          this.setDestination(st, { x: PLAYGROUND_POS.x + pairOffset, y: 0, z: PLAYGROUND_POS.z - 1.8 }, 0, 'playground', soulIntent.bubble || 'At Playground', false, stay);
+        } else if (venue === 'pool') {
+          this.setDestination(st, { x: POOL_POS.x + pairOffset, y: 0, z: POOL_POS.z - 1.9 }, 0, 'strolling_together', soulIntent.bubble || 'At Pool', false, stay);
+        } else if (venue === 'night_market') {
+          this.setDestination(st, { x: NIGHT_MARKET_POS.x + pairOffset, y: 0, z: NIGHT_MARKET_POS.z + 2.1 }, 0, 'strolling_together', soulIntent.bubble || 'At Night Market', false, stay);
+        } else if (venue === 'home' || venue === 'owner_house') {
+          const room = APARTMENT_ROOMS[st.roomIndex];
+          this.setDestination(st, room.pos, room.facingAngle, 'relaxing_room', soulIntent.bubble || `Home · ${room.name}`, true, stay);
+        }
+      }
+
       // Move along waypoints
       let moving = false;
       if (st.waypoints.length > 0) {
@@ -1051,7 +1078,6 @@ export class ResidentsProp implements VillageProp {
       }
 
       // Update speech/activity bubble (prefer personalized SoulDirector bubble when idle!)
-      const soulIntent = snapshot.soulIntents?.[st.summary.id];
       const bubbleText = isChatting
         ? moving
           ? 'Heading to PC desk...'
