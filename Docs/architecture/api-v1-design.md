@@ -57,10 +57,11 @@ sequenceDiagram
 | `GET /api/v1/health` | Unauthenticated liveness & service status (`status: "ok"`) | Fast `2s` LAN/VPN reachability probe |
 | `POST /api/v1/auth/login` | Household username/password login -> `{access_token, refresh_token, session}` | Creates `client_sessions` row bound to `user_id` |
 | `GET /api/v1/auth/me` | Return current authenticated `UserInfo` (`id`, `username`, `display_name`, `role`, profile & relationships) | Used to gate UI role views |
-| `PATCH /api/v1/auth/me/profile` | Self-curate profile fields (`display_name`, `email`, `dob`, `relationship_label`, `school_or_work`, `notes`, `avatar_color`) | Available to all roles (including Owner & Child) |
+| `PATCH /api/v1/auth/me/profile` | Self-curate profile fields (`display_name`, `email`, `dob`, `relationship_label`, `school_or_work`, `notes`, `avatar_color`, `telegram_user_id`) | Available to all roles (including Owner & Child) |
+| `POST /api/v1/auth/me/password` | Self-service password change for non-owner (`adult`/`child`) accounts (revokes all active sessions & live WS) | Primary owner password remains `.env`-managed |
 | `GET` / `PUT /api/v1/auth/me/personality` | Read or update own `data/users/<user_id>/personality.md` on disk | Injected into Butler `[Speaker Profile]` |
 | `GET /api/v1/users/directory` | Visible active household Residents (`owner`/`adult`: all; `child`: self only) | Powers Cyber City Residents & Chat filter |
-| `GET /api/v1/users` / `POST` / `PATCH /{id}` / `DELETE /{id}` | Owner-only CRUD & deactivation for `adult` and `child` person accounts | Deactivation revokes all user sessions |
+| `GET /api/v1/users` / `POST` / `PATCH /{id}` / `DELETE /{id}` | Owner-only CRUD, role/password update & deactivation for `adult` and `child` person accounts | Deactivation & password reset revoke all sessions + close live WS |
 | `GET` / `PUT /api/v1/users/{id}/personality` | Read/edit a person's `personality.md` (owner or self; child blocked from others `403`) | Path-jailed under `data/users/` |
 | `POST` / `DELETE /api/v1/users/{id}/relationships` | Add or remove household relationships (`parent_of`, `child_of`, `spouse_of`, `sibling_of`) | Mirrored into LadybugDB Graph |
 | `POST /api/v1/auth/refresh` | Rotate `refresh_token` -> fresh `{access_token, refresh_token}` | Transparent `dio` 401 interceptor |
@@ -125,7 +126,7 @@ sequenceDiagram
 | `POST /api/v1/memory/imports` | Import an uploaded `file_id` (`POST /api/v1/files`) into selective Memory extraction | Supports iOS/Android Share Sheet |
 | `DELETE /api/v1/memory/records/{target_id}` | Tombstone-backed irreversible deletion (`fct_*`, `ent_*`, `doc_*`) | Returns `DeletionReceipt` |
 | `POST /api/v1/memory/admin/{action}` | `rebuild-vectors` \| `sync-markdown` \| `create-backup` \| `retry-job` | Memory-scoped admin actions |
-| `POST /api/v1/system/backups` | Create unified passphrase-encrypted whole-system backup (`data/control/{registry,vault,auth,automation}.db` + wrapped `master.key` + `sessions.db` + `memory/`) to `ALBERTO_BACKUP_DIR` | Protects against full host SSD loss |
+| `POST /api/v1/system/backups` | Create unified passphrase-encrypted whole-system backup (`data/control/{registry,vault,auth,automation}.db` + wrapped `master.key` + `sessions.db` + `data/users/*/personality.md` + `memory/`) to `ALBERTO_BACKUP_DIR` | Protects against full host SSD loss |
 | `GET /api/v1/system/backups` / `POST /api/v1/system/restore` | List encrypted archives in `ALBERTO_BACKUP_DIR` or execute verified full-system restore (with tombstone replay) | Owner admin only |
 
 ### 3.6 Deterministic JS Helpers (`Tool Shed`) & Internal Minions

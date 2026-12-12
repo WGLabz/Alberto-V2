@@ -13,7 +13,7 @@ Because Alberto / Butler v2 relies on lightweight embedded SQLite (WAL mode) rat
 |---|---|---|---|---|
 | **1. Core Registry** | `data/control/registry.db` | `integration_instances`, `llm_endpoints`, `integration_manifests`, `integration_tools`, `agents`, `agent_prompt_versions`, `agent_runtime_configs`, `agent_tool_permissions`, `remote_agents` (`9` FK-coupled tables) | **Read-mostly** (`< 2 MB`; mutates only on onboarding/config change) · **Critical Backup** | Control Plane (`mesh-hub` + `provisioning`) |
 | **2. Credential Vault** | `data/control/vault.db` (`0600`) | `integration_credentials` (`1` table) + `master.key` (`0600`) | **Rare writes** (connect / OAuth refresh) · **Critical Encrypted Backup** | Control Plane (`provisioning` + `launcher`) |
-| **3. Owner & Device Auth** | `data/control/auth.db` (`0600`) | `system_settings`, `client_sessions` (`2` tables) | **Moderate writes** (Web/Flutter token refresh & `last_seen_at`) · **Backed Up** | `mesh-hub` Auth Middleware |
+| **3. Household Auth & Device Sessions** | `data/control/auth.db` (`0600`) | `system_settings`, `users`, `user_relationships`, `client_sessions` (`4` tables) | **Moderate writes** (Web/Flutter token refresh & `last_seen_at`) · **Backed Up** | `mesh-hub` Auth Middleware |
 | **4. Runtime Automation** | `data/control/automation.db` | `event_rules`, `scheduled_jobs`, `approvals`, `uploaded_files` (`4` tables) | **Medium runtime churn** (`next_run_at` cron ticks, HITL state flips, file TTLs) · **Backed Up** | `mesh-hub` + `event-bridge` |
 | **5. Ephemeral Heartbeats** | `data/control/runtime_state.db` | `worker_instances` (`1` table — PIDs, ports, 5s heartbeats) | **High-frequency overwrites** (every 5s/bot) · **Never Backed Up** (recreated on boot) | `launcher` + `mesh-hub` |
 | **6. Append-Only Audit Logs** | `data/control/audit_logs.db` *(rotatable `audit_logs_YYYY_MM.db`)* | `activity_log` (`1` table) | **High-volume append-only** · **Optional / Rotatable** ($O(1)$ file archive/drop, zero `VACUUM` stalls) | `mesh-hub` Telemetry Sink |
@@ -47,7 +47,7 @@ All candidate entities were evaluated against real query/FK needs to keep `data/
 | `agent_activity` | **Table (`activity_log`)** | Unified business audit & live Village feed across delegations, tool permissions, approvals, and lifecycle transitions. |
 | `approvals` | **Table (`approvals`)** | Durable HITL approval queue linked to `agents` + LangGraph `thread_id`. |
 | `worker_instances` & `remote_agents` | **Tables (`worker_instances`, `remote_agents`)** | Operational runtime state (PID, loopback port, heartbeats) and external A2A endpoint metadata kept cleanly separate from core agent definitions. |
-| `client_sessions` & `system_settings` | **Tables (`client_sessions`, `system_settings`)** | Single-owner `Argon2id` auth config + revocable per-device refresh tokens (`web`, `ios`, `android`, `cli`) for Web & Flutter QR pairing ([api-v1-design.md](./api-v1-design.md)). |
+| `users`, `user_relationships`, `client_sessions` & `system_settings` | **Tables (`users`, `user_relationships`, `client_sessions`, `system_settings`)** | Household multi-user `Argon2id` accounts (`.env` `owner` `usr_primary` + `adult`/`child` accounts, curated profiles, `telegram_user_id`, household relationships) + revocable per-device refresh tokens (`web`, `ios`, `android`, `cli`) for Web & Flutter QR pairing ([api-v1-design.md](./api-v1-design.md)). |
 | `scheduled_jobs` & `uploaded_files` | **Tables (`scheduled_jobs`, `uploaded_files`)** | Deterministic `once`/`cron` conversational reminders & briefings + SHA-256-indexed `/api/v1/files` attachment metadata shared by Chat and Memory imports. |
 
 **Result:** **18 focused tables partitioned across 6 small purpose-scoped SQLite files under `data/control/`** — zero log/heartbeat bloat in `registry.db`, physically isolated `vault.db` secrets, rotatable `audit_logs.db`, and database-enforced 1:1 integration-to-agent integrity.
@@ -60,7 +60,7 @@ All candidate entities were evaluated against real query/FK needs to keep `data/
 > **No Scattered Raw SQL (`src/alberto/stores/` Boundary):** Because Alberto v2 intentionally avoids heavy ORMs (`SQLAlchemy`), raw `aiosqlite` (`open_sqlite`) queries MUST NOT exist in FastAPI routers (`api/v1/`), app startup hooks (`hub/app.py`), or Control Plane / Worker services (`hub/`, `events/`, `provisioning/`, `launcher/`, `worker/`, `core/vault.py`). All Control Plane and per-bot SQLite access lives exclusively in dedicated, typed store modules under `backend/src/alberto/stores/`:
 > - `stores/registry.py` — `registry.db` (`agents`, `agent_runtime_configs`, `agent_prompt_versions`, `llm_endpoints`, `integration_instances`)
 > - `stores/provisioning.py` — atomic multi-table `registry.db` provisioning & manifest drift transactions
-> - `stores/auth.py` — `auth.db` (`system_settings`, `client_sessions`)
+> - `stores/auth.py` — `auth.db` (`system_settings`, `users`, `user_relationships`, `client_sessions`)
 > - `stores/vault.py` — `vault.db` (`integration_credentials`)
 > - `stores/automation.py` — `automation.db` (`approvals`, `scheduled_jobs`, `event_rules`)
 > - `stores/control.py` — `uploaded_files`, `activity_log`, and `runtime_state.db` (`worker_instances`)
@@ -257,10 +257,11 @@ CREATE TABLE integration_credentials (
 );
 
 -- ============================================================================
--- FILE 3: data/control/auth.db (chmod 0600 — Owner Auth & Device Sessions)
+-- FILE 3: data/control/auth.db (chmod 0600 — Household Auth & Device Sessions)
 -- ============================================================================
 
--- 11. Single-owner auth & global platform settings
+-- 11. Household auth, person accounts (owner/adult/child) & global settings
+--     (users, user_relationships, client_sessions.user_id, telegram_user_id added in 0002-0004)
 CREATE TABLE system_settings (
     key                     TEXT PRIMARY KEY,              -- e.g. 'owner_auth' ({password_hash_argon2id, setup_at}), 'house_timezone'
     value_json              TEXT NOT NULL,
@@ -400,7 +401,7 @@ CREATE INDEX idx_activity_created ON activity_log(created_at DESC);
 CREATE INDEX idx_activity_request ON activity_log(request_id);
 ```
 
-*(Note: 18 total tables logically partitioned across 6 small `.db` files under `data/control/` — `registry.db` [9], `vault.db` [1], `auth.db` [2], `automation.db` [4], `runtime_state.db` [1], and `audit_logs.db` [1].)*
+*(Note: 20 total tables logically partitioned across 6 small `.db` files under `data/control/` — `registry.db` [9], `vault.db` [1], `auth.db` [4], `automation.db` [4], `runtime_state.db` [1], and `audit_logs.db` [1].)*
 
 ---
 

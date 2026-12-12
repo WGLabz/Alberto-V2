@@ -71,10 +71,11 @@
   - **Expanded (`220px`):** Smooth `var(--transition-base)` transition showing icons + labels; state persisted in `localStorage`.
 - **Compact Density:** Default card padding `12px` (`--space-3`), table row height `36px`, tight `8px`–`12px` gaps — zero wasted whitespace.
 
-### 4.2 Login Page (`.env`-Sourced Owner Credentials — Zero User Creation)
-- **No Registration / No User Creation UI:** Butler is strictly single-owner with credentials configured in root `.env` (`ALBERTO_AUTH_USERNAME` + `ALBERTO_AUTH_PASSWORD`). There is no signup page, no password-reset email flow, and no multi-user management screen.
-- **Compact Centered Login Card:** Clean centered `BaseCard` (`max-width: 360px`) with Username + Password inputs, inline error state (`AUTH_REQUIRED` / invalid credentials), and Light/Dark theme toggle in the corner.
-- **Mobile (`mobile/`):** Supports either direct Login (same `.env` credentials) or 1-scan QR pairing from the Web Top App Bar.
+### 4.2 Login Page & Household Multi-User Flow
+- **No Public Self-Registration:** Primary `owner` (`usr_primary`) credentials are configured in root `.env` (`ALBERTO_AUTH_USERNAME` + `ALBERTO_AUTH_PASSWORD`). The `owner` manages household `adult` and `child` person accounts (create, role, password reset, deactivation, relationships, `personality.md`, and per-person QR pairing) from **Settings → People**.
+- **Compact Centered Login Card:** Clean centered `BaseCard` (`max-width: 360px`) with Username + Password inputs for any active household account, inline error state (including `RATE_LIMITED`), and Light/Dark theme toggle in the corner.
+- **Role-Aware Shell & Settings:** All users can edit their own profile and `personality.md` (**Settings → My Profile**; non-owners can also change their own password). `child` accounts hide `Approvals` navigation and owner-only Settings controls. Logout revokes the server-side `client_sessions` record.
+- **Mobile (`mobile/`):** Supports direct household login, 1-scan QR pairing (with manual code fallback), active device session revocation, and Owner household management.
 
 ---
 
