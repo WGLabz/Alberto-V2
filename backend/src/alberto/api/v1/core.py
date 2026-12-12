@@ -831,15 +831,26 @@ def create_core_v1_router(
             except ValueError as exc:
                 raise _api_error(422, "INVALID_INTEGRATION_CONFIG", str(exc)) from exc
 
+        merged_secrets = dict(body.secrets or {})
+        oauth_staging_id = (body.config_values or {}).get("OAUTH_STAGING_ID", "").strip()
+        if oauth_staging_id and vault is not None:
+            for secret_key in ("OAUTH_ACCESS_TOKEN", "OAUTH_REFRESH_TOKEN", "OAUTH_CLIENT_SECRET"):
+                if not merged_secrets.get(secret_key):
+                    val = await vault.get_secret("integration_instance", oauth_staging_id, secret_key)
+                    if val:
+                        merged_secrets[secret_key] = val
+
+        target_owner_id = (body.config_values or {}).get("OWNER_USER_ID", "").strip() or viewer.id
+
         result = await provisioning.provision_mcp_integration(
             provider_id=body.provider_id,
             display_label=body.display_label,
             server_cfg=server_cfg,
             llm_endpoint_id=body.llm_endpoint_id or settings.default_llm_endpoint_id,
             model_name=body.model_name or settings.default_llm_model,
-            secrets=body.secrets,
+            secrets=merged_secrets,
             vault=vault,
-            owner_user_id=viewer.id,
+            owner_user_id=target_owner_id,
             visibility=default_personal_visibility(viewer),
         )
         return result.model_dump()
@@ -1087,6 +1098,36 @@ def create_core_v1_router(
                 "approval.resolved",
                 {"approval_id": approval_id, "decision": body.decision},
             )
+        target_agent_id = str(res.get("agent_id") or "")
+        target_thread_id = str(res.get("thread_id") or "")
+        if target_agent_id and target_thread_id:
+            worker = hub.get_registered(target_agent_id)
+            if worker is None and hub._wake_worker is not None:
+                try:
+                    worker = await hub._wake_worker(target_agent_id)
+                except Exception:
+                    worker = None
+            if worker is not None:
+                try:
+                    headers = {"Authorization": f"Bearer {worker.worker_bearer_token}"}
+                    async with httpx.AsyncClient(timeout=60.0) as cli:
+                        resume_resp = await cli.post(
+                            f"{worker.base_url}/internal/resume/{target_thread_id}",
+                            headers=headers,
+                            json={
+                                "approved": body.decision == "approved",
+                                "tool_args_hash": body.tool_args_hash,
+                            },
+                        )
+                        if resume_resp.status_code == 200:
+                            res["reply"] = resume_resp.json().get("reply", "")
+                        else:
+                            res["resume_error"] = (
+                                f"Worker resume returned {resume_resp.status_code}: "
+                                f"{resume_resp.text[:200]}"
+                            )
+                except Exception as exc:
+                    res["resume_error"] = str(exc)
         return res
 
     @router.patch("/agents/{agent_id}/runtime")

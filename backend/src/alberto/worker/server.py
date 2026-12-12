@@ -192,7 +192,18 @@ class ButlerAgentExecutor(AgentExecutor):
                 "callbacks": [usage_cb],
                 "recursion_limit": max(self._bundle.max_iterations * 3, 15),
             }
-            inp = {"messages": [HumanMessage(content=user_text)]}
+            import os
+            from datetime import UTC, datetime
+            from zoneinfo import ZoneInfo
+
+            tz_name = os.environ.get("ALBERTO_HOUSE_TIMEZONE", "UTC").strip() or "UTC"
+            try:
+                now_local = datetime.now(ZoneInfo(tz_name))
+            except Exception:
+                now_local = datetime.now(UTC)
+                tz_name = "UTC"
+            time_ctx = f"[Current date/time: {now_local.strftime('%A, %Y-%m-%d %H:%M %Z')} ({tz_name})]\n"
+            inp = {"messages": [HumanMessage(content=f"{time_ctx}{user_text}")]}
             if hasattr(graph, "astream"):
                 try:
                     last_values: Any = None
@@ -240,11 +251,47 @@ class ButlerAgentExecutor(AgentExecutor):
                 await self._sessions.set_session_status(
                     context_id, "input_required", last_a2a_task_id=task_id
                 )
-                msg_text = (
-                    f"Approval required: {interrupts[0]}"
-                    if interrupts
-                    else "Approval required before continuing."
-                )
+                if interrupts and isinstance(interrupts[0], dict):
+                    import json
+
+                    from alberto.hub.approvals import ApprovalService
+
+                    intr = interrupts[0]
+                    t_name = str(intr.get("tool_name", "tool"))
+                    t_args_dict = intr.get("tool_args", {})
+                    if not isinstance(t_args_dict, dict):
+                        t_args_dict = {}
+                    created_approval_id = ""
+                    try:
+                        created = await ApprovalService.from_settings().create_approval(
+                            request_id=task_id,
+                            agent_id=self._bundle.agent_id,
+                            thread_id=context_id,
+                            a2a_task_id=task_id,
+                            tool_name=t_name,
+                            tool_args=t_args_dict,
+                            manifest_version=getattr(self._bundle, "manifest_version", None),
+                            reason=f"Tool '{t_name}' requires user approval.",
+                        )
+                        created_approval_id = str(created.get("id", ""))
+                    except Exception as exc:
+                        get_logger("alberto.worker.server").warning(
+                            "worker_create_approval_failed",
+                            agent_id=self._bundle.agent_id,
+                            tool_name=t_name,
+                            error=str(exc),
+                        )
+                    t_args = json.dumps(t_args_dict, indent=2, ensure_ascii=False)
+                    id_line = f"\n\nApproval ID: `{created_approval_id}`" if created_approval_id else ""
+                    msg_text = (
+                        f"**Approval Required** — `{t_name}`\n\n"
+                        f"```json\n{t_args}\n```"
+                        f"{id_line}"
+                    )
+                elif interrupts:
+                    msg_text = f"Approval required: {interrupts[0]}"
+                else:
+                    msg_text = "Approval required before continuing."
                 await updater.requires_input(
                     message=updater.new_agent_message([Part(text=msg_text)])
                 )
