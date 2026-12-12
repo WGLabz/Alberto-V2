@@ -138,3 +138,26 @@
 - **Alternatives:** (a) Inject all specialist tool schemas into Master; (b) Embedding/vector-based agent router in MVP; (c) First-class structured metadata (`category`, `tags`, `capabilities`, `description`, `integration_type`, `integration_instance_id`, `status`) exposed via a lightweight `discover_agents(...)` Registry MCP interface + Master structured reasoning + routing decision traces in `activity_log`.
 - **Decision:** **Option (c).** Strict separation enforced: routing metadata (`category`, `tags`, `capabilities`) is strictly for discovery and NEVER grants execution permissions (`agent_tool_permissions` and `mesh-hub` enforce all permissions). Evaluate semantic agent retrieval only if the registry grows beyond ~50+ agents.
 - **Consequences:** Tiny Master context window, fast deterministic filtering by category/tags/capabilities/instance, full routing observability, and zero extra vector infrastructure in MVP.
+
+---
+
+## ADR-017: Household Multi-User Person Accounts (`owner`, `adult`, `child`) & Shared-by-Default Visibility
+- **Context:** Connecting personal household integrations (such as individual Google/CalDAV calendars) requires per-person identity and integration ownership, without turning Alberto into a siloed enterprise multi-tenant system where adults cannot see shared family context.
+- **Alternatives:** (a) Single `.env` owner account only; (b) Strict per-user privacy silos across all accounts; (c) Household person accounts (`users` in `auth.db`, with `.env` owner synced to `usr_primary` as `role='owner'`) supporting `owner`, `adult`, and `child` roles: `owner` & `adult` share full visibility across shared, adult, and child data while keeping integrations/sessions attributed per person, whereas `child` accounts are strictly restricted in Python code to `shared` family data and their own records (`owner_user_id == child.id`).
+- **Decision:** **Option (c).**
+  - Only the `.env` `owner` can manage system settings (LLM endpoints, backups, memory vector/reranker admin, and `/api/v1/users` CRUD).
+  - Adults can connect their own integrations, chat with all shared/adult/child bots, filter chat history by person (`?user_id=`), and resolve approvals.
+  - Child isolation is enforced in Python (never prompts) across `/api/v1/*`, `/internal/mcp/master` (active-speaker tracking on `MeshHub`), `/internal/memory/*`, `sessions.db`, `automation.db` (schedules & uploaded files), and `WS /api/v1/ws/village`.
+  - Onboarding uses standard username/password login (Argon2id hashed) plus Owner-generated per-person 1-scan QR pairing (`POST /api/v1/auth/pair/qr` with `target_user_id`).
+  - Push notifications remain a single unified notification system + chat interface (mobile-first, without per-user Telegram channel complexity).
+- **Consequences:** Clean per-person isolation for calendars and personal bots, zero friction between adults, and defense-in-depth child protection across REST, SSE, MCP, Memory, and WebSocket surfaces.
+
+---
+
+## ADR-018: Per-Person Curated Profiles, `personality.md` on Disk, Graph Profiling & Cyber City Residents
+- **Context:** Household members (including the primary `owner`) need personalized responses (e.g., child grade/school context, adult work/email/DOB, family relationships, communication tone) without burying personal preferences inside global bot prompts.
+- **Alternatives:** (a) Store preferences only as unstructured chat history; (b) Store everything only inside SQLite JSON blobs; (c) Hybrid structured profile + `user_relationships` in `auth.db`, paired with a path-jailed `data/users/<user_id>/personality.md` file on disk (mirroring `data/bots/<id>/prompt.md`), per-person Knowledge Graph nodes (`owner` + `person_<user_id>`) & `user:<user_id>` Vector/DB scoping, and visible Resident avatars in Cyber City (3D `ResidentsProp` + HUD drawer).
+- **Decision:** **Option (c).**
+  - Every user (including `owner`) can curate their own profile (`PATCH /api/v1/auth/me/profile`) and `personality.md` (`PUT /api/v1/auth/me/personality`); `owner` can curate any person and manage `user_relationships` (mirrored into LadybugDB Graph).
+  - On `POST /api/v1/chat/master`, Hub injects `[Speaker: ...]` + `[Speaker Profile]` (curated fields, relationships, and `personality.md`) and routes `chat.turn_completed` → `graph-minion` under `scope="user"`, `owner_id=<user_id>` so each person builds their own Graph node and `user:<id>` memory profile while remaining visible to adults.
+- **Consequences:** Human-readable, backup-safe per-person Markdown on disk, personalized Butler replies for every household member, and live family presence in Cyber City across Web and Flutter Mobile.

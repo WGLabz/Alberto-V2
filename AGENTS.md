@@ -37,7 +37,7 @@ Scoped coding rules auto-load from `backend/AGENTS.md`, `ui/AGENTS.md`, and `mob
 - **Inference:** Default local inference runs on remote 16 GB Mac mini **oMLX** (`openai_compatible`) via `llm_endpoints`, with independent per-bot LLM selection (`init_chat_model`).
 
 ## 4. Shared `/api/v1`, UI/UX & Management Conventions
-- Web (`ui/`) and Flutter (`mobile/`) share one `/api/v1` contract (`docs/architecture/api-v1-design.md`: `.env`-sourced single-owner login with zero user creation, `Bearer` + revocable `client_sessions`, 1-scan QR pairing, `ws-ticket`, `Idempotency-Key`, disconnect-safe SSE + `?after_id=` catch-up). Internal adapters stay under `/internal/*`.
+- Web (`ui/`) and Flutter (`mobile/`) share one `/api/v1` contract (`docs/architecture/api-v1-design.md`: `.env`-sourced primary `owner` + household `adult`/`child` person accounts in `auth.db` with `data/users/<id>/personality.md`, shared-by-default visibility for adults & Python-enforced isolation for children, `Bearer` + revocable `client_sessions`, per-person 1-scan QR pairing, `ws-ticket`, `Idempotency-Key`, disconnect-safe SSE + `?after_id=` catch-up). Internal adapters stay under `/internal/*`.
 - UI/UX parity (`docs/architecture/ui-ux-design-system.md`): compact layout, `48px` top app bar, collapsed-by-default (`56px`) expandable sidebar, Light/Dark `[data-theme]` tokens.
 - **Trackers (`docs/management/`):** Use strictly `[ ]` (open) and `[x]` (closed). Mark `[x]` only after runnable tests pass.
 - **New Session Kickoff:** Check `docs/management/README.md` and the active phase tracker for the next `[ ]` task, follow the relevant `docs/architecture/` spec, and verify via `./butler.sh test` before marking `[x]`.

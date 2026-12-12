@@ -56,8 +56,13 @@ sequenceDiagram
 |---|---|---|
 | `GET /api/v1/health` | Unauthenticated liveness & service status (`status: "ok"`) | Fast `2s` LAN/VPN reachability probe |
 | `POST /api/v1/auth/login` | Household username/password login -> `{access_token, refresh_token, session}` | Creates `client_sessions` row bound to `user_id` |
-| `GET /api/v1/auth/me` | Return current authenticated `UserInfo` (`id`, `username`, `display_name`, `role`) | Used to gate UI role views |
+| `GET /api/v1/auth/me` | Return current authenticated `UserInfo` (`id`, `username`, `display_name`, `role`, profile & relationships) | Used to gate UI role views |
+| `PATCH /api/v1/auth/me/profile` | Self-curate profile fields (`display_name`, `email`, `dob`, `relationship_label`, `school_or_work`, `notes`, `avatar_color`) | Available to all roles (including Owner & Child) |
+| `GET` / `PUT /api/v1/auth/me/personality` | Read or update own `data/users/<user_id>/personality.md` on disk | Injected into Butler `[Speaker Profile]` |
+| `GET /api/v1/users/directory` | Visible active household Residents (`owner`/`adult`: all; `child`: self only) | Powers Cyber City Residents & Chat filter |
 | `GET /api/v1/users` / `POST` / `PATCH /{id}` / `DELETE /{id}` | Owner-only CRUD & deactivation for `adult` and `child` person accounts | Deactivation revokes all user sessions |
+| `GET` / `PUT /api/v1/users/{id}/personality` | Read/edit a person's `personality.md` (owner or self; child blocked from others `403`) | Path-jailed under `data/users/` |
+| `POST` / `DELETE /api/v1/users/{id}/relationships` | Add or remove household relationships (`parent_of`, `child_of`, `spouse_of`, `sibling_of`) | Mirrored into LadybugDB Graph |
 | `POST /api/v1/auth/refresh` | Rotate `refresh_token` -> fresh `{access_token, refresh_token}` | Transparent `dio` 401 interceptor |
 | `POST /api/v1/auth/pair/qr` | Mint 60-second single-use QR pairing token (optional `{target_user_id}` for owner) | Rendered as QR in Web Console |
 | `POST /api/v1/auth/pair/claim` | Claim QR code from Flutter -> `{access_token, refresh_token, session}` | Zero typing on phone keyboard |
@@ -72,7 +77,7 @@ sequenceDiagram
 | `WS /api/v1/ws/village` | Live Village & status event stream (`?ticket=&since_event_id=`) | Replays missed ring-buffer/DB events |
 | `POST /api/v1/chat/{agent_id}` | Send user message (`master` or direct child) with optional `attachment_ids` -> SSE stream | `Idempotency-Key` + SSE detach-safe |
 | `POST /api/v1/tasks/{task_id}/cancel` | Explicitly cancel an in-flight A2A task | Only way a client aborts execution |
-| `GET /api/v1/agents/{agent_id}/sessions` | Cursor-paginated session list (slim summary, unread indicator) | `?cursor=&limit=25` |
+| `GET /api/v1/agents/{agent_id}/sessions` | Cursor-paginated session list (slim summary, `user_id`, optional `?user_id=` filter for adults; children locked to self) | `?cursor=&limit=25&user_id=` |
 | `GET /api/v1/sessions/{session_id}/messages` | Fetch message history or catch-up delta (`?after_id=<msg_id>&limit=50`) | Called on Flutter wake from lock screen |
 | `DELETE /api/v1/sessions/{session_id}` | Delete conversation transcript from agent's `sessions.db` | — |
 | `POST /api/v1/files` | Multipart upload (`<= 25 MB` PDF, MD, CSV, PNG/JPG/WebP) -> `{file_id, mime_type, sha256}` | Used by Chat, VLM vision & Mobile Share Sheet;phone OS dictation sends text directly |
