@@ -2,14 +2,17 @@
 import { computed, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import {
+  GitCompare,
   History,
   Map as MapIcon,
   MessageSquare,
+  Redo2,
   RefreshCw,
   RotateCcw,
   Save,
   Send,
   Sparkles,
+  Undo2,
   Check,
 } from 'lucide-vue-next';
 import BaseBadge from '@/components/base/BaseBadge.vue';
@@ -59,6 +62,9 @@ const items = ref<SoulItem[]>([]);
 const loading = ref(true);
 const selectedId = ref<string>('');
 const draftContent = ref('');
+const undoStack = ref<string[]>([]);
+const redoStack = ref<string[]>([]);
+const showDiff = ref(false);
 const saving = ref(false);
 const generating = ref(false);
 
@@ -111,9 +117,105 @@ const groupedItems = computed(() =>
     .filter((g) => g.items.length > 0),
 );
 
+interface DiffLine {
+  kind: 'same' | 'add' | 'del';
+  text: string;
+}
+
+function computeLineDiff(beforeText: string, afterText: string): DiffLine[] {
+  const a = beforeText.split(/\r?\n/);
+  const b = afterText.split(/\r?\n/);
+  const m = a.length;
+  const n = b.length;
+  const dp: number[][] = Array.from({ length: m + 1 }, () => new Array<number>(n + 1).fill(0));
+  for (let i = m - 1; i >= 0; i--) {
+    for (let j = n - 1; j >= 0; j--) {
+      dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    }
+  }
+  const out: DiffLine[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (a[i] === b[j]) {
+      out.push({ kind: 'same', text: a[i] });
+      i++;
+      j++;
+    } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+      out.push({ kind: 'del', text: a[i] });
+      i++;
+    } else {
+      out.push({ kind: 'add', text: b[j] });
+      j++;
+    }
+  }
+  while (i < m) out.push({ kind: 'del', text: a[i++] });
+  while (j < n) out.push({ kind: 'add', text: b[j++] });
+  return out;
+}
+
+const hasChanges = computed(
+  () => Boolean(selectedItem.value && draftContent.value !== (selectedItem.value.content || '')),
+);
+
+const diffLines = computed<DiffLine[]>(() => {
+  if (!selectedItem.value) return [];
+  return computeLineDiff(selectedItem.value.content || '', draftContent.value);
+});
+
+const diffStats = computed(() => {
+  let added = 0;
+  let removed = 0;
+  for (const l of diffLines.value) {
+    if (l.kind === 'add') added++;
+    else if (l.kind === 'del') removed++;
+  }
+  return { added, removed };
+});
+
+function pushDraft(nextVal: string) {
+  if (nextVal === draftContent.value) return;
+  undoStack.value.push(draftContent.value);
+  if (undoStack.value.length > 50) undoStack.value.shift();
+  redoStack.value = [];
+  draftContent.value = nextVal;
+}
+
+function undoDraft() {
+  if (undoStack.value.length === 0) return;
+  redoStack.value.push(draftContent.value);
+  draftContent.value = undoStack.value.pop()!;
+}
+
+function redoDraft() {
+  if (redoStack.value.length === 0) return;
+  undoStack.value.push(draftContent.value);
+  draftContent.value = redoStack.value.pop()!;
+}
+
+function onEditorKeydown(e: KeyboardEvent) {
+  const mod = e.ctrlKey || e.metaKey;
+  if (!mod) return;
+  const k = e.key.toLowerCase();
+  if (k === 'z' && !e.shiftKey) {
+    if (undoStack.value.length > 0) {
+      e.preventDefault();
+      undoDraft();
+    }
+  } else if (k === 'y' || (k === 'z' && e.shiftKey)) {
+    if (redoStack.value.length > 0) {
+      e.preventDefault();
+      redoDraft();
+    }
+  }
+}
+
 function selectItem(item: SoulItem) {
   selectedId.value = item.id;
   draftContent.value = item.content || '';
+  undoStack.value = [];
+  redoStack.value = [];
+  showDiff.value = false;
 }
 
 async function loadSouls() {
@@ -184,7 +286,7 @@ async function generateWithPlanner() {
         is_person: cur.is_person,
       }),
     });
-    draftContent.value = res.content;
+    pushDraft(res.content);
     ui.showToast(`Town Planner drafted a new ${cur.is_person ? 'personality.md' : 'soul.md'}`, 'success');
   } catch (err) {
     ui.showToast((err as Error).message, 'danger');
@@ -272,7 +374,7 @@ async function restoreVersion(ver: SoulVersion) {
 }
 
 function applyDraft(content: string) {
-  draftContent.value = content;
+  pushDraft(content);
   ui.showToast('Applied Town Planner draft to editor (click Save to persist)', 'info');
 }
 
@@ -339,6 +441,36 @@ onMounted(() => void loadSouls());
             </div>
           </div>
           <div class="row">
+            <BaseButton
+              size="sm"
+              variant="ghost"
+              title="Undo (Ctrl+Z)"
+              :disabled="undoStack.length === 0"
+              @click="undoDraft"
+            >
+              <Undo2 :size="13" />
+            </BaseButton>
+            <BaseButton
+              size="sm"
+              variant="ghost"
+              title="Redo (Ctrl+Y)"
+              :disabled="redoStack.length === 0"
+              @click="redoDraft"
+            >
+              <Redo2 :size="13" />
+            </BaseButton>
+            <BaseButton
+              size="sm"
+              :variant="showDiff ? 'primary' : 'secondary'"
+              :disabled="!hasChanges && !showDiff"
+              @click="showDiff = !showDiff"
+            >
+              <GitCompare :size="13" />
+              {{ showDiff ? 'Edit' : 'Diff' }}
+              <span v-if="hasChanges" class="diff-count">
+                +{{ diffStats.added }}/-{{ diffStats.removed }}
+              </span>
+            </BaseButton>
             <BaseButton size="sm" @click="openVersionHistory">
               <History :size="13" />
               History
@@ -375,10 +507,24 @@ onMounted(() => void loadSouls());
           <pre class="mono prompt-pre">{{ selectedItem.prompt_md }}</pre>
         </details>
 
+        <div v-if="showDiff" class="diff-view mono">
+          <div
+            v-for="(line, idx) in diffLines"
+            :key="idx"
+            class="diff-line"
+            :class="line.kind"
+          >
+            <span class="diff-prefix">{{ line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ' ' }}</span>
+            <span class="diff-text">{{ line.text || ' ' }}</span>
+          </div>
+        </div>
         <textarea
-          v-model="draftContent"
+          v-else
+          :value="draftContent"
           class="soul-textarea mono"
           placeholder="Write soul.md or click 'Generate with Town Planner'..."
+          @input="pushDraft(($event.target as HTMLTextAreaElement).value)"
+          @keydown="onEditorKeydown"
         />
       </BaseCard>
 
@@ -609,6 +755,63 @@ onMounted(() => void loadSouls());
   overflow-y: auto;
   font-size: 11.5px;
   color: var(--text-secondary);
+}
+
+.diff-count {
+  font-size: 11px;
+  font-family: monospace;
+  opacity: 0.9;
+}
+
+.diff-view {
+  flex: 1;
+  min-height: 220px;
+  overflow-y: auto;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 6px 0;
+}
+
+.diff-line {
+  display: flex;
+  padding: 1px 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  border-left: 3px solid transparent;
+}
+
+.diff-line.add {
+  background: rgba(22, 163, 74, 0.15);
+  border-left-color: #16a34a;
+  color: var(--text);
+}
+
+.diff-line.add .diff-prefix {
+  color: #16a34a;
+}
+
+.diff-line.del {
+  background: rgba(220, 38, 38, 0.14);
+  border-left-color: #dc2626;
+  color: var(--text);
+}
+
+.diff-line.del .diff-prefix {
+  color: #dc2626;
+}
+
+.diff-line.same {
+  color: var(--text-secondary);
+}
+
+.diff-prefix {
+  width: 16px;
+  flex-shrink: 0;
+  user-select: none;
+  font-weight: 700;
 }
 
 .soul-textarea {
