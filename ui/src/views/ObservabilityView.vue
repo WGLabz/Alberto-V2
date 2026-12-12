@@ -214,10 +214,11 @@ onMounted(() => void loadAudit());
   gap: var(--space-3);
 }
 .stat-num {
-  font-family: var(--font-serif);
-  font-size: var(--text-xl);
-  font-weight: 500;
-  margin-top: 4px;
+  font-family: var(--font-sans);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--text-lg);
+  font-weight: 600;
+  margin-top: 2px;
 }
 .toolbar {
   flex-wrap: wrap;
@@ -242,10 +243,11 @@ onMounted(() => void loadAudit());
   width: 100%;
   text-align: left;
   display: grid;
-  grid-template-columns: 180px 1fr auto;
+  grid-template-columns: 140px 1fr auto;
   align-items: center;
+  justify-items: start;
   gap: var(--space-3);
-  padding: var(--space-2) var(--space-3);
+  padding: 7px var(--space-3);
   border: none;
   border-bottom: 1px solid var(--border-subtle);
   background: transparent;
@@ -256,7 +258,7 @@ onMounted(() => void loadAudit());
   border-bottom: none;
 }
 .log-row:hover {
-  background: var(--bg-elevated);
+  background: var(--bg-hover);
 }
 .log-summary {
   font-size: var(--text-sm);

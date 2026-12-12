@@ -124,7 +124,7 @@ const flowNodes = computed<Node[]>(() => {
   if (list.length === 0) return [];
   const centerX = 340;
   const centerY = 230;
-  const radius = Math.max(165, Math.min(280, list.length * 32));
+  const radius = Math.max(250, Math.min(420, list.length * 46));
 
   return list.map((item, idx) => {
     let x = centerX;

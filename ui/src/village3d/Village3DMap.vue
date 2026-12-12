@@ -78,6 +78,7 @@ const followingAgentId = ref<string | null>(null);
 const lastClickedAgentId = ref<string | null>(null);
 const soundEnabled = ref(false);
 const minimap = ref<MinimapState | null>(null);
+const showZonesMenu = ref(false);
 
 const MINIMAP_MIN_X = -106;
 const MINIMAP_MAX_X = 232;
@@ -670,62 +671,13 @@ const embedHide = embedHiddenParts().join(' ');
       <span class="ticker-text">{{ villageWs.tickerItems.value[0].text }}</span>
     </div>
 
-    <!-- Bottom-Left Camera Presets (smooth fly-to) -->
+    <!-- Bottom-Left Camera Presets (compact single-row + Zones popover) -->
     <div v-if="show3D && !webglError" class="cam-bar" aria-label="Camera presets">
       <button type="button" class="hud-btn" title="Wide city overview" @click="focusOverview">
         City
       </button>
       <button type="button" class="hud-btn" title="Focus Office Campus HQ (default)" @click="focusOffice">
         Office
-      </button>
-      <span class="floor-group" aria-label="Office floor quick focus">
-        <button type="button" class="hud-btn floor-btn" title="Ground Floor · Minions" @click="focusOfficeFloor(0)">G</button>
-        <button type="button" class="hud-btn floor-btn" title="1st Floor · Bots" @click="focusOfficeFloor(1)">1F</button>
-        <button type="button" class="hud-btn floor-btn" title="2nd Floor · Office Café & Play" @click="focusOfficeFloor(2)">2F</button>
-        <button type="button" class="hud-btn floor-btn" title="3rd Floor · Master Penthouse" @click="focusOfficeFloor(3)">3F</button>
-      </span>
-      <button type="button" class="hud-btn" title="Focus Homevale (Owner & Family City across East River)" @click="focusFamilyCity">
-        Homevale
-      </button>
-      <button type="button" class="hud-btn" title="Focus Grand Memory Library (Graph DB · Vector DB · Markdown)" @click="focusMemoryLibrary">
-        Library
-      </button>
-      <button type="button" class="hud-btn" title="Focus Telegram Post Office & Live Courier" @click="focusPostOffice">
-        Post Office
-      </button>
-      <button type="button" class="hud-btn" title="Focus South-East Bot Colony (20+ plots)" @click="focusBots">
-        Bots
-      </button>
-      <button type="button" class="hud-btn" title="Focus Minion Valley" @click="focusMinions">
-        Minions
-      </button>
-      <button type="button" class="hud-btn" title="Focus Scout Town (North-West District)" @click="focusScoutTown">
-        Scouts
-      </button>
-      <button type="button" class="hud-btn" title="Focus City Zoo & Wildlife Sanctuary" @click="focusZoo">
-        Zoo
-      </button>
-      <button type="button" class="hud-btn" title="Focus Grand Central Park" @click="focusCentralPark">
-        Park
-      </button>
-      <button type="button" class="hud-btn" title="Focus Cyber Night Market" @click="focusNightMarket">
-        Market
-      </button>
-      <button type="button" class="hud-btn" title="Focus Helper Artisan Quarter" @click="focusArtisanQuarter">
-        Helpers
-      </button>
-      <button type="button" class="hud-btn" title="Focus Riverside Bot Township" @click="focusRiversideBots">
-        Riverside
-      </button>
-      <button
-        type="button"
-        class="hud-btn"
-        :class="{ primary: autoTour }"
-        title="Cinematic Auto-Tour across all Cyber City districts"
-        @click="toggleAutoTour"
-      >
-        <Compass :size="12" />
-        <span>{{ autoTour ? 'Tour On' : 'Tour' }}</span>
       </button>
       <button
         type="button"
@@ -735,6 +687,50 @@ const embedHide = embedHiddenParts().join(' ');
         @click="focusMaster"
       >
         Master
+      </button>
+      <div class="zones-menu-wrap">
+        <button
+          type="button"
+          class="hud-btn"
+          :class="{ primary: showZonesMenu }"
+          title="Jump to office floors and city districts"
+          @click="showZonesMenu = !showZonesMenu"
+        >
+          Zones ▾
+        </button>
+        <div v-if="showZonesMenu" class="zones-popover" @click="showZonesMenu = false">
+          <div class="zones-section-label">Office Floors</div>
+          <div class="zones-grid zones-floors">
+            <button type="button" class="hud-btn floor-btn" title="Ground Floor · Minions" @click="focusOfficeFloor(0)">G</button>
+            <button type="button" class="hud-btn floor-btn" title="1st Floor · Bots" @click="focusOfficeFloor(1)">1F</button>
+            <button type="button" class="hud-btn floor-btn" title="2nd Floor · Office Café & Play" @click="focusOfficeFloor(2)">2F</button>
+            <button type="button" class="hud-btn floor-btn" title="3rd Floor · Master Penthouse" @click="focusOfficeFloor(3)">3F</button>
+          </div>
+          <div class="zones-section-label">Districts</div>
+          <div class="zones-grid">
+            <button type="button" class="hud-btn" @click="focusFamilyCity">Homevale</button>
+            <button type="button" class="hud-btn" @click="focusMemoryLibrary">Library</button>
+            <button type="button" class="hud-btn" @click="focusPostOffice">Post Office</button>
+            <button type="button" class="hud-btn" @click="focusBots">Bots</button>
+            <button type="button" class="hud-btn" @click="focusMinions">Minions</button>
+            <button type="button" class="hud-btn" @click="focusScoutTown">Scouts</button>
+            <button type="button" class="hud-btn" @click="focusZoo">Zoo</button>
+            <button type="button" class="hud-btn" @click="focusCentralPark">Park</button>
+            <button type="button" class="hud-btn" @click="focusNightMarket">Market</button>
+            <button type="button" class="hud-btn" @click="focusArtisanQuarter">Helpers</button>
+            <button type="button" class="hud-btn" @click="focusRiversideBots">Riverside</button>
+          </div>
+        </div>
+      </div>
+      <button
+        type="button"
+        class="hud-btn"
+        :class="{ primary: autoTour }"
+        title="Cinematic Auto-Tour across all Cyber City districts"
+        @click="toggleAutoTour"
+      >
+        <Compass :size="12" />
+        <span>{{ autoTour ? 'Tour On' : 'Tour' }}</span>
       </button>
       <button
         v-if="activeFollowAgent && activeFollowAgent.id !== 'master'"
@@ -1025,13 +1021,53 @@ const embedHide = embedHiddenParts().join(' ');
   left: var(--space-3);
   z-index: 10;
   display: inline-flex;
-  flex-wrap: wrap;
-  max-width: calc(100% - 196px);
   align-items: center;
-  gap: 6px;
-  padding: 5px 8px;
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--bg-surface) 84%, transparent);
+  gap: 5px;
+  padding: 4px 6px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--hud-glass);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: var(--highlight-top), var(--shadow-sm);
+}
+
+.zones-menu-wrap {
+  position: relative;
+}
+
+.zones-popover {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  width: 260px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  box-shadow: var(--highlight-top), var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 25;
+}
+
+.zones-section-label {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+}
+
+.zones-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.zones-floors {
+  grid-template-columns: repeat(4, 1fr);
 }
 
 .city-ticker {

@@ -670,7 +670,7 @@ onMounted(() => void loadAll());
 </script>
 
 <template>
-  <div class="page-container stack">
+  <div class="page-container page-container--narrow stack">
     <div class="page-header">
       <div>
         <h1 class="page-header-title">Settings</h1>
