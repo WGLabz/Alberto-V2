@@ -170,10 +170,11 @@ async def test_multi_user_roles_qr_isolation_and_revocation(tmp_path: Path) -> N
             owner_prof = await cli.patch(
                 "/api/v1/auth/me/profile",
                 headers=owner_hdrs,
-                json={"relationship_label": "Father", "email": "owner@home.local"},
+                json={"relationship_label": "Father", "email": "owner@home.local", "avatar_style": "male"},
             )
             assert owner_prof.status_code == 200
             assert owner_prof.json()["relationship_label"] == "Father"
+            assert owner_prof.json()["avatar_style"] == "male"
 
             mia_pers = await cli.put(
                 "/api/v1/auth/me/personality",
@@ -512,3 +513,46 @@ async def test_multi_user_hardening_gaps(tmp_path: Path) -> None:
                 raise AssertionError("Child should not resolve Telegram HITL approvals")
             except TelegramAuthError:
                 pass
+
+            # 10. TelegramPollingRunner poll_once dispatches message & sends reply via Bot API
+            from alberto.channels.telegram import TelegramPollingRunner
+
+            sent_calls: list[tuple[str, dict[str, Any]]] = []
+
+            def _mock_tg_handler(request: httpx.Request) -> httpx.Response:
+                import json as _json
+
+                method = request.url.path.rsplit("/", 1)[-1]
+                body = _json.loads(request.content.decode("utf-8"))
+                sent_calls.append((method, body))
+                if method == "getUpdates":
+                    return httpx.Response(
+                        200,
+                        json={
+                            "ok": True,
+                            "result": [
+                                {
+                                    "update_id": 101,
+                                    "message": {
+                                        "chat": {"id": 555001},
+                                        "from": {"id": 555001},
+                                        "text": "Hi from Telegram",
+                                    },
+                                }
+                            ],
+                        },
+                    )
+                return httpx.Response(200, json={"ok": True, "result": {}})
+
+            async with httpx.AsyncClient(transport=httpx.MockTransport(_mock_tg_handler)) as mock_cli:
+                runner = TelegramPollingRunner(
+                    bot_token="123456:TEST_TOKEN",
+                    adapter=tg,
+                    route_fn=_fake_route,
+                    approval_fn=lambda a, d, h: None,  # type: ignore[arg-type,return-value]
+                    http_client=mock_cli,
+                )
+                outcomes = await runner.poll_once()
+                assert len(outcomes) == 1
+                assert outcomes[0]["user_id"] == mia_id
+                assert any(m == "sendMessage" and b["chat_id"] == 555001 for m, b in sent_calls)

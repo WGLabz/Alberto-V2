@@ -38,7 +38,7 @@ EXPECTED_CONTROL_TABLES: dict[str, set[str]] = {
 EXPECTED_CONTROL_VERSIONS: dict[str, int] = {
     "registry": 2,
     "vault": 1,
-    "auth": 4,
+    "auth": 5,
     "automation": 2,
     "runtime_state": 2,
     "audit_logs": 1,

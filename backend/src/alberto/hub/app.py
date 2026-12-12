@@ -37,6 +37,7 @@ from alberto.api.v1.helpers import create_helpers_v1_router
 from alberto.api.v1.idempotency import IdempotencyMiddleware
 from alberto.api.v1.memory import create_memory_v1_router
 from alberto.api.v1.village_ws import VillageEventBus, create_village_ws_router
+from alberto.channels.telegram import TelegramAdapter, TelegramPollingRunner
 from alberto.core.config import Settings, get_settings
 from alberto.core.db import migrate_control_databases
 from alberto.core.ids import new_ulid
@@ -510,6 +511,92 @@ def create_hub_app(
         event_bus.start()
         if cfg.env != "test":
             soul_director.start()
+        telegram_runner: TelegramPollingRunner | None = None
+        tg_token = cfg.telegram_bot_token.get_secret_value().strip()
+        if tg_token and cfg.env != "test":
+            from alberto.hub.approvals import ApprovalService
+            from alberto.hub.visibility import can_access_record
+
+            tg_approvals = ApprovalService.from_settings(cfg)
+            tg_hmac = (
+                cfg.telegram_hmac_secret.get_secret_value().strip()
+                or cfg.auth_password.get_secret_value()
+            )
+            tg_adapter = TelegramAdapter(
+                allowed_chat_ids=cfg.telegram_allowed_chat_id_set,
+                alias_map={},
+                hmac_secret=tg_hmac,
+                user_resolver=auth.resolve_telegram_user,
+            )
+
+            async def _tg_route(agent_id: str, text: str, session_key: str) -> str:
+                speaker = None
+                parts = session_key.split("_")
+                if len(parts) >= 3 and parts[0] == "tg":
+                    speaker = await auth.get_user("_".join(parts[1:-1]))
+                if speaker is not None and speaker.role == "child" and agent_id != "master":
+                    all_agents = await list_agents(cfg)
+                    match = next((a for a in all_agents if a["id"] == agent_id), None)
+                    if match is not None and not can_access_record(
+                        speaker,
+                        owner_user_id=match.get("owner_user_id"),
+                        visibility=str(match.get("visibility") or "shared"),
+                    ):
+                        return f"Sorry, agent '{agent_id}' is not available for your account."
+                if speaker is not None:
+                    hub.set_active_speaker(session_key, speaker)
+                village_bus.publish(
+                    "mesh.message_routed",
+                    {
+                        "from": "telegram-post",
+                        "to": agent_id,
+                        "summary": f"Telegram from {speaker.display_name if speaker else 'Owner'}",
+                    },
+                )
+                try:
+                    res = await hub.ask_bot(
+                        target_agent_id=agent_id,
+                        instruction=text,
+                        caller_agent_id="master",
+                        caller_role="master",
+                        context_id=session_key,
+                        hop_count=0,
+                    )
+                    reply_text = str(res.get("reply") or "")
+                    village_bus.publish(
+                        "mesh.message_routed",
+                        {
+                            "from": agent_id,
+                            "to": "telegram-post",
+                            "summary": f"Telegram reply to {speaker.display_name if speaker else 'Owner'}",
+                        },
+                    )
+                    return reply_text
+                finally:
+                    hub.clear_active_speaker(session_key)
+
+            async def _tg_approve(
+                approval_id: str, decision: str, short_hash: str
+            ) -> dict[str, Any]:
+                pending = await tg_approvals.list_approvals(status="pending")
+                match = next((a for a in pending if a["id"] == approval_id), None)
+                full_hash = str(match["tool_args_hash"]) if match else short_hash
+                return await tg_approvals.decide_approval(
+                    approval_id=approval_id,
+                    decision="approved" if decision == "approved" else "denied",
+                    supplied_tool_args_hash=full_hash,
+                    decided_by="telegram",
+                )
+
+            telegram_runner = TelegramPollingRunner(
+                bot_token=tg_token,
+                adapter=tg_adapter,
+                route_fn=_tg_route,
+                approval_fn=_tg_approve,
+                poll_timeout_sec=cfg.telegram_poll_timeout_sec,
+            )
+            telegram_runner.start()
+
         boot_task: asyncio.Task[None] | None = None
         maint_task = asyncio.create_task(_maintenance_loop())
         if launcher is not None:
@@ -517,6 +604,8 @@ def create_hub_app(
         try:
             yield
         finally:
+            if telegram_runner is not None:
+                await telegram_runner.stop()
             await soul_director.stop()
             await event_bus.stop()
             if boot_task is not None and not boot_task.done():

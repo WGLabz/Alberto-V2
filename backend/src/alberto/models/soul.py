@@ -31,6 +31,7 @@ KNOWN_VENUES: tuple[str, ...] = (
     "arcade",
     "zoo",
     "home",
+    "owner_house",
 )
 
 _HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")

@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 ClientPlatform = Literal["web", "ios", "android", "cli"]
 UserRole = Literal["owner", "adult", "child"]
+AvatarStyle = Literal["neutral", "male", "female"]
 
 
 class UserRelationshipInfo(BaseModel):
@@ -31,6 +32,7 @@ class UserInfo(BaseModel):
     school_or_work: str = ""
     notes: str = ""
     avatar_color: str = "#38bdf8"
+    avatar_style: AvatarStyle = "neutral"
     telegram_user_id: str = ""
     relationships: list[UserRelationshipInfo] = Field(default_factory=list)
     created_at: str = ""
@@ -48,6 +50,7 @@ class UserCreateRequest(BaseModel):
     school_or_work: str = Field(default="", max_length=160)
     notes: str = Field(default="", max_length=1000)
     avatar_color: str = Field(default="#38bdf8", max_length=32)
+    avatar_style: AvatarStyle = "neutral"
     telegram_user_id: str = Field(default="", max_length=64)
 
 
@@ -59,6 +62,7 @@ class UserProfileUpdateRequest(BaseModel):
     school_or_work: str | None = Field(default=None, max_length=160)
     notes: str | None = Field(default=None, max_length=1000)
     avatar_color: str | None = Field(default=None, max_length=32)
+    avatar_style: AvatarStyle | None = None
     telegram_user_id: str | None = Field(default=None, max_length=64)
 
 
@@ -82,6 +86,7 @@ class UserUpdateRequest(BaseModel):
     school_or_work: str | None = Field(default=None, max_length=160)
     notes: str | None = Field(default=None, max_length=1000)
     avatar_color: str | None = Field(default=None, max_length=32)
+    avatar_style: AvatarStyle | None = None
     telegram_user_id: str | None = Field(default=None, max_length=64)
 
 

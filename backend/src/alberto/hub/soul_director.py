@@ -24,7 +24,9 @@ from alberto.api.v1.village_ws import VillageEventBus
 from alberto.core.bot_files import append_bot_journal_entry, read_bot_soul
 from alberto.core.config import Settings
 from alberto.core.logging import get_logger
+from alberto.core.user_files import read_user_personality
 from alberto.core.vault import CredentialVault
+from alberto.stores.auth import list_users as repo_list_users
 from alberto.models.domain.llm import LLMEndpointConfig
 from alberto.models.soul import (
     KNOWN_VENUES,
@@ -335,14 +337,43 @@ class SoulDirector:
             except Exception:
                 profile_lines.append(f"- {aid} ({row.get('name', aid)}): archetype=citizen")
 
+        # Load active household resident profiles (from auth.db + data/users/<id>/personality.md)
+        resident_lines: list[str] = []
+        try:
+            auth_db = self._settings.control_db_path("auth")
+            if auth_db.is_file():
+                for u in await repo_list_users(auth_db):
+                    if not u.get("is_active", 1):
+                        continue
+                    uid = str(u.get("id") or "")
+                    if not uid:
+                        continue
+                    valid_ids.add(uid)
+                    disp = str(u.get("display_name") or u.get("username") or uid)
+                    rel = str(u.get("relationship_label") or u.get("role") or "resident")
+                    pers = read_user_personality(uid, self._settings).strip()
+                    pers_hint = " ".join(pers.splitlines()[:2]).strip()[:80]
+                    resident_lines.append(
+                        f"- {uid} ({disp}): role={rel}, school_or_work={u.get('school_or_work') or 'home'}, "
+                        f"personality={pers_hint or 'friendly household member'}"
+                    )
+        except Exception:  # noqa: BLE001
+            pass
+
         phase, season = _compute_city_phase_label()
         focus_line = f"Focus agent: {focus_agent_id}. " if focus_agent_id else ""
         note_line = f"Recent event: {context_note}. " if context_note else ""
+        residents_block = (
+            "\nHousehold Residents (Homevale Family City — Master may visit owner_house):\n"
+            + "\n".join(resident_lines[:8])
+            if resident_lines
+            else ""
+        )
         user_prompt = (
             f"City time phase: {phase} | Season: {season} | Trigger: {trigger}\n"
             f"{focus_line}{note_line}\n"
             f"Valid venues: {', '.join(KNOWN_VENUES)}\n"
-            "Agents:\n" + "\n".join(profile_lines[:12])
+            "Agents:\n" + "\n".join(profile_lines[:12]) + residents_block
         )
 
         # Re-check chat idleness right before firing LLM call

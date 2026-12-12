@@ -142,6 +142,7 @@ def create_auth_router(auth: AuthService) -> APIRouter:
                 school_or_work=body.school_or_work,
                 notes=body.notes,
                 avatar_color=body.avatar_color,
+                avatar_style=body.avatar_style,
                 telegram_user_id=body.telegram_user_id,
             )
         except AuthError as exc:
@@ -300,6 +301,7 @@ def create_users_router(
                 school_or_work=body.school_or_work,
                 notes=body.notes,
                 avatar_color=body.avatar_color,
+                avatar_style=body.avatar_style,
                 telegram_user_id=body.telegram_user_id,
             )
         except AuthError as exc:
@@ -324,6 +326,7 @@ def create_users_router(
                 school_or_work=body.school_or_work,
                 notes=body.notes,
                 avatar_color=body.avatar_color,
+                avatar_style=body.avatar_style,
                 telegram_user_id=body.telegram_user_id,
             )
         except AuthError as exc:

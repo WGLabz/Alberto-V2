@@ -92,6 +92,11 @@ def _row_to_user(
         school_or_work=str(row.get("school_or_work") or ""),
         notes=str(row.get("notes") or ""),
         avatar_color=str(row.get("avatar_color") or "#38bdf8"),
+        avatar_style=(
+            row.get("avatar_style")
+            if row.get("avatar_style") in ("neutral", "male", "female")
+            else "neutral"
+        ),
         telegram_user_id=str(row.get("telegram_user_id") or ""),
         relationships=relationships or [],
         created_at=str(row.get("created_at") or ""),
@@ -436,6 +441,7 @@ class AuthService:
         school_or_work: str = "",
         notes: str = "",
         avatar_color: str = "#38bdf8",
+        avatar_style: str = "neutral",
         telegram_user_id: str = "",
     ) -> UserInfo:
         await self.ensure_primary_owner()
@@ -466,6 +472,7 @@ class AuthService:
             school_or_work=school_or_work.strip(),
             notes=notes.strip(),
             avatar_color=avatar_color.strip() or "#38bdf8",
+            avatar_style=avatar_style if avatar_style in ("neutral", "male", "female") else "neutral",
             telegram_user_id=telegram_user_id.strip(),
         )
         ensure_user_personality_file(
@@ -490,6 +497,7 @@ class AuthService:
         school_or_work: str | None = None,
         notes: str | None = None,
         avatar_color: str | None = None,
+        avatar_style: str | None = None,
         telegram_user_id: str | None = None,
     ) -> UserInfo | None:
         await self.ensure_primary_owner()
@@ -525,6 +533,11 @@ class AuthService:
             school_or_work=school_or_work.strip() if school_or_work is not None else None,
             notes=notes.strip() if notes is not None else None,
             avatar_color=avatar_color.strip() if avatar_color is not None else None,
+            avatar_style=(
+                avatar_style
+                if avatar_style in ("neutral", "male", "female")
+                else None
+            ),
             telegram_user_id=telegram_user_id.strip() if telegram_user_id is not None else None,
             now_iso=now_iso,
         )

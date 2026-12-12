@@ -98,7 +98,7 @@ async def list_users(auth_db: Path) -> list[dict[str, Any]]:
             """
             SELECT id, username, display_name, role, is_active,
                    email, dob, relationship_label, school_or_work, notes, avatar_color,
-                   telegram_user_id, created_at, updated_at
+                   avatar_style, telegram_user_id, created_at, updated_at
             FROM users
             ORDER BY CASE role WHEN 'owner' THEN 0 WHEN 'adult' THEN 1 ELSE 2 END, created_at ASC
             """
@@ -121,6 +121,7 @@ async def insert_user(
     school_or_work: str = "",
     notes: str = "",
     avatar_color: str = "#38bdf8",
+    avatar_style: str = "neutral",
     telegram_user_id: str = "",
 ) -> dict[str, Any]:
     async with open_sqlite(auth_db, secure_file=True) as conn:
@@ -131,8 +132,8 @@ async def insert_user(
                 INSERT INTO users(
                     id, username, display_name, password_hash, role, is_active,
                     email, dob, relationship_label, school_or_work, notes, avatar_color,
-                    telegram_user_id, created_at, updated_at
-                ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    avatar_style, telegram_user_id, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     user_id,
@@ -146,6 +147,7 @@ async def insert_user(
                     school_or_work,
                     notes,
                     avatar_color,
+                    avatar_style,
                     telegram_user_id,
                     now_iso,
                     now_iso,
@@ -176,6 +178,7 @@ async def update_user(
     school_or_work: str | None = None,
     notes: str | None = None,
     avatar_color: str | None = None,
+    avatar_style: str | None = None,
     telegram_user_id: str | None = None,
     now_iso: str,
 ) -> dict[str, Any] | None:
@@ -211,6 +214,9 @@ async def update_user(
     if avatar_color is not None:
         assignments.append("avatar_color = ?")
         params.append(avatar_color)
+    if avatar_style is not None:
+        assignments.append("avatar_style = ?")
+        params.append(avatar_style)
     if telegram_user_id is not None:
         assignments.append("telegram_user_id = ?")
         params.append(telegram_user_id)

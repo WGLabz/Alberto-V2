@@ -103,6 +103,12 @@ class Settings(BaseSettings):
     audio_tts_model: str = "kokoro"
     audio_tts_voice: str = "alloy"
 
+    # Optional non-LLM Telegram channel adapter (long-polling, P2-05)
+    telegram_bot_token: SecretStr = SecretStr("")
+    telegram_allowed_chat_ids: str = ""
+    telegram_hmac_secret: SecretStr = SecretStr("")
+    telegram_poll_timeout_sec: int = Field(default=25, ge=1, le=60)
+
     @model_validator(mode="after")
     def _validate_and_resolve_paths(self) -> Settings:
         if self.worker_port_min > self.worker_port_max:
@@ -116,6 +122,15 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def telegram_allowed_chat_id_set(self) -> set[int]:
+        out: set[int] = set()
+        for tok in self.telegram_allowed_chat_ids.split(","):
+            clean = tok.strip()
+            if clean and (clean.isdigit() or (clean.startswith("-") and clean[1:].isdigit())):
+                out.add(int(clean))
+        return out
 
     @property
     def control_dir(self) -> Path:
