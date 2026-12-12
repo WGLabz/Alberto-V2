@@ -545,11 +545,14 @@ def create_hub_app(
                         return f"Sorry, agent '{agent_id}' is not available for your account."
                 if speaker is not None:
                     hub.set_active_speaker(session_key, speaker)
+                tg_corr_id = f"tg_{session_key}_{int(time.time() * 1000)}"
                 village_bus.publish(
                     "mesh.message_routed",
                     {
                         "from": "telegram-post",
                         "to": agent_id,
+                        "correlation_id": tg_corr_id,
+                        "phase": "sent",
                         "summary": f"Telegram from {speaker.display_name if speaker else 'Owner'}",
                     },
                 )
@@ -568,10 +571,24 @@ def create_hub_app(
                         {
                             "from": agent_id,
                             "to": "telegram-post",
+                            "correlation_id": tg_corr_id,
+                            "phase": "replied",
                             "summary": f"Telegram reply to {speaker.display_name if speaker else 'Owner'}",
                         },
                     )
                     return reply_text
+                except Exception:
+                    village_bus.publish(
+                        "mesh.message_routed",
+                        {
+                            "from": agent_id,
+                            "to": "telegram-post",
+                            "correlation_id": tg_corr_id,
+                            "phase": "failed",
+                            "summary": "Telegram delivery failed",
+                        },
+                    )
+                    raise
                 finally:
                     hub.clear_active_speaker(session_key)
 
