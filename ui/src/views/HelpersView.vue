@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { Play, Plus, Save, Trash2, Wrench } from 'lucide-vue-next';
+import { Play, Plus, Save, Search, Trash2, Wrench } from 'lucide-vue-next';
 import BaseBadge from '@/components/base/BaseBadge.vue';
 import BaseButton from '@/components/base/BaseButton.vue';
 import BaseCard from '@/components/base/BaseCard.vue';
 import BaseInput from '@/components/base/BaseInput.vue';
+import BaseModal from '@/components/base/BaseModal.vue';
 import { useApi } from '@/composables/useApi';
 import { useUiStore } from '@/stores/ui';
 
@@ -53,28 +54,50 @@ const loading = ref(true);
 const saving = ref(false);
 const running = ref(false);
 
-const creatingNew = ref(false);
+const search = ref('');
+const filterKind = ref<'all' | 'builtin' | 'custom'>('all');
 const selectedId = ref<string | null>(null);
+const activeTab = ref<'source' | 'schema' | 'sandbox'>('source');
+
+// New helper modal
+const createOpen = ref(false);
+const newId = ref('');
+const newName = ref('');
+const newSummary = ref('');
+
+// Delete confirmation modal
+const deleteOpen = ref(false);
 
 // Editor form state
-const formId = ref('');
 const formName = ref('');
 const formSummary = ref('');
 const formCode = ref(DEFAULT_NEW_CODE);
 const formSchemaJson = ref(DEFAULT_NEW_SCHEMA);
 
 // Sandbox test runner state
-const testInputJson = ref('{}');
+const testInputJson = ref('{"value": "hello"}');
 const lastResult = ref<HelperRunResult | null>(null);
 
 const selectedHelper = computed(
   () => helpers.value.find((h) => h.id === selectedId.value) ?? null,
 );
 
+const filteredHelpers = computed(() => {
+  const q = search.value.trim().toLowerCase();
+  return helpers.value.filter((h) => {
+    if (filterKind.value === 'builtin' && !h.builtin) return false;
+    if (filterKind.value === 'custom' && h.builtin) return false;
+    if (!q) return true;
+    return (
+      h.name.toLowerCase().includes(q) ||
+      h.id.toLowerCase().includes(q) ||
+      h.summary.toLowerCase().includes(q)
+    );
+  });
+});
+
 function selectHelper(item: HelperItem) {
-  creatingNew.value = false;
   selectedId.value = item.id;
-  formId.value = item.id;
   formName.value = item.name;
   formSummary.value = item.summary;
   formCode.value = item.code_source;
@@ -82,25 +105,13 @@ function selectHelper(item: HelperItem) {
   lastResult.value = null;
 }
 
-function startNewHelper() {
-  creatingNew.value = true;
-  selectedId.value = null;
-  formId.value = '';
-  formName.value = '';
-  formSummary.value = '';
-  formCode.value = DEFAULT_NEW_CODE;
-  formSchemaJson.value = DEFAULT_NEW_SCHEMA;
-  testInputJson.value = '{"value": "hello"}';
-  lastResult.value = null;
-}
-
 async function loadHelpers() {
   loading.value = true;
   try {
     const res = await request<{ items: HelperItem[]; deno_available: boolean }>('/api/v1/helpers');
-    helpers.value = res.items;
+    helpers.value = res.items ?? [];
     denoAvailable.value = res.deno_available;
-    if (!creatingNew.value && res.items.length > 0) {
+    if (res.items.length > 0) {
       const target = res.items.find((h) => h.id === selectedId.value) ?? res.items[0];
       selectHelper(target);
     }
@@ -111,43 +122,29 @@ async function loadHelpers() {
   }
 }
 
-async function saveHelper() {
-  let parsedSchema: Record<string, unknown>;
-  try {
-    parsedSchema = JSON.parse(formSchemaJson.value || '{}') as Record<string, unknown>;
-  } catch {
-    ui.showToast('Input schema must be valid JSON', 'danger');
+async function createHelper() {
+  if (!newId.value.trim() || !newName.value.trim()) {
+    ui.showToast('Helper ID and name are required', 'danger');
     return;
   }
-
   saving.value = true;
   try {
-    if (creatingNew.value) {
-      const created = await request<HelperItem>('/api/v1/helpers', {
-        method: 'POST',
-        body: JSON.stringify({
-          id: formId.value.trim(),
-          name: formName.value.trim(),
-          summary: formSummary.value.trim(),
-          code_source: formCode.value,
-          input_schema: parsedSchema,
-        }),
-      });
-      ui.showToast(`Created helper ${created.id}`, 'success');
-      creatingNew.value = false;
-      selectedId.value = created.id;
-    } else if (selectedId.value) {
-      await request<HelperItem>(`/api/v1/helpers/${encodeURIComponent(selectedId.value)}`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          name: formName.value.trim(),
-          summary: formSummary.value.trim(),
-          code_source: formCode.value,
-          input_schema: parsedSchema,
-        }),
-      });
-      ui.showToast(`Saved helper ${selectedId.value}`, 'success');
-    }
+    const created = await request<HelperItem>('/api/v1/helpers', {
+      method: 'POST',
+      body: JSON.stringify({
+        id: newId.value.trim(),
+        name: newName.value.trim(),
+        summary: newSummary.value.trim() || 'Custom deterministic helper',
+        code_source: DEFAULT_NEW_CODE,
+        input_schema: JSON.parse(DEFAULT_NEW_SCHEMA),
+      }),
+    });
+    createOpen.value = false;
+    newId.value = '';
+    newName.value = '';
+    newSummary.value = '';
+    selectedId.value = created.id;
+    ui.showToast(`Created helper ${created.id}`, 'success');
     await loadHelpers();
   } catch (err) {
     ui.showToast((err as Error).message, 'danger');
@@ -156,14 +153,44 @@ async function saveHelper() {
   }
 }
 
-async function deleteSelected() {
+async function saveHelper() {
+  if (!selectedId.value) return;
+  let parsedSchema: Record<string, unknown>;
+  try {
+    parsedSchema = JSON.parse(formSchemaJson.value || '{}') as Record<string, unknown>;
+  } catch {
+    ui.showToast('Input schema must be valid JSON', 'danger');
+    return;
+  }
+  saving.value = true;
+  try {
+    await request<HelperItem>(`/api/v1/helpers/${encodeURIComponent(selectedId.value)}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        name: formName.value.trim(),
+        summary: formSummary.value.trim(),
+        code_source: formCode.value,
+        input_schema: parsedSchema,
+      }),
+    });
+    ui.showToast(`Saved ${selectedId.value}`, 'success');
+    await loadHelpers();
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function confirmDelete() {
   if (!selectedHelper.value || selectedHelper.value.builtin) return;
   saving.value = true;
   try {
     const id = selectedHelper.value.id;
     await request(`/api/v1/helpers/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    ui.showToast(`Deleted helper ${id}`, 'info');
+    deleteOpen.value = false;
     selectedId.value = null;
+    ui.showToast(`Deleted helper ${id}`, 'info');
     await loadHelpers();
   } catch (err) {
     ui.showToast((err as Error).message, 'danger');
@@ -173,10 +200,7 @@ async function deleteSelected() {
 }
 
 async function runInSandbox() {
-  if (!selectedId.value) {
-    ui.showToast('Save the helper before running it in the sandbox', 'info');
-    return;
-  }
+  if (!selectedId.value) return;
   let parsedInput: Record<string, unknown>;
   try {
     parsedInput = JSON.parse(testInputJson.value || '{}') as Record<string, unknown>;
@@ -200,253 +224,312 @@ async function runInSandbox() {
   }
 }
 
-onMounted(() => {
-  void loadHelpers();
-});
+onMounted(() => void loadHelpers());
 </script>
 
 <template>
-  <div class="stack">
-    <div class="row-between">
+  <div class="helpers-page stack">
+    <div class="page-header">
       <div>
-        <h2>Tool Shed — Sandboxed JS Helpers</h2>
-        <p class="muted">
-          Deterministic zero-permission Deno functions (2s timeout, 64 MB cap) shared via
-          <code>helpers-mcp</code>.
+        <div class="row">
+          <h1 class="page-header-title">Tool Shed</h1>
+          <BaseBadge :tone="denoAvailable ? 'online' : 'danger'">
+            {{ denoAvailable ? 'Deno · 0 perms · 2s' : 'Deno Unavailable' }}
+          </BaseBadge>
+        </div>
+        <p class="page-header-sub">
+          Deterministic JavaScript helpers executed in a zero-permission Deno sandbox.
         </p>
       </div>
-      <div class="row">
-        <BaseBadge :tone="denoAvailable ? 'online' : 'approval'">
-          {{ denoAvailable ? 'Deno Sandbox Ready' : 'Deno Not Found on PATH' }}
-        </BaseBadge>
-        <BaseButton size="sm" data-testid="new-helper-btn" @click="startNewHelper">
-          <Plus :size="14" />
-          New Helper
-        </BaseButton>
-      </div>
+      <BaseButton variant="primary" size="sm" @click="createOpen = true">
+        <Plus :size="14" />
+        New Helper
+      </BaseButton>
     </div>
 
-    <div class="shed-grid">
-      <!-- Left: Helper Roster -->
-      <BaseCard title="Registered Helpers">
-        <div v-if="loading" class="muted">Loading helpers…</div>
-        <div v-else class="helper-list">
+    <div class="studio-grid">
+      <!-- Left Rail -->
+      <aside class="helper-rail stack">
+        <div class="search-box">
+          <Search :size="14" class="search-ic" />
+          <BaseInput v-model="search" placeholder="Search helpers..." />
+        </div>
+
+        <div class="chip-row">
           <button
-            v-for="item in helpers"
+            v-for="k in [
+              { id: 'all', label: 'All' },
+              { id: 'builtin', label: 'Built-in' },
+              { id: 'custom', label: 'Custom' },
+            ]"
+            :key="k.id"
+            type="button"
+            class="filter-chip"
+            :class="{ active: filterKind === k.id }"
+            @click="filterKind = k.id as typeof filterKind"
+          >
+            {{ k.label }}
+          </button>
+        </div>
+
+        <div v-if="loading && helpers.length === 0" class="stack">
+          <div class="skeleton" style="height: 54px" />
+          <div class="skeleton" style="height: 54px" />
+        </div>
+
+        <div v-else-if="filteredHelpers.length === 0" class="empty-state">
+          <Wrench :size="20" />
+          <p class="muted">No helpers match your filter.</p>
+        </div>
+
+        <div v-else class="helper-list stack">
+          <button
+            v-for="item in filteredHelpers"
             :key="item.id"
             type="button"
             class="helper-item"
-            :class="{ active: !creatingNew && selectedId === item.id }"
-            :data-testid="`helper-item-${item.id}`"
+            :class="{ active: selectedId === item.id }"
             @click="selectHelper(item)"
           >
             <div class="row-between">
-              <strong class="helper-name">
-                <Wrench :size="13" />
-                {{ item.name }}
-              </strong>
-              <BaseBadge v-if="item.builtin" tone="neutral">OOB</BaseBadge>
+              <strong class="helper-name">{{ item.name }}</strong>
+              <BaseBadge :tone="item.builtin ? 'neutral' : 'working'">
+                {{ item.builtin ? 'OOB' : 'Custom' }}
+              </BaseBadge>
             </div>
-            <div class="mono helper-id">{{ item.id }}</div>
-            <p class="muted helper-summary">{{ item.summary }}</p>
+            <span class="helper-summary muted">{{ item.summary }}</span>
           </button>
+        </div>
+      </aside>
+
+      <!-- Right Workbench -->
+      <BaseCard v-if="selectedHelper" padding="md" class="workbench stack">
+        <div class="row-between workbench-header">
+          <div>
+            <div class="row">
+              <strong>{{ selectedHelper.name }}</strong>
+              <span class="mono muted" style="font-size: 12px">{{ selectedHelper.id }}</span>
+            </div>
+            <p class="muted" style="font-size: 13px">{{ selectedHelper.summary }}</p>
+          </div>
+          <div class="row">
+            <BaseButton
+              v-if="!selectedHelper.builtin"
+              variant="ghost"
+              size="sm"
+              @click="deleteOpen = true"
+            >
+              <Trash2 :size="14" />
+              Delete
+            </BaseButton>
+            <BaseButton variant="primary" size="sm" :loading="saving" @click="saveHelper">
+              <Save :size="14" />
+              Save
+            </BaseButton>
+          </div>
+        </div>
+
+        <div class="row-between">
+          <div class="segmented">
+            <button
+              type="button"
+              class="segmented-btn"
+              :class="{ active: activeTab === 'source' }"
+              @click="activeTab = 'source'"
+            >
+              Source (JS)
+            </button>
+            <button
+              type="button"
+              class="segmented-btn"
+              :class="{ active: activeTab === 'schema' }"
+              @click="activeTab = 'schema'"
+            >
+              Input Schema
+            </button>
+            <button
+              type="button"
+              class="segmented-btn"
+              :class="{ active: activeTab === 'sandbox' }"
+              @click="activeTab = 'sandbox'"
+            >
+              Test Sandbox
+            </button>
+          </div>
+        </div>
+
+        <div v-if="activeTab === 'source'" class="stack">
+          <div class="grid-2">
+            <BaseInput v-model="formName" label="Display Name" />
+            <BaseInput v-model="formSummary" label="Summary" />
+          </div>
+          <label class="editor-label">JavaScript Source (exports `function run(input)`)</label>
+          <textarea v-model="formCode" class="code-editor mono" rows="16" spellcheck="false" />
+        </div>
+
+        <div v-else-if="activeTab === 'schema'" class="stack">
+          <label class="editor-label">JSON Schema</label>
+          <textarea v-model="formSchemaJson" class="code-editor mono" rows="16" spellcheck="false" />
+        </div>
+
+        <div v-else class="stack">
+          <label class="editor-label">Test Input (JSON)</label>
+          <textarea v-model="testInputJson" class="code-editor mono" rows="6" spellcheck="false" />
+          <div class="row">
+            <BaseButton variant="primary" size="sm" :loading="running" @click="runInSandbox">
+              <Play :size="14" />
+              Run in Deno Sandbox
+            </BaseButton>
+            <BaseBadge v-if="lastResult" :tone="lastResult.ok ? 'online' : 'danger'">
+              {{ lastResult.ok ? 'OK' : 'Error' }} · {{ lastResult.duration_ms }}ms
+            </BaseBadge>
+          </div>
+          <pre v-if="lastResult" class="output-console mono">{{
+            lastResult.ok
+              ? JSON.stringify(lastResult.output, null, 2)
+              : lastResult.error || 'Execution failed'
+          }}</pre>
         </div>
       </BaseCard>
 
-      <!-- Right: Editor + Sandbox Runner -->
-      <div class="stack">
-        <BaseCard :title="creatingNew ? 'Create JS Helper' : `Edit Helper: ${formId}`">
-          <div class="stack">
-            <div class="grid-2">
-              <BaseInput
-                v-model="formId"
-                label="Helper ID (lowercase slug)"
-                placeholder="e.g. csv_to_json"
-                :disabled="!creatingNew"
-                data-testid="helper-id-input"
-              />
-              <BaseInput
-                v-model="formName"
-                label="Display Name"
-                placeholder="CSV to JSON"
-                data-testid="helper-name-input"
-              />
-            </div>
-
-            <BaseInput
-              v-model="formSummary"
-              label="Summary"
-              placeholder="Pure deterministic helper description"
-            />
-
-            <label class="field-label">
-              <span>JavaScript Source (<code>function run(input)</code>)</span>
-              <textarea
-                v-model="formCode"
-                class="code-area mono"
-                rows="10"
-                spellcheck="false"
-                data-testid="helper-code-input"
-              />
-            </label>
-
-            <label class="field-label">
-              <span>Input JSON Schema</span>
-              <textarea
-                v-model="formSchemaJson"
-                class="code-area mono"
-                rows="5"
-                spellcheck="false"
-              />
-            </label>
-
-            <div class="row-between">
-              <BaseButton
-                v-if="selectedHelper && !selectedHelper.builtin && !creatingNew"
-                variant="danger"
-                size="sm"
-                :disabled="saving"
-                @click="deleteSelected"
-              >
-                <Trash2 :size="14" />
-                Delete
-              </BaseButton>
-              <span v-else />
-              <BaseButton
-                size="sm"
-                :disabled="saving"
-                data-testid="save-helper-btn"
-                @click="saveHelper"
-              >
-                <Save :size="14" />
-                {{ creatingNew ? 'Create Helper' : 'Save Changes' }}
-              </BaseButton>
-            </div>
-          </div>
-        </BaseCard>
-
-        <BaseCard title="Sandbox Test Runner">
-          <div class="stack">
-            <label class="field-label">
-              <span>Test Input JSON</span>
-              <textarea
-                v-model="testInputJson"
-                class="code-area mono"
-                rows="3"
-                spellcheck="false"
-                data-testid="helper-test-input"
-              />
-            </label>
-
-            <div class="row">
-              <BaseButton
-                size="sm"
-                :disabled="running || creatingNew || !selectedId"
-                data-testid="run-helper-btn"
-                @click="runInSandbox"
-              >
-                <Play :size="14" />
-                {{ running ? 'Running…' : 'Run in Sandbox' }}
-              </BaseButton>
-              <span v-if="lastResult" class="mono muted result-meta">
-                {{ lastResult.ok ? 'OK' : 'ERROR' }} · {{ lastResult.duration_ms }} ms
-              </span>
-            </div>
-
-            <pre
-              v-if="lastResult"
-              class="result-box mono"
-              :class="{ 'result-err': !lastResult.ok }"
-              data-testid="helper-run-output"
-            >{{ lastResult.ok ? JSON.stringify(lastResult.output, null, 2) : lastResult.error }}</pre>
-          </div>
-        </BaseCard>
-      </div>
+      <BaseCard v-else padding="lg">
+        <div class="empty-state">
+          <Wrench :size="26" />
+          <p class="empty-state-title">Select a helper</p>
+          <p class="muted">Choose a helper from the left rail or create a new custom helper.</p>
+        </div>
+      </BaseCard>
     </div>
+
+    <!-- New Helper Modal -->
+    <BaseModal :open="createOpen" title="New Custom Helper" @close="createOpen = false">
+      <form class="stack" @submit.prevent="createHelper">
+        <BaseInput v-model="newId" label="Helper ID" placeholder="slug_case_id" monospace />
+        <BaseInput v-model="newName" label="Display Name" placeholder="Unit Converter" />
+        <BaseInput v-model="newSummary" label="Summary" placeholder="Converts metric and imperial units" />
+        <div class="row" style="justify-content: flex-end; margin-top: 8px">
+          <BaseButton variant="ghost" size="sm" @click="createOpen = false">Cancel</BaseButton>
+          <BaseButton variant="primary" size="sm" type="submit" :loading="saving">
+            Create Helper
+          </BaseButton>
+        </div>
+      </form>
+    </BaseModal>
+
+    <!-- Delete Confirmation Modal -->
+    <BaseModal
+      :open="deleteOpen"
+      :title="`Delete ${selectedHelper?.name ?? 'Helper'}`"
+      destructive
+      @close="deleteOpen = false"
+    >
+      <div class="stack">
+        <p>
+          Permanently delete custom helper <strong>{{ selectedHelper?.name }}</strong>
+          (<span class="mono">{{ selectedHelper?.id }}</span>)?
+        </p>
+        <div class="row" style="justify-content: flex-end">
+          <BaseButton variant="ghost" size="sm" @click="deleteOpen = false">Cancel</BaseButton>
+          <BaseButton variant="danger" size="sm" :loading="saving" @click="confirmDelete">
+            Delete Helper
+          </BaseButton>
+        </div>
+      </div>
+    </BaseModal>
   </div>
 </template>
 
 <style scoped>
-.shed-grid {
+.helpers-page {
+  width: 100%;
+  max-width: var(--page-max-width);
+  margin: 0 auto;
+}
+.studio-grid {
   display: grid;
-  grid-template-columns: 300px 1fr;
+  grid-template-columns: 280px minmax(0, 1fr);
   gap: var(--space-4);
   align-items: start;
 }
-@media (max-width: 900px) {
-  .shed-grid {
-    grid-template-columns: 1fr;
-  }
+.search-box {
+  position: relative;
+}
+.search-ic {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-secondary);
+  pointer-events: none;
 }
 .helper-list {
-  display: flex;
-  flex-direction: column;
   gap: var(--space-2);
 }
 .helper-item {
-  text-align: left;
   width: 100%;
-  padding: var(--space-3);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--bg-elevated);
-  color: var(--text-primary);
-  cursor: pointer;
+  text-align: left;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  transition: border-color var(--transition-fast);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  cursor: pointer;
+  transition: border-color var(--transition-fast), background var(--transition-fast);
 }
-.helper-item:hover,
+.helper-item:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-elevated);
+}
 .helper-item.active {
   border-color: var(--accent-primary);
+  background: var(--accent-soft);
 }
 .helper-name {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
   font-size: var(--text-sm);
-}
-.helper-id {
-  font-size: var(--text-xs);
-  color: var(--text-muted);
 }
 .helper-summary {
   font-size: var(--text-xs);
-  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-.field-label {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+.workbench-header {
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.editor-label {
   font-size: var(--text-xs);
+  font-weight: 500;
   color: var(--text-secondary);
 }
-.code-area {
+.code-editor {
   width: 100%;
-  padding: var(--space-2);
+  background: var(--bg-elevated);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--bg-canvas);
-  color: var(--text-primary);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
   font-size: var(--text-xs);
+  line-height: 1.5;
   resize: vertical;
 }
-.result-meta {
-  font-size: var(--text-xs);
+.code-editor:focus {
+  outline: none;
+  border-color: var(--accent-primary);
 }
-.result-box {
-  margin: 0;
-  padding: var(--space-3);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-subtle);
+.output-console {
   background: var(--bg-canvas);
-  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
   font-size: var(--text-xs);
   overflow-x: auto;
+  margin: 0;
 }
-.result-box.result-err {
-  border-color: var(--status-danger);
-  color: var(--status-danger);
+@media (max-width: 900px) {
+  .studio-grid {
+    grid-template-columns: 1fr;
+  }
 }
 </style>

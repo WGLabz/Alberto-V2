@@ -49,19 +49,11 @@ const { request } = useApi();
 const auth = useAuthStore();
 const ui = useUiStore();
 
-type TabId = 'models' | 'profile' | 'people';
-const tabs = computed<{ id: TabId; label: string }[]>(() =>
-  auth.isOwner
-    ? [
-        { id: 'models', label: 'Models' },
-        { id: 'profile', label: 'My Profile' },
-        { id: 'people', label: 'People' },
-      ]
-    : [
-        { id: 'models', label: 'Models' },
-        { id: 'profile', label: 'My Profile' },
-      ],
-);
+type TabId = 'models' | 'people';
+const tabs = computed<{ id: TabId; label: string }[]>(() => [
+  { id: 'models', label: 'Models & AI' },
+  { id: 'people', label: auth.isOwner ? 'People & Profile' : 'My Profile' },
+]);
 const activeTab = ref<TabId>('models');
 
 // ---- Models tab -------------------------------------------------------
@@ -672,11 +664,11 @@ onMounted(() => void loadAll());
 </script>
 
 <template>
-  <div class="stack">
-    <div class="row-between">
+  <div class="page-container stack">
+    <div class="page-header">
       <div>
-        <h2>Settings</h2>
-        <p class="muted">Models, memory and inference configuration for Butler and specialist bots.</p>
+        <h1 class="page-header-title">Settings</h1>
+        <p class="page-header-sub">Models, memory, and household profile configuration for Butler and specialist bots.</p>
       </div>
     </div>
 
@@ -868,8 +860,8 @@ onMounted(() => void loadAll());
       </template>
     </div>
 
-    <div v-else-if="activeTab === 'profile'" class="stack" data-testid="my-profile-panel">
-      <BaseCard class="stack">
+    <div v-else-if="activeTab === 'people'" class="stack" data-testid="people-panel">
+      <BaseCard class="stack" data-testid="my-profile-panel">
         <div>
           <h3 class="section-title">My Profile &amp; Personality</h3>
           <p class="muted">
@@ -924,10 +916,7 @@ onMounted(() => void loadAll());
           </BaseButton>
         </div>
       </BaseCard>
-    </div>
-
-    <div v-else-if="activeTab === 'people' && auth.isOwner" class="stack" data-testid="people-panel">
-      <BaseCard class="stack">
+      <BaseCard v-if="auth.isOwner" class="stack">
         <div>
           <h3 class="section-title">Household Person Accounts</h3>
           <p class="muted">
