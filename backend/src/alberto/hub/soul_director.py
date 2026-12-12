@@ -226,8 +226,7 @@ class SoulDirector:
 
     async def _resolve_llm_config(self) -> LLMEndpointConfig:
         endpoint_id = self._config.llm_endpoint_id or self._settings.default_llm_endpoint_id
-        reg_db = self._settings.control_db_path("registry")
-        ep = await get_llm_endpoint(reg_db, endpoint_id)
+        ep = await get_llm_endpoint(endpoint_id, settings=self._settings)
         if ep is None:
             return LLMEndpointConfig(
                 endpoint_id=endpoint_id,
@@ -235,12 +234,12 @@ class SoulDirector:
                 model_name=self._config.model_name or self._settings.default_llm_model,
                 base_url=self._settings.default_llm_base_url,
                 api_key=self._settings.default_llm_api_key,
+                model_params={"temperature": 0.7, "max_tokens": 220},
             )
         api_key: SecretStr | None = None
-        ref = ep.get("vault_secret_ref")
-        if ref and self._vault is not None:
+        if self._vault is not None:
             try:
-                secret = await self._vault.get_secret(str(ref))
+                secret = await self._vault.get_secret("llm_provider", str(ep["id"]), "api_key")
                 if secret:
                     api_key = SecretStr(secret)
             except Exception:
@@ -253,15 +252,14 @@ class SoulDirector:
             model_name=self._config.model_name or str(ep["default_model"]),
             base_url=str(ep["base_url"]) if ep.get("base_url") else None,
             api_key=api_key,
-            temperature=0.7,
-            max_tokens=220,
+            model_params={"temperature": 0.7, "max_tokens": 220},
         )
 
     async def _invoke_llm(self, system_prompt: str, user_prompt: str) -> str:
         if self._llm_invoker is not None:
             return await self._llm_invoker(system_prompt, user_prompt)
         llm_cfg = await self._resolve_llm_config()
-        model = ModelFactory.create(llm_cfg)
+        model = ModelFactory.build_chat_model(llm_cfg)
         resp = await asyncio.wait_for(
             model.ainvoke(
                 [SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)]
