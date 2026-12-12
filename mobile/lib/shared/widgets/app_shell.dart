@@ -12,18 +12,23 @@ class AppShell extends ConsumerWidget {
   final Widget child;
   final String location;
 
-  int get _currentIndex {
-    if (location.startsWith('/chat')) return 1;
-    if (location.startsWith('/approvals')) return 2;
-    if (location.startsWith('/settings')) return 3;
-    return 0;
-  }
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final session = ref.watch(sessionProvider);
+    final isChild = session.currentUser?.isChild == true;
     final c = context.albertoColors;
     final pendingCount = session.pendingApprovals.length;
+
+    final routes = isChild
+        ? const ['/village', '/chat', '/settings']
+        : const ['/village', '/chat', '/approvals', '/settings'];
+    var selectedIdx = 0;
+    for (var i = 0; i < routes.length; i++) {
+      if (location.startsWith(routes[i])) {
+        selectedIdx = i;
+        break;
+      }
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -34,20 +39,13 @@ class AppShell extends ConsumerWidget {
       ),
       body: child,
       bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentIndex,
+        selectedIndex: selectedIdx,
         backgroundColor: c.bgSurface,
         indicatorColor: c.accentPrimary.withValues(alpha: 0.18),
         height: 60,
         onDestinationSelected: (idx) {
-          switch (idx) {
-            case 0:
-              context.go('/village');
-            case 1:
-              context.go('/chat');
-            case 2:
-              context.go('/approvals');
-            case 3:
-              context.go('/settings');
+          if (idx >= 0 && idx < routes.length) {
+            context.go(routes[idx]);
           }
         },
         destinations: [
@@ -59,14 +57,15 @@ class AppShell extends ConsumerWidget {
             icon: Icon(Icons.chat_bubble_outline),
             label: 'Chat',
           ),
-          NavigationDestination(
-            icon: Badge(
-              isLabelVisible: pendingCount > 0,
-              label: Text('$pendingCount'),
-              child: const Icon(Icons.verified_user_outlined),
+          if (!isChild)
+            NavigationDestination(
+              icon: Badge(
+                isLabelVisible: pendingCount > 0,
+                label: Text('$pendingCount'),
+                child: const Icon(Icons.verified_user_outlined),
+              ),
+              label: 'Approvals',
             ),
-            label: 'Approvals',
-          ),
           const NavigationDestination(
             icon: Icon(Icons.settings_outlined),
             label: 'Settings',

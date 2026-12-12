@@ -6,7 +6,7 @@ import '../../shared/providers/session_provider.dart';
 import '../../shared/theme.dart';
 import '../../shared/widgets/surface_card.dart';
 
-/// Single-owner .env login + 1-scan QR pairing entry (no user registration).
+/// Household login + 1-scan QR pairing entry.
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
 
@@ -16,7 +16,7 @@ class LoginScreen extends ConsumerStatefulWidget {
 
 class _LoginScreenState extends ConsumerState<LoginScreen> {
   late final TextEditingController _urlCtrl;
-  final _userCtrl = TextEditingController(text: 'admin');
+  final _userCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
 
   @override
@@ -67,7 +67,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     ),
                     const SizedBox(height: AlbertoSpacing.s1),
                     Text(
-                      'Pair with Web Console QR or sign in with owner credentials.',
+                      'Pair with Web Console QR or sign in with your household account.',
                       style: TextStyle(fontSize: 13, color: c.textSecondary),
                     ),
                     const SizedBox(height: AlbertoSpacing.s4),
@@ -90,13 +90,13 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                     const SizedBox(height: AlbertoSpacing.s3),
                     TextField(
                       controller: _userCtrl,
-                      decoration: const InputDecoration(labelText: 'Owner Username'),
+                      decoration: const InputDecoration(labelText: 'Username'),
                     ),
                     const SizedBox(height: AlbertoSpacing.s3),
                     TextField(
                       controller: _passCtrl,
                       obscureText: true,
-                      decoration: const InputDecoration(labelText: 'Owner Password'),
+                      decoration: const InputDecoration(labelText: 'Password'),
                       onSubmitted: (_) => _submit(),
                     ),
                     if (session.error != null) ...[

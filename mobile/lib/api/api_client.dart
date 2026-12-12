@@ -3,9 +3,15 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart';
 
 import 'auth_storage.dart';
 import 'models.dart';
+
+String _detectClientPlatform() {
+  if (defaultTargetPlatform == TargetPlatform.iOS) return 'ios';
+  return 'android';
+}
 
 /// Generates a unique Idempotency-Key for mutating POST requests (Wi-Fi <-> VPN retry safety).
 String generateIdempotencyKey() {
@@ -103,16 +109,17 @@ class AlbertoApiClient {
     required String username,
     required String password,
     String deviceName = 'Alberto Mobile',
-    String platform = 'android',
+    String? platform,
   }) async {
     setBaseUrl(baseUrl);
+    final resolvedPlatform = platform ?? _detectClientPlatform();
     final resp = await _dio.post<Map<String, dynamic>>(
       '/api/v1/auth/login',
       data: {
         'username': username,
         'password': password,
         'device_name': deviceName,
-        'platform': platform,
+        'platform': resolvedPlatform,
       },
     );
     final tokens = AuthTokens.fromJson(resp.data ?? const {});
@@ -128,15 +135,16 @@ class AlbertoApiClient {
   Future<AuthTokens> claimQrPairing({
     required QrPairPayload qr,
     String deviceName = 'Alberto Mobile',
-    String platform = 'android',
+    String? platform,
   }) async {
     setBaseUrl(qr.baseUrl);
+    final resolvedPlatform = platform ?? _detectClientPlatform();
     final resp = await _dio.post<Map<String, dynamic>>(
       '/api/v1/auth/pair/claim',
       data: {
         'pair_code': qr.pairCode,
         'device_name': deviceName,
-        'platform': platform,
+        'platform': resolvedPlatform,
       },
     );
     final tokens = AuthTokens.fromJson(resp.data ?? const {});
@@ -488,5 +496,51 @@ class AlbertoApiClient {
     required String relId,
   }) async {
     await _dio.delete<void>('/api/v1/users/$userId/relationships/$relId');
+  }
+
+  Future<Map<String, dynamic>> createQrPair({String? targetUserId}) async {
+    final resp = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/auth/pair/qr',
+      data: targetUserId != null ? {'target_user_id': targetUserId} : null,
+    );
+    return resp.data ?? const {};
+  }
+
+  Future<List<Map<String, dynamic>>> listSessions() async {
+    final resp = await _dio.get<Map<String, dynamic>>('/api/v1/auth/sessions');
+    final items = (resp.data?['items'] as List<dynamic>? ?? const []);
+    return items.whereType<Map<String, dynamic>>().toList();
+  }
+
+  Future<void> revokeSession(String sessionId) async {
+    await _dio.delete<void>('/api/v1/auth/sessions/$sessionId');
+  }
+
+  Future<UserInfo> updateUser({
+    required String userId,
+    String? role,
+    String? password,
+  }) async {
+    final resp = await _dio.patch<Map<String, dynamic>>(
+      '/api/v1/users/$userId',
+      data: {
+        if (role != null) 'role': role,
+        if (password != null && password.isNotEmpty) 'password': password,
+      },
+    );
+    return UserInfo.fromJson(resp.data ?? const {});
+  }
+
+  Future<void> changeMyPassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    await _dio.post<Map<String, dynamic>>(
+      '/api/v1/auth/me/password',
+      data: {
+        'current_password': currentPassword,
+        'new_password': newPassword,
+      },
+    );
   }
 }

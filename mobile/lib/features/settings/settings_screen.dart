@@ -20,6 +20,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Map<String, dynamic> _pushStatus = const {};
   Map<String, dynamic> _audioStatus = const {};
   List<UserInfo> _users = const [];
+  List<Map<String, dynamic>> _sessions = const [];
 
   @override
   void initState() {
@@ -32,16 +33,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final api = ref.read(apiClientProvider);
       final results = await Future.wait([api.fetchPushStatus(), api.fetchAudioStatus()]);
       List<UserInfo> users = const [];
+      List<Map<String, dynamic>> sessions = const [];
       if (ref.read(sessionProvider).currentUser?.isOwner == true) {
         try {
           users = await api.listUsers();
         } catch (_) {}
       }
+      try {
+        sessions = await api.listSessions();
+      } catch (_) {}
       if (mounted) {
         setState(() {
           _pushStatus = results[0];
           _audioStatus = results[1];
           _users = users;
+          _sessions = sessions;
         });
       }
     } catch (_) {}
@@ -175,6 +181,93 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     );
     if (saved == true && mounted) {
       await ref.read(sessionProvider.notifier).syncBootstrap();
+      await _loadMeta();
+    }
+  }
+
+  Future<void> _showPairUserDialog(UserInfo person) async {
+    try {
+      final res = await ref.read(apiClientProvider).createQrPair(targetUserId: person.id);
+      if (!mounted) return;
+      final code = (res['pair_code'] ?? '').toString();
+      final baseUrl = (res['base_url'] ?? '').toString();
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Pair Device for ${person.displayName}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('60-second single-use pairing code:'),
+              const SizedBox(height: 8),
+              SelectableText(
+                code,
+                style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+              ),
+              const SizedBox(height: 8),
+              Text('Hub: $baseUrl', style: const TextStyle(fontSize: 12)),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+          ],
+        ),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _showEditUserDialog(UserInfo person) async {
+    var role = person.role == 'child' ? 'child' : 'adult';
+    final passCtrl = TextEditingController();
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text('Edit ${person.displayName}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<String>(
+                initialValue: role,
+                decoration: const InputDecoration(labelText: 'Role'),
+                items: const [
+                  DropdownMenuItem(value: 'adult', child: Text('Adult')),
+                  DropdownMenuItem(value: 'child', child: Text('Child')),
+                ],
+                onChanged: (v) {
+                  if (v != null) setDialogState(() => role = v);
+                },
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: passCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'Reset Password (optional)',
+                  hintText: 'Leave blank to keep',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () async {
+                await ref.read(apiClientProvider).updateUser(
+                      userId: person.id,
+                      role: role,
+                      password: passCtrl.text.trim().isEmpty ? null : passCtrl.text,
+                    );
+                if (ctx.mounted) Navigator.pop(ctx, true);
+              },
+              child: const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved == true) {
       await _loadMeta();
     }
   }
@@ -378,6 +471,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             ],
                           ),
                         ),
+                        if (u.isActive)
+                          IconButton(
+                            icon: const Icon(Icons.qr_code_2, size: 18),
+                            tooltip: 'Pair Device',
+                            onPressed: () => _showPairUserDialog(u),
+                          ),
+                        if (u.id != 'usr_primary')
+                          IconButton(
+                            icon: const Icon(Icons.manage_accounts_outlined, size: 18),
+                            tooltip: 'Edit Role / Password',
+                            onPressed: () => _showEditUserDialog(u),
+                          ),
                         if (_users.length > 1)
                           IconButton(
                             icon: const Icon(Icons.link_outlined, size: 18),
@@ -431,6 +536,46 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       label: const Text('Add Person'),
                     ),
                   ),
+                ],
+              ),
+            ),
+            const SizedBox(height: AlbertoSpacing.s4),
+          ],
+          if (_sessions.isNotEmpty) ...[
+            _sectionLabel('Active Devices', c),
+            SurfaceCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final s in _sessions)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                (s['device_name'] ?? 'Device').toString(),
+                                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                              ),
+                              Text(
+                                '${s['platform'] ?? ''} · ${(s['user'] is Map ? (s['user'] as Map)['display_name'] : '') ?? ''}',
+                                style: TextStyle(fontSize: 11.5, color: c.textSecondary),
+                              ),
+                            ],
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () async {
+                            final sid = (s['id'] ?? '').toString();
+                            if (sid.isEmpty) return;
+                            await ref.read(apiClientProvider).revokeSession(sid);
+                            await _loadMeta();
+                          },
+                          child: const Text('Revoke'),
+                        ),
+                      ],
+                    ),
                 ],
               ),
             ),

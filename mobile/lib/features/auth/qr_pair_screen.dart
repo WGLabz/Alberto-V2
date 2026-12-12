@@ -44,11 +44,67 @@ class _QrPairScreenState extends ConsumerState<QrPairScreen> {
     }
   }
 
+  Future<void> _showManualCodeDialog() async {
+    final urlCtrl = TextEditingController(text: ref.read(sessionProvider).baseUrl);
+    final codeCtrl = TextEditingController();
+    final submitted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Enter Pair Code Manually'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: urlCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Hub URL',
+                hintText: 'http://192.168.1.50:8000',
+              ),
+              keyboardType: TextInputType.url,
+            ),
+            const SizedBox(height: 8),
+            TextField(
+              controller: codeCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Pair Code (or JSON payload)',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Pair'),
+          ),
+        ],
+      ),
+    );
+    if (submitted != true) return;
+    final rawInput = codeCtrl.text.trim();
+    if (rawInput.isEmpty) return;
+    if (rawInput.startsWith('{')) {
+      await _handleCode(rawInput);
+    } else {
+      await _handleCode(
+        jsonEncode({'base_url': urlCtrl.text.trim(), 'pair_code': rawInput}),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.albertoColors;
     return Scaffold(
-      appBar: AppBar(title: const Text('Scan Web Console QR')),
+      appBar: AppBar(
+        title: const Text('Scan Web Console QR'),
+        actions: [
+          TextButton(
+            onPressed: _claiming ? null : _showManualCodeDialog,
+            child: const Text('Manual Code'),
+          ),
+        ],
+      ),
       body: Column(
         children: [
           Expanded(
