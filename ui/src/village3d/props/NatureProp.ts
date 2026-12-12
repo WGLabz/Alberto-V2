@@ -373,8 +373,9 @@ export class NatureProp implements VillageProp {
     this.group.add(oakTrunks, oakPuffs);
     this.disposables.push(oakTrunkGeo, trunkMat, puffGeo, this.oakLeafMat, oakTrunks, oakPuffs);
 
-    // 2. 3-Tier Natural Pine Trees (Foothills + Outer Forest Belt, filtered through city clearance)
-    const pineCoords: Array<[number, number, number]> = (
+    // 2. 3-Tier Natural Pine Trees (Foothills + Outer Forest Belt + Alpine Mountain Slopes!)
+    // Format: [x, baseY, z, scale]
+    const pineCoords: Array<[number, number, number, number]> = (
       [
         [-26.5, -12.4, 1.25],
         [25.6, -12.4, 1.25],
@@ -387,7 +388,9 @@ export class NatureProp implements VillageProp {
         [32.0, 16.5, 1.2],
         [6.5, 29.5, 1.24],
       ] as Array<[number, number, number]>
-    ).filter(([x, z]) => !isInsideCityClearance(x, z));
+    )
+      .filter(([x, z]) => !isInsideCityClearance(x, z))
+      .map(([x, z, s]) => [x, 0, z, s] as [number, number, number, number]);
 
     // Procedurally extend dense alpine pine forest across outer foothills & northern ridges (r = 42..164)
     for (let i = 0; i < 880; i++) {
@@ -395,19 +398,70 @@ export class NatureProp implements VillageProp {
       const rad = 42.0 + Math.pow(hash01(i * 5 + 19), 0.88) * 122.0;
       const px = Math.cos(ang) * rad + 12.0;
       const pz = Math.sin(ang) * rad + 6.0;
-      if (pz < -52.0 || pz > 90.0) continue; // Keep clear of steep alpine peaks (z <= -60)
+      if (pz < -52.0 || pz > 90.0) continue; // Alpine mountain slopes get dedicated elevation-matched pines below
       // Denser in northern foothills (pz < -12), clustered in groves elsewhere
       const threshold = pz < -12.0 ? -0.35 : -0.05;
       if (groveNoise(px + 18.0, pz - 12.0) < threshold) continue;
       if (isInsideCityClearance(px, pz)) continue;
       const scale = 0.95 + hash01(i * 5 + 23) * 0.92;
-      pineCoords.push([px, pz, scale]);
+      pineCoords.push([px, 0, pz, scale]);
       if (i % 9 === 0) {
         const rx = px + (hash01(i * 9 + 1) - 0.5) * 2.8;
         const rz = pz + (hash01(i * 9 + 2) - 0.5) * 2.8;
         if (!isInsideCityClearance(rx, rz)) {
           outerRockCoords.push([rx, rz, 0.48 + hash01(i * 9 + 3) * 0.65]);
         }
+      }
+    }
+
+    // 2b. Natural Alpine Pine Timberline Forests climbing the slopes of all 18 mountains!
+    for (let mIdx = 0; mIdx < mountainSpecs.length; mIdx++) {
+      const [mx, mz, rad, h] = mountainSpecs[mIdx];
+      const seed = mIdx + 1.3;
+      const treesOnPeak = 24;
+      for (let t = 0; t < treesOnPeak; t++) {
+        const k = mIdx * 41 + t * 7;
+        // Favor south/front-facing & flank slopes (where the camera sees them best) with natural wrap-around
+        const angle = hash01(k + 1) * Math.PI * 2;
+        // Climb from foothill base (4% height) up to alpine timberline (42% height, cleanly below 66% snowline)
+        const hNorm = 0.04 + Math.pow(hash01(k + 2), 1.15) * 0.38;
+        const baseR = rad * (1 - hNorm);
+        const radialScale =
+          1 +
+          Math.sin(angle * 3 + seed * 1.7) * 0.22 * (1 - hNorm * 0.5) +
+          Math.cos(angle * 5 - seed * 2.3 + hNorm * 3.2) * 0.14 * (1 - hNorm * 0.35);
+        const leanX = Math.sin(seed * 1.9) * rad * 0.16 * hNorm;
+        const leanZ = Math.cos(seed * 1.3) * rad * 0.14 * hNorm;
+        const tx = mx + Math.cos(angle) * baseR * radialScale + leanX;
+        const tz = mz + Math.sin(angle) * baseR * radialScale + leanZ;
+        const rawY = hNorm * h;
+        const dispY = rawY + Math.sin(angle * 4 + hNorm * 6 + seed) * h * 0.045;
+        // Root firmly into the sloped mountain surface so trunks never float
+        const ty = Math.max(0, dispY - 0.45);
+        // Taller pines at the base, smaller hardy spruce near the upper timberline
+        const scale = (1.35 - hNorm * 1.35) * (0.85 + hash01(k + 3) * 0.45);
+        pineCoords.push([tx, ty, tz, scale]);
+      }
+    }
+
+    // 2c. Soft forest groves on the outer rolling foothills (elevation-matched to each dome)
+    for (let hIdx = 0; hIdx < hillSpecs.length; hIdx++) {
+      const [hx, hz, rad, bh, stretch] = hillSpecs[hIdx];
+      const rotY = hIdx * 0.8;
+      const cosR = Math.cos(rotY);
+      const sinR = Math.sin(rotY);
+      for (let t = 0; t < 10; t++) {
+        const k = 900 + hIdx * 29 + t * 5;
+        const rFrac = 0.15 + hash01(k + 1) * 0.72;
+        const ang = hash01(k + 2) * Math.PI * 2;
+        const lx = Math.cos(ang) * rad * rFrac * stretch;
+        const lz = Math.sin(ang) * rad * rFrac * 0.85;
+        const tx = hx + lx * cosR + lz * sinR;
+        const tz = hz - lx * sinR + lz * cosR;
+        if (isInsideCityClearance(tx, tz)) continue;
+        const ty = Math.max(0, bh * Math.sqrt(Math.max(0, 1 - rFrac * rFrac)) - 0.32);
+        const scale = 0.95 + hash01(k + 3) * 0.55;
+        pineCoords.push([tx, ty, tz, scale]);
       }
     }
 
@@ -422,29 +476,31 @@ export class NatureProp implements VillageProp {
     const t2 = new THREE.InstancedMesh(tier2Geo, this.pineLeafMat, pineCoords.length);
     const t3 = new THREE.InstancedMesh(tier3Geo, this.pineLeafMat, pineCoords.length);
 
-    pineCoords.forEach(([x, z, s], i) => {
-      dummy.position.set(x, 0.48 * s, z);
+    pineCoords.forEach(([x, baseY, z, s], i) => {
+      dummy.position.set(x, baseY + 0.48 * s, z);
       dummy.rotation.set(0, i * 0.8, 0);
       dummy.scale.set(s, s, s);
       dummy.updateMatrix();
       pTrunks.setMatrixAt(i, dummy.matrix);
 
-      const shade = 0.82 + (i % 4) * 0.06;
-      color.setRGB(shade * 0.9, shade, shade * 0.96);
+      // Slightly darker evergreen spruce tint for higher-altitude mountain pines
+      const altDarken = baseY > 1.5 ? 0.86 : 1.0;
+      const shade = (0.82 + (i % 4) * 0.06) * altDarken;
+      color.setRGB(shade * 0.88, shade, shade * 0.94);
 
-      dummy.position.set(x, 1.25 * s, z);
+      dummy.position.set(x, baseY + 1.25 * s, z);
       dummy.rotation.set(0, i * 0.9, 0);
       dummy.updateMatrix();
       t1.setMatrixAt(i, dummy.matrix);
       t1.setColorAt(i, color);
 
-      dummy.position.set(x, 1.92 * s, z);
+      dummy.position.set(x, baseY + 1.92 * s, z);
       dummy.rotation.set(0, i * 0.9 + 0.55, 0);
       dummy.updateMatrix();
       t2.setMatrixAt(i, dummy.matrix);
       t2.setColorAt(i, color);
 
-      dummy.position.set(x, 2.52 * s, z);
+      dummy.position.set(x, baseY + 2.52 * s, z);
       dummy.rotation.set(0, i * 0.9 + 1.1, 0);
       dummy.updateMatrix();
       t3.setMatrixAt(i, dummy.matrix);

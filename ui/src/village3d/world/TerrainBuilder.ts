@@ -32,8 +32,10 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
 
   // Expansive circular meadow terrain enclosing the full Mega Cyber-Metropolis valley
   const groundGeo = new THREE.CylinderGeometry(320, 325, 1.1, 64);
-  const groundMat = new THREE.MeshLambertMaterial({
+  const groundMat = new THREE.MeshStandardMaterial({
     map: getGrassTexture(initialPhase),
+    roughness: 0.94,
+    metalness: 0.0,
   });
   const ground = new THREE.Mesh(groundGeo, groundMat);
   ground.position.set(14, -0.56, 12);

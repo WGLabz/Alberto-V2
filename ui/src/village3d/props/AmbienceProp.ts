@@ -370,7 +370,7 @@ export class AmbienceProp implements VillageProp {
     for (let i = 0; i < this.clouds.length; i++) {
       const c = this.clouds[i];
       c.position.x += dt * (0.28 + i * 0.06);
-      if (c.position.x > 115) c.position.x = -115;
+      if (c.position.x > 185) c.position.x = -165;
     }
 
     if (!this.fireflies || !this.basePositions) return;

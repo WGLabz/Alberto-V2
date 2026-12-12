@@ -624,38 +624,98 @@ export function getGrassTexture(phase: TimeOfDayPhase): THREE.CanvasTexture {
   const g0 = Math.round(baseColor.g * 255);
   const b0 = Math.round(baseColor.b * 255);
 
+  const size = 512;
   const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 128;
+  canvas.width = size;
+  canvas.height = size;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.fillStyle = `rgb(${r0},${g0},${b0})`;
-    ctx.fillRect(0, 0, 128, 128);
+    const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v)));
+    const hash = (n: number) => {
+      const s = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+      return s - Math.floor(s);
+    };
 
-    // Subtle mottled natural lawn variation + tiny grass blade strokes
-    for (let i = 0; i < 200; i++) {
-      const x = (i * 53) % 128;
-      const y = (i * 97) % 128;
-      const delta = ((i * 29) % 22) - 10;
-      const rad = 4 + (i % 7);
-      ctx.fillStyle = `rgba(${Math.max(0, Math.min(255, r0 + delta - 4))},${Math.max(0, Math.min(255, g0 + delta + 10))},${Math.max(0, Math.min(255, b0 + delta - 4))},0.38)`;
+    ctx.fillStyle = `rgb(${r0},${g0},${b0})`;
+    ctx.fillRect(0, 0, size, size);
+
+    // 1. Seamless macro meadow patches (sunlit olive, lush clover, deep moss, subtle earth)
+    for (let i = 0; i < 140; i++) {
+      const cx = hash(i * 3 + 1) * size;
+      const cy = hash(i * 3 + 2) * size;
+      const rad = 26 + hash(i * 3 + 3) * 58;
+      const tone = hash(i * 7 + 5);
+      const dr = tone < 0.35 ? -14 : tone < 0.72 ? 12 : 18;
+      const dg = tone < 0.35 ? -10 : tone < 0.72 ? 18 : 8;
+      const db = tone < 0.35 ? -12 : tone < 0.72 ? -6 : -14;
+      const alpha = 0.14 + hash(i * 5 + 4) * 0.14;
+
+      // Wrap across all 9 tile neighbors so edges are 100% seamless
+      for (const ox of [-size, 0, size]) {
+        for (const oy of [-size, 0, size]) {
+          const px = cx + ox;
+          const py = cy + oy;
+          if (px + rad < 0 || px - rad > size || py + rad < 0 || py - rad > size) continue;
+          const grad = ctx.createRadialGradient(px, py, rad * 0.1, px, py, rad);
+          grad.addColorStop(0, `rgba(${clamp(r0 + dr)},${clamp(g0 + dg)},${clamp(b0 + db)},${alpha})`);
+          grad.addColorStop(1, `rgba(${clamp(r0 + dr)},${clamp(g0 + dg)},${clamp(b0 + db)},0)`);
+          ctx.fillStyle = grad;
+          ctx.beginPath();
+          ctx.arc(px, py, rad, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    // 2. Medium organic turf grain & shaded root pockets
+    for (let i = 0; i < 900; i++) {
+      const x = hash(i * 11 + 2) * size;
+      const y = hash(i * 11 + 3) * size;
+      const rad = 2.5 + hash(i * 11 + 4) * 7.5;
+      const dark = i % 2 === 0;
+      const delta = dark ? -18 : 14;
+      ctx.fillStyle = `rgba(${clamp(r0 + delta * 0.7)},${clamp(g0 + delta)},${clamp(b0 + delta * 0.5)},0.16)`;
       ctx.beginPath();
       ctx.arc(x, y, rad, 0, Math.PI * 2);
       ctx.fill();
     }
-    for (let i = 0; i < 120; i++) {
-      const x = (i * 41 + 7) % 128;
-      const y = (i * 83 + 11) % 128;
-      ctx.fillStyle = `rgba(${Math.min(255, r0 + 10)},${Math.min(255, g0 + 28)},${Math.min(255, b0 + 6)},0.45)`;
-      ctx.fillRect(x, y, 2, 5);
+
+    // 3. Dense multi-angled grass blade strokes (fine organic lawn texture)
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 2800; i++) {
+      const x = hash(i * 13 + 7) * size;
+      const y = hash(i * 13 + 9) * size;
+      const len = 3.5 + hash(i * 13 + 11) * 6.5;
+      const ang = (hash(i * 13 + 13) - 0.5) * 1.15 - Math.PI / 2;
+      const shade = hash(i * 13 + 17);
+      const dr = shade > 0.6 ? 18 : shade < 0.3 ? -22 : 4;
+      const dg = shade > 0.6 ? 28 : shade < 0.3 ? -18 : 14;
+      const db = shade > 0.6 ? 4 : shade < 0.3 ? -16 : -4;
+      ctx.strokeStyle = `rgba(${clamp(r0 + dr)},${clamp(g0 + dg)},${clamp(b0 + db)},${0.28 + shade * 0.24})`;
+      ctx.lineWidth = 0.8 + hash(i * 13 + 19) * 0.9;
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len);
+      ctx.stroke();
+    }
+
+    // 4. Tiny natural wildflower / dry-grass flecks (very subtle)
+    for (let i = 0; i < 160; i++) {
+      const x = hash(i * 19 + 3) * size;
+      const y = hash(i * 19 + 5) * size;
+      ctx.fillStyle =
+        i % 5 === 0
+          ? `rgba(${clamp(r0 + 55)},${clamp(g0 + 58)},${clamp(b0 + 25)},0.22)`
+          : `rgba(${clamp(r0 + 28)},${clamp(g0 + 22)},${clamp(b0 - 8)},0.20)`;
+      ctx.fillRect(x, y, 1.5, 1.5);
     }
   }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(24, 24);
-  tex.anisotropy = 4;
+  tex.repeat.set(42, 42);
+  tex.anisotropy = 8;
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
   grassTexCache.set(phase, tex);

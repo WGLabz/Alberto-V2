@@ -6,6 +6,7 @@ import {
   type SurfaceTextureKind,
 } from '../engine/LightingTheme';
 import { OFFICE_CENTER, OFFICE_DOOR_POS } from '../world/LayoutPlanner';
+import { HIGHWAY_TUNNEL_XS } from './NatureProp';
 import { resolveCityClock } from '../engine/CityClock';
 import type {
   PropMountContext,
@@ -2175,11 +2176,16 @@ export class CommunityProp implements VillageProp {
       scale: number;
       officeVisitor?: boolean;
     }> = [
-      { shirt: 0xe11d48, hair: 0x1e293b, laneZ: 1.72, minX: -20, maxX: 24, startX: -11, speed: 1.35, scale: 0.96 },
-      { shirt: 0x0d9488, hair: 0x78350f, laneZ: -1.72, minX: -18, maxX: 25, startX: 6, speed: 1.15, scale: 1.0 },
-      { shirt: 0xd97706, hair: 0x334155, laneZ: 1.74, minX: -14, maxX: 24, startX: 14, speed: 1.55, scale: 0.94 },
-      { shirt: 0x6366f1, hair: 0x451a03, laneZ: -1.74, minX: -22, maxX: 16, startX: -17, speed: 1.25, scale: 0.98 },
-      { shirt: 0x16a34a, hair: 0x111827, laneZ: 1.76, minX: -21, maxX: 10, startX: -3, speed: 1.65, scale: 0.82 },
+      { shirt: 0xe11d48, hair: 0x1e293b, laneZ: 1.72, minX: -36, maxX: 36, startX: -11, speed: 1.35, scale: 0.96 },
+      { shirt: 0x0d9488, hair: 0x78350f, laneZ: -1.72, minX: -36, maxX: 38, startX: 6, speed: 1.15, scale: 1.0 },
+      { shirt: 0xd97706, hair: 0x334155, laneZ: 1.74, minX: -32, maxX: 34, startX: 14, speed: 1.55, scale: 0.94 },
+      { shirt: 0x6366f1, hair: 0x451a03, laneZ: -1.74, minX: -34, maxX: 28, startX: -17, speed: 1.25, scale: 0.98 },
+      { shirt: 0x16a34a, hair: 0x111827, laneZ: 1.76, minX: -30, maxX: 22, startX: -3, speed: 1.65, scale: 0.82 },
+      // Far-West Grand Memory Library scholar strolling the library terrace
+      { shirt: 0x7c3aed, hair: 0x1e293b, laneZ: 2.0, minX: -86.0, maxX: -70.0, startX: -78.0, speed: 1.05, scale: 0.96 },
+      // East-Bank & Homevale Family City neighbors strolling along the Homevale promenade
+      { shirt: 0xf59e0b, hair: 0x451a03, laneZ: 1.88, minX: 100.5, maxX: 126.0, startX: 108.0, speed: 1.15, scale: 0.96 },
+      { shirt: 0x0ea5e9, hair: 0x1e293b, laneZ: 1.88, minX: 102.0, maxX: 125.0, startX: 120.0, speed: 1.08, scale: 0.94 },
       // Minion Valley residents strolling Avenue 1 (z=28.5), Avenue 2 (z=35.0) & South Park Lane (z=8.1)
       { shirt: 0xc084fc, hair: 0x1e293b, laneZ: 28.5, minX: -31.5, maxX: -8.5, startX: -24.5, speed: 1.15, scale: 0.92 },
       { shirt: 0x38bdf8, hair: 0x78350f, laneZ: 35.0, minX: -31.0, maxX: -9.0, startX: -14.0, speed: 1.1, scale: 0.9 },
@@ -2283,13 +2289,21 @@ export class CommunityProp implements VillageProp {
       lampGeo,
     );
 
-    // Boulevard cars enter & emerge cleanly inside the West/East Highway Tunnels (±39.2);
-    // City Loop car cruises continuously around Uptown Ave -> East Cross St -> South Park Lane -> West Cross St!
+    // Boulevard cars enter & emerge cleanly inside the West/East Highway Tunnels (-104 .. +140);
+    // City Loop car cruises Uptown Ave -> East Cross St -> South Park Lane -> West Cross St;
+    // East-Bank Commuter cruises East-Bank Ave connecting Harbor Heights, Homevale & Riverside Bot Town!
+    const [tunnelWestX, tunnelEastX] = HIGHWAY_TUNNEL_XS;
     const cityLoopWaypoints: ReadonlyArray<{ x: number; z: number }> = [
       { x: 13.2, z: -8.2 },
       { x: 13.2, z: 8.6 },
       { x: -14.2, z: 8.6 },
       { x: -14.2, z: -8.2 },
+    ];
+    const eastBankLoopWaypoints: ReadonlyArray<{ x: number; z: number }> = [
+      { x: 98.4, z: -4.2 },
+      { x: 98.4, z: 38.5 },
+      { x: 97.6, z: 38.5 },
+      { x: 97.6, z: -4.2 },
     ];
     const carConfigs: Array<{
       color: number;
@@ -2302,8 +2316,10 @@ export class CommunityProp implements VillageProp {
       loopWaypoints?: ReadonlyArray<{ x: number; z: number }>;
       loopIdx?: number;
     }> = [
-      { color: 0xef4444, laneZ: 0.65, startX: -28, dir: 1, speed: 5.8, minX: -50, maxX: 58 },
-      { color: 0x3b82f6, laneZ: -0.65, startX: 22, dir: -1, speed: 6.4, minX: -50, maxX: 58 },
+      { color: 0xef4444, laneZ: 0.65, startX: -68, dir: 1, speed: 7.4, minX: tunnelWestX, maxX: tunnelEastX },
+      { color: 0x10b981, laneZ: 0.65, startX: 46, dir: 1, speed: 6.8, minX: tunnelWestX, maxX: tunnelEastX },
+      { color: 0x3b82f6, laneZ: -0.65, startX: 92, dir: -1, speed: 7.6, minX: tunnelWestX, maxX: tunnelEastX },
+      { color: 0xe2e8f0, laneZ: -0.65, startX: -24, dir: -1, speed: 7.0, minX: tunnelWestX, maxX: tunnelEastX },
       {
         color: 0xf59e0b,
         laneZ: -8.2,
@@ -2314,6 +2330,17 @@ export class CommunityProp implements VillageProp {
         maxX: 13.2,
         loopWaypoints: cityLoopWaypoints,
         loopIdx: 0,
+      },
+      {
+        color: 0x06b6d4,
+        laneZ: 0,
+        startX: 98.4,
+        dir: 1,
+        speed: 4.6,
+        minX: 97.6,
+        maxX: 98.4,
+        loopWaypoints: eastBankLoopWaypoints,
+        loopIdx: 1,
       },
     ];
     for (const cfg of carConfigs) {
@@ -2351,8 +2378,8 @@ export class CommunityProp implements VillageProp {
     const helmetGeo = new THREE.SphereGeometry(0.14, 7, 7);
     this.disposables.push(motoBodyGeo, motoRiderGeo, helmetGeo);
     const motoConfigs: Array<{ color: number; laneZ: number; startX: number; dir: 1 | -1; speed: number; minX: number; maxX: number }> = [
-      { color: 0x10b981, laneZ: 0.68, startX: 12, dir: 1, speed: 7.4, minX: -50, maxX: 58 },
-      { color: 0xa855f7, laneZ: -0.68, startX: -14, dir: -1, speed: 7.1, minX: -50, maxX: 58 },
+      { color: 0x10b981, laneZ: 0.68, startX: 12, dir: 1, speed: 8.8, minX: tunnelWestX, maxX: tunnelEastX },
+      { color: 0xa855f7, laneZ: -0.68, startX: -14, dir: -1, speed: 8.5, minX: tunnelWestX, maxX: tunnelEastX },
     ];
     for (const mc of motoConfigs) {
       const moto = new THREE.Group();

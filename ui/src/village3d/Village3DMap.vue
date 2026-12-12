@@ -79,8 +79,8 @@ const lastClickedAgentId = ref<string | null>(null);
 const soundEnabled = ref(false);
 const minimap = ref<MinimapState | null>(null);
 
-const MINIMAP_MIN_X = -86;
-const MINIMAP_MAX_X = 116;
+const MINIMAP_MIN_X = -106;
+const MINIMAP_MAX_X = 142;
 const MINIMAP_MIN_Z = -48;
 const MINIMAP_MAX_Z = 62;
 
@@ -776,7 +776,8 @@ const embedHide = embedHiddenParts().join(' ');
           stroke-opacity="0.65"
         />
         <!-- Main roads & bridges -->
-        <line :x1="mapX(-86)" :y1="mapZ(0)" :x2="mapX(116)" :y2="mapZ(0)" class="mm-road" stroke-width="2.6" />
+        <line :x1="mapX(-106)" :y1="mapZ(0)" :x2="mapX(142)" :y2="mapZ(0)" class="mm-road" stroke-width="2.6" />
+        <line :x1="mapX(98.0)" :y1="mapZ(-5.0)" :x2="mapX(98.0)" :y2="mapZ(40.0)" class="mm-road" stroke-width="1.4" />
         <line :x1="mapX(-38)" :y1="mapZ(-8.2)" :x2="mapX(64)" :y2="mapZ(-8.2)" class="mm-road" stroke-width="1.6" />
         <line :x1="mapX(-60)" :y1="mapZ(8.6)" :x2="mapX(108)" :y2="mapZ(8.6)" class="mm-road" stroke-width="1.6" />
         <line :x1="mapX(-14.2)" :y1="mapZ(-8.2)" :x2="mapX(-14.2)" :y2="mapZ(8.6)" class="mm-road" stroke-width="1.4" />
@@ -792,6 +793,11 @@ const embedHide = embedHiddenParts().join(' ');
         <rect :x="mapX(8.0)" :y="mapZ(10.75)" :width="mapX(28.0) - mapX(8.0)" :height="mapZ(21.25) - mapZ(10.75)" fill="rgba(74, 222, 128, 0.22)" rx="1.5" />
         <rect :x="mapX(44.0)" :y="mapZ(22.0)" :width="mapX(68.0) - mapX(44.0)" :height="mapZ(39.0) - mapZ(22.0)" class="mm-bots" rx="1.5" />
         <rect :x="mapX(88.0)" :y="mapZ(20.25)" :width="mapX(108.0) - mapX(88.0)" :height="mapZ(32.75) - mapZ(20.25)" class="mm-bots" rx="1.5" />
+        <rect :x="mapX(-88.0)" :y="mapZ(2.2)" :width="mapX(-68.0) - mapX(-88.0)" :height="mapZ(13.8) - mapZ(2.2)" fill="rgba(168, 85, 247, 0.35)" stroke="#A855F7" stroke-width="0.7" rx="1.5" />
+        <rect :x="mapX(-30.2)" :y="mapZ(2.7)" :width="mapX(-24.8) - mapX(-30.2)" :height="mapZ(6.8) - mapZ(2.7)" fill="rgba(56, 189, 248, 0.35)" stroke="#38BDF8" stroke-width="0.7" rx="1" />
+        <rect :x="mapX(102.0)" :y="mapZ(1.9)" :width="mapX(128.0) - mapX(102.0)" :height="mapZ(7.4) - mapZ(1.9)" fill="rgba(245, 158, 11, 0.35)" stroke="#F59E0B" stroke-width="0.7" rx="1.5" />
+        <text :x="mapX(-78.0)" :y="mapZ(10.0)" font-size="4.6" fill="#E9D5FF" text-anchor="middle" font-family="monospace">LIB</text>
+        <text :x="mapX(115.0)" :y="mapZ(6.2)" font-size="4.6" fill="#FDE68A" text-anchor="middle" font-family="monospace">HOME</text>
         <text :x="mapX(18.0)" :y="mapZ(35.0)" font-size="5.5" fill="#86EFAC" text-anchor="middle" font-family="monospace">ZOO</text>
         <text :x="mapX(24.5)" :y="mapZ(-8.5)" font-size="5" fill="#93C5FD" text-anchor="middle" font-family="monospace">HQ</text>
         <text :x="mapX(-54.0)" :y="mapZ(-7.0)" font-size="4.8" fill="#FCD34D" text-anchor="middle" font-family="monospace">HELP</text>
