@@ -39,6 +39,8 @@ class UserInfo {
     this.schoolOrWork = '',
     this.notes = '',
     this.avatarColor = '#38bdf8',
+    this.avatarStyle = 'neutral',
+    this.telegramUserId = '',
     this.relationships = const [],
   });
 
@@ -53,6 +55,8 @@ class UserInfo {
   final String schoolOrWork;
   final String notes;
   final String avatarColor;
+  final String avatarStyle;
+  final String telegramUserId;
   final List<UserRelationshipInfo> relationships;
 
   bool get isOwner => role == 'owner';
@@ -72,6 +76,8 @@ class UserInfo {
       schoolOrWork: (json['school_or_work'] ?? '').toString(),
       notes: (json['notes'] ?? '').toString(),
       avatarColor: (json['avatar_color'] ?? '#38bdf8').toString(),
+      avatarStyle: (json['avatar_style'] ?? 'neutral').toString(),
+      telegramUserId: (json['telegram_user_id'] ?? '').toString(),
       relationships: rawRels
           .whereType<Map<String, dynamic>>()
           .map(UserRelationshipInfo.fromJson)

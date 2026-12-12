@@ -449,6 +449,8 @@ class AlbertoApiClient {
     String? relationshipLabel,
     String? schoolOrWork,
     String? notes,
+    String? avatarStyle,
+    String? telegramUserId,
   }) async {
     final resp = await _dio.patch<Map<String, dynamic>>(
       '/api/v1/auth/me/profile',
@@ -459,6 +461,8 @@ class AlbertoApiClient {
         if (relationshipLabel != null) 'relationship_label': relationshipLabel,
         if (schoolOrWork != null) 'school_or_work': schoolOrWork,
         if (notes != null) 'notes': notes,
+        if (avatarStyle != null) 'avatar_style': avatarStyle,
+        if (telegramUserId != null) 'telegram_user_id': telegramUserId,
       },
     );
     return UserInfo.fromJson(resp.data ?? const {});

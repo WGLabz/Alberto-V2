@@ -133,50 +133,71 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final dobCtrl = TextEditingController(text: user.dob);
     final relCtrl = TextEditingController(text: user.relationshipLabel);
     final schoolCtrl = TextEditingController(text: user.schoolOrWork);
+    final tgCtrl = TextEditingController(text: user.telegramUserId);
     final persCtrl = TextEditingController(text: initialPers);
+    var avatarStyle =
+        (user.avatarStyle == 'male' || user.avatarStyle == 'female') ? user.avatarStyle : 'neutral';
 
     final saved = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('My Profile & Personality'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Display Name')),
-              TextField(controller: emailCtrl, decoration: const InputDecoration(labelText: 'Email')),
-              TextField(controller: dobCtrl, decoration: const InputDecoration(labelText: 'DOB (YYYY-MM-DD)')),
-              TextField(controller: relCtrl, decoration: const InputDecoration(labelText: 'Family Role')),
-              TextField(controller: schoolCtrl, decoration: const InputDecoration(labelText: 'School / Class / Work')),
-              const SizedBox(height: 8),
-              TextField(
-                controller: persCtrl,
-                maxLines: 5,
-                decoration: const InputDecoration(
-                  labelText: 'personality.md',
-                  border: OutlineInputBorder(),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('My Profile & Personality'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Display Name')),
+                TextField(controller: emailCtrl, decoration: const InputDecoration(labelText: 'Email')),
+                TextField(controller: dobCtrl, decoration: const InputDecoration(labelText: 'DOB (YYYY-MM-DD)')),
+                TextField(controller: relCtrl, decoration: const InputDecoration(labelText: 'Family Role')),
+                TextField(controller: schoolCtrl, decoration: const InputDecoration(labelText: 'School / Class / Work')),
+                TextField(controller: tgCtrl, decoration: const InputDecoration(labelText: 'Telegram User ID')),
+                const SizedBox(height: 8),
+                DropdownButtonFormField<String>(
+                  initialValue: avatarStyle,
+                  decoration: const InputDecoration(labelText: '3D Avatar Style'),
+                  items: const [
+                    DropdownMenuItem(value: 'neutral', child: Text('Neutral')),
+                    DropdownMenuItem(value: 'male', child: Text('Male')),
+                    DropdownMenuItem(value: 'female', child: Text('Female')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setDialogState(() => avatarStyle = v);
+                  },
                 ),
-              ),
-            ],
+                const SizedBox(height: 8),
+                TextField(
+                  controller: persCtrl,
+                  maxLines: 5,
+                  decoration: const InputDecoration(
+                    labelText: 'personality.md',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
+            ),
           ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            FilledButton(
+              onPressed: () async {
+                await api.updateMyProfile(
+                  displayName: nameCtrl.text.trim().isEmpty ? null : nameCtrl.text.trim(),
+                  email: emailCtrl.text.trim(),
+                  dob: dobCtrl.text.trim(),
+                  relationshipLabel: relCtrl.text.trim(),
+                  schoolOrWork: schoolCtrl.text.trim(),
+                  avatarStyle: avatarStyle,
+                  telegramUserId: tgCtrl.text.trim(),
+                );
+                await api.saveMyPersonality(persCtrl.text);
+                if (ctx.mounted) Navigator.pop(ctx, true);
+              },
+              child: const Text('Save'),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(
-            onPressed: () async {
-              await api.updateMyProfile(
-                displayName: nameCtrl.text.trim().isEmpty ? null : nameCtrl.text.trim(),
-                email: emailCtrl.text.trim(),
-                dob: dobCtrl.text.trim(),
-                relationshipLabel: relCtrl.text.trim(),
-                schoolOrWork: schoolCtrl.text.trim(),
-              );
-              await api.saveMyPersonality(persCtrl.text);
-              if (ctx.mounted) Navigator.pop(ctx, true);
-            },
-            child: const Text('Save'),
-          ),
-        ],
       ),
     );
     if (saved == true && mounted) {
