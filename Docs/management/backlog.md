@@ -26,6 +26,6 @@
 - [ ] **`ICE-01` Native Background Mobile Push (`ntfy` / UnifiedPush / FCM):** Deferred — in-app WebSocket + Telegram inline buttons cover Phase 2–3 with zero cloud push accounts.
 - [ ] **`ICE-02` Server-Side `/api/v1/audio` STT & TTS (Local Whisper / Kokoro on Mac mini):** Deferred — Flutter uses native iOS/Android OS voice dictation first.
 - [ ] **`ICE-03` Telegram Supergroup Forum Topics Mode:** Deferred — single bot with `/<alias>` slash prefixes ships first.
-- [ ] **`ICE-04` Multi-User Household Accounts:** Deferred — Butler v2 is single-owner (`usr_primary`), though `memory-agent` `scope='user', owner_id=...` already prevents schema lock-in if ever needed.
+- [x] **`ICE-04` Multi-User Household Accounts:** Implemented `.env` primary `owner` (`usr_primary`) + household `adult`/`child` accounts in `auth.db` (`users`, `user_relationships`, `telegram_user_id`), `data/users/<id>/personality.md`, Python-enforced child isolation across agents/sessions/memory/WS/tasks, login & QR rate limiting, and Web/Flutter management UI.
 - [ ] **`ICE-05` Cross-Integration Secondary Tool Sharing:** Deferred — strict 1-Integration-Instance = 1-Specialist-Agent (`ADR-012`) enforced by default.
 - [ ] **`ICE-06` Remote External A2A Agents (`kind=a2a_remote`, formerly `P4-02`):** Deferred to post-Phase 8 — SSRF-guarded `/.well-known/agent-card.json` onboarding, periodic health polling, and `remote_untrusted` zone containment.
