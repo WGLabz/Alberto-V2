@@ -76,7 +76,7 @@ sequenceDiagram
 | Method & Path | Purpose | Mobile Notes |
 |---|---|---|
 | `WS /api/v1/ws/village` | Live Village & status event stream (`?ticket=&since_event_id=`) | Replays missed ring-buffer/DB events |
-| `POST /api/v1/chat/{agent_id}` | Send user message (`master` or direct child) with optional `attachment_ids` -> SSE stream | `Idempotency-Key` + SSE detach-safe |
+| `POST /api/v1/chat/{agent_id}` | Send user message (`master` or direct child) with optional `attachment_ids` and `enable_thinking` (default `false`) -> SSE stream | `Idempotency-Key` + SSE detach-safe |
 | `POST /api/v1/tasks/{task_id}/cancel` | Explicitly cancel an in-flight A2A task | Only way a client aborts execution |
 | `GET /api/v1/agents/{agent_id}/sessions` | Cursor-paginated session list (slim summary, `user_id`, optional `?user_id=` filter for adults; children locked to self) | `?cursor=&limit=25&user_id=` |
 | `GET /api/v1/sessions/{session_id}/messages` | Fetch message history or catch-up delta (`?after_id=<msg_id>&limit=50`) | Called on Flutter wake from lock screen |
@@ -89,6 +89,7 @@ sequenceDiagram
 |---|---|---|
 | `GET /api/v1/agents` | Slim list of all agents (`status`, `category`, `llm_endpoint_id`, `model_name`, `avatar_style`) | Omit full prompts/schemas on list |
 | `GET /api/v1/agents/{id}` | Full agent detail (runtime config, active Layer 1/2/3 prompt, tool permissions, health) | Loaded when opening Villager Drawer |
+| `PATCH /api/v1/agents/{id}` | Rename non-OOB agent `name` (syncs linked `integration_instances.display_label` & broadcasts `agent.renamed`) or update `summary` | Owner-only; `403` for the 7 OOB agents |
 | `PATCH /api/v1/agents/{id}/runtime` | Switch per-agent `llm_endpoint_id`, `model_name`, or `model_params` -> hot-reloads single bot | Instant local oMLX <-> Cloud LLM toggle |
 | `GET /api/v1/agents/{id}/prompts` | Version history (`agent_prompt_versions`) + proposed regeneration diffs | — |
 | `PUT /api/v1/agents/{id}/prompts` | Save Layer 2 / Layer 3 edit or approve proposed drift diff | — |
@@ -97,7 +98,7 @@ sequenceDiagram
 | `POST /api/v1/agents/{id}/lifecycle` | `{action: "restart" \| "disable" \| "enable"}` | — |
 | `GET /api/v1/llm-endpoints` / `POST` / `PATCH` / `DELETE` | Manage reusable LLM servers (`omlx-mini`, `openai`, `anthropic`, etc.) | Secrets write-only |
 | `GET /api/v1/llm-endpoints/{id}/models` | Live model discovery (`GET /v1/models` on Mac mini oMLX or cloud catalog) | Populates Web & Flutter model pickers |
-| `GET /api/v1/integrations/catalog` | Static provider catalog (HA, Gmail, Calendar, GitHub, Notion, OpenAPI, Custom MCP) | Cached via `ETag` |
+| `GET /api/v1/integrations/catalog` | Static provider catalog (Google Calendar, Gmail, Drive, Open-Meteo, OpenRouteService, WealthFam, GitHub, Notion, CalDAV/IMAP, Home Assistant, Custom MCP) | Cached via `ETag` |
 | `POST /api/v1/integrations` | Connect new integration instance -> triggers Provisioning discovery + Master proposal | Supports `butler://oauth/callback` for Flutter |
 | `POST /api/v1/provisioning/{agent_id}/activate` | Approve staged `ProposedAgentConfig` & spawn specialist worker | `Idempotency-Key` |
 | `DELETE /api/v1/integrations/{id}` | Disconnect integration, wipe credentials, stop worker (`detached`) | — |
