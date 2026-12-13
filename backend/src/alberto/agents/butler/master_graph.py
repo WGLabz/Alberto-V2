@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import operator
+import re
 from collections.abc import Awaitable, Callable
 from typing import Annotated, Any, TypedDict
 
@@ -35,8 +36,9 @@ MASTER_LAYER1_PROMPT = (
     "- Whenever the user asks for external data or actions covered by an ONLINE or SLEEPING "
     "specialist in the roster (calendar, email, drive, weather, maps, finance/expenses, "
     "smart home, memory, browser, etc.), call `delegate_to_specialists` IMMEDIATELY — "
-    "NEVER say 'I don't have access' or ask 'Would you like me to look it up?' first "
-    "(sleeping bots wake automatically).\n"
+    "NEVER say 'I don't have access', 'Let me check', 'I'll retrieve', or 'Would you like me "
+    "to look it up?' in plain text (emit the tool call directly; sleeping bots wake "
+    "automatically).\n"
     "- Only explain unavailability if the needed specialist is offline, unconfigured, "
     "or detached.\n"
     "Never invent agent_ids not present in the roster."
@@ -164,9 +166,21 @@ def _extract_delegation_subtasks(msg: BaseMessage) -> list[DelegationSubtask]:
     return _coalesce_subtasks(subtasks)
 
 
-def _format_roster_for_llm(candidates: list[dict[str, Any]]) -> str:
-    """Format specialist roster as crisp 1-line entries so 8B models never confuse agent_ids."""
+_ALIAS_CLEAN_RE = re.compile(r"[^a-z0-9]+")
+
+
+def _build_roster_for_llm(
+    candidates: list[dict[str, Any]],
+) -> tuple[str, dict[str, str]]:
+    """Format specialist roster as crisp 1-line entries with unmistakable slug aliases.
+
+    Returns `(roster_markdown, alias_to_real_id)` so 8B models never have to copy
+    30-character opaque ULIDs (`agt_01M9...`), while raw `agent_id`s also resolve directly.
+    """
     lines: list[str] = []
+    alias_map: dict[str, str] = {}
+    used_aliases: set[str] = set()
+
     for c in candidates:
         status = str(c.get("status") or "offline")
         category = str(c.get("category") or "utility")
@@ -177,8 +191,28 @@ def _format_roster_for_llm(candidates: list[dict[str, Any]]) -> str:
         summary = str(c.get("summary") or "").strip()
         if not aid:
             continue
-        lines.append(f"- `{aid}` | **{name}** ({category}, {status}) — {summary}")
-    return "\n".join(lines) if lines else "- (no specialists available)"
+
+        # Use clean human-readable alias for opaque ULIDs; keep already-readable IDs as-is
+        if aid.startswith("agt_"):
+            base_name = re.sub(r"\s+agent$", "", name.strip(), flags=re.IGNORECASE)
+            base_slug = _ALIAS_CLEAN_RE.sub("-", base_name.lower()).strip("-")[:32] or aid
+            alias = base_slug
+            suffix = 2
+            while alias in used_aliases:
+                alias = f"{base_slug}-{suffix}"
+                suffix += 1
+        else:
+            alias = aid
+
+        used_aliases.add(alias)
+        alias_map[alias] = aid
+        alias_map[alias.lower()] = aid
+        alias_map[aid] = aid
+        alias_map[name.strip().lower()] = aid
+        lines.append(f"- `{alias}` | **{name}** ({category}, {status}) — {summary}")
+
+    roster_text = "\n".join(lines) if lines else "- (no specialists available)"
+    return roster_text, alias_map
 
 
 def build_master_graph(
@@ -211,7 +245,7 @@ def build_master_graph(
             turn_context = turn_context.strip()
             clean_user_text = clean_user_text.strip()
 
-        roster_text = _format_roster_for_llm(state.get("candidates") or [])
+        roster_text, alias_map = _build_roster_for_llm(state.get("candidates") or [])
         # Keep recent prior conversation turns (strip injected blocks from earlier turns)
         prior_msgs: list[BaseMessage] = []
         for m in state["messages"][:-1][-8:]:
@@ -242,11 +276,23 @@ def build_master_graph(
             ]
         )
 
-        subtasks = _extract_delegation_subtasks(ai_msg)
-        if subtasks:
+        raw_subtasks = _extract_delegation_subtasks(ai_msg)
+        if raw_subtasks:
+            resolved_subtasks = _coalesce_subtasks(
+                [
+                    DelegationSubtask(
+                        agent_id=alias_map.get(
+                            st.agent_id,
+                            alias_map.get(st.agent_id.lower(), st.agent_id),
+                        ),
+                        instruction=st.instruction,
+                    )
+                    for st in raw_subtasks
+                ]
+            )
             plan = RoutingPlan(
                 action="delegate",
-                subtasks=subtasks,
+                subtasks=resolved_subtasks,
                 rationale="Native tool delegation",
             )
             return {"routing_plan": plan.model_dump()}
