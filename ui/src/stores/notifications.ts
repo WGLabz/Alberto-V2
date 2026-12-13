@@ -47,6 +47,14 @@ export const useNotificationsStore = defineStore('notifications', () => {
     }
   }
 
+  function markApprovalsRead() {
+    for (const item of items.value) {
+      if (item.kind === 'action' || item.route === '/approvals') {
+        item.read = true;
+      }
+    }
+  }
+
   function clearRead() {
     items.value = items.value.filter((n) => !n.read);
   }
@@ -59,6 +67,7 @@ export const useNotificationsStore = defineStore('notifications', () => {
     remove,
     markRead,
     markAllRead,
+    markApprovalsRead,
     clearRead,
   };
 });

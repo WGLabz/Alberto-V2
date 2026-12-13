@@ -6,15 +6,18 @@ import BaseBadge from '@/components/base/BaseBadge.vue';
 import BaseButton from '@/components/base/BaseButton.vue';
 import BaseCard from '@/components/base/BaseCard.vue';
 import { useApi } from '@/composables/useApi';
+import { useVillageWs } from '@/composables/useVillageWs';
 import { useUiStore } from '@/stores/ui';
 
 interface ApprovalHistoryRow extends ApprovalItem {
   decided_by?: string | null;
   decided_at?: string | null;
+  resolved_at?: string | null;
   created_at?: string | null;
 }
 
 const { request } = useApi();
+const ws = useVillageWs();
 const ui = useUiStore();
 
 const allApprovals = ref<ApprovalHistoryRow[]>([]);
@@ -22,11 +25,24 @@ const activeTab = ref<'pending' | 'history'>('pending');
 const loading = ref(true);
 const busyId = ref<string | null>(null);
 
+function effectiveStatus(row: ApprovalHistoryRow): string {
+  const st = row.status || 'pending';
+  if (st === 'pending' && row.expires_at) {
+    const exp = Date.parse(row.expires_at);
+    if (!Number.isNaN(exp) && exp <= Date.now()) {
+      return 'expired';
+    }
+  }
+  return st;
+}
+
 const pendingApprovals = computed(() =>
-  allApprovals.value.filter((a) => !a.status || a.status === 'pending'),
+  allApprovals.value.filter((a) => effectiveStatus(a) === 'pending'),
 );
 const historyApprovals = computed(() =>
-  allApprovals.value.filter((a) => a.status && a.status !== 'pending'),
+  allApprovals.value
+    .filter((a) => effectiveStatus(a) !== 'pending')
+    .map((a) => ({ ...a, status: effectiveStatus(a) })),
 );
 
 function historyTone(status?: string): 'online' | 'danger' | 'offline' | 'neutral' {
@@ -34,6 +50,42 @@ function historyTone(status?: string): 'online' | 'danger' | 'offline' | 'neutra
   if (status === 'denied') return 'danger';
   if (status === 'expired') return 'offline';
   return 'neutral';
+}
+
+function historyStatusLabel(status?: string): string {
+  if (status === 'approved') return 'Approved';
+  if (status === 'denied') return 'Denied';
+  if (status === 'expired') return 'Expired';
+  if (status === 'schema_changed') return 'Invalidated';
+  return status || 'Unknown';
+}
+
+function humanizeToolName(raw: string): string {
+  const stripped = raw.replace(/^mcp__[^_]+__/i, '').replace(/^[a-z0-9-]+[:./]/i, '');
+  const words = stripped
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .trim();
+  if (!words) return raw;
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+function summarizeArgs(row: ApprovalHistoryRow): string {
+  try {
+    const obj = JSON.parse(row.tool_args_json || '{}');
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return '';
+    return Object.entries(obj as Record<string, unknown>)
+      .filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== '')
+      .slice(0, 3)
+      .map(([k, v]) => {
+        const val = typeof v === 'object' ? JSON.stringify(v) : String(v);
+        const cleanVal = val.length > 60 ? `${val.slice(0, 57)}…` : val;
+        return `${k.replace(/[_-]+/g, ' ')}: ${cleanVal}`;
+      })
+      .join(' · ');
+  } catch {
+    return '';
+  }
 }
 
 function formatArgs(row: ApprovalHistoryRow): string {
@@ -50,11 +102,17 @@ function formatWhen(iso?: string | null): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
 }
 
+function formatDecidedBy(decidedBy?: string | null): string {
+  if (!decidedBy) return '';
+  return decidedBy.split(':')[0] || decidedBy;
+}
+
 async function loadApprovals() {
   loading.value = true;
   try {
     const res = await request<{ items: ApprovalHistoryRow[] }>('/api/v1/approvals');
     allApprovals.value = res.items ?? [];
+    ws.syncPendingApprovals(pendingApprovals.value);
   } catch (err) {
     ui.showToast((err as Error).message, 'danger');
   } finally {
@@ -103,7 +161,7 @@ onMounted(() => void loadApprovals());
           </BaseBadge>
         </div>
         <p class="page-header-sub">
-          Human-in-the-loop review for high-risk tool executions (anti-TOCTOU verified).
+          Review and confirm sensitive actions before your agents execute them.
         </p>
       </div>
       <div class="row">
@@ -142,8 +200,8 @@ onMounted(() => void loadApprovals());
       <BaseCard v-if="pendingApprovals.length === 0" padding="lg">
         <div class="empty-state">
           <ShieldCheck :size="28" style="color: var(--status-online)" />
-          <p class="empty-state-title">Inbox clear</p>
-          <p class="muted">No agents are waiting on high-risk tool approval right now.</p>
+          <p class="empty-state-title">All clear</p>
+          <p class="muted">No agents are waiting for your approval right now.</p>
         </div>
       </BaseCard>
 
@@ -164,25 +222,35 @@ onMounted(() => void loadApprovals());
         <div class="empty-state">
           <Clock :size="26" class="muted" />
           <p class="empty-state-title">No approval history yet</p>
-          <p class="muted">Approved, denied, and expired tool requests will appear here.</p>
+          <p class="muted">Approved, denied, and expired requests will appear here.</p>
         </div>
       </BaseCard>
 
       <div v-else class="approval-list stack">
         <BaseCard v-for="h in historyApprovals" :key="h.id" padding="md">
           <div class="row-between" style="gap: 12px; flex-wrap: wrap;">
-            <div class="row" style="gap: 8px;">
-              <BaseBadge :tone="historyTone(h.status)">{{ h.status }}</BaseBadge>
-              <code class="mono" style="font-weight: 600;">{{ h.tool_name }}</code>
-              <span class="muted mono" style="font-size: 11px;">{{ h.agent_id }}</span>
+            <div class="row" style="gap: 8px; flex-wrap: wrap;">
+              <BaseBadge :tone="historyTone(h.status)">{{ historyStatusLabel(h.status) }}</BaseBadge>
+              <strong style="font-size: 13.5px;">
+                {{ h.agent_name || h.agent_id }} — {{ humanizeToolName(h.tool_name) }}
+              </strong>
             </div>
-            <div class="muted mono" style="font-size: 11px;">
-              <template v-if="h.decided_by">{{ h.decided_by }} · </template>
-              {{ formatWhen(h.decided_at || h.created_at) }}
+            <div class="muted" style="font-size: 11.5px;">
+              <template v-if="h.status === 'expired'">
+                Expired {{ formatWhen(h.resolved_at || h.expires_at || h.created_at) }}
+              </template>
+              <template v-else>
+                <template v-if="h.decided_by">{{ formatDecidedBy(h.decided_by) }} · </template>
+                {{ formatWhen(h.resolved_at || h.decided_at || h.created_at) }}
+              </template>
             </div>
           </div>
+          <p v-if="h.reason" class="muted hist-reason">{{ h.reason }}</p>
+          <p v-if="summarizeArgs(h)" class="muted hist-summary">{{ summarizeArgs(h) }}</p>
           <details class="hist-args">
-            <summary class="muted" style="font-size: 12px; cursor: pointer;">View tool arguments</summary>
+            <summary class="muted" style="font-size: 12px; cursor: pointer;">
+              Technical details ({{ h.tool_name }})
+            </summary>
             <pre class="mono hist-pre">{{ formatArgs(h) }}</pre>
           </details>
         </BaseCard>
@@ -198,6 +266,14 @@ onMounted(() => void loadApprovals());
 }
 .approval-list {
   gap: var(--space-3);
+}
+.hist-reason {
+  margin: 6px 0 0;
+  font-size: 12.5px;
+}
+.hist-summary {
+  margin: 4px 0 0;
+  font-size: 12px;
 }
 .hist-args {
   margin-top: 8px;

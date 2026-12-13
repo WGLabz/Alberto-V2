@@ -155,6 +155,28 @@ function sweepExpiredPackets() {
   if (changedRoutes) inFlightRoutes.value = nextRoutes;
 }
 
+function isActivePendingApproval(a: ApprovalItem, nowMs = Date.now()): boolean {
+  if (a.status && a.status !== 'pending') return false;
+  if (a.expires_at) {
+    const exp = Date.parse(a.expires_at);
+    if (!Number.isNaN(exp) && exp <= nowMs) return false;
+  }
+  return true;
+}
+
+function sweepExpiredApprovals(nowMs = Date.now()) {
+  if (pendingApprovals.value.length === 0) return;
+  const active = pendingApprovals.value.filter((a) => isActivePendingApproval(a, nowMs));
+  if (active.length !== pendingApprovals.value.length) {
+    pendingApprovals.value = active;
+  }
+}
+
+function syncPendingApprovals(items: ApprovalItem[]) {
+  const nowMs = Date.now();
+  pendingApprovals.value = items.filter((a) => isActivePendingApproval(a, nowMs));
+}
+
 function stopHeartbeat() {
   if (pingTimer) {
     clearInterval(pingTimer);
@@ -197,7 +219,10 @@ export function useVillageWs() {
   const { request } = useApi();
 
   if (!sweepTimer) {
-    sweepTimer = setInterval(sweepExpiredPackets, 5000);
+    sweepTimer = setInterval(() => {
+      sweepExpiredPackets();
+      sweepExpiredApprovals();
+    }, 5000);
   }
 
   async function connect() {
@@ -240,7 +265,8 @@ export function useVillageWs() {
               if (a.id && a.status) nextStatus[a.id] = a.status;
             }
             statusByAgentId.value = nextStatus;
-            pendingApprovals.value = (msg.data.pending_approvals as ApprovalItem[]) ?? [];
+            const snapApprovals = (msg.data.pending_approvals as ApprovalItem[]) ?? [];
+            syncPendingApprovals(snapApprovals);
             const snapIntents = (msg.data.soul_intents as Record<string, SoulIntent>) ?? {};
             if (Object.keys(snapIntents).length > 0) {
               const stamped: Record<string, SoulIntent> = {};
@@ -433,5 +459,6 @@ export function useVillageWs() {
     tickerItems,
     connect,
     disconnect,
+    syncPendingApprovals,
   };
 }

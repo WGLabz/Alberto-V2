@@ -88,18 +88,22 @@ watch(
 );
 
 watch(
+  () => ws.pendingApprovals.value.length,
+  (count) => {
+    if (count === 0) {
+      notifications.markApprovalsRead();
+    }
+  },
+);
+
+watch(
   () => ws.events.value[0],
   (ev) => {
     if (!ev) return;
-    if (ev.type === 'approval.requested' || ev.type === 'approval.created') {
-      notifications.push({
-        id: `ev-${ev.event_id}`,
-        kind: 'action',
-        title: 'HITL Approval Needed',
-        body: `${String(ev.data.agent_id ?? 'Agent')} requested ${String(ev.data.tool_name ?? 'a high-risk tool')}.`,
-        createdAt: ev.ts,
-        route: '/approvals',
-      });
+    if (ev.type === 'approval.resolved') {
+      if (ws.pendingApprovals.value.length === 0) {
+        notifications.markApprovalsRead();
+      }
     } else if (ev.type === 'agent.alert' || ev.type.endsWith('.failed')) {
       notifications.push({
         id: `ev-${ev.event_id}`,
