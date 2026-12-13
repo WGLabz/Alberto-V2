@@ -550,6 +550,7 @@ export class VillageEngine {
       next.helpers,
       next.lastHelperSpark,
       this.currentPhase,
+      next.mcpToolCount ?? 0,
     );
 
     this.propRegistry.notifySnapshot(next);
@@ -1014,8 +1015,13 @@ export class VillageEngine {
       if (this.pressedKeys.has('a') || this.pressedKeys.has('arrowleft')) {
         this.keyPanDelta.addScaledVector(this.keyPanRight, -panDist);
       }
-      this.controls.target.add(this.keyPanDelta);
-      this.camera.position.add(this.keyPanDelta);
+      const prevTx = this.controls.target.x;
+      const prevTz = this.controls.target.z;
+      const nextTx = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, prevTx + this.keyPanDelta.x));
+      const nextTz = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, prevTz + this.keyPanDelta.z));
+      this.controls.target.set(nextTx, this.controls.target.y, nextTz);
+      this.camera.position.x += nextTx - prevTx;
+      this.camera.position.z += nextTz - prevTz;
       this.lastOrbitTs = now;
     }
 
@@ -1090,7 +1096,7 @@ export class VillageEngine {
 
     if (now - this.lastRebalanceTs > 5000) {
       this.lastRebalanceTs = now;
-      this.vehicleManager.rebalanceIdleVehicles(this.elapsed);
+      this.vehicleManager.rebalanceIdleVehicles(5.0);
     }
 
     this.packetTrails.update(this.elapsed, this.snapshot.activePackets, (id) => {
@@ -1124,16 +1130,6 @@ export class VillageEngine {
     if (liftRiders.length > 0) {
       const lead = liftRiders.find((r) => r.isMoving) ?? liftRiders[0];
       activeLiftY = lead.currentPosition.y;
-      if (liftRiders.length > 1) {
-        liftRiders.forEach((rider, idx) => {
-          const offsetX = idx % 2 === 0 ? -0.16 : 0.16;
-          rider.mesh.group.position.set(
-            OFFICE_ELEVATOR_POS.x + offsetX,
-            activeLiftY!,
-            OFFICE_ELEVATOR_POS.z,
-          );
-        });
-      }
     }
     this.communityProp.setSecurityGateOpen(minionGateOpen, botGateOpen);
 
@@ -1214,7 +1210,11 @@ export class VillageEngine {
       const actor = this.actors.get(hit.id);
       const home = this.homes.get(hit.id);
       if (actor && actor.mesh.group.visible) {
-        this.hoverRing.position.set(actor.currentPosition.x, 0.09, actor.currentPosition.z);
+        this.hoverRing.position.set(
+          actor.currentPosition.x,
+          actor.currentPosition.y + 0.09,
+          actor.currentPosition.z,
+        );
         this.hoverRingBaseScale = 0.85;
         this.hoverRing.scale.set(0.85, 0.85, 1);
         this.hoverRing.visible = true;
@@ -1255,6 +1255,17 @@ export class VillageEngine {
     ];
     const hits = this.raycaster.intersectObjects(targets, true);
     for (const h of hits) {
+      // Skip invisible meshes (e.g. sleeping_inside / at_home_inside agents hidden inside homes)
+      let visCheck: THREE.Object3D | null = h.object;
+      let isVisible = true;
+      while (visCheck) {
+        if (!visCheck.visible) {
+          isVisible = false;
+          break;
+        }
+        visCheck = visCheck.parent;
+      }
+      if (!isVisible) continue;
       let obj: THREE.Object3D | null = h.object;
       while (obj) {
         if (obj.userData?.hit) {

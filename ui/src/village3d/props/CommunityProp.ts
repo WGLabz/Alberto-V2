@@ -1053,13 +1053,12 @@ export class CommunityProp implements VillageProp {
       { a: [7.8, 1.85, 2.95], b: [11.0, 1.85, 2.95], sag: 0.24, count: 9 },
       // Market stall canopy garland
       { a: [-0.95, 1.88, 3.7], b: [1.35, 1.88, 3.7], sag: 0.16, count: 7 },
-      // Minion Township North gateway garlands (aligned to real Minion Township at x = -20, z = 22.5)
-      { a: [-32.0, 0.95, 22.5], b: [-21.85, 2.55, 22.5], sag: 0.32, count: 11 },
-      { a: [-18.15, 2.55, 22.5], b: [-8.0, 0.95, 22.5], sag: 0.32, count: 11 },
-      { a: [-2.0, 1.85, 21.0], b: [7.5, 2.25, 19.9], sag: 0.28, count: 9 },
-      // Bot Colony North gateway garlands
-      { a: [26.0, 0.85, 10.0], b: [36.15, 2.55, 10.0], sag: 0.3, count: 10 },
-      { a: [39.85, 2.55, 10.0], b: [50.0, 0.85, 10.0], sag: 0.3, count: 10 },
+      // Minion Township North gateway garlands (aligned to real Minion Township north gate at x = -20, z = 24.0)
+      { a: [-32.0, 0.95, 24.0], b: [-21.85, 2.55, 24.0], sag: 0.32, count: 11 },
+      { a: [-18.15, 2.55, 24.0], b: [-8.0, 0.95, 24.0], sag: 0.32, count: 11 },
+      // Bot Colony North gateway garlands (aligned to real Bot Colony north gate at x = 56, z = 22.0)
+      { a: [45.0, 0.95, 22.0], b: [54.15, 2.55, 22.0], sag: 0.3, count: 10 },
+      { a: [57.85, 2.55, 22.0], b: [67.0, 0.95, 22.0], sag: 0.3, count: 10 },
     ];
 
     const totalBulbs = strands.reduce((sum, s) => sum + s.count, 0);
@@ -2189,7 +2188,7 @@ export class CommunityProp implements VillageProp {
       // Minion Valley residents strolling Avenue 1 (z=28.5), Avenue 2 (z=35.0) & South Park Lane (z=8.1)
       { shirt: 0xc084fc, hair: 0x1e293b, laneZ: 28.5, minX: -31.5, maxX: -8.5, startX: -24.5, speed: 1.15, scale: 0.92 },
       { shirt: 0x38bdf8, hair: 0x78350f, laneZ: 35.0, minX: -31.0, maxX: -9.0, startX: -14.0, speed: 1.1, scale: 0.9 },
-      { shirt: 0x10b981, hair: 0x451a03, laneZ: 8.1, minX: -18.0, maxX: 12.0, startX: -2.0, speed: 1.25, scale: 0.96 },
+      { shirt: 0x10b981, hair: 0x451a03, laneZ: 7.2, minX: -18.0, maxX: 12.0, startX: -2.0, speed: 1.25, scale: 0.96 },
       // Bot Residential Heights residents strolling Bot Avenue 1 (z=26.5) & Bot Avenue 2 (z=34.5)
       { shirt: 0x0ea5e9, hair: 0x1e293b, laneZ: 26.5, minX: 46.0, maxX: 66.0, startX: 50.5, speed: 1.2, scale: 0.96 },
       { shirt: 0x14b8a6, hair: 0x78350f, laneZ: 34.5, minX: 46.0, maxX: 66.0, startX: 60.5, speed: 1.15, scale: 0.94 },
@@ -2496,8 +2495,8 @@ export class CommunityProp implements VillageProp {
           p.zPos = OFFICE_CENTER.z + 0.2;
           p.zDir = 1;
           p.pauseSec = 2.0 + Math.random() * 5.0;
-        } else if (p.zPos >= -0.95) {
-          p.zPos = -0.95;
+        } else if (p.zPos >= -1.85) {
+          p.zPos = -1.85;
           p.zDir = -1;
           p.pauseSec = 1.5 + Math.random() * 4.0;
         }

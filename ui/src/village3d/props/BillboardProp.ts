@@ -34,7 +34,7 @@ export class BillboardProp implements VillageProp {
   mount(ctx: PropMountContext) {
     this.group.name = 'village-billboard';
     // Positioned cleanly on the East shoulder of Central HQ (clear of East Perimeter Walkway)
-    this.group.position.set(5.85, 0, -3.4);
+    this.group.position.set(6.35, 0, -3.4);
     this.group.rotation.y = -0.22;
 
     const hit: RaycastHit = {

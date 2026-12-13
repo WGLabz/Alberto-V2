@@ -564,6 +564,9 @@ export class CyberCityLandmarksProp implements VillageProp {
     if (pulsingGraph) {
       const pulse = 1.6 + Math.sin(elapsed * 9.0) * 0.6;
       for (const m of this.holoMats) m.emissiveIntensity = pulse;
+    } else {
+      const baseIntensity = this.isDarkSky ? 0.85 : 0.4;
+      for (const m of this.holoMats) m.emissiveIntensity = baseIntensity;
     }
 
     // Ramen stall steam wisps
@@ -604,5 +607,6 @@ export class CyberCityLandmarksProp implements VillageProp {
       }
     });
     this.group.clear();
+    this.group.removeFromParent();
   }
 }

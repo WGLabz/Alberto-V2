@@ -151,8 +151,8 @@ export class NatureProp implements VillageProp {
       [6, -62, 17, 4.4, 1.2],
       [56, -60, 16, 4.1, 1.2],
       [104, -58, 15, 4.2, 1.3],
-      [-124, -24, 14, 3.8, 1.2],
-      [148, -24, 14, 3.8, 1.2],
+      [-124, -36, 14, 3.8, 1.2],
+      [148, -36, 14, 3.8, 1.2],
       [-74, 72, 15, 3.4, 1.2],
       [14, 74, 15, 3.2, 1.2],
       [96, 72, 15, 3.4, 1.2],
@@ -182,19 +182,19 @@ export class NatureProp implements VillageProp {
       [104, -66, 18.5, 28.5, true],
       [130, -60, 17.0, 24.0, true],
       // Secondary lower shoulder ridges strictly behind the skyline (z <= -62) or far flanks (|x| >= 122)
-      [-122, -34, 13.5, 16.5, false],
+      [-122, -44, 13.5, 16.5, false],
       [-64, -63, 13.2, 17.2, false],
       [-32, -64, 13.6, 18.0, false],
       [0, -65, 14.0, 19.0, false],
       [32, -64, 13.4, 18.0, false],
       [64, -63, 13.2, 17.4, false],
       [96, -62, 13.5, 17.6, false],
-      [134, -32, 13.8, 16.8, false],
+      [134, -44, 13.8, 16.8, false],
       [14, -84, 24.5, 42.5, true],
-      // East Pass flanks framing the relocated East Highway Tunnel (x = 224)
-      [226, -30, 13.5, 17.0, false],
+      // East Pass flanks framing the relocated East Highway Tunnel (x = 224) — clear of monorail (z = -16.8)
+      [226, -44, 13.5, 17.0, false],
       [226, 34, 13.5, 17.0, false],
-      [262, -40, 18.0, 24.0, true],
+      [262, -48, 18.0, 24.0, true],
     ];
     for (let i = 0; i < mountainSpecs.length; i++) {
       const [mx, mz, rad, h, snow] = mountainSpecs[i];
@@ -441,6 +441,7 @@ export class NatureProp implements VillageProp {
         const leanZ = Math.cos(seed * 1.3) * rad * 0.14 * hNorm;
         const tx = mx + Math.cos(angle) * baseR * radialScale + leanX;
         const tz = mz + Math.sin(angle) * baseR * radialScale + leanZ;
+        if (tz > -19.5 && tz < 10.0) continue; // Keep south slopes clear of elevated monorail corridor (z = -16.8)
         const rawY = hNorm * h;
         const dispY = rawY + Math.sin(angle * 4 + hNorm * 6 + seed) * h * 0.045;
         // Root firmly into the sloped mountain surface so trunks never float
@@ -917,8 +918,8 @@ export class NatureProp implements VillageProp {
       tail: dTail,
       kind: 'dog',
       cx: 0.4,
-      cz: 5.4,
-      radius: 1.4,
+      cz: 6.4,
+      radius: 0.9,
       speed: 0.55,
       phase: 0,
     });
@@ -929,8 +930,8 @@ export class NatureProp implements VillageProp {
     const sBodyGeo = new THREE.BoxGeometry(0.42, 0.34, 0.56);
     const sHeadGeo = new THREE.BoxGeometry(0.22, 0.22, 0.24);
     const sheepPlots: Array<[number, number, number]> = [
-      [-17.2, 7.2, 0.0],
-      [16.2, 6.8, 2.1],
+      [-15.8, 6.4, 0.0],
+      [20.2, 6.4, 2.1],
     ];
     for (const [sx, sz, ph] of sheepPlots) {
       const sg = new THREE.Group();
@@ -958,11 +959,11 @@ export class NatureProp implements VillageProp {
     const bunnyEarGeo = new THREE.BoxGeometry(0.05, 0.14, 0.05);
     const bunnyMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0 });
     const bunnyPlots: Array<[number, number, number]> = [
-      [-16.8, 3.2, 0.7],
+      [-16.2, 3.2, 0.7],
       [6.2, 6.8, 3.1],
-      [-3.1, 16.4, 1.4],
-      [-0.8, 18.3, 4.2],
-      // Bot Colony bunnies near Central Playground & East Meadow
+      [-7.4, 15.8, 1.4],
+      [-6.8, 18.8, 4.2],
+      // Bot Colony bunnies near East Meadow
       [36.6, 17.6, 1.1],
       [39.4, 19.4, 3.7],
     ];
@@ -990,10 +991,10 @@ export class NatureProp implements VillageProp {
     const chickCombMat = new THREE.MeshLambertMaterial({ color: 0xef4444 });
     const chickBeakMat = new THREE.MeshLambertMaterial({ color: 0xf59e0b });
     const chickenPlots: Array<[number, number, number, boolean]> = [
-      [-2.4, 16.5, 0.4, true],
-      [-0.9, 17.1, 2.3, false],
-      [-3.2, 18.4, 4.5, true],
-      // Bot Colony chickens pecking around Central Playground & garden walkways
+      [-7.2, 16.8, 0.4, true],
+      [-6.4, 17.8, 2.3, false],
+      [-8.0, 18.6, 4.5, true],
+      // Bot Colony chickens pecking around East Meadow
       [36.8, 19.2, 0.9, true],
       [39.2, 17.8, 2.8, false],
       [38.0, 20.6, 4.1, true],

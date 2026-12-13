@@ -48,7 +48,7 @@ export class WeatherProp implements VillageProp {
     const rainPos = new Float32Array(COUNT * 3);
     const snowPos = new Float32Array(COUNT * 3);
     for (let i = 0; i < COUNT; i++) {
-      const rx = -85 + ((i * 73.1) % 205);
+      const rx = -105 + ((i * 73.1) % 315);
       const ry = 1 + ((i * 29.7) % 34);
       const rz = -48 + ((i * 59.3) % 112);
       rainPos[i * 3] = rx;
@@ -109,15 +109,16 @@ export class WeatherProp implements VillageProp {
     if (this.rainPoints) this.rainPoints.visible = this.activeWeather === 'rain';
     if (this.snowPoints) this.snowPoints.visible = this.activeWeather === 'snow';
 
+    const stepDt = Math.min(dt, 0.1);
     if (this.activeWeather === 'rain' && this.rainPoints) {
       const attr = this.rainPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
       const arr = attr.array as Float32Array;
       for (let i = 0; i < arr.length; i += 3) {
-        arr[i] += dt * 2.4;
-        arr[i + 1] -= dt * 24.0;
+        arr[i] += stepDt * 2.4;
+        arr[i + 1] -= stepDt * 24.0;
         if (arr[i + 1] < 0.2) {
           arr[i + 1] = 33.0;
-          arr[i] = -85 + ((i * 24.7 + elapsed * 11) % 205);
+          arr[i] = -105 + ((i * 24.7 + elapsed * 11) % 315);
         }
       }
       attr.needsUpdate = true;
@@ -125,8 +126,8 @@ export class WeatherProp implements VillageProp {
       const attr = this.snowPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
       const arr = attr.array as Float32Array;
       for (let i = 0; i < arr.length; i += 3) {
-        arr[i] += Math.sin(elapsed * 0.9 + i) * dt * 1.1;
-        arr[i + 1] -= dt * 3.2;
+        arr[i] += Math.sin(elapsed * 0.9 + i) * stepDt * 1.1;
+        arr[i + 1] -= stepDt * 3.2;
         if (arr[i + 1] < 0.2) {
           arr[i + 1] = 33.0;
         }
@@ -139,5 +140,6 @@ export class WeatherProp implements VillageProp {
     for (const d of this.disposables) d.dispose();
     this.disposables = [];
     this.group.clear();
+    this.group.removeFromParent();
   }
 }

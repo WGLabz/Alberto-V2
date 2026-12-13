@@ -548,13 +548,13 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
   const rackPostGeo = new THREE.CylinderGeometry(0.025, 0.025, 0.3, 6);
   for (const rx of [-2.0, 2.0]) {
     const pad = new THREE.Mesh(rackPadGeo, rackPadMat);
-    pad.position.set(rx, 0.03, 2.95);
+    pad.position.set(rx, 0.032, 2.1);
     const bar = new THREE.Mesh(rackBarGeo, rackBarMat);
-    bar.position.set(rx, 0.32, 2.68);
+    bar.position.set(rx, 0.32, 1.88);
     const pL = new THREE.Mesh(rackPostGeo, rackBarMat);
-    pL.position.set(rx - 0.42, 0.17, 2.68);
+    pL.position.set(rx - 0.42, 0.17, 1.88);
     const pR = new THREE.Mesh(rackPostGeo, rackBarMat);
-    pR.position.set(rx + 0.42, 0.17, 2.68);
+    pR.position.set(rx + 0.42, 0.17, 1.88);
     group.add(pad, bar, pL, pR);
   }
   disposables.push(rackPadGeo, rackPadMat, rackBarGeo, rackBarMat, rackPostGeo);

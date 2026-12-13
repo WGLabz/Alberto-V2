@@ -31,6 +31,37 @@ export const HOMEVALE_PARK_POS: Vec3Tuple = { x: 126.2, y: 0, z: 4.6 };
 const APARTMENT_STAIR_BOTTOM: Vec3Tuple = { x: FAMILY_APARTMENT_POS.x + 3.65, y: 0.08, z: FAMILY_APARTMENT_POS.z - 1.75 };
 const APARTMENT_STAIR_TOP: Vec3Tuple = { x: FAMILY_APARTMENT_POS.x + 3.65, y: 2.42, z: FAMILY_APARTMENT_POS.z + 1.2 };
 const APARTMENT_FOYER_Z = FAMILY_APARTMENT_POS.z - 1.65;
+const APARTMENT_UPPER_HALL_Z = FAMILY_APARTMENT_POS.z - 1.85; // Open North corridor on 2nd floor (avoids bedroom walls/beds)
+
+function disposeObjectTree(root: THREE.Object3D): void {
+  const disposedGeos = new Set<THREE.BufferGeometry>();
+  const disposedMats = new Set<THREE.Material>();
+  const disposedTexs = new Set<THREE.Texture>();
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh | THREE.Sprite | THREE.Line;
+    const geo = (mesh as THREE.Mesh).geometry;
+    if (geo && !disposedGeos.has(geo)) {
+      disposedGeos.add(geo);
+      geo.dispose();
+    }
+    const rawMat = mesh.material;
+    if (!rawMat) return;
+    const mats = Array.isArray(rawMat) ? rawMat : [rawMat];
+    for (const mat of mats) {
+      if (!mat || disposedMats.has(mat)) continue;
+      disposedMats.add(mat);
+      const anyMat = mat as unknown as Record<string, unknown>;
+      for (const key of ['map', 'emissiveMap', 'alphaMap']) {
+        const tex = anyMat[key];
+        if (tex instanceof THREE.Texture && !disposedTexs.has(tex)) {
+          disposedTexs.add(tex);
+          tex.dispose();
+        }
+      }
+      mat.dispose();
+    }
+  });
+}
 
 export const OWNER_HOUSE_VISIT_SPOTS: ReadonlyArray<{
   x: number;
@@ -151,10 +182,10 @@ function createDoubleSidedSign(width: number, height: number, tex: THREE.Texture
 }
 
 function makeNameplateSprite(label: string, colorHex: string): THREE.Sprite {
-  const tex = drawSignTexture(label.slice(0, 18), 'rgba(15, 23, 42, 0.85)', colorHex);
+  const tex = drawSignTexture(label.slice(0, 18), 'rgba(15, 23, 42, 0.88)', colorHex);
   const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(2.1, 0.48, 1);
+  sprite.scale.set(1.28, 0.3, 1);
   return sprite;
 }
 
@@ -165,7 +196,7 @@ function createBubbleSprite(): { sprite: THREE.Sprite; canvas: HTMLCanvasElement
   const tex = new THREE.CanvasTexture(canvas);
   const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(2.5, 0.5, 1);
+  sprite.scale.set(1.42, 0.32, 1);
   sprite.visible = false;
   return { sprite, canvas };
 }
@@ -727,6 +758,7 @@ export class ResidentsProp implements VillageProp {
 
   private rebuildResidents(residents: ResidentSummary[]): void {
     for (const st of this.states.values()) {
+      disposeObjectTree(st.rig.root);
       this.residentsGroup.remove(st.rig.root);
     }
     this.states.clear();
@@ -787,9 +819,10 @@ export class ResidentsProp implements VillageProp {
     const toUpper = dest.y > 1.2;
 
     if (fromApt && toApt) {
-      // Navigate realistically around ground-floor divider wall & via physical East staircase for floor changes
+      // Navigate realistically around ground-floor divider wall & 2nd-floor North hallway + East staircase
       if (fromUpper && !toUpper) {
-        path.push({ x: st.pos.x, y: APARTMENT_UPPER_Y, z: APARTMENT_STAIR_TOP.z });
+        path.push({ x: st.pos.x, y: APARTMENT_UPPER_Y, z: APARTMENT_UPPER_HALL_Z });
+        path.push({ x: APARTMENT_STAIR_TOP.x, y: APARTMENT_UPPER_Y, z: APARTMENT_UPPER_HALL_Z });
         path.push({ ...APARTMENT_STAIR_TOP });
         path.push({ ...APARTMENT_STAIR_BOTTOM });
         path.push({ x: dest.x, y: APARTMENT_FLOOR_Y, z: APARTMENT_FOYER_Z });
@@ -797,8 +830,12 @@ export class ResidentsProp implements VillageProp {
         path.push({ x: st.pos.x, y: APARTMENT_FLOOR_Y, z: APARTMENT_FOYER_Z });
         path.push({ ...APARTMENT_STAIR_BOTTOM });
         path.push({ ...APARTMENT_STAIR_TOP });
-        path.push({ x: dest.x, y: APARTMENT_UPPER_Y, z: APARTMENT_STAIR_TOP.z });
-      } else if (!fromUpper && !toUpper) {
+        path.push({ x: APARTMENT_STAIR_TOP.x, y: APARTMENT_UPPER_Y, z: APARTMENT_UPPER_HALL_Z });
+        path.push({ x: dest.x, y: APARTMENT_UPPER_Y, z: APARTMENT_UPPER_HALL_Z });
+      } else if (fromUpper && toUpper) {
+        path.push({ x: st.pos.x, y: APARTMENT_UPPER_Y, z: APARTMENT_UPPER_HALL_Z });
+        path.push({ x: dest.x, y: APARTMENT_UPPER_Y, z: APARTMENT_UPPER_HALL_Z });
+      } else {
         // Walk via front foyer so we never clip through the ground-floor center divider wall
         path.push({ x: st.pos.x, y: APARTMENT_FLOOR_Y, z: APARTMENT_FOYER_Z });
         path.push({ x: dest.x, y: APARTMENT_FLOOR_Y, z: APARTMENT_FOYER_Z });
@@ -806,7 +843,8 @@ export class ResidentsProp implements VillageProp {
       path.push({ ...dest });
     } else if (fromApt && !toApt) {
       if (fromUpper) {
-        path.push({ x: st.pos.x, y: APARTMENT_UPPER_Y, z: APARTMENT_STAIR_TOP.z });
+        path.push({ x: st.pos.x, y: APARTMENT_UPPER_Y, z: APARTMENT_UPPER_HALL_Z });
+        path.push({ x: APARTMENT_STAIR_TOP.x, y: APARTMENT_UPPER_Y, z: APARTMENT_UPPER_HALL_Z });
         path.push({ ...APARTMENT_STAIR_TOP });
         path.push({ ...APARTMENT_STAIR_BOTTOM });
       } else {
@@ -819,7 +857,8 @@ export class ResidentsProp implements VillageProp {
       if (toUpper) {
         path.push({ ...APARTMENT_STAIR_BOTTOM });
         path.push({ ...APARTMENT_STAIR_TOP });
-        path.push({ x: dest.x, y: APARTMENT_UPPER_Y, z: APARTMENT_STAIR_TOP.z });
+        path.push({ x: APARTMENT_STAIR_TOP.x, y: APARTMENT_UPPER_Y, z: APARTMENT_UPPER_HALL_Z });
+        path.push({ x: dest.x, y: APARTMENT_UPPER_Y, z: APARTMENT_UPPER_HALL_Z });
       } else {
         path.push({ x: dest.x, y: APARTMENT_FLOOR_Y, z: APARTMENT_FOYER_Z });
       }
@@ -832,14 +871,14 @@ export class ResidentsProp implements VillageProp {
 
   private isInsideApartment(p: Vec3Tuple): boolean {
     return (
-      Math.abs(p.x - FAMILY_APARTMENT_POS.x) <= 3.6 &&
-      Math.abs(p.z - FAMILY_APARTMENT_POS.z) <= 2.4
+      Math.abs(p.x - FAMILY_APARTMENT_POS.x) <= 4.0 &&
+      Math.abs(p.z - FAMILY_APARTMENT_POS.z) <= 2.5
     );
   }
 
   private pickNextRoutine(st: ResidentState, idx: number, total: number, elapsed: number): void {
     const clock = resolveCityClock('realtime');
-    const hour = this.currentHour || clock.hour;
+    const hour = this.currentHour ?? clock.hour;
     const cycle = Math.floor((elapsed / 18 + idx) % 6);
 
     // Late night: rest in assigned bedroom
@@ -912,7 +951,7 @@ export class ResidentsProp implements VillageProp {
         this.setDestination(
           st,
           { x: HOMEVALE_PARK_POS.x + pairOffset * 0.65, y: 0, z: HOMEVALE_PARK_POS.z - 0.65 },
-          0,
+          this.currentPhase === 'dusk' || this.currentPhase === 'night' ? Math.PI : 0,
           'strolling_together',
           'Strolling in Homevale',
           false,
@@ -943,7 +982,7 @@ export class ResidentsProp implements VillageProp {
             y: 0,
             z: this.currentPhase === 'dusk' || this.currentPhase === 'night' ? NIGHT_MARKET_POS.z + 2.1 : (idx % 2 === 0 ? BOOKSHOP_POS.z - 1.8 : POOL_POS.z - 1.9),
           },
-          0,
+          this.currentPhase === 'dusk' || this.currentPhase === 'night' ? Math.PI : 0,
           'strolling_together',
           this.currentPhase === 'dusk' || this.currentPhase === 'night' ? 'Night Market stroll' : 'Visiting Cyber City',
           false,
@@ -1137,6 +1176,10 @@ export class ResidentsProp implements VillageProp {
   }
 
   dispose(): void {
+    disposeObjectTree(this.root);
+    this.root.clear();
+    this.root.removeFromParent();
+    this.pcMonitorMats = [];
     this.states.clear();
   }
 }

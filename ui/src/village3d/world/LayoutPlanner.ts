@@ -29,16 +29,16 @@ export const WATER_OBSTACLES: ReadonlyArray<WorldObstacleBox> = [
   // Countryside Pool in East Outskirts (outside city core, past Bakery)
   { id: 'duck-pool', minX: 19.35, maxX: 23.05, minZ: 3.75, maxZ: 6.65 },
   { id: 'plaza-fountain', minX: -6.9, maxX: -4.3, minZ: -4.7, maxZ: -2.1 },
-  { id: 'central-fountain', minX: -1.35, maxX: 1.35, minZ: -5.65, maxZ: -2.95 },
+  { id: 'central-fountain', minX: -1.75, maxX: 1.75, minZ: -6.05, maxZ: -2.55 },
   // City Zoo Flamingo Lagoon
   { id: 'zoo-lagoon', minX: 20.6, maxX: 26.4, minZ: 35.2, maxZ: 41.0 },
   // Winding East River segments (bridge decks at z=0, z=8.6, z=26.5 stay passable)
-  { id: 'river-east-north', minX: 72.5, maxX: 83.0, minZ: -56.0, maxZ: -1.9 },
+  { id: 'river-east-north', minX: 72.5, maxX: 83.0, minZ: -120.0, maxZ: -1.9 },
   { id: 'river-east-mid1', minX: 72.5, maxX: 81.5, minZ: 1.9, maxZ: 6.7 },
   { id: 'river-east-mid2', minX: 71.5, maxX: 80.5, minZ: 10.5, maxZ: 24.6 },
-  { id: 'river-east-south', minX: 72.5, maxX: 81.5, minZ: 28.4, maxZ: 48.0 },
+  { id: 'river-east-south', minX: 67.0, maxX: 81.5, minZ: 28.4, maxZ: 48.0 },
   // South Valley River segments (Zoo South Bridge at x=18 stays passable)
-  { id: 'river-south-west', minX: -92.0, maxX: 15.8, minZ: 47.0, maxZ: 58.0 },
+  { id: 'river-south-west', minX: -140.0, maxX: 15.8, minZ: 47.0, maxZ: 58.0 },
   { id: 'river-south-east', minX: 20.2, maxX: 76.0, minZ: 47.0, maxZ: 58.0 },
 ];
 
@@ -115,6 +115,20 @@ export const SOLID_BUILDING_OBSTACLES: ReadonlyArray<WorldObstacleBox> = [
   { id: 'veggie-market', minX: 104.5, maxX: 107.9, minZ: 3.8, maxZ: 5.4 },
   { id: 'homevale-cafe', minX: 119.6, maxX: 123.6, minZ: 3.1, maxZ: 6.1 },
   { id: 'memory-library', minX: -88.0, maxX: -68.0, minZ: 2.2, maxZ: 13.8 },
+  { id: 'town-planning-office', minX: 163.5, maxX: 168.5, minZ: -8.0, maxZ: -4.4 },
+  { id: 'master-manor', minX: 8.5, maxX: 11.9, minZ: -13.6, maxZ: -10.8 },
+  { id: 'cinema', minX: -20.5, maxX: -15.9, minZ: -6.2, maxZ: -2.4 },
+  { id: 'night-market', minX: -35.6, maxX: -30.8, minZ: -5.8, maxZ: -3.2 },
+  { id: 'clocktower', minX: 16.0, maxX: 18.4, minZ: -5.4, maxZ: -3.0 },
+  { id: 'cyber-arcade', minX: -5.2, maxX: 1.2, minZ: 12.7, maxZ: 17.2 },
+  { id: 'hub-spire', minX: 3.4, maxX: 5.8, minZ: -13.2, maxZ: -10.8 },
+  { id: 'memory-vault', minX: -11.9, maxX: -9.1, minZ: -13.1, maxZ: -10.5 },
+  { id: 'westside-library', minX: -24.2, maxX: -20.8, minZ: -12.85, maxZ: -10.35 },
+  { id: 'village-post-office', minX: -19.2, maxX: -16.4, minZ: -12.75, maxZ: -10.45 },
+  { id: 'civic-art-gallery', minX: -2.95, maxX: 0.55, minZ: -12.8, maxZ: -10.4 },
+  { id: 'eastside-pharmacy', minX: 20.4, maxX: 23.2, minZ: -12.75, maxZ: -10.45 },
+  { id: 'west-terrace-lofts', minX: -28.0, maxX: -24.4, minZ: -5.75, maxZ: -3.05 },
+  { id: 'lakeside-inn', minX: 28.1, maxX: 31.5, minZ: 3.5, maxZ: 6.1 },
 ];
 
 /** Hard physics guard: pushes any outdoor character outside both water basins and solid building cores. */
@@ -187,8 +201,10 @@ function scoutAveZFor(z: number): number {
 }
 
 function southColonyFor(p: Pick<Vec3Tuple, 'x' | 'z'>): 'minion' | 'bot' | null {
-  if (p.z < 20.0 || isInScoutTown(p)) return null;
-  return p.x >= 20.0 ? 'bot' : 'minion';
+  if (p.z < 20.0 || p.z > 44.0 || isInScoutTown(p)) return null;
+  if (p.x >= -36.0 && p.x <= -4.0) return 'minion';
+  if (p.x >= 42.0 && p.x <= 70.0) return 'bot';
+  return null;
 }
 
 export function isInsidePlayground(p: Pick<Vec3Tuple, 'x' | 'z'>): boolean {
@@ -204,6 +220,15 @@ export function isInsidePlayground(p: Pick<Vec3Tuple, 'x' | 'z'>): boolean {
  * - Travel East-West along Main Boulevard instead of cutting diagonally across grass.
  */
 export function buildRoadRoute(
+  from: Vec3Tuple,
+  to: Vec3Tuple,
+  laneZ = BOULEVARD_Z,
+): Vec3Tuple[] {
+  const raw = buildRoadRouteRaw(from, to, laneZ);
+  return detourAroundWater(from, raw);
+}
+
+function buildRoadRouteRaw(
   from: Vec3Tuple,
   to: Vec3Tuple,
   laneZ = BOULEVARD_Z,
@@ -459,7 +484,7 @@ export function buildRoadRoute(
   }
 
   push(to.x, to.y, to.z);
-  return detourAroundWater(from, raw);
+  return raw;
 }
 
 /** Inserts clean corner waypoints whenever any route segment crosses a WATER_OBSTACLES box. */

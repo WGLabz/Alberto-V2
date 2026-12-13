@@ -293,7 +293,12 @@ export class VehicleManager {
     for (let i = 0; i < slots.length; i++) {
       if (!used.has(i)) return { slotIndex: i, spec: slots[i] };
     }
-    return { slotIndex: 0, spec: slots[0] };
+    // Offset overflow vehicle slightly beside slot 0 so it never stacks at identical coordinates
+    const base = slots[0];
+    return {
+      slotIndex: slots.length,
+      spec: { ...base, x: base.x + 0.72, z: base.z + 0.45 },
+    };
   }
 
   getParkingTarget(

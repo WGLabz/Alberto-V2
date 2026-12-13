@@ -65,9 +65,9 @@ export function createVehicleMesh(kind: VehicleKind, colorHex: number): VehicleR
     const wheelGeo = new THREE.TorusGeometry(0.2, 0.04, 6, 14);
     wheelGeo.rotateY(Math.PI / 2);
     const frontWheel = new THREE.Mesh(wheelGeo, tireMat);
-    frontWheel.position.set(0, 0.22, 0.44);
+    frontWheel.position.set(0, 0.24, 0.44);
     const backWheel = new THREE.Mesh(wheelGeo, tireMat);
-    backWheel.position.set(0, 0.22, -0.42);
+    backWheel.position.set(0, 0.24, -0.42);
     group.add(frontWheel, backWheel);
     wheels.push(frontWheel, backWheel);
 

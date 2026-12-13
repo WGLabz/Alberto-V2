@@ -101,7 +101,7 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   // East-Bank Satellite Avenue (x = 98: Harbor Heights <-> Main Blvd <-> South Park Lane <-> Riverside Bot Town <-> Farmlands)
   const eastBankAveGeo = new THREE.BoxGeometry(2.2, 0.07, 45.0);
   const eastBankAve = new THREE.Mesh(eastBankAveGeo, roadMat);
-  eastBankAve.position.set(98.0, 0.018, 17.5);
+  eastBankAve.position.set(98.0, 0.029, 17.5);
   // Bridge approach road connecting East River Bridge (x = 78, z = 26.5) to Riverside Bot Town (x = 88, z = 26.5)
   const riverBotBridgeApproachGeo = new THREE.BoxGeometry(8.0, 0.072, 2.1);
   const riverBotBridgeApproach = new THREE.Mesh(riverBotBridgeApproachGeo, roadMat);
@@ -150,7 +150,7 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   minionWestExpress.position.set(-54.0, 0.018, 16.8);
   const botExpressGeo = new THREE.BoxGeometry(2.4, 0.07, 14.5);
   const botGateWalk = new THREE.Mesh(botExpressGeo, roadMat);
-  botGateWalk.position.set(56.0, 0.018, 15.8);
+  botGateWalk.position.set(56.0, 0.014, 15.8);
   disposables.push(minionExpressGeo, botExpressGeo);
   group.add(minionWestExpress);
   // Paved Pool Access Road (Layer 1 top 0.042) + Viewing Apron (Layer 1b top 0.046)

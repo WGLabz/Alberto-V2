@@ -6,7 +6,7 @@ import {
   OFFICE_LOUNGE_SPOTS,
   OFFICE_WEST_WALK_X,
   buildRoadRoute,
-  clampOutOfWater,
+  clampOutOfSolids,
 } from '../world/LayoutPlanner';
 import {
   BAKERY_SPOTS,
@@ -126,21 +126,42 @@ function getActivityBubbleTexture(text: string): THREE.CanvasTexture {
   const cached = activityBubbleTexCache.get(text);
   if (cached) return cached;
   const canvas = document.createElement('canvas');
-  canvas.width = 192;
-  canvas.height = 56;
+  canvas.width = 280;
+  canvas.height = 72;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.clearRect(0, 0, 192, 56);
+    ctx.clearRect(0, 0, 280, 72);
+    const x = 10;
+    const y = 6;
+    const w = 260;
+    const h = 48;
+    const r = 20;
+
     ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
     ctx.strokeStyle = '#38BDF8';
     ctx.lineWidth = 3;
-    ctx.fillRect(6, 6, 180, 40);
-    ctx.strokeRect(6, 6, 180, 40);
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(150, y + h);
+    ctx.lineTo(140, y + h + 11);
+    ctx.lineTo(130, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
     ctx.fillStyle = '#F8FAFC';
-    ctx.font = 'bold 20px ui-sans-serif, system-ui, sans-serif';
+    ctx.font = '700 24px "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, 96, 26, 172);
+    ctx.fillText(text, 140, y + h / 2, 236);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.minFilter = THREE.LinearFilter;
@@ -229,8 +250,10 @@ export class AgentActor {
       depthTest: false,
     });
     this.bubbleSprite = new THREE.Sprite(this.bubbleMat);
-    this.bubbleSprite.position.set(0, slot.kind === 'minion' ? 1.95 : 2.38, 0);
-    this.bubbleSprite.scale.set(1.25, 0.36, 1);
+    const bubbleY =
+      slot.kind === 'master' ? 2.38 : slot.kind === 'minion' ? 1.72 : slot.kind === 'helper' ? 1.24 : 2.08;
+    this.bubbleSprite.position.set(0, bubbleY, 0);
+    this.bubbleSprite.scale.set(1.06, 0.28, 1);
     this.bubbleSprite.visible = false;
     this.mesh.group.add(this.bubbleSprite);
   }
@@ -273,6 +296,7 @@ export class AgentActor {
       if (this.activeVenue === 'bistro') return Boolean(this.activeSpot?.sit ?? true);
       if (this.activeVenue === 'playground') return Boolean(this.activeSpot?.sit ?? true);
       if (this.activeVenue === 'bench') return Boolean(this.activeSpot?.sit ?? true);
+      if (this.activeVenue === 'night_market') return Boolean(this.activeSpot?.sit ?? true);
       if (this.activeVenue === 'office_lounge') return Boolean(this.activeSpot?.sit ?? false);
     }
     return false;
@@ -670,7 +694,7 @@ export class AgentActor {
               y: this.slot.officeDeskPos.y,
               z: this.slot.officeDeskPos.z,
             },
-            parkZone: 'office',
+            parkZone: this.id === 'soul-agent' || this.slot.kind === 'scout' ? 'home' : 'office',
             keepVehicleOwner: true, // Keep bike reserved outside Office until work ends!
             onArriveMode: 'working_office',
             onArriveFacing: Math.PI, // Face North toward desk monitor
@@ -726,7 +750,7 @@ export class AgentActor {
       this.mode === 'working_office' ||
       this.mode === 'office_standby' ||
       (this.mode === 'at_venue' && Boolean(this.activeSpot?.indoor));
-    this.mesh.setUmbrella(raining && !indoors);
+    this.mesh.setUmbrella(raining && !indoors && this.ridingVehicleId === null);
   }
 
   /** Apply a live LLM SoulDirector intent without ever interrupting active Office work. */
@@ -856,20 +880,6 @@ export class AgentActor {
       venue !== 'office_lounge',
     );
     this.refreshPlate(this.venueBadge(this.lastPhase));
-    if (venue === 'owner_house') {
-      const idx = this.pickSpotIndex(OWNER_HOUSE_VISIT_SPOTS.length, preferredSeat);
-      return { spot: OWNER_HOUSE_VISIT_SPOTS[idx], seatIndex: idx };
-    }
-    if (venue === 'scout_town') {
-      const idx = this.pickSpotIndex(SCOUT_TOWN_VISIT_SPOTS.length, preferredSeat);
-      return { spot: SCOUT_TOWN_VISIT_SPOTS[idx], seatIndex: idx };
-    }
-    if (venue === 'town_planning_office') {
-      return {
-        spot: { x: 166.0, y: 0, z: -3.2, facingAngle: 0, sit: false, indoor: false },
-        seatIndex: 0,
-      };
-    }
     if (venue === 'office_lounge') {
       const loungeSpot = OFFICE_LOUNGE_SPOTS[Math.max(0, this.activeSeatIndex) % OFFICE_LOUNGE_SPOTS.length];
       this.showBubble(loungeSpot.kind === 'play' ? 'Ping-pong!' : 'Coffee break');
@@ -1066,10 +1076,14 @@ export class AgentActor {
   /** Smooth personal-space separation so walking agents step around each other instead of clipping. */
   applySeparation(peers: Iterable<AgentActor>, dt: number) {
     if (!this.mesh.group.visible || this.waypoints.length === 0) return;
+    // Never push agents laterally while inside the narrow Office glass elevator shaft
+    if (Math.abs(this.pos.x - 26.8) < 1.0 && Math.abs(this.pos.z - -2.9) < 1.0) return;
     let pushX = 0;
     let pushZ = 0;
     for (const peer of peers) {
       if (peer.id === this.id || !peer.mesh.group.visible) continue;
+      // Only separate peers on the same floor (prevents cross-floor Office repulsion)
+      if (Math.abs(this.pos.y - peer.pos.y) > 1.0) continue;
       const dx = this.pos.x - peer.pos.x;
       const dz = this.pos.z - peer.pos.z;
       const d = Math.hypot(dx, dz);
@@ -1080,7 +1094,7 @@ export class AgentActor {
       }
     }
     if (pushX !== 0 || pushZ !== 0) {
-      const safe = clampOutOfWater({
+      const safe = clampOutOfSolids({
         x: this.pos.x + pushX * dt * 1.4,
         y: this.pos.y,
         z: this.pos.z + pushZ * dt * 1.4,
@@ -1119,8 +1133,9 @@ export class AgentActor {
 
     if (!this.mesh.group.visible) return;
 
-    // Watchdog: sleeping/offline agents must never roam outside or stall with empty waypoints
-    const isSleepingStatus = this.lastStatus === 'sleeping' || this.lastStatus === 'offline';
+    // Watchdog: offline agents must never roam outside or stall with empty waypoints
+    // (sleeping bots intentionally stay alive in the city per syncState unless status === 'offline')
+    const isSleepingStatus = this.lastStatus === 'offline';
     if (isSleepingStatus) {
       if (this.mode !== 'going_to_sleep' && this.mode !== 'sleeping_inside') {
         this.mode = 'going_to_sleep';
@@ -1315,14 +1330,14 @@ export class AgentActor {
         const ratio = (currentSpeed * dt) / dist;
         const prevX = this.pos.x;
         const prevZ = this.pos.z;
-        const safe = clampOutOfWater({
+        const safe = clampOutOfSolids({
           x: this.pos.x + dx * ratio,
           y: this.pos.y + dy * ratio,
           z: this.pos.z + dz * ratio,
         });
-        // If water clamp blocked forward motion, slide tangentially around the edge instead of sticking
+        // If obstacle clamp blocked forward motion, slide tangentially around the edge instead of sticking
         if (Math.hypot(safe.x - prevX, safe.z - prevZ) < currentSpeed * dt * 0.15 && dist > 0.25) {
-          const slide = clampOutOfWater({
+          const slide = clampOutOfSolids({
             x: prevX + (-dz / dist) * currentSpeed * dt,
             y: safe.y,
             z: prevZ + (dx / dist) * currentSpeed * dt,
@@ -1406,7 +1421,7 @@ export class AgentActor {
       return;
     }
 
-    const safePos = clampOutOfWater(saved.pos);
+    const safePos = clampOutOfSolids(saved.pos);
     this.pos.set(safePos.x, safePos.y, safePos.z);
     this.mesh.group.position.copy(this.pos);
     if (Number.isFinite(saved.rotationY)) {
@@ -1549,8 +1564,8 @@ export class AgentActor {
       this.vehicles.releaseReservation(this.pickupVehicleId, this.id);
       this.pickupVehicleId = null;
     }
-    if (this.ridingVehicleId && this.vehicles) {
-      this.vehicles.releaseRider(this.ridingVehicleId, this.id);
+    if (this.vehicles) {
+      this.vehicles.releaseAgent(this.id, 'home', this.slot.porchPos);
       this.ridingVehicleId = null;
     }
     this.releaseBistroSeat();

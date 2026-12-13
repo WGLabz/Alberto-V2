@@ -160,9 +160,10 @@ export function createAgentHome(
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
+  const padLift = slot.homePos.z >= 9.6 ? 0.082 : 0;
   const spill = new THREE.Mesh(spillGeo, spillMat);
   spill.rotation.x = -Math.PI / 2;
-  spill.position.y = 0.04;
+  spill.position.y = padLift + 0.04;
   group.add(spill);
   disposables.push(spillGeo, spillMat);
 
@@ -176,7 +177,7 @@ export function createAgentHome(
   });
   const shadow = new THREE.Mesh(shadowGeo, shadowMat);
   shadow.rotation.x = -Math.PI / 2;
-  shadow.position.y = 0.02;
+  shadow.position.y = padLift + 0.02;
   group.add(shadow);
   disposables.push(shadowGeo, shadowMat);
 

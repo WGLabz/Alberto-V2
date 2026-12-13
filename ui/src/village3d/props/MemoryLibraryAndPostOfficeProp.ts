@@ -430,9 +430,12 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
     }
     this.libraryStatsTex.needsUpdate = true;
 
-    // Rebuild physical 3D book stacks on the Markdown Wing terrace & shelves
+    // Rebuild physical 3D book stacks on the Markdown Wing terrace & shelves (disposing old GPU resources)
     while (this.bookStacksGroup.children.length > 0) {
-      this.bookStacksGroup.remove(this.bookStacksGroup.children[0]);
+      const child = this.bookStacksGroup.children[0] as THREE.Mesh;
+      child.geometry?.dispose();
+      (child.material as THREE.Material | undefined)?.dispose();
+      this.bookStacksGroup.remove(child);
     }
     const visualBooks = Math.max(4, Math.min(36, stats.docs * 2 + Math.ceil(stats.facts / 2)));
     const palette = ['#f59e0b', '#38bdf8', '#a855f7', '#10b981', '#f43f5e', '#eab308'];
@@ -565,10 +568,15 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
     }
     this.postStatsTex.needsUpdate = true;
 
-    // Rebuild physical 3D mailbag / parcel stacks on the right side of the porch
+    // Rebuild physical 3D mailbag / parcel stacks on the right side of the porch (disposing old GPU resources)
+    const oldMats = new Set<THREE.Material>();
     while (this.mailStacksGroup.children.length > 0) {
-      this.mailStacksGroup.remove(this.mailStacksGroup.children[0]);
+      const child = this.mailStacksGroup.children[0] as THREE.Mesh;
+      child.geometry?.dispose();
+      if (child.material && !Array.isArray(child.material)) oldMats.add(child.material);
+      this.mailStacksGroup.remove(child);
     }
+    for (const m of oldMats) m.dispose();
     const mailCount = Math.max(2, Math.min(18, totalIn + totalOut));
     const bagMat = new THREE.MeshStandardMaterial({ color: '#d97706', roughness: 0.65 });
     const envMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', emissive: '#38bdf8', emissiveIntensity: 0.25 });
@@ -864,6 +872,34 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
   }
 
   dispose(): void {
+    const geos = new Set<THREE.BufferGeometry>();
+    const mats = new Set<THREE.Material>();
+    const texs = new Set<THREE.Texture>();
+    this.root.traverse((obj) => {
+      const m = obj as THREE.Mesh | THREE.Sprite | THREE.Line;
+      const g = (m as THREE.Mesh).geometry;
+      if (g && !geos.has(g)) {
+        geos.add(g);
+        g.dispose();
+      }
+      const rm = m.material;
+      if (!rm) return;
+      for (const mat of Array.isArray(rm) ? rm : [rm]) {
+        if (!mat || mats.has(mat)) continue;
+        mats.add(mat);
+        const rec = mat as unknown as Record<string, unknown>;
+        for (const k of ['map', 'emissiveMap', 'alphaMap']) {
+          const t = rec[k];
+          if (t instanceof THREE.Texture && !texs.has(t)) {
+            texs.add(t);
+            t.dispose();
+          }
+        }
+        mat.dispose();
+      }
+    });
+    this.root.clear();
+    this.root.removeFromParent();
     this.vectorBars = [];
     this.graphGlowMats = [];
     this.seenTelegramPackets.clear();
