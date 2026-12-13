@@ -5,7 +5,8 @@ import 'package:go_router/go_router.dart';
 import '../providers/session_provider.dart';
 import '../theme.dart';
 
-/// Compact Mobile Shell: 48px Top App Bar + 4-tab Bottom Navigation (Village, Chat, Approvals, Settings).
+/// Compact Mobile Shell: no redundant static AppBar (each tab owns its contextual 44-48px header)
+/// + crisp 54px bottom NavigationBar with 1px top hairline border.
 class AppShell extends ConsumerWidget {
   const AppShell({super.key, required this.child, required this.location});
 
@@ -31,46 +32,58 @@ class AppShell extends ConsumerWidget {
     }
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text(
-          'Alberto v2',
-          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+      body: SafeArea(bottom: false, child: child),
+      bottomNavigationBar: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: c.borderSubtle, width: 1)),
         ),
-      ),
-      body: child,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: selectedIdx,
-        backgroundColor: c.bgSurface,
-        indicatorColor: c.accentPrimary.withValues(alpha: 0.18),
-        height: 60,
-        onDestinationSelected: (idx) {
-          if (idx >= 0 && idx < routes.length) {
-            context.go(routes[idx]);
-          }
-        },
-        destinations: [
-          const NavigationDestination(
-            icon: Icon(Icons.location_city_outlined),
-            label: 'Village',
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.chat_bubble_outline),
-            label: 'Chat',
-          ),
-          if (!isChild)
-            NavigationDestination(
-              icon: Badge(
-                isLabelVisible: pendingCount > 0,
-                label: Text('$pendingCount'),
-                child: const Icon(Icons.verified_user_outlined),
-              ),
-              label: 'Approvals',
+        child: NavigationBar(
+          selectedIndex: selectedIdx,
+          height: 54,
+          backgroundColor: c.bgSurface,
+          surfaceTintColor: Colors.transparent,
+          indicatorColor: c.accentSoft,
+          onDestinationSelected: (idx) {
+            if (idx >= 0 && idx < routes.length) {
+              context.go(routes[idx]);
+            }
+          },
+          destinations: [
+            const NavigationDestination(
+              icon: Icon(Icons.location_city_outlined),
+              selectedIcon: Icon(Icons.location_city),
+              label: 'Village',
             ),
-          const NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            label: 'Settings',
-          ),
-        ],
+            const NavigationDestination(
+              icon: Icon(Icons.chat_bubble_outline),
+              selectedIcon: Icon(Icons.chat_bubble),
+              label: 'Chat',
+            ),
+            if (!isChild)
+              NavigationDestination(
+                icon: Badge(
+                  isLabelVisible: pendingCount > 0,
+                  backgroundColor: c.statusApproval,
+                  textColor: c.textOnApproval,
+                  label: Text('$pendingCount'),
+                  child: const Icon(Icons.verified_user_outlined),
+                ),
+                selectedIcon: Badge(
+                  isLabelVisible: pendingCount > 0,
+                  backgroundColor: c.statusApproval,
+                  textColor: c.textOnApproval,
+                  label: Text('$pendingCount'),
+                  child: const Icon(Icons.verified_user),
+                ),
+                label: 'Approvals',
+              ),
+            const NavigationDestination(
+              icon: Icon(Icons.settings_outlined),
+              selectedIcon: Icon(Icons.settings),
+              label: 'Settings',
+            ),
+          ],
+        ),
       ),
     );
   }

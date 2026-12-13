@@ -302,8 +302,8 @@ class _VoiceOrbScreenState extends ConsumerState<VoiceOrbScreen>
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                     decoration: BoxDecoration(
                       color: c.bgSurface,
-                      borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: c.borderSubtle),
+                      borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
+                      border: Border.all(color: c.borderSubtle, width: 1),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -343,50 +343,55 @@ class _VoiceOrbScreenState extends ConsumerState<VoiceOrbScreen>
             // Center reactive Voice Orb
             Expanded(
               flex: 5,
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    GestureDetector(
-                      onTap: _onOrbTap,
-                      child: AnimatedBuilder(
-                        animation: _anim,
-                        builder: (_, __) => CustomPaint(
-                          size: const Size(220, 220),
-                          painter: _VoiceOrbPainter(
-                            progress: _anim.value,
-                            level: _smoothLevel,
-                            phase: _phase,
-                            primary: orbColor,
-                            secondary: c.accentPrimary,
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final orbDim = (constraints.maxHeight * 0.56).clamp(120.0, 210.0);
+                  return Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        GestureDetector(
+                          onTap: _onOrbTap,
+                          child: AnimatedBuilder(
+                            animation: _anim,
+                            builder: (_, __) => CustomPaint(
+                              size: Size(orbDim, orbDim),
+                              painter: _VoiceOrbPainter(
+                                progress: _anim.value,
+                                level: _smoothLevel,
+                                phase: _phase,
+                                primary: orbColor,
+                                secondary: c.accentPrimary,
+                              ),
+                            ),
                           ),
                         ),
-                      ),
+                        const SizedBox(height: 12),
+                        Text(
+                          _statusLabel,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: orbColor,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        // Live mini equalizer bars reacting to mic volume
+                        AnimatedBuilder(
+                          animation: _anim,
+                          builder: (_, __) => _WaveformBars(
+                            active: _phase == _OrbPhase.listening || _phase == _OrbPhase.speaking,
+                            level: _phase == _OrbPhase.speaking
+                                ? 0.35 + 0.25 * math.sin(_anim.value * math.pi * 8).abs()
+                                : _smoothLevel,
+                            phase: _anim.value,
+                            color: orbColor,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(height: 16),
-                    Text(
-                      _statusLabel,
-                      style: TextStyle(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w600,
-                        color: orbColor,
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    // Live mini equalizer bars reacting to mic volume
-                    AnimatedBuilder(
-                      animation: _anim,
-                      builder: (_, __) => _WaveformBars(
-                        active: _phase == _OrbPhase.listening || _phase == _OrbPhase.speaking,
-                        level: _phase == _OrbPhase.speaking
-                            ? 0.35 + 0.25 * math.sin(_anim.value * math.pi * 8).abs()
-                            : _smoothLevel,
-                        phase: _anim.value,
-                        color: orbColor,
-                      ),
-                    ),
-                  ],
-                ),
+                  );
+                },
               ),
             ),
 
@@ -647,7 +652,7 @@ class _VoiceOrbPainter extends CustomPainter {
         path,
         Paint()
           ..style = PaintingStyle.stroke
-          ..strokeWidth = ring == 0 ? 1.8 : 1.2
+          ..strokeWidth = ring == 0 ? 1.4 : 0.9
           ..color = primary.withValues(alpha: ring == 0 ? 0.55 : 0.28),
       );
     }
@@ -656,7 +661,7 @@ class _VoiceOrbPainter extends CustomPainter {
     if (phase == _OrbPhase.thinking) {
       final arcPaint = Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 3
+        ..strokeWidth = 2.0
         ..strokeCap = StrokeCap.round
         ..color = primary;
       canvas.drawArc(

@@ -44,84 +44,104 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final session = ref.watch(sessionProvider);
+    final themeMode = ref.watch(themeModeProvider);
+    final isDark = themeMode == ThemeMode.dark ||
+        (themeMode == ThemeMode.system &&
+            MediaQuery.platformBrightnessOf(context) == Brightness.dark);
     final c = context.albertoColors;
 
     return Scaffold(
       body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(AlbertoSpacing.s4),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 400),
-              child: SurfaceCard(
-                padding: const EdgeInsets.all(AlbertoSpacing.s6),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      'Alberto v2',
-                      style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                    ),
-                    const SizedBox(height: AlbertoSpacing.s1),
-                    Text(
-                      'Pair with Web Console QR or sign in with your household account.',
-                      style: TextStyle(fontSize: 13, color: c.textSecondary),
-                    ),
-                    const SizedBox(height: AlbertoSpacing.s4),
-                    FilledButton.icon(
-                      onPressed: session.loading ? null : () => context.push('/pair'),
-                      icon: const Icon(Icons.qr_code_scanner, size: 18),
-                      label: const Text('1-Scan QR Pairing'),
-                    ),
-                    const SizedBox(height: AlbertoSpacing.s4),
-                    Divider(color: c.borderSubtle),
-                    const SizedBox(height: AlbertoSpacing.s3),
-                    TextField(
-                      controller: _urlCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'Butler Hub URL (LAN / Home VPN)',
-                        hintText: 'http://192.168.1.50:8000',
-                      ),
-                      keyboardType: TextInputType.url,
-                    ),
-                    const SizedBox(height: AlbertoSpacing.s3),
-                    TextField(
-                      controller: _userCtrl,
-                      decoration: const InputDecoration(labelText: 'Username'),
-                    ),
-                    const SizedBox(height: AlbertoSpacing.s3),
-                    TextField(
-                      controller: _passCtrl,
-                      obscureText: true,
-                      decoration: const InputDecoration(labelText: 'Password'),
-                      onSubmitted: (_) => _submit(),
-                    ),
-                    if (session.error != null) ...[
-                      const SizedBox(height: AlbertoSpacing.s3),
-                      Text(
-                        session.error!,
-                        style: TextStyle(fontSize: 12, color: c.statusDanger),
-                      ),
-                    ],
-                    const SizedBox(height: AlbertoSpacing.s4),
-                    OutlinedButton(
-                      onPressed: session.loading ? null : _submit,
-                      child: session.loading
-                          ? const SizedBox(
-                              width: 16,
-                              height: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Text('Sign In'),
-                    ),
-                  ],
+        child: Stack(
+          children: [
+            Positioned(
+              top: 8,
+              right: 8,
+              child: IconButton(
+                tooltip: isDark ? 'Switch to light theme' : 'Switch to dark theme',
+                onPressed: () => ref.read(themeModeProvider.notifier).setThemeMode(
+                    isDark ? ThemeMode.light : ThemeMode.dark),
+                icon: Icon(
+                  isDark ? Icons.light_mode_outlined : Icons.dark_mode_outlined,
+                  size: 18,
+                  color: c.textSecondary,
                 ),
               ),
             ),
-          ),
+            Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(AlbertoSpacing.s3),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 360),
+                  child: SurfaceCard(
+                    padding: const EdgeInsets.all(AlbertoSpacing.s4),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          'Alberto v2',
+                          style: Theme.of(context).textTheme.headlineSmall,
+                        ),
+                        const SizedBox(height: AlbertoSpacing.s1),
+                        Text(
+                          'Pair with Web Console QR or sign in with your household account.',
+                          style: TextStyle(fontSize: 12.5, color: c.textSecondary),
+                        ),
+                        const SizedBox(height: AlbertoSpacing.s3),
+                        FilledButton.icon(
+                          onPressed: session.loading ? null : () => context.push('/pair'),
+                          icon: const Icon(Icons.qr_code_scanner, size: 17),
+                          label: const Text('1-Scan QR Pairing'),
+                        ),
+                        const SizedBox(height: AlbertoSpacing.s3),
+                        Divider(height: 1, color: c.borderSubtle),
+                        const SizedBox(height: AlbertoSpacing.s3),
+                        TextField(
+                          controller: _urlCtrl,
+                          decoration: const InputDecoration(
+                            labelText: 'Butler Hub URL (LAN / Home VPN)',
+                            hintText: 'http://192.168.1.50:8000',
+                          ),
+                          keyboardType: TextInputType.url,
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _userCtrl,
+                          decoration: const InputDecoration(labelText: 'Username'),
+                        ),
+                        const SizedBox(height: 10),
+                        TextField(
+                          controller: _passCtrl,
+                          obscureText: true,
+                          decoration: const InputDecoration(labelText: 'Password'),
+                          onSubmitted: (_) => _submit(),
+                        ),
+                        if (session.error != null) ...[
+                          const SizedBox(height: 10),
+                          Text(
+                            session.error!,
+                            style: TextStyle(fontSize: 12, color: c.statusDanger),
+                          ),
+                        ],
+                        const SizedBox(height: AlbertoSpacing.s3),
+                        OutlinedButton(
+                          onPressed: session.loading ? null : _submit,
+                          child: session.loading
+                              ? const SizedBox(
+                                  width: 15,
+                                  height: 15,
+                                  child: CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : const Text('Sign In'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

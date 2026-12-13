@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../api/models.dart';
+import '../../shared/error_mapper.dart';
 import '../../shared/providers/session_provider.dart';
 import '../../shared/theme.dart';
 import '../../shared/widgets/segmented_control.dart';
@@ -74,7 +75,7 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
     } catch (err) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to submit decision: $err')),
+          SnackBar(content: Text(mapApiError(err))),
         );
       }
     } finally {
@@ -218,100 +219,90 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
         final time = _formatTimestamp(item.createdAt);
 
         return SurfaceCard(
-          padding: EdgeInsets.zero,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(AlbertoSpacing.radiusMd),
-            child: Container(
-              decoration: BoxDecoration(
-                border: Border(left: BorderSide(color: c.statusApproval, width: 3)),
-              ),
-              padding: const EdgeInsets.all(AlbertoSpacing.s3),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+          accentLeftColor: c.statusApproval,
+          padding: const EdgeInsets.all(AlbertoSpacing.s3),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
                 children: [
-                  Row(
-                    children: [
-                      Icon(Icons.shield_outlined, size: 16, color: c.statusApproval),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          item.toolName,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontFamily: 'monospace',
-                            fontWeight: FontWeight.w600,
-                            fontSize: 13.5,
-                          ),
-                        ),
+                  Icon(Icons.shield_outlined, size: 15, color: c.statusApproval),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      item.toolName,
+                      overflow: TextOverflow.ellipsis,
+                      style: AlbertoTypography.mono(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: c.textPrimary,
                       ),
-                      const SizedBox(width: 8),
-                      StatusBadge(label: item.agentId, tone: BadgeTone.approval),
-                    ],
+                    ),
                   ),
-                  if (time.isNotEmpty) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      'Requested $time',
-                      style: TextStyle(fontSize: 11, color: c.textSecondary),
+                  const SizedBox(width: 8),
+                  StatusBadge(label: item.agentId, tone: BadgeTone.approval),
+                ],
+              ),
+              if (time.isNotEmpty) ...[
+                const SizedBox(height: 4),
+                Text(
+                  'Requested $time',
+                  style: TextStyle(fontSize: 11, color: c.textSecondary),
+                ),
+              ],
+              if (item.summary.isNotEmpty) ...[
+                const SizedBox(height: AlbertoSpacing.s2),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: c.bgElevated,
+                    borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
+                  ),
+                  child: SelectableText(
+                    item.summary,
+                    style: AlbertoTypography.mono(
+                      fontSize: 11.5,
+                      height: 1.4,
+                      color: c.textPrimary,
                     ),
-                  ],
-                  if (item.summary.isNotEmpty) ...[
-                    const SizedBox(height: AlbertoSpacing.s2),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: c.bgElevated,
-                        borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
-                        border: Border.all(color: c.borderSubtle),
+                  ),
+                ),
+              ],
+              const SizedBox(height: AlbertoSpacing.s2),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        side: BorderSide(color: c.statusDanger.withValues(alpha: 0.45)),
+                        foregroundColor: c.statusDanger,
                       ),
-                      child: SelectableText(
-                        item.summary,
-                        style: TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 12,
-                          height: 1.4,
-                          color: c.textPrimary,
-                        ),
-                      ),
+                      onPressed: busy ? null : () => _decide(item, 'denied'),
+                      icon: const Icon(Icons.close, size: 15),
+                      label: const Text('Deny'),
                     ),
-                  ],
-                  const SizedBox(height: AlbertoSpacing.s3),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            side: BorderSide(color: c.statusDanger.withValues(alpha: 0.5)),
-                            foregroundColor: c.statusDanger,
-                          ),
-                          onPressed: busy ? null : () => _decide(item, 'denied'),
-                          icon: const Icon(Icons.close, size: 16),
-                          label: const Text('Deny'),
-                        ),
-                      ),
-                      const SizedBox(width: AlbertoSpacing.s2),
-                      Expanded(
-                        child: FilledButton.icon(
-                          onPressed: busy ? null : () => _decide(item, 'approved'),
-                          icon: busy
-                              ? const SizedBox(
-                                  width: 14,
-                                  height: 14,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: Colors.white,
-                                  ),
-                                )
-                              : const Icon(Icons.check, size: 16),
-                          label: const Text('Approve'),
-                        ),
-                      ),
-                    ],
+                  ),
+                  const SizedBox(width: AlbertoSpacing.s2),
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: busy ? null : () => _decide(item, 'approved'),
+                      icon: busy
+                          ? SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: c.textOnAccent,
+                              ),
+                            )
+                          : const Icon(Icons.check, size: 15),
+                      label: const Text('Approve'),
+                    ),
                   ),
                 ],
               ),
-            ),
+            ],
           ),
         );
       },
@@ -320,7 +311,13 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
 
   Widget _buildSchedulesList(List<ScheduleItem> items, AlbertoColors c) {
     if (_loadingSchedules && items.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
+      return const Center(
+        child: SizedBox(
+          width: 22,
+          height: 22,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        ),
+      );
     }
     if (items.isEmpty) {
       return _buildEmptyState(
@@ -375,8 +372,7 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
                     const SizedBox(width: 5),
                     Text(
                       scheduleLabel,
-                      style: TextStyle(
-                        fontFamily: 'monospace',
+                      style: AlbertoTypography.mono(
                         fontSize: 11,
                         color: c.textSecondary,
                       ),

@@ -148,12 +148,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 TextField(controller: nameCtrl, decoration: const InputDecoration(labelText: 'Display Name')),
+                const SizedBox(height: 10),
                 TextField(controller: emailCtrl, decoration: const InputDecoration(labelText: 'Email')),
+                const SizedBox(height: 10),
                 TextField(controller: dobCtrl, decoration: const InputDecoration(labelText: 'DOB (YYYY-MM-DD)')),
+                const SizedBox(height: 10),
                 TextField(controller: relCtrl, decoration: const InputDecoration(labelText: 'Family Role')),
+                const SizedBox(height: 10),
                 TextField(controller: schoolCtrl, decoration: const InputDecoration(labelText: 'School / Class / Work')),
+                const SizedBox(height: 10),
                 TextField(controller: tgCtrl, decoration: const InputDecoration(labelText: 'Telegram User ID')),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
                 DropdownButtonFormField<String>(
                   initialValue: avatarStyle,
                   decoration: const InputDecoration(labelText: '3D Avatar Style'),
@@ -166,13 +171,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     if (v != null) setDialogState(() => avatarStyle = v);
                   },
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 10),
                 TextField(
                   controller: persCtrl,
                   maxLines: 5,
                   decoration: const InputDecoration(
                     labelText: 'personality.md',
-                    border: OutlineInputBorder(),
                   ),
                 ),
               ],
@@ -408,14 +412,40 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
 
     return Container(
       color: c.bgCanvas,
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(
-          AlbertoSpacing.s3,
-          AlbertoSpacing.s3,
-          AlbertoSpacing.s3,
-          AlbertoSpacing.s6,
-        ),
+      child: Column(
         children: [
+          Container(
+            height: 44,
+            padding: const EdgeInsets.symmetric(horizontal: AlbertoSpacing.s3),
+            decoration: BoxDecoration(
+              color: c.bgSurface,
+              border: Border(bottom: BorderSide(color: c.borderSubtle, width: 1)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.settings_outlined, size: 16, color: c.accentPrimary),
+                const SizedBox(width: 6),
+                Text(
+                  'Settings',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: -0.2,
+                    color: c.textPrimary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.fromLTRB(
+                AlbertoSpacing.s3,
+                AlbertoSpacing.s3,
+                AlbertoSpacing.s3,
+                AlbertoSpacing.s6,
+              ),
+              children: [
           if (currentUser != null) ...[
             _sectionLabel('Signed-In Person', c),
             SurfaceCard(
@@ -474,80 +504,104 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (final u in _users) ...[
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                  for (var i = 0; i < _users.length; i++) ...[
+                    Builder(builder: (_) {
+                      final u = _users[i];
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
                             children: [
-                              Text(
-                                u.displayName,
-                                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      u.displayName,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+                                    ),
+                                    Text(
+                                      '@${u.username} · ${u.role}${u.isActive ? '' : ' · inactive'}',
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontSize: 11.5, color: c.textSecondary),
+                                    ),
+                                  ],
+                                ),
                               ),
-                              Text(
-                                '@${u.username} · ${u.role}',
-                                style: TextStyle(fontSize: 11.5, color: c.textSecondary),
-                              ),
+                              if (u.isActive)
+                                IconButton(
+                                  icon: const Icon(Icons.qr_code_2, size: 18),
+                                  tooltip: 'Pair Device',
+                                  constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                                  padding: EdgeInsets.zero,
+                                  onPressed: () => _showPairUserDialog(u),
+                                ),
+                              if (u.id != 'usr_primary' || _users.length > 1)
+                                PopupMenuButton<String>(
+                                  tooltip: 'Manage account',
+                                  icon: Icon(Icons.more_vert, size: 18, color: c.textSecondary),
+                                  onSelected: (action) async {
+                                    if (action == 'edit') {
+                                      await _showEditUserDialog(u);
+                                    } else if (action == 'relation') {
+                                      await _showAddRelationDialog(u);
+                                    } else if (action == 'toggle') {
+                                      await ref.read(apiClientProvider).setUserActive(
+                                            userId: u.id,
+                                            isActive: !u.isActive,
+                                          );
+                                      await _loadMeta();
+                                    }
+                                  },
+                                  itemBuilder: (_) => [
+                                    if (u.id != 'usr_primary')
+                                      const PopupMenuItem(
+                                        value: 'edit',
+                                        child: Text('Edit role / password'),
+                                      ),
+                                    if (_users.length > 1)
+                                      const PopupMenuItem(
+                                        value: 'relation',
+                                        child: Text('Add relationship'),
+                                      ),
+                                    if (u.id != 'usr_primary')
+                                      PopupMenuItem(
+                                        value: 'toggle',
+                                        child: Text(u.isActive ? 'Deactivate' : 'Activate'),
+                                      ),
+                                  ],
+                                ),
                             ],
                           ),
-                        ),
-                        if (u.isActive)
-                          IconButton(
-                            icon: const Icon(Icons.qr_code_2, size: 18),
-                            tooltip: 'Pair Device',
-                            onPressed: () => _showPairUserDialog(u),
-                          ),
-                        if (u.id != 'usr_primary')
-                          IconButton(
-                            icon: const Icon(Icons.manage_accounts_outlined, size: 18),
-                            tooltip: 'Edit Role / Password',
-                            onPressed: () => _showEditUserDialog(u),
-                          ),
-                        if (_users.length > 1)
-                          IconButton(
-                            icon: const Icon(Icons.link_outlined, size: 18),
-                            tooltip: 'Add Relationship',
-                            onPressed: () => _showAddRelationDialog(u),
-                          ),
-                        if (u.id != 'usr_primary')
-                          TextButton(
-                            onPressed: () async {
-                              await ref.read(apiClientProvider).setUserActive(
-                                    userId: u.id,
-                                    isActive: !u.isActive,
-                                  );
-                              await _loadMeta();
-                            },
-                            child: Text(u.isActive ? 'Deactivate' : 'Activate'),
-                          ),
-                      ],
-                    ),
-                    if (u.relationships.isNotEmpty) ...[
-                      const SizedBox(height: 4),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        children: [
-                          for (final rel in u.relationships)
-                            InputChip(
-                              label: Text(
-                                '${rel.relationType} ${rel.relatedDisplayName}',
-                                style: const TextStyle(fontSize: 11),
-                              ),
-                              visualDensity: VisualDensity.compact,
-                              onDeleted: () async {
-                                await ref.read(apiClientProvider).deleteUserRelationship(
-                                      userId: u.id,
-                                      relId: rel.id,
-                                    );
-                                await _loadMeta();
-                              },
+                          if (u.relationships.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 4,
+                              children: [
+                                for (final rel in u.relationships)
+                                  InputChip(
+                                    label: Text(
+                                      '${rel.relationType} ${rel.relatedDisplayName}',
+                                      style: const TextStyle(fontSize: 11),
+                                    ),
+                                    visualDensity: VisualDensity.compact,
+                                    onDeleted: () async {
+                                      await ref.read(apiClientProvider).deleteUserRelationship(
+                                            userId: u.id,
+                                            relId: rel.id,
+                                          );
+                                      await _loadMeta();
+                                    },
+                                  ),
+                              ],
                             ),
+                          ],
+                          if (i < _users.length - 1) const Divider(height: 12),
                         ],
-                      ),
-                    ],
-                    const Divider(height: 12),
+                      );
+                    }),
                   ],
                   Align(
                     alignment: Alignment.centerRight,
@@ -755,8 +809,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             ),
                             child: Text(
                               '$sttModel · $ttsModel',
-                              style: TextStyle(
-                                fontFamily: 'monospace',
+                              style: AlbertoTypography.mono(
                                 fontSize: 10.5,
                                 color: c.textSecondary,
                               ),
@@ -793,20 +846,23 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             width: double.infinity,
             child: OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(vertical: 12),
+                padding: const EdgeInsets.symmetric(vertical: 9),
                 side: BorderSide(color: c.statusDanger.withValues(alpha: 0.45)),
                 foregroundColor: c.statusDanger,
               ),
               onPressed: _confirmSignOut,
-              icon: const Icon(Icons.logout, size: 17),
+              icon: const Icon(Icons.logout, size: 16),
               label: const Text('Sign Out & Revoke Device Session'),
             ),
           ),
-          const SizedBox(height: AlbertoSpacing.s4),
+          const SizedBox(height: AlbertoSpacing.s3),
           Center(
             child: Text(
               'Alberto v2 · Mobile Client',
               style: TextStyle(fontSize: 11, color: c.textSecondary),
+            ),
+          ),
+              ],
             ),
           ),
         ],

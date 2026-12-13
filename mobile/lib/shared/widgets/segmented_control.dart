@@ -35,12 +35,12 @@ class AlbertoSegmentedControl<T> extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
     return Container(
-      height: 36,
+      height: 34,
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
         color: isDark ? c.bgCanvas : c.bgElevated,
         borderRadius: BorderRadius.circular(AlbertoSpacing.radiusMd),
-        border: Border.all(color: c.borderSubtle),
+        border: Border.all(color: c.borderSubtle, width: 1),
       ),
       child: Row(
         children: [
@@ -79,72 +79,80 @@ class _SegmentTab<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     final fg = selected ? colors.textPrimary : colors.textSecondary;
 
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        curve: Curves.easeOut,
-        decoration: BoxDecoration(
-          color: selected ? (isDark ? colors.bgElevated : colors.bgSurface) : Colors.transparent,
-          borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
-          border: selected
-              ? Border.all(color: colors.borderSubtle.withValues(alpha: isDark ? 0.9 : 0.7))
-              : null,
-          boxShadow: selected && !isDark
-              ? [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.06),
-                    blurRadius: 3,
-                    offset: const Offset(0, 1),
+    final radius = BorderRadius.circular(AlbertoSpacing.radiusSm);
+
+    return Material(
+      type: MaterialType.transparency,
+      child: InkWell(
+        borderRadius: radius,
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOut,
+          decoration: BoxDecoration(
+            color: selected
+                ? (isDark ? colors.bgElevated : colors.bgSurface)
+                : Colors.transparent,
+            borderRadius: radius,
+            boxShadow: selected && !isDark
+                ? [
+                    BoxShadow(
+                      color: colors.textPrimary.withValues(alpha: 0.06),
+                      blurRadius: 3,
+                      offset: const Offset(0, 1),
+                    ),
+                  ]
+                : null,
+          ),
+          child: Center(
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (option.icon != null) ...[
+                  Icon(
+                    option.icon,
+                    size: 14,
+                    color: selected ? colors.accentPrimary : colors.textSecondary,
                   ),
-                ]
-              : null,
-        ),
-        child: Center(
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (option.icon != null) ...[
-                Icon(
-                  option.icon,
-                  size: 14,
-                  color: selected ? colors.accentPrimary : colors.textSecondary,
-                ),
-                const SizedBox(width: 5),
-              ],
-              Flexible(
-                child: Text(
-                  option.label,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                    color: fg,
-                  ),
-                ),
-              ),
-              if (option.count != null) ...[
-                const SizedBox(width: 5),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                  decoration: BoxDecoration(
-                    color: selected
-                        ? colors.accentPrimary.withValues(alpha: 0.16)
-                        : colors.borderSubtle.withValues(alpha: 0.45),
-                    borderRadius: BorderRadius.circular(999),
-                  ),
+                  const SizedBox(width: 5),
+                ],
+                Flexible(
                   child: Text(
-                    '${option.count}',
+                    option.label,
+                    overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w600,
-                      color: selected ? colors.accentPrimary : colors.textSecondary,
+                      fontSize: 12,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                      color: fg,
                     ),
                   ),
                 ),
+                if (option.count != null) ...[
+                  const SizedBox(width: 5),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: selected
+                          ? colors.accentSoft
+                          : colors.borderSubtle.withValues(alpha: 0.7),
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                    child: Text(
+                      '${option.count}',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: selected
+                            ? colors.accentPrimary
+                            : colors.textSecondary,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
+                ],
               ],
-            ],
+            ),
           ),
         ),
       ),

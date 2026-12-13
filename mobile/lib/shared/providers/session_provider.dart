@@ -7,6 +7,7 @@ import '../../api/api_client.dart';
 import '../../api/auth_storage.dart';
 import '../../api/models.dart';
 import '../../api/village_ws.dart';
+import '../error_mapper.dart';
 
 final authStorageProvider = Provider<AuthCredentialStorage>(
   (ref) => SecureAuthStorage(),
@@ -200,7 +201,7 @@ class SessionController extends StateNotifier<AppSessionState> {
       );
       await syncBootstrap();
     } catch (err) {
-      state = state.copyWith(loading: false, error: err.toString());
+      state = state.copyWith(loading: false, error: mapApiError(err));
     }
   }
 
@@ -215,7 +216,7 @@ class SessionController extends StateNotifier<AppSessionState> {
       );
       await syncBootstrap();
     } catch (err) {
-      state = state.copyWith(loading: false, error: err.toString());
+      state = state.copyWith(loading: false, error: mapApiError(err));
     }
   }
 
@@ -250,7 +251,7 @@ class SessionController extends StateNotifier<AppSessionState> {
       );
       unawaited(_ws.connect(sinceEventId: snap.latestEventId));
     } catch (err) {
-      state = state.copyWith(error: err.toString());
+      state = state.copyWith(error: mapApiError(err));
     }
   }
 

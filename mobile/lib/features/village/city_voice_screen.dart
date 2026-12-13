@@ -300,7 +300,7 @@ class _CityVoiceScreenState extends ConsumerState<CityVoiceScreen> {
               children: [
                 _GlassPill(
                   child: InkWell(
-                    borderRadius: BorderRadius.circular(20),
+                    borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
                     onTap: () => Navigator.of(context).pop(),
                     child: const Padding(
                       padding: EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -315,27 +315,34 @@ class _CityVoiceScreenState extends ConsumerState<CityVoiceScreen> {
                     ),
                   ),
                 ),
-                const Spacer(),
-                _GlassPill(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.graphic_eq, size: 14, color: micColor),
-                        const SizedBox(width: 6),
-                        Text(
-                          agentId == 'master' ? 'Butler Master' : agentId,
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Center(
+                    child: _GlassPill(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.graphic_eq, size: 14, color: micColor),
+                            const SizedBox(width: 6),
+                            Flexible(
+                              child: Text(
+                                agentId == 'master' ? 'Butler Master' : agentId,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
                 const SizedBox(width: 8),
                 _GlassPill(
                   child: InkWell(
-                    borderRadius: BorderRadius.circular(20),
+                    borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
                     onTap: () => setState(() => _autoLoop = !_autoLoop),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -421,9 +428,9 @@ class _CityVoiceScreenState extends ConsumerState<CityVoiceScreen> {
                       color: micColor,
                       boxShadow: [
                         BoxShadow(
-                          color: micColor.withValues(alpha: isActive ? 0.55 : 0.35),
-                          blurRadius: isActive ? 24 : 14,
-                          spreadRadius: isActive ? 4 : 1,
+                          color: micColor.withValues(alpha: isActive ? 0.42 : 0.26),
+                          blurRadius: isActive ? 18 : 10,
+                          spreadRadius: 0,
                         ),
                       ],
                     ),
@@ -434,8 +441,8 @@ class _CityVoiceScreenState extends ConsumerState<CityVoiceScreen> {
                         _CityVoicePhase.thinking => Icons.hourglass_top,
                         _CityVoicePhase.speaking => Icons.volume_up,
                       },
-                      color: Colors.white,
-                      size: 28,
+                      color: c.textOnAccent,
+                      size: 26,
                     ),
                   ),
                 ),
@@ -466,14 +473,14 @@ class _GlassPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = context.albertoColors;
     return ClipRRect(
-      borderRadius: BorderRadius.circular(18),
+      borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
       child: BackdropFilter(
         filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
         child: Container(
           decoration: BoxDecoration(
-            color: c.bgSurface.withValues(alpha: 0.82),
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: c.borderSubtle),
+            color: c.bgSurface.withValues(alpha: 0.84),
+            borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
+            border: Border.all(color: c.borderSubtle, width: 1),
           ),
           child: child,
         ),

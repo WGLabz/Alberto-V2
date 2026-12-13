@@ -136,7 +136,7 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
     }
     final controller = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setBackgroundColor(colors?.bgCanvas ?? Colors.black)
+      ..setBackgroundColor(colors?.bgCanvas ?? AlbertoColors.dark.bgCanvas)
       ..setNavigationDelegate(
         NavigationDelegate(
           onPageFinished: (_) {
@@ -189,7 +189,14 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
     return Stack(
       children: [
         if (_controller != null) WebViewWidget(controller: _controller!),
-        if (_loading) const Center(child: CircularProgressIndicator()),
+        if (_loading)
+          const Center(
+            child: SizedBox(
+              width: 22,
+              height: 22,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          ),
       ],
     );
   }
@@ -199,47 +206,48 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
     final show3d = ref.watch(villageShow3dProvider);
     final showChat = ref.watch(villageShowChatProvider);
     final c = context.albertoColors;
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 100;
+    final effectiveShow3d = show3d && !(showChat && keyboardOpen);
 
     return Column(
       children: [
-        if (show3d)
-          Expanded(
-            flex: 1,
-            child: _buildVillagePane(c),
-          ),
         Container(
-          height: 34,
+          height: 44,
           padding: const EdgeInsets.symmetric(horizontal: AlbertoSpacing.s3),
           decoration: BoxDecoration(
             color: c.bgSurface,
-            border: Border(
-              top: show3d ? BorderSide(color: c.borderSubtle) : BorderSide.none,
-              bottom: showChat ? BorderSide(color: c.borderSubtle) : BorderSide.none,
-            ),
+            border: Border(bottom: BorderSide(color: c.borderSubtle, width: 1)),
           ),
           child: Row(
             children: [
               Icon(
                 Icons.location_city_outlined,
-                size: 14,
-                color: c.textSecondary,
+                size: 16,
+                color: c.accentPrimary,
               ),
               const SizedBox(width: 6),
-              Text(
-                show3d ? '3D Village' : '3D hidden',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: c.textSecondary,
+              Expanded(
+                child: Text(
+                  'Alberto HQ',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: -0.2,
+                    color: c.textPrimary,
+                  ),
                 ),
               ),
-              const Spacer(),
-              if (show3d)
+              if (show3d) ...[
                 IconButton(
                   tooltip: 'Full-screen Voice City',
                   padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                  icon: Icon(Icons.record_voice_over_outlined, size: 16, color: c.accentPrimary),
+                  constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                  icon: Icon(
+                    Icons.record_voice_over_outlined,
+                    size: 18,
+                    color: c.accentPrimary,
+                  ),
                   onPressed: () {
                     Navigator.of(context).push(
                       MaterialPageRoute<void>(
@@ -248,49 +256,48 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
                     );
                   },
                 ),
-              if (show3d)
                 IconButton(
                   tooltip: 'Reload 3D Village',
                   padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
-                  icon: Icon(Icons.refresh, size: 16, color: c.textSecondary),
+                  constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                  icon: Icon(Icons.refresh, size: 18, color: c.textSecondary),
                   onPressed: _load,
                 ),
-              TextButton.icon(
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  minimumSize: const Size(0, 28),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ],
+              IconButton(
+                tooltip: show3d ? 'Hide 3D Village' : 'Show 3D Village',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                icon: Icon(
+                  show3d
+                      ? Icons.visibility_outlined
+                      : Icons.visibility_off_outlined,
+                  size: 18,
+                  color: show3d ? c.accentPrimary : c.textSecondary,
                 ),
                 onPressed: _toggle3d,
-                icon: Icon(
-                  show3d ? Icons.visibility_off_outlined : Icons.visibility_outlined,
-                  size: 14,
-                ),
-                label: Text(
-                  show3d ? 'Hide 3D' : 'Show 3D',
-                  style: const TextStyle(fontSize: 11.5),
-                ),
               ),
-              TextButton.icon(
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  minimumSize: const Size(0, 28),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              IconButton(
+                tooltip: showChat ? 'Hide Chat' : 'Show Chat',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
+                icon: Icon(
+                  showChat ? Icons.chat_bubble : Icons.chat_bubble_outline,
+                  size: 17,
+                  color: showChat ? c.accentPrimary : c.textSecondary,
                 ),
                 onPressed: _toggleChat,
-                icon: Icon(
-                  showChat ? Icons.chat_bubble_outline : Icons.chat_bubble,
-                  size: 14,
-                ),
-                label: Text(
-                  showChat ? 'Hide Chat' : 'Show Chat',
-                  style: const TextStyle(fontSize: 11.5),
-                ),
               ),
             ],
           ),
         ),
+        if (effectiveShow3d)
+          Expanded(
+            flex: 1,
+            child: _buildVillagePane(c),
+          ),
+        if (effectiveShow3d && showChat)
+          Divider(height: 1, thickness: 1, color: c.borderSubtle),
         if (showChat)
           const Expanded(
             flex: 1,

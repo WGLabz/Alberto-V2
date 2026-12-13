@@ -226,26 +226,30 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         TextStyle(color: c.textPrimary, fontSize: 13.5, height: 1.42);
     return MarkdownStyleSheet.fromTheme(theme).copyWith(
       p: base,
-      pPadding: const EdgeInsets.only(bottom: 6),
+      pPadding: EdgeInsets.zero,
+      blockSpacing: 6,
       h1: base.copyWith(fontSize: 16, fontWeight: FontWeight.w700),
       h2: base.copyWith(fontSize: 15, fontWeight: FontWeight.w700),
       h3: base.copyWith(fontSize: 14, fontWeight: FontWeight.w600),
       listBullet: base.copyWith(color: c.textSecondary),
-      code: TextStyle(
-        fontFamily: 'monospace',
+      code: AlbertoTypography.mono(
         fontSize: 12,
         color: c.textPrimary,
-        backgroundColor: c.bgElevated,
-      ),
+      ).copyWith(backgroundColor: c.bgElevated),
       codeblockPadding: const EdgeInsets.all(10),
       codeblockDecoration: BoxDecoration(
         color: c.bgElevated,
         borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
-        border: Border.all(color: c.borderSubtle),
+        border: Border.all(color: c.borderSubtle, width: 1),
       ),
       blockquoteDecoration: BoxDecoration(
         color: c.bgElevated.withValues(alpha: 0.5),
-        border: Border(left: BorderSide(color: c.accentPrimary, width: 3)),
+        border: Border(
+          left: BorderSide(
+            color: c.accentPrimary.withValues(alpha: 0.7),
+            width: 2,
+          ),
+        ),
       ),
       blockquotePadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
     );
@@ -263,8 +267,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       final nextLen = next.messages.length;
       final prevLast = prev != null && prev.messages.isNotEmpty ? prev.messages.last.content : '';
       final nextLast = next.messages.isNotEmpty ? next.messages.last.content : '';
-      if (nextLen != prevLen || nextLast != prevLast) {
+      if (nextLen != prevLen) {
         _scrollToBottom();
+      } else if (nextLast != prevLast) {
+        if (!_scrollCtrl.hasClients ||
+            (_scrollCtrl.position.maxScrollExtent - _scrollCtrl.offset) < 90) {
+          _scrollToBottom();
+        }
       }
     });
 
@@ -290,9 +299,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 ? _buildEmptyState(activeAgent, agentName, c)
                 : ListView.builder(
                     controller: _scrollCtrl,
+                    keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                     padding: const EdgeInsets.fromLTRB(
                       AlbertoSpacing.s3,
-                      AlbertoSpacing.s3,
+                      AlbertoSpacing.s2,
                       AlbertoSpacing.s3,
                       AlbertoSpacing.s2,
                     ),
@@ -429,9 +439,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 child: Text(
                   activeAgent.modelName!.split('/').last,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
+                  style: AlbertoTypography.mono(
                     fontSize: 10.5,
-                    fontFamily: 'monospace',
                     color: c.textSecondary,
                   ),
                 ),
@@ -550,9 +559,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               children: [
                 for (final p in prompts)
                   ActionChip(
+                    visualDensity: VisualDensity.compact,
+                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     label: Text(p, style: TextStyle(fontSize: 12, color: c.textPrimary)),
                     backgroundColor: c.bgSurface,
-                    side: BorderSide(color: c.borderSubtle),
+                    side: BorderSide(color: c.borderSubtle, width: 1),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
                     ),
@@ -579,7 +590,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
     if (isUser) {
       return Padding(
-        padding: const EdgeInsets.only(bottom: AlbertoSpacing.s3),
+        padding: const EdgeInsets.only(bottom: AlbertoSpacing.s2),
         child: Align(
           alignment: Alignment.centerRight,
           child: ConstrainedBox(
@@ -588,20 +599,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 9),
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   decoration: BoxDecoration(
                     color: c.accentPrimary,
                     borderRadius: const BorderRadius.only(
-                      topLeft: Radius.circular(AlbertoSpacing.radiusLg),
-                      topRight: Radius.circular(AlbertoSpacing.radiusLg),
-                      bottomLeft: Radius.circular(AlbertoSpacing.radiusLg),
-                      bottomRight: Radius.circular(4),
+                      topLeft: Radius.circular(AlbertoSpacing.radiusMd),
+                      topRight: Radius.circular(AlbertoSpacing.radiusMd),
+                      bottomLeft: Radius.circular(AlbertoSpacing.radiusMd),
+                      bottomRight: Radius.circular(2),
                     ),
                   ),
                   child: SelectableText(
                     msg.content,
-                    style: const TextStyle(
-                      color: Colors.white,
+                    style: TextStyle(
+                      color: c.textOnAccent,
                       fontSize: 13.5,
                       height: 1.4,
                     ),
@@ -622,8 +633,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       );
     }
 
+    final telemetryText = [
+      if (msg.ttftSec != null) 'TTFT ${msg.ttftSec}s',
+      if (msg.promptTokens != null) '${msg.promptTokens} in',
+      if (msg.tokens != null) '${msg.tokensExact ? '' : '~'}${msg.tokens} out',
+      if (msg.tokensPerSec != null) '${msg.tokensPerSec} tok/s',
+    ].join(' · ');
+
     return Padding(
-      padding: const EdgeInsets.only(bottom: AlbertoSpacing.s3),
+      padding: const EdgeInsets.only(bottom: AlbertoSpacing.s2),
       child: Align(
         alignment: Alignment.centerLeft,
         child: ConstrainedBox(
@@ -640,60 +658,86 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       width: 18,
                       height: 18,
                       decoration: BoxDecoration(
-                        color: c.accentPrimary.withValues(alpha: 0.16),
+                        color: c.accentSoft,
                         shape: BoxShape.circle,
                       ),
                       child: Icon(Icons.smart_toy_outlined, size: 11, color: c.accentPrimary),
                     ),
                     const SizedBox(width: 6),
-                    Text(
-                      agentName,
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: c.textSecondary,
+                    Flexible(
+                      child: Text(
+                        agentName,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: c.textSecondary,
+                        ),
                       ),
                     ),
                     if (msg.streaming) ...[
                       const SizedBox(width: 6),
-                      Text(
-                        msg.content.isEmpty
-                            ? 'thinking…'
-                            : 'typing…${msg.tokens != null ? ' · TTFT ${msg.ttftSec ?? 0}s · ${msg.tokens} tok · ${msg.tokensPerSec ?? 0} tok/s' : ''}',
-                        style: TextStyle(fontSize: 10.5, color: c.accentPrimary),
+                      Flexible(
+                        child: Text(
+                          msg.content.isEmpty
+                              ? 'thinking…'
+                              : 'typing…${msg.tokensPerSec != null ? ' · ${msg.tokensPerSec} tok/s' : ''}',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: 10.5, color: c.accentPrimary),
+                        ),
                       ),
-                    ] else if (time.isNotEmpty || msg.tokens != null) ...[
+                    ] else if (time.isNotEmpty) ...[
                       const SizedBox(width: 6),
                       Text(
-                        [
-                          if (msg.ttftSec != null) 'TTFT ${msg.ttftSec}s',
-                          if (msg.promptTokens != null) '${msg.promptTokens} in',
-                          if (msg.tokens != null) '${msg.tokensExact ? '' : '~'}${msg.tokens} out',
-                          if (msg.tokensPerSec != null) '${msg.tokensPerSec} tok/s',
-                          if (time.isNotEmpty) time,
-                        ].join(' · '),
+                        time,
                         style: TextStyle(fontSize: 10.5, color: c.textSecondary),
                       ),
                     ],
-                    if (!msg.streaming && msg.content.isNotEmpty) ...[
-                      const SizedBox(width: 4),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                decoration: BoxDecoration(
+                  color: c.bgSurface,
+                  borderRadius: const BorderRadius.only(
+                    topLeft: Radius.circular(2),
+                    topRight: Radius.circular(AlbertoSpacing.radiusMd),
+                    bottomLeft: Radius.circular(AlbertoSpacing.radiusMd),
+                    bottomRight: Radius.circular(AlbertoSpacing.radiusMd),
+                  ),
+                  border: Border.all(color: c.borderSubtle, width: 1),
+                ),
+                child: msg.content.isEmpty && msg.streaming
+                    ? _TypingDots(color: c.textSecondary)
+                    : MarkdownBody(
+                        data: msg.content,
+                        selectable: true,
+                        styleSheet: _markdownStyle(c, theme),
+                      ),
+              ),
+              if (!msg.streaming && msg.content.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2, left: 2),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
                       InkWell(
-                        borderRadius: BorderRadius.circular(4),
+                        borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
                         onTap: () => _toggleSpeakMessage(msg),
                         child: Padding(
-                          padding: const EdgeInsets.all(2),
+                          padding: const EdgeInsets.all(6),
                           child: Icon(
                             _speakingMsgId == msg.id
                                 ? Icons.stop_circle_outlined
                                 : Icons.volume_up_outlined,
-                            size: 13,
+                            size: 15,
                             color: _speakingMsgId == msg.id ? c.accentPrimary : c.textSecondary,
                           ),
                         ),
                       ),
-                      const SizedBox(width: 4),
                       InkWell(
-                        borderRadius: BorderRadius.circular(4),
+                        borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
                         onTap: () {
                           Clipboard.setData(ClipboardData(text: msg.content));
                           ScaffoldMessenger.of(context).showSnackBar(
@@ -704,34 +748,27 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                           );
                         },
                         child: Padding(
-                          padding: const EdgeInsets.all(2),
-                          child: Icon(Icons.copy_rounded, size: 12, color: c.textSecondary),
+                          padding: const EdgeInsets.all(6),
+                          child: Icon(Icons.copy_rounded, size: 14, color: c.textSecondary),
                         ),
                       ),
+                      if (telemetryText.isNotEmpty) ...[
+                        const SizedBox(width: 4),
+                        Flexible(
+                          child: Text(
+                            telemetryText,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 10,
+                              color: c.textSecondary,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
-                  ],
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
-                decoration: BoxDecoration(
-                  color: c.bgSurface,
-                  borderRadius: const BorderRadius.only(
-                    topLeft: Radius.circular(4),
-                    topRight: Radius.circular(AlbertoSpacing.radiusLg),
-                    bottomLeft: Radius.circular(AlbertoSpacing.radiusLg),
-                    bottomRight: Radius.circular(AlbertoSpacing.radiusLg),
                   ),
-                  border: Border.all(color: c.borderSubtle),
                 ),
-                child: msg.content.isEmpty && msg.streaming
-                    ? _TypingDots(color: c.textSecondary)
-                    : MarkdownBody(
-                        data: msg.content,
-                        selectable: true,
-                        styleSheet: _markdownStyle(c, theme),
-                      ),
-              ),
             ],
           ),
         ),
@@ -770,20 +807,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     return Container(
       padding: const EdgeInsets.fromLTRB(
         AlbertoSpacing.s3,
-        AlbertoSpacing.s2,
+        6,
         AlbertoSpacing.s3,
         AlbertoSpacing.s2,
       ),
-      decoration: BoxDecoration(
-        color: c.bgSurface,
-        border: Border(top: BorderSide(color: c.borderSubtle)),
-      ),
+      color: c.bgSurface,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
         decoration: BoxDecoration(
-          color: c.bgElevated,
+          color: c.bgInput,
           borderRadius: BorderRadius.circular(AlbertoSpacing.radiusMd),
-          border: Border.all(color: c.borderSubtle),
+          border: Border.all(color: c.borderSubtle, width: 0.75),
         ),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.end,
@@ -845,18 +879,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   onTap: canSend ? _send : null,
                   child: Center(
                     child: chat.streaming
-                        ? const SizedBox(
+                        ? SizedBox(
                             width: 15,
                             height: 15,
                             child: CircularProgressIndicator(
                               strokeWidth: 2,
-                              color: Colors.white,
+                              color: c.textOnAccent,
                             ),
                           )
                         : Icon(
                             Icons.arrow_upward_rounded,
                             size: 18,
-                            color: canSend ? Colors.white : c.textSecondary,
+                            color: canSend ? c.textOnAccent : c.textSecondary,
                           ),
                   ),
                 ),

@@ -192,7 +192,7 @@ class _ServerSettingsCardState extends ConsumerState<ServerSettingsCard> {
           controller: _serverCtl,
           keyboardType: TextInputType.url,
           autocorrect: false,
-          style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
+          style: AlbertoTypography.mono(fontSize: 13),
           decoration: const InputDecoration(
             labelText: 'Backend URL',
             hintText: 'http://192.168.1.10:8000',
@@ -200,13 +200,8 @@ class _ServerSettingsCardState extends ConsumerState<ServerSettingsCard> {
           ),
         ),
         const SizedBox(height: AlbertoSpacing.s2),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-          decoration: BoxDecoration(
-            color: c.bgElevated.withValues(alpha: 0.55),
-            borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
-            border: Border.all(color: c.borderSubtle),
-          ),
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2),
           child: Row(
             children: [
               Expanded(
@@ -226,9 +221,12 @@ class _ServerSettingsCardState extends ConsumerState<ServerSettingsCard> {
                   ],
                 ),
               ),
-              Switch.adaptive(
-                value: _sameOrigin,
-                onChanged: (v) => setState(() => _sameOrigin = v),
+              Transform.scale(
+                scale: 0.85,
+                child: Switch.adaptive(
+                  value: _sameOrigin,
+                  onChanged: (v) => setState(() => _sameOrigin = v),
+                ),
               ),
             ],
           ),
@@ -238,7 +236,7 @@ class _ServerSettingsCardState extends ConsumerState<ServerSettingsCard> {
           TextField(
             controller: _uiPortCtl,
             keyboardType: TextInputType.number,
-            style: const TextStyle(fontFamily: 'monospace', fontSize: 13),
+            style: AlbertoTypography.mono(fontSize: 13),
             decoration: const InputDecoration(
               labelText: 'Web UI port',
               hintText: '5173',
@@ -278,10 +276,10 @@ class _ServerSettingsCardState extends ConsumerState<ServerSettingsCard> {
               child: FilledButton.icon(
                 onPressed: busy ? null : _save,
                 icon: _saving
-                    ? const SizedBox(
+                    ? SizedBox(
                         width: 14,
                         height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        child: CircularProgressIndicator(strokeWidth: 2, color: c.textOnAccent),
                       )
                     : const Icon(Icons.check, size: 16),
                 label: const Text('Save'),

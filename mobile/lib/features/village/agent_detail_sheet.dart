@@ -107,11 +107,11 @@ class _AgentDetailSheetState extends ConsumerState<AgentDetailSheet> {
   @override
   Widget build(BuildContext context) {
     final c = context.albertoColors;
-    return Padding(
+    return SingleChildScrollView(
       padding: EdgeInsets.only(
         left: AlbertoSpacing.s4,
         right: AlbertoSpacing.s4,
-        top: AlbertoSpacing.s4,
+        top: AlbertoSpacing.s3,
         bottom: MediaQuery.of(context).viewInsets.bottom + AlbertoSpacing.s4,
       ),
       child: Column(
@@ -161,10 +161,9 @@ class _AgentDetailSheetState extends ConsumerState<AgentDetailSheet> {
               TextField(
                 controller: _soulCtrl,
                 maxLines: 6,
-                style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5),
+                style: AlbertoTypography.mono(fontSize: 11.5),
                 decoration: const InputDecoration(
                   hintText: 'YAML traits + Markdown personality…',
-                  border: OutlineInputBorder(),
                 ),
               ),
               const SizedBox(height: AlbertoSpacing.s2),
