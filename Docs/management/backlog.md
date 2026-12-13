@@ -23,8 +23,8 @@
 - [x] **`BKL-04` Docker Compose / Linux Multi-UID Launcher Privilege Drop (`infra/`):** Minimal root-owned stdlib Unix-socket `PrivilegeBroker` (`alberto.launcher.priv_broker`, `SO_PEERCRED` UID `1001`-only) spawned by `infra/entrypoint.sh` that drops `alberto.hub` -> `1001` (`butler-control`), `memory-agent` -> `1002` (`butler-memory`), and specialist workers -> `1003` (`butler-worker`) with exact `0600`/`0700` isolation.
 
 ### Priority `P2` — Deferred / Icebox (Explicitly Out of MVP Scope per YAGNI)
-- [ ] **`ICE-01` Native Background Mobile Push (`ntfy` / UnifiedPush / FCM):** Deferred — in-app WebSocket + Telegram inline buttons cover Phase 2–3 with zero cloud push accounts.
-- [ ] **`ICE-02` Server-Side `/api/v1/audio` STT & TTS (Local Whisper / Kokoro on Mac mini):** Deferred — Flutter uses native iOS/Android OS voice dictation first.
+- [x] **`ICE-01` Native Background Mobile Push (`ntfy` / UnifiedPush / FCM):** Shipped in `P4-03` (`PushNotificationService`, `agent.alert` hook, `/api/v1/push/{status,test}`).
+- [x] **`ICE-02` Server-Side `/api/v1/audio` STT & TTS (Local Whisper / Kokoro on Mac mini):** Shipped in `P4-03` (`/api/v1/audio/{status,transcriptions,speech}` OpenAI-compatible STT/TTS).
 - [ ] **`ICE-03` Telegram Supergroup Forum Topics Mode:** Deferred — single bot with `/<alias>` slash prefixes ships first.
 - [x] **`ICE-04` Multi-User Household Accounts:** Implemented `.env` primary `owner` (`usr_primary`) + household `adult`/`child` accounts in `auth.db` (`users`, `user_relationships`, `telegram_user_id`), `data/users/<id>/personality.md`, Python-enforced child isolation across agents/sessions/memory/WS/tasks, login & QR rate limiting, and Web/Flutter management UI.
 - [ ] **`ICE-05` Cross-Integration Secondary Tool Sharing:** Deferred — strict 1-Integration-Instance = 1-Specialist-Agent (`ADR-012`) enforced by default.
