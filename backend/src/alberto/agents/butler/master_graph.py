@@ -184,9 +184,16 @@ def build_master_graph(
         return {"candidates": [c.model_dump() for c in roster]}
 
     async def route_and_plan(state: MasterGraphState) -> dict[str, Any]:
-        user_text = _latest_user_text(state["messages"])
+        raw_user_text = _latest_user_text(state["messages"])
+        turn_context = ""
+        clean_user_text = raw_user_text
+        if "\n\n[User Message]\n" in raw_user_text:
+            turn_context, clean_user_text = raw_user_text.split("\n\n[User Message]\n", 1)
+            turn_context = turn_context.strip()
+            clean_user_text = clean_user_text.strip()
+
         roster_json = json.dumps(state.get("candidates") or [], sort_keys=True)
-        # Keep recent prior conversation turns (strip injected memory blocks from earlier turns)
+        # Keep recent prior conversation turns (strip injected memory/profile blocks from earlier turns)
         prior_msgs: list[BaseMessage] = []
         for m in state["messages"][:-1][-8:]:
             if not isinstance(m, (HumanMessage, AIMessage)):
@@ -199,16 +206,19 @@ def build_master_graph(
                 prior_msgs.append(HumanMessage(content=txt))
             else:
                 prior_msgs.append(m)
+
+        sys_parts = [
+            routing_system,
+            f"Available specialists (metadata only):\n{roster_json}",
+        ]
+        if turn_context:
+            sys_parts.append(turn_context)
+
         ai_msg = await routed_model.ainvoke(
             [
-                SystemMessage(
-                    content=(
-                        f"{routing_system}\n\n"
-                        f"Available specialists (metadata only):\n{roster_json}"
-                    )
-                ),
+                SystemMessage(content="\n\n".join(sys_parts)),
                 *prior_msgs,
-                HumanMessage(content=user_text),
+                HumanMessage(content=clean_user_text),
             ]
         )
 
