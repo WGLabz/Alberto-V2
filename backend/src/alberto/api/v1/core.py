@@ -79,7 +79,9 @@ from alberto.stores.registry import (
     list_llm_endpoints as repo_list_llm_endpoints,
 )
 from alberto.stores.registry import (
+    is_oob_agent,
     patch_agent_runtime as repo_patch_agent_runtime,
+    rename_agent as repo_rename_agent,
 )
 from alberto.stores.registry import (
     upsert_llm_endpoint as repo_upsert_llm_endpoint,
@@ -98,6 +100,11 @@ class ApprovalDecisionRequest(BaseModel):
 class AgentRuntimePatchRequest(BaseModel):
     llm_endpoint_id: str | None = None
     model_name: str | None = None
+
+
+class AgentMetadataPatchRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    summary: str | None = Field(default=None, max_length=240)
 
 
 class BotPromptFilesRequest(BaseModel):
@@ -1131,6 +1138,42 @@ def create_core_v1_router(
                 except Exception as exc:
                     res["resume_error"] = str(exc)
         return res
+
+    @router.patch("/agents/{agent_id}")
+    async def patch_agent_metadata(
+        agent_id: str,
+        body: AgentMetadataPatchRequest,
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        clean_name: str | None = None
+        if body.name is not None:
+            if is_oob_agent(agent_id):
+                raise _api_error(
+                    403,
+                    "OOB_AGENT_IMMUTABLE",
+                    f"Built-in OOB agent '{agent_id}' cannot be renamed",
+                )
+            clean_name = body.name.strip()
+            if not clean_name:
+                raise _api_error(422, "INVALID_AGENT_NAME", "Agent name must not be empty")
+        clean_summary = body.summary.strip() if body.summary is not None else None
+        if clean_name is None and clean_summary is None:
+            raise _api_error(422, "EMPTY_PATCH", "Provide at least 'name' or 'summary'")
+
+        updated = await repo_rename_agent(
+            agent_id,
+            name=clean_name,
+            summary=clean_summary,
+            settings=settings,
+        )
+        if updated is None:
+            raise _api_error(404, "AGENT_NOT_FOUND", f"Agent '{agent_id}' not found")
+        if village_bus is not None and clean_name is not None:
+            village_bus.publish(
+                "agent.renamed",
+                {"agent_id": agent_id, "name": updated["name"]},
+            )
+        return updated
 
     @router.patch("/agents/{agent_id}/runtime")
     async def patch_agent_runtime(

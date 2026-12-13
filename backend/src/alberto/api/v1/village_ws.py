@@ -28,6 +28,7 @@ VillageEventType = Literal[
     "agent.alert",
     "agent.soul_intent",
     "agent.soul_updated",
+    "agent.renamed",
     "memory.graph_updated",
 ]
 

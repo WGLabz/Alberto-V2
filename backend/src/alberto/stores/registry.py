@@ -222,6 +222,84 @@ async def update_agent_metadata(
             raise
 
 
+OOB_AGENT_IDS: frozenset[str] = frozenset(
+    {
+        "master",
+        "memory-agent",
+        "browser-agent",
+        "admin-agent",
+        "soul-agent",
+        "graph-minion",
+    }
+)
+
+
+def is_oob_agent(agent_id: str) -> bool:
+    """Return True if agent_id is a built-in OOB agent whose name is immutable."""
+    return agent_id in OOB_AGENT_IDS
+
+
+async def rename_agent(
+    agent_id: str,
+    *,
+    name: str | None = None,
+    summary: str | None = None,
+    settings: Settings | None = None,
+) -> dict[str, Any] | None:
+    """Rename an agent (and sync linked integration display_label) atomically."""
+    cfg = settings or get_settings()
+    reg_db = cfg.control_db_path("registry")
+    if not reg_db.exists():
+        return None
+    async with open_sqlite(reg_db) as conn:
+        async with conn.execute(
+            "SELECT id, name, summary, integration_instance_id FROM agents WHERE id = ?",
+            (agent_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            return None
+
+        new_name = name if name is not None else str(row["name"])
+        new_summary = summary if summary is not None else str(row["summary"] or "")
+        int_id = row["integration_instance_id"]
+
+        await conn.execute("BEGIN IMMEDIATE;")
+        try:
+            await conn.execute(
+                """
+                UPDATE agents
+                   SET name = ?,
+                       summary = ?,
+                       updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                 WHERE id = ?
+                """,
+                (new_name, new_summary, agent_id),
+            )
+            if name is not None and int_id:
+                await conn.execute(
+                    """
+                    UPDATE integration_instances
+                       SET display_label = ?,
+                           updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                     WHERE id = ?
+                    """,
+                    (new_name, str(int_id)),
+                )
+            await conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                await conn.execute("ROLLBACK;")
+            raise
+
+    return {
+        "agent_id": agent_id,
+        "name": new_name,
+        "summary": new_summary,
+        "integration_instance_id": str(int_id) if int_id else None,
+    }
+
+
 async def delete_agent(reg_db: Path, agent_id: str) -> bool:
     """Delete an agent row (cascades prompt/runtime versions)."""
     async with open_sqlite(reg_db) as conn:
