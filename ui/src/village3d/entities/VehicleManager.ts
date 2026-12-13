@@ -15,6 +15,16 @@ export type ParkingZone =
   | 'night_market'
   | 'zoo'
   | 'arcade'
+  | 'central_park'
+  | 'memory_library'
+  | 'art_gallery'
+  | 'artisan_quarter'
+  | 'rooftop_observatory'
+  | 'cyber_gym'
+  | 'zen_garden'
+  | 'music_plaza'
+  | 'river_pier'
+  | 'tech_coffee_lab'
   | 'home'
   | 'in_use';
 
@@ -26,44 +36,44 @@ export interface ParkingSlotSpec {
 }
 
 export const PARKING_ZONES: Record<Exclude<ParkingZone, 'in_use' | 'home'>, readonly ParkingSlotSpec[]> = {
-  // Mobility Dock bays: Downtown (-2.5, 2.25) + Bot Heights Gate (54.5, 25.2) + Minion Valley Gate (-18.5, 27.2)
+  // Mobility Dock bays: Downtown (-2.5, 2.92, behind South Footpath) + Bot Heights Gate + Minion Valley Gate
   dock: [
-    { x: -3.35, y: 0.08, z: 2.27, rotationY: 0 },
-    { x: -2.75, y: 0.08, z: 2.27, rotationY: 0 },
-    { x: -2.15, y: 0.08, z: 2.27, rotationY: 0 },
-    { x: -1.65, y: 0.08, z: 2.27, rotationY: 0 },
-    { x: 54.4, y: 0.06, z: 25.2, rotationY: Math.PI },
-    { x: 55.1, y: 0.06, z: 25.2, rotationY: Math.PI },
-    { x: -18.4, y: 0.06, z: 27.2, rotationY: Math.PI },
-    { x: -19.1, y: 0.06, z: 27.2, rotationY: Math.PI },
+    { x: -3.35, y: 0.08, z: 2.92, rotationY: 0 },
+    { x: -2.75, y: 0.08, z: 2.92, rotationY: 0 },
+    { x: -2.15, y: 0.08, z: 2.92, rotationY: 0 },
+    { x: -1.65, y: 0.08, z: 2.92, rotationY: 0 },
+    { x: 57.6, y: 0.06, z: 22.0, rotationY: Math.PI },
+    { x: 58.3, y: 0.06, z: 22.0, rotationY: Math.PI },
+    { x: -18.0, y: 0.06, z: 23.6, rotationY: Math.PI },
+    { x: -18.7, y: 0.06, z: 23.6, rotationY: Math.PI },
   ],
-  // East Outskirts Office Campus front-gate bike/scooter racks (OFFICE_CENTER = (24.5, 0, -4.4))
+  // East Outskirts Office Campus flanking bike/scooter racks (outer edge of North Footpath, clear of Office solid box)
   office: [
-    { x: 22.28, y: 0.06, z: -1.45, rotationY: Math.PI },
-    { x: 22.72, y: 0.06, z: -1.45, rotationY: Math.PI },
-    { x: 26.28, y: 0.06, z: -1.45, rotationY: Math.PI },
-    { x: 26.72, y: 0.06, z: -1.45, rotationY: Math.PI },
+    { x: 20.5, y: 0.06, z: -2.68, rotationY: Math.PI },
+    { x: 20.9, y: 0.06, z: -2.68, rotationY: Math.PI },
+    { x: 28.2, y: 0.06, z: -2.68, rotationY: Math.PI },
+    { x: 28.6, y: 0.06, z: -2.68, rotationY: Math.PI },
   ],
-  // Bistro curb parking outside the front path (BISTRO_POS.x = 9.4)
+  // Bistro outer-footpath parking (clear of patio chairs & Lamp)
   bistro: [
-    { x: 7.6, y: 0.02, z: 2.0, rotationY: Math.PI },
-    { x: 8.05, y: 0.02, z: 2.0, rotationY: Math.PI },
-    { x: 10.85, y: 0.02, z: 2.0, rotationY: Math.PI },
-    { x: 11.3, y: 0.02, z: 2.0, rotationY: Math.PI },
+    { x: 7.15, y: 0.02, z: 2.68, rotationY: Math.PI },
+    { x: 7.55, y: 0.02, z: 2.68, rotationY: Math.PI },
+    { x: 11.35, y: 0.02, z: 2.68, rotationY: Math.PI },
+    { x: 11.75, y: 0.02, z: 2.68, rotationY: Math.PI },
   ],
-  // Bakery curb parking (BAKERY_POS.x = 16.4)
+  // Bakery outer-footpath parking (BAKERY_POS.x = 16.4, clear of Lamp at 18.7)
   bakery: [
-    { x: 14.7, y: 0.02, z: 2.0, rotationY: Math.PI },
-    { x: 15.15, y: 0.02, z: 2.0, rotationY: Math.PI },
-    { x: 17.65, y: 0.02, z: 2.0, rotationY: Math.PI },
-    { x: 18.1, y: 0.02, z: 2.0, rotationY: Math.PI },
+    { x: 14.7, y: 0.02, z: 2.68, rotationY: Math.PI },
+    { x: 15.15, y: 0.02, z: 2.68, rotationY: Math.PI },
+    { x: 17.55, y: 0.02, z: 2.68, rotationY: Math.PI },
+    { x: 17.95, y: 0.02, z: 2.68, rotationY: Math.PI },
   ],
-  // Bookshop curb parking (BOOKSHOP_POS.x = -11.0)
+  // Bookshop outer-footpath parking (BOOKSHOP_POS.x = -11.0)
   bookshop: [
-    { x: -9.3, y: 0.02, z: 2.0, rotationY: Math.PI },
-    { x: -9.75, y: 0.02, z: 2.0, rotationY: Math.PI },
-    { x: -12.25, y: 0.02, z: 2.0, rotationY: Math.PI },
-    { x: -12.7, y: 0.02, z: 2.0, rotationY: Math.PI },
+    { x: -9.3, y: 0.02, z: 2.68, rotationY: Math.PI },
+    { x: -9.75, y: 0.02, z: 2.68, rotationY: Math.PI },
+    { x: -12.25, y: 0.02, z: 2.68, rotationY: Math.PI },
+    { x: -12.7, y: 0.02, z: 2.68, rotationY: Math.PI },
   ],
   // Playground north footpath edge in West Outskirts (PLAYGROUND_POS.x = -20.2)
   playground: [
@@ -72,26 +82,26 @@ export const PARKING_ZONES: Record<Exclude<ParkingZone, 'in_use' | 'home'>, read
     { x: -19.2, y: 0.02, z: 3.85, rotationY: 0 },
     { x: -18.65, y: 0.02, z: 3.85, rotationY: 0 },
   ],
-  // East Outskirts Lakeside Pool parking (POOL_POS.x = 21.2)
+  // East Outskirts Lakeside Pool outer-footpath parking (POOL_POS.x = 21.2)
   pool: [
-    { x: 19.45, y: 0.02, z: 2.15, rotationY: Math.PI },
-    { x: 19.95, y: 0.02, z: 2.15, rotationY: Math.PI },
-    { x: 22.45, y: 0.02, z: 2.15, rotationY: Math.PI },
-    { x: 22.95, y: 0.02, z: 2.15, rotationY: Math.PI },
+    { x: 19.45, y: 0.02, z: 2.68, rotationY: Math.PI },
+    { x: 19.95, y: 0.02, z: 2.68, rotationY: Math.PI },
+    { x: 22.45, y: 0.02, z: 2.68, rotationY: Math.PI },
+    { x: 22.95, y: 0.02, z: 2.68, rotationY: Math.PI },
   ],
-  // North-West Cinema curb parking (CINEMA_POS.x = -18.2)
+  // North-West Cinema flanking outer-footpath parking (clear of Cinema solid box, RB-0 & Lamp)
   cinema: [
-    { x: -20.25, y: 0.02, z: -1.9, rotationY: 0 },
-    { x: -19.75, y: 0.02, z: -1.9, rotationY: 0 },
-    { x: -16.65, y: 0.02, z: -1.9, rotationY: 0 },
-    { x: -16.15, y: 0.02, z: -1.9, rotationY: 0 },
+    { x: -21.1, y: 0.02, z: -2.68, rotationY: 0 },
+    { x: -20.7, y: 0.02, z: -2.68, rotationY: 0 },
+    { x: -15.6, y: 0.02, z: -2.68, rotationY: 0 },
+    { x: -15.2, y: 0.02, z: -2.68, rotationY: 0 },
   ],
-  // North-West Cyber Night Market curb parking (NIGHT_MARKET_POS.x = -33.2)
+  // North-West Cyber Night Market flanking outer-footpath parking (clear of stalls)
   night_market: [
-    { x: -35.1, y: 0.02, z: -1.9, rotationY: 0 },
-    { x: -34.6, y: 0.02, z: -1.9, rotationY: 0 },
-    { x: -31.8, y: 0.02, z: -1.9, rotationY: 0 },
-    { x: -31.3, y: 0.02, z: -1.9, rotationY: 0 },
+    { x: -36.1, y: 0.02, z: -2.68, rotationY: 0 },
+    { x: -35.7, y: 0.02, z: -2.68, rotationY: 0 },
+    { x: -30.5, y: 0.02, z: -2.68, rotationY: 0 },
+    { x: -30.1, y: 0.02, z: -2.68, rotationY: 0 },
   ],
   // City Zoo North Gate parking (ZOO_GATE_POS = (18.0, 0, 24.5))
   zoo: [
@@ -106,6 +116,46 @@ export const PARKING_ZONES: Record<Exclude<ParkingZone, 'in_use' | 'home'>, read
     { x: -3.0, y: 0.02, z: 9.8, rotationY: Math.PI },
     { x: -1.0, y: 0.02, z: 9.8, rotationY: Math.PI },
     { x: -0.5, y: 0.02, z: 9.8, rotationY: Math.PI },
+  ],
+  central_park: [
+    { x: 16.0, y: 0.02, z: 9.8, rotationY: Math.PI },
+    { x: 20.0, y: 0.02, z: 9.8, rotationY: Math.PI },
+  ],
+  memory_library: [
+    { x: -81.8, y: 0.02, z: 2.68, rotationY: Math.PI },
+    { x: -74.2, y: 0.02, z: 2.68, rotationY: Math.PI },
+  ],
+  art_gallery: [
+    { x: -2.4, y: 0.02, z: -9.5, rotationY: 0 },
+    { x: 0.1, y: 0.02, z: -9.5, rotationY: 0 },
+  ],
+  artisan_quarter: [
+    { x: -56.2, y: 0.02, z: -2.68, rotationY: 0 },
+    { x: -51.8, y: 0.02, z: -2.68, rotationY: 0 },
+  ],
+  tech_coffee_lab: [
+    { x: -80.4, y: 0.02, z: -2.68, rotationY: 0 },
+    { x: -75.6, y: 0.02, z: -2.68, rotationY: 0 },
+  ],
+  zen_garden: [
+    { x: 121.8, y: 0.02, z: -5.4, rotationY: 0 },
+    { x: 126.2, y: 0.02, z: -5.4, rotationY: 0 },
+  ],
+  rooftop_observatory: [
+    { x: 143.2, y: 0.02, z: -5.4, rotationY: 0 },
+    { x: 146.8, y: 0.02, z: -5.4, rotationY: 0 },
+  ],
+  cyber_gym: [
+    { x: 134.8, y: 0.02, z: 2.68, rotationY: Math.PI },
+    { x: 139.2, y: 0.02, z: 2.68, rotationY: Math.PI },
+  ],
+  music_plaza: [
+    { x: 129.6, y: 0.02, z: 9.8, rotationY: Math.PI },
+    { x: 134.4, y: 0.02, z: 9.8, rotationY: Math.PI },
+  ],
+  river_pier: [
+    { x: 83.2, y: 0.02, z: 9.8, rotationY: Math.PI },
+    { x: 86.4, y: 0.02, z: 9.8, rotationY: Math.PI },
   ],
 };
 

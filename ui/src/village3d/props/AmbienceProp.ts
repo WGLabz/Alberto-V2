@@ -135,51 +135,82 @@ export class AmbienceProp implements VillageProp {
     // 5. Vintage Overhanging Village Lantern Streetlamps (all InstancedMesh!)
     // [x, z, armYaw] where armYaw points the hanging lantern inward over the road
     const lampSpecs: Array<[number, number, number]> = [
-      [-25.0, -1.82, 0],            // Far West Forest Highway lamp
-      [-16.4, -1.82, 0],            // West Outskirts North curb (clear of Cinema walkway)
-      [-12.5, -1.82, 0],            // North curb -> overhangs South (+Z)
-      [-6.8, -1.82, 0],
-      [6.8, -1.82, 0],
-      [11.6, -1.82, 0],             // Clear of East Cross Street asphalt
-      [18.0, -1.82, 0],             // East Outskirts North curb (lights Clocktower & Pool road)
-      [29.2, -1.82, 0],             // East Highway lamp (clear of Office Campus driveway at x=24.5)
-      [-25.0, 1.82, Math.PI],
-      [-18.0, 1.82, Math.PI],       // West Outskirts South curb
-      [-10.2, 1.82, Math.PI],       // South curb -> overhangs North (-Z), clear of Bookshop path
-      [-6.8, 1.82, Math.PI],
-      [6.8, 1.82, Math.PI],
-      [11.6, 1.82, Math.PI],        // Clear of East Cross Street asphalt
-      [18.0, 1.82, Math.PI],        // East Outskirts South curb
-      [29.2, 1.82, Math.PI],
-      [-1.72, -6.7, Math.PI],       // Uptown Ave South curb -> overhangs North (-Z)
-      [1.72, -6.7, Math.PI],        // Uptown Ave South curb -> overhangs North (-Z)
+      // Far-West Grand Memory Library & Roastery Campus (outer edge of twin footpaths at z = ±2.66)
+      [-84.0, -2.66, 0],
+      [-72.0, -2.66, 0],
+      [-84.0, 2.66, Math.PI],
+      [-72.0, 2.66, Math.PI],
+      // Downtown & Boulevard (outer edge of twin footpaths at z = ±2.66)
+      [-25.0, -2.66, 0],            // Far West Forest Highway lamp
+      [-15.6, -2.66, 0],            // Clear of Cinema bike racks & bench
+      [-12.5, -2.66, 0],            // North footpath outer edge -> overhangs South (+Z)
+      [-6.8, -2.66, 0],
+      [6.8, -2.66, 0],
+      [11.6, -2.66, 0],             // Clear of East Cross Street asphalt
+      [18.0, -2.66, 0],             // East Outskirts North footpath (lights Clocktower & Pool road)
+      [29.2, -2.66, 0],             // East Highway lamp (clear of Office Campus driveway at x=24.5)
+      [-25.0, 2.66, Math.PI],
+      [-18.0, 2.66, Math.PI],       // West Outskirts South footpath
+      [-10.2, 2.66, Math.PI],       // South footpath outer edge -> overhangs North (-Z), clear of Bookshop path
+      [-6.8, 2.66, Math.PI],
+      [6.8, 2.66, Math.PI],
+      [12.2, 2.66, Math.PI],        // Clear of Bistro bike parking & East Cross Street
+      [18.7, 2.66, Math.PI],        // Clear of Bakery bike parking
+      [29.2, 2.66, Math.PI],
+      [-2.85, -6.78, Math.PI],      // Uptown Ave South curb -> clear of Uptown benches
+      [2.85, -6.78, Math.PI],       // Uptown Ave South curb -> clear of Uptown benches
       // Midtown Cyber Arcade & Grand Central Park North curb along South Park Lane
       [-5.0, 9.8, Math.PI],
       [1.0, 9.8, Math.PI],
       [10.5, 9.8, Math.PI],
       [25.5, 9.8, Math.PI],
-      // Minion Valley Expressway (x = -20) & dual Minion Avenues (z = 28.5, 35.0)
+      // Minion Valley Expressway (x = -20) & dual Minion Avenues
       [-21.4, 13.5, Math.PI / 2],
       [-18.6, 20.5, -Math.PI / 2],
       [-28.0, 26.8, 0],
       [-12.0, 26.8, 0],
       [-28.0, 30.2, Math.PI],
       [-12.0, 30.2, Math.PI],
-      [-28.0, 33.3, 0],
-      [-12.0, 33.3, 0],
-      [-28.0, 36.7, Math.PI],
-      [-12.0, 36.7, Math.PI],
-      // Bot Heights Parkway (x = 56) & dual Bot Avenues (z = 26.5, 34.5)
+      [-28.0, 34.4, 0],
+      [-12.0, 34.4, 0],
+      [-28.0, 37.8, Math.PI],
+      [-12.0, 37.8, Math.PI],
+      // Bot Heights Parkway (x = 56) & dual Bot Avenues
       [54.6, 13.5, Math.PI / 2],
       [57.4, 19.5, -Math.PI / 2],
       [48.0, 24.8, 0],
       [64.0, 24.8, 0],
-      [48.0, 28.2, Math.PI],
-      [64.0, 28.2, Math.PI],
-      [48.0, 32.8, 0],
-      [64.0, 32.8, 0],
-      [48.0, 36.2, Math.PI],
-      [64.0, 36.2, Math.PI],
+      [48.0, 28.0, Math.PI],
+      [64.0, 28.0, Math.PI],
+      [48.0, 33.8, 0],
+      [64.0, 33.8, 0],
+      [48.0, 37.0, Math.PI],
+      [64.0, 37.0, Math.PI],
+      // East Bank: Homevale, Neon Fitness & NE Parkland Drive (z = -4.2)
+      [104.0, -2.66, 0],
+      [120.0, -2.66, 0],
+      [137.0, -2.66, 0],
+      [104.0, 2.66, Math.PI],
+      [114.0, 2.66, Math.PI],
+      [124.0, 2.66, Math.PI],
+      [137.0, 2.66, Math.PI],
+      [116.0, -5.3, 0],
+      [128.0, -5.3, 0],
+      [140.0, -5.3, 0],
+      [152.0, -5.3, 0],
+      // South Park Lane East (Riverside Boardwalk & Neon Amphitheater)
+      [86.0, 7.4, 0],
+      [104.0, 7.4, 0],
+      [124.0, 7.4, 0],
+      [142.0, 7.4, 0],
+      [128.0, 9.8, Math.PI],
+      [136.0, 9.8, Math.PI],
+      // East Gate: Town Planning Office & Scout Town
+      [162.0, -2.66, 0],
+      [176.0, -2.66, 0],
+      [160.0, 12.8, 0],
+      [171.0, 12.8, 0],
+      [182.0, 12.8, 0],
     ];
 
     const ironMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
@@ -299,15 +330,17 @@ export class AmbienceProp implements VillageProp {
       halos,
     );
 
-    // 6. 44 Ambient Fireflies across Central Park, Zoo, Riverbanks & Woodland glades
-    const COUNT = 44;
+    // 6. 64 Ambient Fireflies across Central Park, Zoo, Riverbanks, Woodland & Outer Parklands
+    const COUNT = 64;
     const positions = new Float32Array(COUNT * 3);
     this.basePositions = new Float32Array(COUNT * 3);
     const ffZones: Array<[number, number, number, number]> = [
-      [8.5, 27.5, 11.0, 21.0],   // Grand Central Park
-      [6.5, 30.0, 25.0, 40.0],   // City Zoo
-      [71.0, 84.0, -24.0, 42.0], // East Riverbanks
-      [-58.0, 48.0, -14.0, 24.0], // Central & Woodland glades
+      [8.5, 27.5, 11.0, 21.0],     // Grand Central Park
+      [6.5, 30.0, 25.0, 40.0],     // City Zoo
+      [71.0, 88.0, -24.0, 42.0],   // East Riverbanks & Boardwalk
+      [-58.0, 48.0, -14.0, 24.0],  // Central & Woodland glades
+      [118.0, 152.0, -15.0, -5.0], // North-East Parkland (Zen Garden & Observatory)
+      [124.0, 144.0, 14.0, 26.0],  // East-Bank Leisure Lawn (Neon Amphitheater)
     ];
     for (let i = 0; i < COUNT; i++) {
       const [xMin, xMax, zMin, zMax] = ffZones[i % ffZones.length];

@@ -120,9 +120,9 @@ export function resolveCityClock(
 
   if (mode !== 'auto' && mode !== 'realtime') {
     const presetHours: Record<TimeOfDayPhase, number> = {
-      dawn: sunriseHour + 0.35,
+      dawn: sunriseHour + 0.15,
       day: 13.0,
-      dusk: sunsetHour - 0.35,
+      dusk: sunsetHour - 0.15,
       night: 22.5,
     };
     const hour = presetHours[mode];

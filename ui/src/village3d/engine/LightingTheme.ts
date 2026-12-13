@@ -39,15 +39,15 @@ export const ENVIRONMENT_PALETTES: Record<TimeOfDayPhase, EnvironmentColors> = {
     groundRim: 0x2f5f3c,
     plaza: 0x737e91,
     road: 0x5a6578,
-    hemiSky: 0xffd2b3,
-    hemiGround: 0x3d4b5c,
-    hemiIntensity: 0.92,
+    hemiSky: 0xffc7a6,
+    hemiGround: 0x2c344a,
+    hemiIntensity: 0.68,
     sunColor: 0xffb380,
-    sunIntensity: 1.15,
-    lampEmissiveIntensity: 0.95,
-    lampHaloOpacity: 0.26,
+    sunIntensity: 0.95,
+    lampEmissiveIntensity: 1.05,
+    lampHaloOpacity: 0.30,
     windowOnEmissive: 0xffd166,
-    windowOnIntensity: 1.1,
+    windowOnIntensity: 1.15,
     windowOffColor: 0x2c3647,
     fireflyOpacity: 0.35,
     starOpacity: 0.25,
@@ -67,9 +67,9 @@ export const ENVIRONMENT_PALETTES: Record<TimeOfDayPhase, EnvironmentColors> = {
     road: 0xb4c0d0,
     hemiSky: 0xf8fbff,
     hemiGround: 0x7d9b8b,
-    hemiIntensity: 1.08,
+    hemiIntensity: 1.05,
     sunColor: 0xfff4df,
-    sunIntensity: 1.42,
+    sunIntensity: 1.45,
     lampEmissiveIntensity: 0.12,
     lampHaloOpacity: 0,
     windowOnEmissive: 0xffc857,
@@ -83,55 +83,55 @@ export const ENVIRONMENT_PALETTES: Record<TimeOfDayPhase, EnvironmentColors> = {
     isDarkSky: false,
   },
   dusk: {
-    sky: 0x2a2444,
-    skyTop: '#161b3a',
-    skyHorizon: '#e07a5f',
-    fog: 0x3d2e4c,
-    ground: 0x2f5e43,
-    groundRim: 0x1f402e,
-    plaza: 0x475166,
-    road: 0x3b4457,
+    sky: 0x3b3159,
+    skyTop: '#1f254d',
+    skyHorizon: '#e88b6b',
+    fog: 0x4c3b5e,
+    ground: 0x3d7353,
+    groundRim: 0x2a523c,
+    plaza: 0x647088,
+    road: 0x535e74,
     hemiSky: 0xffb085,
-    hemiGround: 0x242c3d,
-    hemiIntensity: 0.86,
-    sunColor: 0xff8c5a,
-    sunIntensity: 1.1,
-    lampEmissiveIntensity: 1.45,
-    lampHaloOpacity: 0.4,
+    hemiGround: 0x3a425e,
+    hemiIntensity: 0.84,
+    sunColor: 0xff9466,
+    sunIntensity: 1.12,
+    lampEmissiveIntensity: 2.10,
+    lampHaloOpacity: 0.58,
     windowOnEmissive: 0xffd166,
-    windowOnIntensity: 1.25,
-    windowOffColor: 0x1e2738,
-    fireflyOpacity: 0.65,
-    starOpacity: 0.45,
+    windowOnIntensity: 1.95,
+    windowOffColor: 0x2a3548,
+    fireflyOpacity: 0.68,
+    starOpacity: 0.42,
     cloudColor: 0xf4a261,
-    cloudOpacity: 0.58,
-    treeColor: 0x1f5946,
+    cloudOpacity: 0.62,
+    treeColor: 0x266b54,
     isDarkSky: true,
   },
   night: {
-    sky: 0x182545,
-    skyTop: '#101a36',
-    skyHorizon: '#27406e',
-    fog: 0x1e2f52,
-    ground: 0x346b4f,
-    groundRim: 0x244d39,
-    plaza: 0x4c607d,
-    road: 0x596c87,
-    hemiSky: 0xc2daff,
-    hemiGround: 0x3f516e,
-    hemiIntensity: 1.32,
-    sunColor: 0xe8f1ff,
-    sunIntensity: 1.55,
-    lampEmissiveIntensity: 2.3,
-    lampHaloOpacity: 0.62,
+    sky: 0x14203d,
+    skyTop: '#0b1429',
+    skyHorizon: '#243b63',
+    fog: 0x1b2a4a,
+    ground: 0x2f5e48,
+    groundRim: 0x224635,
+    plaza: 0x4c5f7a,
+    road: 0x52657d,
+    hemiSky: 0x5b7db1,
+    hemiGround: 0x25324d,
+    hemiIntensity: 0.64,
+    sunColor: 0xa5c4f0,
+    sunIntensity: 0.68,
+    lampEmissiveIntensity: 2.75,
+    lampHaloOpacity: 0.74,
     windowOnEmissive: 0xffd166,
-    windowOnIntensity: 1.7,
-    windowOffColor: 0x334155,
-    fireflyOpacity: 0.92,
-    starOpacity: 0.85,
-    cloudColor: 0x64748b,
+    windowOnIntensity: 0.85,
+    windowOffColor: 0x2d3c54,
+    fireflyOpacity: 0.95,
+    starOpacity: 0.92,
+    cloudColor: 0x475569,
     cloudOpacity: 0.38,
-    treeColor: 0x2b825e,
+    treeColor: 0x24634e,
     isDarkSky: true,
   },
 };
@@ -312,18 +312,23 @@ export function sunPositionForHour(
   sunriseHour = 6.0,
   sunsetHour = 18.0,
 ): THREE.Vector3 {
-  // Sun anchored in the distant right sky (+X, behind the alpine range at z = -92)
+  // Sun sweeps smoothly East (+115) -> Zenith (0) -> West (-115) behind the alpine range
   const dawnStart = sunriseHour - 1.0;
   const duskEnd = sunsetHour + 1.0;
   if (hour >= dawnStart && hour <= duskEnd) {
     const t = (hour - dawnStart) / Math.max(2, duskEnd - dawnStart); // 0 at dawn, 0.5 at midday, 1 at dusk
     const elevation = Math.sin(t * Math.PI); // Smooth 0 -> 1 -> 0 arc
-    const x = 108 + Math.cos(t * Math.PI) * 20; // Stays cleanly on the distant right (+88..+128)
-    const y = 16 + elevation * 54; // Smoothly rises from 16 at horizon up to 70 at midday
+    const x = Math.cos(t * Math.PI) * 115; // East (+115) -> Zenith (0) -> West (-115)
+    const y = 14 + elevation * 58; // Smoothly rises from 14 at horizon up to 72 at midday
     return new THREE.Vector3(x, y, -92);
   }
-  // Distant moon high in the night sky behind the mountains
-  return new THREE.Vector3(82, 54, -95);
+  // Gentle moonlight arc across the night sky
+  const nightLen = 24 - (duskEnd - dawnStart);
+  const nightElapsed = hour > duskEnd ? hour - duskEnd : hour + (24 - duskEnd);
+  const nt = Math.max(0, Math.min(1, nightElapsed / Math.max(2, nightLen)));
+  const mx = Math.cos(nt * Math.PI) * 85;
+  const my = 32 + Math.sin(nt * Math.PI) * 30;
+  return new THREE.Vector3(mx, my, -95);
 }
 
 const glowCache = new Map<string, THREE.CanvasTexture>();

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { NORTH_FOOTPATH_Z, SOUTH_FOOTPATH_Z } from '../world/LayoutPlanner';
 import type {
   PropMountContext,
   TimeOfDayPhase,
@@ -184,7 +185,7 @@ export class HelperCommuterProp implements VillageProp {
         c.sparkRing.visible = false;
       } else if (c.state === 'to_workshop') {
         c.progress = Math.min(1, c.progress + dt * 0.42);
-        const pt = this.sampleRoadPath(c.homeX, c.homeZ, WORKSHOP_DOOR_POS.x, WORKSHOP_DOOR_POS.z, 0.55, c.progress);
+        const pt = this.sampleRoadPath(c.homeX, c.homeZ, WORKSHOP_DOOR_POS.x, WORKSHOP_DOOR_POS.z, SOUTH_FOOTPATH_Z, c.progress);
         c.group.position.set(pt.x, 0.1 + Math.abs(Math.sin(elapsed * 12)) * 0.08, pt.z);
         c.group.rotation.y = pt.yaw;
         c.sparkRing.rotation.z += dt * 6;
@@ -201,7 +202,7 @@ export class HelperCommuterProp implements VillageProp {
         }
       } else if (c.state === 'returning') {
         c.progress = Math.min(1, c.progress + dt * 0.36);
-        const pt = this.sampleRoadPath(WORKSHOP_DOOR_POS.x, WORKSHOP_DOOR_POS.z, c.homeX, c.homeZ, -0.55, c.progress);
+        const pt = this.sampleRoadPath(WORKSHOP_DOOR_POS.x, WORKSHOP_DOOR_POS.z, c.homeX, c.homeZ, NORTH_FOOTPATH_Z, c.progress);
         c.group.position.set(pt.x, 0.08 + Math.abs(Math.sin(elapsed * 10)) * 0.06, pt.z);
         c.group.rotation.y = pt.yaw;
         c.sparkRing.visible = false;

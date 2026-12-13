@@ -1,13 +1,38 @@
 import * as THREE from 'three';
 import {
+  BOT_AVE2_Z,
+  BOT_AVE_Z,
+  BOT_GATE_X,
   BOULEVARD_Z,
+  MINION_AVE2_Z,
+  MINION_AVE_Z,
+  MINION_GATE_X,
+  NORTH_FOOTPATH_Z,
   NORTH_PROMENADE_Z,
   OFFICE_EAST_WALK_X,
+  OFFICE_ELEVATOR_POS,
   OFFICE_LOUNGE_SPOTS,
   OFFICE_WEST_WALK_X,
+  SCOUT_AVE_Z,
+  SCOUT_GATE_X,
+  SOUTH_FOOTPATH_Z,
+  SOUTH_PARK_LANE_Z,
   buildRoadRoute,
   clampOutOfSolids,
+  isInSolidObstacle,
 } from '../world/LayoutPlanner';
+import {
+  ARTISAN_QUARTER_SPOTS,
+  ART_GALLERY_SPOTS,
+  CENTRAL_PARK_SPOTS,
+  CYBER_GYM_SPOTS,
+  MEMORY_LIBRARY_SPOTS,
+  MUSIC_PLAZA_SPOTS,
+  RIVER_PIER_SPOTS,
+  ROOFTOP_OBSERVATORY_SPOTS,
+  TECH_COFFEE_LAB_SPOTS,
+  ZEN_GARDEN_SPOTS,
+} from '../props/SoulVenuesProp';
 import {
   BAKERY_SPOTS,
   BISTRO_SEATS,
@@ -41,7 +66,45 @@ export type VenueKind =
   | 'office_lounge'
   | 'owner_house'
   | 'scout_town'
-  | 'town_planning_office';
+  | 'town_planning_office'
+  | 'central_park'
+  | 'memory_library'
+  | 'art_gallery'
+  | 'artisan_quarter'
+  | 'rooftop_observatory'
+  | 'cyber_gym'
+  | 'zen_garden'
+  | 'music_plaza'
+  | 'river_pier'
+  | 'tech_coffee_lab';
+
+export const ALL_VALID_VENUES: ReadonlyArray<VenueKind> = [
+  'bistro',
+  'playground',
+  'bakery',
+  'bookshop',
+  'pool',
+  'cinema',
+  'night_market',
+  'arcade',
+  'zoo',
+  'bench',
+  'home',
+  'office_lounge',
+  'owner_house',
+  'scout_town',
+  'town_planning_office',
+  'central_park',
+  'memory_library',
+  'art_gallery',
+  'artisan_quarter',
+  'rooftop_observatory',
+  'cyber_gym',
+  'zen_garden',
+  'music_plaza',
+  'river_pier',
+  'tech_coffee_lab',
+];
 
 const SCOUT_TOWN_VISIT_SPOTS: ReadonlyArray<{
   x: number;
@@ -92,6 +155,8 @@ export interface AgentStorySnapshot {
 export interface BistroSeatRegistry {
   claimSeat(agentId: string, preferredIndex?: number): number;
   releaseSeat(agentId: string): void;
+  claimVenueSpot?(agentId: string, venue: string, count: number, preferredIndex?: number): number;
+  releaseVenueSpot?(agentId: string): void;
 }
 
 interface PendingTripStage {
@@ -217,6 +282,7 @@ export class AgentActor {
   private soulTraits: SoulTraits | null = null;
   private lastSoulIntentTs = 0;
   private currentMood: string | null = null;
+  private activeNightOuting = false;
 
   private lastStatus = 'online';
   private lastHasHitl = false;
@@ -295,11 +361,15 @@ export class AgentActor {
     if (this.waypoints.length > 0 || this.ridingVehicleId !== null) return false;
     if (this.mode === 'working_office' || this.mode === 'office_standby') return true;
     if (this.mode === 'at_venue') {
-      if (this.activeVenue === 'bistro') return Boolean(this.activeSpot?.sit ?? true);
-      if (this.activeVenue === 'playground') return Boolean(this.activeSpot?.sit ?? true);
-      if (this.activeVenue === 'bench') return Boolean(this.activeSpot?.sit ?? true);
-      if (this.activeVenue === 'night_market') return Boolean(this.activeSpot?.sit ?? true);
-      if (this.activeVenue === 'office_lounge') return Boolean(this.activeSpot?.sit ?? false);
+      if (this.activeSpot?.sit !== undefined) return Boolean(this.activeSpot.sit);
+      if (
+        this.activeVenue === 'bistro' ||
+        this.activeVenue === 'playground' ||
+        this.activeVenue === 'bench' ||
+        this.activeVenue === 'night_market'
+      ) {
+        return true;
+      }
     }
     return false;
   }
@@ -319,8 +389,15 @@ export class AgentActor {
   }
 
   private get laneZ(): number {
-    // Keep bikes/scooters & pedestrians in clean Boulevard lanes
+    // Mounted bikes/scooters ride on asphalt Boulevard lanes; walkers use dedicated stone footpaths.
     return this.slot.kind === 'minion' ? BOULEVARD_Z + 0.5 : BOULEVARD_Z - 0.35;
+  }
+
+  private boulevardLaneFor(target: Vec3Tuple): number {
+    if (this.ridingVehicleId !== null) {
+      return this.laneZ;
+    }
+    return this.pos.z + target.z < 0 ? NORTH_FOOTPATH_Z : SOUTH_FOOTPATH_Z;
   }
 
   private get preferredVehicleKind(): 'bicycle' | 'scooter' {
@@ -341,7 +418,7 @@ export class AgentActor {
     const pts = buildRoadRoute(
       { x: this.pos.x, y: this.pos.y, z: this.pos.z },
       target,
-      this.laneZ,
+      this.boulevardLaneFor(target),
     );
     this.waypoints = pts.map((p) => new THREE.Vector3(p.x, p.y, p.z));
   }
@@ -350,7 +427,7 @@ export class AgentActor {
     const pts = buildRoadRoute(
       { x: this.pos.x, y: this.pos.y, z: this.pos.z },
       target,
-      this.laneZ,
+      this.boulevardLaneFor(target),
     );
     let total = 0;
     let prev: Vec3Tuple = { x: this.pos.x, y: this.pos.y, z: this.pos.z };
@@ -480,9 +557,13 @@ export class AgentActor {
       this.seatRegistry?.releaseSeat(this.id);
       this.activeSeatIndex = -1;
     }
+    this.seatRegistry?.releaseVenueSpot?.(this.id);
   }
 
-  private pickSpotIndex(length: number, preferredSeat?: number): number {
+  private pickSpotIndex(length: number, preferredSeat?: number, venue?: VenueKind): number {
+    if (venue && this.seatRegistry?.claimVenueSpot) {
+      return this.seatRegistry.claimVenueSpot(this.id, venue, length, preferredSeat);
+    }
     return preferredSeat !== undefined && preferredSeat >= 0
       ? preferredSeat % length
       : (this.seed + this.venueStep) % length;
@@ -496,43 +577,43 @@ export class AgentActor {
       return { spot: BISTRO_SEATS[seatIdx], seatIndex: seatIdx };
     }
     if (venue === 'playground') {
-      const idx = this.pickSpotIndex(PLAYGROUND_SPOTS.length, preferredSeat);
+      const idx = this.pickSpotIndex(PLAYGROUND_SPOTS.length, preferredSeat, venue);
       return { spot: PLAYGROUND_SPOTS[idx], seatIndex: idx };
     }
     if (venue === 'bakery') {
-      const idx = this.pickSpotIndex(BAKERY_SPOTS.length, preferredSeat);
+      const idx = this.pickSpotIndex(BAKERY_SPOTS.length, preferredSeat, venue);
       return { spot: BAKERY_SPOTS[idx], seatIndex: idx };
     }
     if (venue === 'pool') {
-      const idx = this.pickSpotIndex(POOL_VIEW_SPOTS.length, preferredSeat);
+      const idx = this.pickSpotIndex(POOL_VIEW_SPOTS.length, preferredSeat, venue);
       return { spot: POOL_VIEW_SPOTS[idx], seatIndex: idx };
     }
     if (venue === 'cinema') {
-      const idx = this.pickSpotIndex(CINEMA_SPOTS.length, preferredSeat);
+      const idx = this.pickSpotIndex(CINEMA_SPOTS.length, preferredSeat, venue);
       return { spot: CINEMA_SPOTS[idx], seatIndex: idx };
     }
     if (venue === 'night_market') {
-      const idx = this.pickSpotIndex(NIGHT_MARKET_SPOTS.length, preferredSeat);
+      const idx = this.pickSpotIndex(NIGHT_MARKET_SPOTS.length, preferredSeat, venue);
       return { spot: NIGHT_MARKET_SPOTS[idx], seatIndex: idx };
     }
     if (venue === 'arcade') {
-      const idx = this.pickSpotIndex(ARCADE_SPOTS.length, preferredSeat);
+      const idx = this.pickSpotIndex(ARCADE_SPOTS.length, preferredSeat, venue);
       return { spot: ARCADE_SPOTS[idx], seatIndex: idx };
     }
     if (venue === 'zoo') {
-      const idx = this.pickSpotIndex(ZOO_SPOTS.length, preferredSeat);
+      const idx = this.pickSpotIndex(ZOO_SPOTS.length, preferredSeat, venue);
       return { spot: ZOO_SPOTS[idx], seatIndex: idx };
     }
     if (venue === 'bench') {
-      const idx = this.pickSpotIndex(ROADSIDE_BENCHES.length, preferredSeat);
+      const idx = this.pickSpotIndex(ROADSIDE_BENCHES.length, preferredSeat, venue);
       return { spot: ROADSIDE_BENCHES[idx], seatIndex: idx };
     }
     if (venue === 'owner_house') {
-      const idx = this.pickSpotIndex(OWNER_HOUSE_VISIT_SPOTS.length, preferredSeat);
+      const idx = this.pickSpotIndex(OWNER_HOUSE_VISIT_SPOTS.length, preferredSeat, venue);
       return { spot: OWNER_HOUSE_VISIT_SPOTS[idx], seatIndex: idx };
     }
     if (venue === 'scout_town') {
-      const idx = this.pickSpotIndex(SCOUT_TOWN_VISIT_SPOTS.length, preferredSeat);
+      const idx = this.pickSpotIndex(SCOUT_TOWN_VISIT_SPOTS.length, preferredSeat, venue);
       return { spot: SCOUT_TOWN_VISIT_SPOTS[idx], seatIndex: idx };
     }
     if (venue === 'town_planning_office') {
@@ -541,8 +622,48 @@ export class AgentActor {
         seatIndex: 0,
       };
     }
+    if (venue === 'central_park') {
+      const idx = this.pickSpotIndex(CENTRAL_PARK_SPOTS.length, preferredSeat, venue);
+      return { spot: CENTRAL_PARK_SPOTS[idx], seatIndex: idx };
+    }
+    if (venue === 'memory_library') {
+      const idx = this.pickSpotIndex(MEMORY_LIBRARY_SPOTS.length, preferredSeat, venue);
+      return { spot: MEMORY_LIBRARY_SPOTS[idx], seatIndex: idx };
+    }
+    if (venue === 'art_gallery') {
+      const idx = this.pickSpotIndex(ART_GALLERY_SPOTS.length, preferredSeat, venue);
+      return { spot: ART_GALLERY_SPOTS[idx], seatIndex: idx };
+    }
+    if (venue === 'artisan_quarter') {
+      const idx = this.pickSpotIndex(ARTISAN_QUARTER_SPOTS.length, preferredSeat, venue);
+      return { spot: ARTISAN_QUARTER_SPOTS[idx], seatIndex: idx };
+    }
+    if (venue === 'rooftop_observatory') {
+      const idx = this.pickSpotIndex(ROOFTOP_OBSERVATORY_SPOTS.length, preferredSeat, venue);
+      return { spot: ROOFTOP_OBSERVATORY_SPOTS[idx], seatIndex: idx };
+    }
+    if (venue === 'cyber_gym') {
+      const idx = this.pickSpotIndex(CYBER_GYM_SPOTS.length, preferredSeat, venue);
+      return { spot: CYBER_GYM_SPOTS[idx], seatIndex: idx };
+    }
+    if (venue === 'zen_garden') {
+      const idx = this.pickSpotIndex(ZEN_GARDEN_SPOTS.length, preferredSeat, venue);
+      return { spot: ZEN_GARDEN_SPOTS[idx], seatIndex: idx };
+    }
+    if (venue === 'music_plaza') {
+      const idx = this.pickSpotIndex(MUSIC_PLAZA_SPOTS.length, preferredSeat, venue);
+      return { spot: MUSIC_PLAZA_SPOTS[idx], seatIndex: idx };
+    }
+    if (venue === 'river_pier') {
+      const idx = this.pickSpotIndex(RIVER_PIER_SPOTS.length, preferredSeat, venue);
+      return { spot: RIVER_PIER_SPOTS[idx], seatIndex: idx };
+    }
+    if (venue === 'tech_coffee_lab') {
+      const idx = this.pickSpotIndex(TECH_COFFEE_LAB_SPOTS.length, preferredSeat, venue);
+      return { spot: TECH_COFFEE_LAB_SPOTS[idx], seatIndex: idx };
+    }
     if (venue === 'office_lounge') {
-      const idx = this.pickSpotIndex(OFFICE_LOUNGE_SPOTS.length, preferredSeat);
+      const idx = this.pickSpotIndex(OFFICE_LOUNGE_SPOTS.length, preferredSeat, venue);
       return { spot: OFFICE_LOUNGE_SPOTS[idx], seatIndex: idx };
     }
     if (venue === 'home') {
@@ -558,8 +679,21 @@ export class AgentActor {
         seatIndex: -1,
       };
     }
-    const idx = this.pickSpotIndex(BOOKSHOP_SPOTS.length, preferredSeat);
+    const idx = this.pickSpotIndex(BOOKSHOP_SPOTS.length, preferredSeat, venue);
     return { spot: BOOKSHOP_SPOTS[idx], seatIndex: idx };
+  }
+
+  private shouldSleepNaturally(status: string, phase: TimeOfDayPhase, working: boolean): boolean {
+    if (status === 'offline') return true;
+    if (working) return false;
+    if (phase !== 'night') return false;
+    if (this.soulTraits?.chronotype === 'night_owl') return false;
+    // Daytime chronotypes (early_bird, day_walker) always sleep at night unless actively working
+    if (this.soulTraits?.chronotype === 'early_bird' || this.soulTraits?.chronotype === 'day_walker') {
+      return true;
+    }
+    if (this.activeNightOuting) return false;
+    return true;
   }
 
   syncState(opts: {
@@ -576,9 +710,24 @@ export class AgentActor {
       this.soulTraits = opts.soul;
       this.mesh.setSoulAppearance(opts.soul.accessory, opts.soul.accent_color);
     }
-    // Sleeping bots (0 MB backend RAM) visually roam & hang out; only offline stays tucked indoors.
-    const sleeping = opts.status === 'offline';
     const working = opts.status === 'working' || opts.isPacketActive;
+    const isDaytimeChronotype =
+      this.soulTraits?.chronotype === 'early_bird' || this.soulTraits?.chronotype === 'day_walker';
+    if (opts.phase !== 'night' || isDaytimeChronotype) {
+      this.activeNightOuting = false;
+    } else if (
+      !working &&
+      opts.status !== 'offline' &&
+      this.soulTraits === null &&
+      opts.soulIntent &&
+      (opts.soulIntent.ts ?? 0) > this.lastSoulIntentTs &&
+      opts.soulIntent.target_venue !== 'home'
+    ) {
+      this.activeNightOuting = true;
+    }
+    // Offline agents always sleep; at night, non-working early_bird/day_walker agents sleep at home
+    // (and never get woken by stale or ambient SoulDirector intents). Only working or night_owl stays awake.
+    const sleeping = this.shouldSleepNaturally(opts.status, opts.phase, working);
     this.isWorking = working;
     this.lastStatus = opts.status;
     this.lastHasHitl = opts.hasHitl;
@@ -758,30 +907,37 @@ export class AgentActor {
   /** Apply a live LLM SoulDirector intent without ever interrupting active Office work. */
   applySoulIntent(intent: SoulIntent) {
     if (
+      this.lastStatus === 'offline' ||
       this.isWorking ||
       this.mode === 'working_office' ||
-      this.mode === 'commuting_to_office' ||
-      this.mode === 'sleeping_inside'
+      this.mode === 'commuting_to_office'
     ) {
       return;
     }
+    if (this.lastPhase === 'night') {
+      const isDaytimeChronotype =
+        this.soulTraits?.chronotype === 'early_bird' || this.soulTraits?.chronotype === 'day_walker';
+      if (isDaytimeChronotype || intent.target_venue === 'home') {
+        this.lastSoulIntentTs = intent.ts ?? Date.now();
+        this.activeNightOuting = false;
+        return;
+      }
+    }
+    if (this.mode === 'sleeping_inside' || this.mode === 'going_to_sleep') {
+      // Allow an explicit late-night non-home outing only when the agent is online/awake-capable
+      if (this.lastPhase !== 'night') return;
+      this.activeNightOuting = true;
+      if (!this.mesh.group.visible) {
+        this.pos.set(this.slot.porchPos.x, 0, this.slot.porchPos.z);
+        this.mesh.group.position.copy(this.pos);
+        this.mesh.group.visible = true;
+      }
+    } else if (this.lastPhase === 'night' && intent.target_venue !== 'home') {
+      this.activeNightOuting = true;
+    }
     this.lastSoulIntentTs = intent.ts ?? Date.now();
     this.currentMood = intent.mood ? intent.mood.trim().toLowerCase() : null;
-    const validVenues: ReadonlyArray<VenueKind> = [
-      'bistro',
-      'playground',
-      'bakery',
-      'bookshop',
-      'pool',
-      'cinema',
-      'night_market',
-      'arcade',
-      'zoo',
-      'bench',
-      'home',
-      'office_lounge',
-    ];
-    const target = validVenues.includes(intent.target_venue as VenueKind)
+    const target = ALL_VALID_VENUES.includes(intent.target_venue as VenueKind)
       ? (intent.target_venue as VenueKind)
       : 'bistro';
     // Social Pairing Movement: when paired via social_with, claim adjacent facing seats (0 & 1)
@@ -828,6 +984,36 @@ export class AgentActor {
     }
     if (this.activeVenue === 'town_planning_office') {
       return `${this.returningToVenue ? 'BACK TO PLANNING' : 'TOWN PLANNING OFFICE'}${moodTag}`;
+    }
+    if (this.activeVenue === 'central_park') {
+      return `${this.returningToVenue ? 'BACK TO PARK' : 'STROLLING · CENTRAL PARK'}${moodTag}`;
+    }
+    if (this.activeVenue === 'memory_library') {
+      return `${this.returningToVenue ? 'BACK TO LIBRARY' : 'STUDYING · MEMORY LIBRARY'}${moodTag}`;
+    }
+    if (this.activeVenue === 'art_gallery') {
+      return `${this.returningToVenue ? 'BACK TO GALLERY' : 'AT ART GALLERY'}${moodTag}`;
+    }
+    if (this.activeVenue === 'artisan_quarter') {
+      return `${this.returningToVenue ? 'BACK TO TOOLWORKS' : 'VISITING · ARTISAN QUARTER'}${moodTag}`;
+    }
+    if (this.activeVenue === 'rooftop_observatory') {
+      return `${this.returningToVenue ? 'BACK TO OBSERVATORY' : 'STARGAZING · OBSERVATORY'}${moodTag}`;
+    }
+    if (this.activeVenue === 'cyber_gym') {
+      return `${this.returningToVenue ? 'BACK TO DOJO' : 'TRAINING · NEON DOJO'}${moodTag}`;
+    }
+    if (this.activeVenue === 'zen_garden') {
+      return `${this.returningToVenue ? 'BACK TO ZEN GARDEN' : 'TEA · ZEN GARDEN'}${moodTag}`;
+    }
+    if (this.activeVenue === 'music_plaza') {
+      return `${this.returningToVenue ? 'BACK TO STAGE' : 'CONCERT · NEON STAGE'}${moodTag}`;
+    }
+    if (this.activeVenue === 'river_pier') {
+      return `${this.returningToVenue ? 'BACK TO PIER' : 'RELAXING · RIVER PIER'}${moodTag}`;
+    }
+    if (this.activeVenue === 'tech_coffee_lab') {
+      return `${this.returningToVenue ? 'BACK TO COFFEE LAB' : 'AT COFFEE LAB'}${moodTag}`;
     }
     if (this.activeVenue === 'zoo') {
       return `${this.returningToVenue ? 'BACK TO ZOO' : 'VISITING · CITY ZOO'}${moodTag}`;
@@ -949,20 +1135,7 @@ export class AgentActor {
     // Weight strongly toward soul.md favorite_venues & chronotype
     const weightedPool: VenueKind[] = [...basePool];
     if (this.soulTraits) {
-      const validSet = new Set<VenueKind>([
-        'bistro',
-        'playground',
-        'bakery',
-        'bookshop',
-        'pool',
-        'cinema',
-        'night_market',
-        'arcade',
-        'zoo',
-        'bench',
-        'home',
-        'office_lounge',
-      ]);
+      const validSet = new Set<VenueKind>(ALL_VALID_VENUES);
       for (const fav of this.soulTraits.favorite_venues) {
         if (validSet.has(fav as VenueKind)) {
           weightedPool.push(fav as VenueKind, fav as VenueKind, fav as VenueKind);
@@ -1001,9 +1174,9 @@ export class AgentActor {
         [this.slot.porchPos.x, this.slot.porchPos.z],
         [4.0, NORTH_PROMENADE_Z - 2.0],
         [-4.0, NORTH_PROMENADE_Z - 2.0],
-        [OFFICE_WEST_WALK_X, BOULEVARD_Z],
-        [OFFICE_EAST_WALK_X, BOULEVARD_Z],
-        [0, BOULEVARD_Z - 0.35],
+        [OFFICE_WEST_WALK_X, NORTH_FOOTPATH_Z],
+        [OFFICE_EAST_WALK_X, NORTH_FOOTPATH_Z],
+        [0, NORTH_FOOTPATH_Z],
       ];
       const [x, z] = pickSpot(spots);
       this.pendingPostPark = null;
@@ -1014,13 +1187,27 @@ export class AgentActor {
     if (this.slot.kind === 'minion') {
       const spots: Array<[number, number]> = [
         [this.slot.porchPos.x, this.slot.porchPos.z],
-        [-2.0, 11.4],
-        [-9.2, 14.5],
-        [5.2, 14.5],
-        [-2.0, 21.0],
-        [-8.5, 21.0],
-        [-2.0, 8.6],
-        [-2.5, BOULEVARD_Z + 0.5],
+        [MINION_GATE_X, MINION_AVE_Z],
+        [-26.5, MINION_AVE_Z],
+        [-13.5, MINION_AVE_Z],
+        [MINION_GATE_X, MINION_AVE2_Z],
+        [-26.5, MINION_AVE2_Z],
+        [MINION_GATE_X, SOUTH_PARK_LANE_Z],
+        [-2.5, SOUTH_FOOTPATH_Z],
+      ];
+      const [x, z] = pickSpot(spots);
+      this.pendingPostPark = null;
+      this.setRoadWaypoints({ x, y: 0, z });
+      return;
+    }
+
+    if (this.slot.kind === 'scout') {
+      const spots: Array<[number, number]> = [
+        [this.slot.porchPos.x, this.slot.porchPos.z],
+        [SCOUT_GATE_X, SCOUT_AVE_Z],
+        [163.0, SCOUT_AVE_Z],
+        [179.0, SCOUT_AVE_Z],
+        [SCOUT_GATE_X, SOUTH_FOOTPATH_Z],
       ];
       const [x, z] = pickSpot(spots);
       this.pendingPostPark = null;
@@ -1030,13 +1217,13 @@ export class AgentActor {
 
     const spots: Array<[number, number]> = [
       [this.slot.porchPos.x, this.slot.porchPos.z],
-      [38.0, 14.5],
-      [31.5, 14.5],
-      [44.5, 14.5],
-      [38.0, 22.5],
-      [38.0, 8.6],
-      [9.4, BOULEVARD_Z + 0.35],
-      [3.8, BOULEVARD_Z - 0.35],
+      [BOT_GATE_X, BOT_AVE_Z],
+      [49.0, BOT_AVE_Z],
+      [63.0, BOT_AVE_Z],
+      [BOT_GATE_X, BOT_AVE2_Z],
+      [BOT_GATE_X, SOUTH_PARK_LANE_Z],
+      [9.4, SOUTH_FOOTPATH_Z],
+      [3.8, NORTH_FOOTPATH_Z],
     ];
     const [x, z] = pickSpot(spots);
     this.pendingPostPark = null;
@@ -1090,7 +1277,12 @@ export class AgentActor {
       return;
     }
     // Never push agents laterally while inside the narrow Office glass elevator shaft
-    if (Math.abs(this.pos.x - 26.8) < 1.0 && Math.abs(this.pos.z - -2.9) < 1.0) return;
+    if (
+      Math.abs(this.pos.x - OFFICE_ELEVATOR_POS.x) < 1.0 &&
+      Math.abs(this.pos.z - OFFICE_ELEVATOR_POS.z) < 1.0
+    ) {
+      return;
+    }
 
     const minDist = this.ridingVehicleId ? 1.08 : 0.95;
     let pushX = 0;
@@ -1169,9 +1361,8 @@ export class AgentActor {
 
     if (!this.mesh.group.visible) return;
 
-    // Watchdog: offline agents must never roam outside or stall with empty waypoints
-    // (sleeping bots intentionally stay alive in the city per syncState unless status === 'offline')
-    const isSleepingStatus = this.lastStatus === 'offline';
+    // Watchdog: offline agents and naturally-sleeping nighttime agents must never roam outside or stall
+    const isSleepingStatus = this.shouldSleepNaturally(this.lastStatus, this.lastPhase, this.isWorking);
     if (isSleepingStatus) {
       if (this.mode !== 'going_to_sleep' && this.mode !== 'sleeping_inside') {
         this.mode = 'going_to_sleep';
@@ -1261,9 +1452,26 @@ export class AgentActor {
       this.venueStaySec -= dt;
       if (this.venueStaySec <= 0) {
         const leavingOfficeLounge = this.activeVenue === 'office_lounge';
+        this.activeNightOuting = false;
         this.releaseBistroSeat();
         this.activeSpot = null;
-        if (leavingOfficeLounge) {
+        if (this.shouldSleepNaturally(this.lastStatus, this.lastPhase, this.isWorking)) {
+          this.mode = 'going_to_sleep';
+          this.interruptedActivity = null;
+          this.returningToVenue = false;
+          this.refreshPlate('HEADING HOME · SLEEP');
+          this.showBubble('Heading home');
+          this.planConnectedTrip(
+            {
+              finalTarget: { x: this.slot.porchPos.x, y: 0, z: this.slot.porchPos.z },
+              parkZone: 'home',
+              keepVehicleOwner: false,
+              onArriveMode: 'sleeping_inside',
+              onArriveFacing: this.slot.facingAngle,
+            },
+            true,
+          );
+        } else if (leavingOfficeLounge) {
           this.mode = 'commuting_home';
           this.idleSec = 0;
           this.refreshPlate(undefined);
@@ -1388,12 +1596,38 @@ export class AgentActor {
             this.pos.set(slide.x, slide.y, slide.z);
             this.stuckSec += dt * 0.65;
           }
-          // Watchdog: if still blocked against a building wall/corner for >1.6s, advance past the blocked waypoint
-          if (this.stuckSec > 1.6) {
+          // Watchdog: if still blocked against a building wall/corner for >1.0s, re-route cleanly around the obstacle!
+          if (this.stuckSec > 1.0) {
             this.stuckSec = 0;
-            this.waypoints.shift();
-            if (this.waypoints.length === 0 && this.mode === 'roaming') {
-              this.roamPauseSec = 0.5;
+            const finalGoal = this.waypoints[this.waypoints.length - 1];
+            if (this.waypoints.length > 1) {
+              this.waypoints.shift();
+            } else if (finalGoal) {
+              // Step slightly away from the wall and re-compute a solid-aware route to finalGoal
+              const nudge = clampOutOfSolids({
+                x: prevX - (dx / dist) * 0.45,
+                y: safe.y,
+                z: prevZ - (dz / dist) * 0.45,
+              });
+              this.pos.set(nudge.x, nudge.y, nudge.z);
+              const rerouted = buildRoadRoute(
+                { x: this.pos.x, y: this.pos.y, z: this.pos.z },
+                { x: finalGoal.x, y: finalGoal.y, z: finalGoal.z },
+                this.boulevardLaneFor({ x: finalGoal.x, y: finalGoal.y, z: finalGoal.z }),
+              );
+              if (rerouted.length > 1) {
+                this.waypoints = rerouted.map((p) => new THREE.Vector3(p.x, p.y, p.z));
+              } else {
+                // Fallback: complete stage arrival or pick a fresh roam spot instead of freezing forever
+                this.waypoints = [];
+                if (this.pendingPostPark) {
+                  const stage = this.pendingPostPark;
+                  this.pendingPostPark = null;
+                  this.completeStageArrival(stage);
+                } else if (this.mode === 'roaming') {
+                  this.roamPauseSec = 0.4;
+                }
+              }
             }
           }
         } else {
@@ -1479,7 +1713,17 @@ export class AgentActor {
       return;
     }
 
-    const safePos = clampOutOfSolids(saved.pos);
+    const isIndoorMode =
+      saved.mode === 'sleeping_inside' ||
+      saved.mode === 'at_home_inside' ||
+      saved.mode === 'working_office' ||
+      saved.mode === 'office_standby';
+    const rawClamped = clampOutOfSolids(saved.pos, { allowOffice: isIndoorMode });
+    // Self-healing hydration: if a previously persisted outdoor position was trapped inside a wall, snap cleanly to porch
+    const safePos =
+      !isIndoorMode && isInSolidObstacle(saved.pos)
+        ? { x: this.slot.porchPos.x, y: 0, z: this.slot.porchPos.z }
+        : rawClamped;
     this.pos.set(safePos.x, safePos.y, safePos.z);
     this.mesh.group.position.copy(this.pos);
     if (Number.isFinite(saved.rotationY)) {

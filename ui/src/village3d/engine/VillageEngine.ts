@@ -16,6 +16,8 @@ import {
   OFFICE_ELEVATOR_POS,
   OFFICE_FLOOR_HEIGHT,
   OFFICE_FLOORS,
+  setDynamicHomeObstacles,
+  type WorldObstacleBox,
 } from '../world/LayoutPlanner';
 import { createTerrain, type TerrainRig } from '../world/TerrainBuilder';
 import { createCentralOffice, type OfficeRig } from '../world/OfficeBuilder';
@@ -37,6 +39,7 @@ import { ResidentsProp } from './ResidentsProp';
 import { BillboardProp } from '../props/BillboardProp';
 import { BISTRO_SEATS, BOT_COLONY_POS, CommunityProp, MINION_TOWNSHIP_POS } from '../props/CommunityProp';
 import { CyberCityLandmarksProp } from '../props/CyberCityLandmarksProp';
+import { SoulVenuesProp } from '../props/SoulVenuesProp';
 import {
   MemoryLibraryAndPostOfficeProp,
   POST_OFFICE_POS,
@@ -93,6 +96,7 @@ export interface VillageEngineCallbacks {
   onDoubleClick: (hit: RaycastHit) => void;
   onHover: (hit: RaycastHit | null, screenX: number, screenY: number) => void;
   onFollowChange?: (agentId: string | null) => void;
+  onResidentFollowChange?: (residentId: string | null) => void;
   onMinimapUpdate?: (state: MinimapState) => void;
 }
 
@@ -180,6 +184,7 @@ export class VillageEngine {
   private lastMinimapTs = 0;
 
   private seatByAgent = new Map<string, number>();
+  private venueSpotByAgent = new Map<string, { venue: string; idx: number }>();
   private seatRegistry: BistroSeatRegistry = {
     claimSeat: (agentId: string, preferredIndex?: number): number => {
       const taken = new Set<number>();
@@ -207,6 +212,34 @@ export class VillageEngine {
     },
     releaseSeat: (agentId: string) => {
       this.seatByAgent.delete(agentId);
+    },
+    claimVenueSpot: (agentId: string, venue: string, count: number, preferredIndex?: number): number => {
+      const safeCount = Math.max(1, count);
+      const taken = new Set<number>();
+      for (const [aid, entry] of this.venueSpotByAgent.entries()) {
+        if (aid !== agentId && entry.venue === venue) taken.add(entry.idx);
+      }
+      if (
+        preferredIndex !== undefined &&
+        preferredIndex >= 0 &&
+        preferredIndex < safeCount &&
+        !taken.has(preferredIndex)
+      ) {
+        this.venueSpotByAgent.set(agentId, { venue, idx: preferredIndex });
+        return preferredIndex;
+      }
+      for (let i = 0; i < safeCount; i++) {
+        if (!taken.has(i)) {
+          this.venueSpotByAgent.set(agentId, { venue, idx: i });
+          return i;
+        }
+      }
+      const fallback = preferredIndex !== undefined && preferredIndex >= 0 ? preferredIndex % safeCount : 0;
+      this.venueSpotByAgent.set(agentId, { venue, idx: fallback });
+      return fallback;
+    },
+    releaseVenueSpot: (agentId: string) => {
+      this.venueSpotByAgent.delete(agentId);
     },
   };
   private persistedAgentCache: Record<string, AgentStorySnapshot> = {};
@@ -260,6 +293,7 @@ export class VillageEngine {
   private autoTourIdx = 0;
   private autoTourTimer = 0;
   private followingAgentId: string | null = null;
+  private followingResidentId: string | null = null;
   private readonly followTargetVec = new THREE.Vector3();
   private readonly followDeltaVec = new THREE.Vector3();
   private disposed = false;
@@ -318,7 +352,7 @@ export class VillageEngine {
     this.renderer.setSize(width, height);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = palette.isDarkSky ? 1.32 : 1.06;
+    this.renderer.toneMappingExposure = 1.04 - palette.starOpacity * 0.13;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
@@ -350,15 +384,16 @@ export class VillageEngine {
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 2;
-    this.sunLight.shadow.camera.far = 260;
-    const d = 128;
+    this.sunLight.shadow.camera.far = 360;
+    const d = 165;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
+    this.sunLight.target.position.set(35, 0, 10);
     this.sunLight.shadow.bias = -0.0006;
     this.sunLight.shadow.normalBias = 0.045;
-    this.scene.add(this.hemiLight, this.sunLight);
+    this.scene.add(this.hemiLight, this.sunLight, this.sunLight.target);
 
     // 6. Tactile ground hover ring
     this.hoverRingGeo = new THREE.RingGeometry(0.95, 1.15, 28);
@@ -422,6 +457,7 @@ export class VillageEngine {
     this.propRegistry.register(new BillboardProp());
     this.propRegistry.register(this.communityProp);
     this.propRegistry.register(new CyberCityLandmarksProp());
+    this.propRegistry.register(new SoulVenuesProp());
     this.propRegistry.register(new ZooAndRiverProp());
     this.propRegistry.register(new WeatherProp());
     this.propRegistry.register(new HelperCommuterProp());
@@ -596,11 +632,38 @@ export class VillageEngine {
     this.lastOrbitTs = performance.now();
   }
 
+  private setFollowingResident(residentId: string | null) {
+    if (this.followingResidentId !== residentId) {
+      this.followingResidentId = residentId;
+      this.callbacks.onResidentFollowChange?.(residentId);
+    }
+  }
+
   private setFollowing(agentId: string | null) {
+    if (agentId !== null) this.setFollowingResident(null);
     if (this.followingAgentId !== agentId) {
       this.followingAgentId = agentId;
       this.callbacks.onFollowChange?.(agentId);
     }
+  }
+
+  followResident(residentId: string | null) {
+    if (!residentId) {
+      this.setFollowingResident(null);
+      return;
+    }
+    const p = this.residentsProp.getResidentPosition(residentId);
+    if (!p) {
+      this.setFollowingResident(null);
+      return;
+    }
+    this.setFollowing(null);
+    this.camTransition = null;
+    this.controls.target.set(p.x, p.y + 0.9, p.z);
+    this.camera.position.set(p.x + 5.8, p.y + 5.8, p.z + 7.6);
+    this.controls.update();
+    this.setFollowingResident(residentId);
+    this.lastOrbitTs = performance.now();
   }
 
   followAgent(agentId: string | null) {
@@ -691,11 +754,36 @@ export class VillageEngine {
     this.flyTo(new THREE.Vector3(48.0, 18.0, 82.0), new THREE.Vector3(48.0, 1.2, 62.5));
   }
 
+  focusTechCoffeeLab() {
+    this.flyTo(new THREE.Vector3(-78.0, 9.5, 6.5), new THREE.Vector3(-78.0, 1.2, -5.2));
+  }
+
+  focusZenGarden() {
+    this.flyTo(new THREE.Vector3(124.0, 11.5, 2.5), new THREE.Vector3(124.0, 1.2, -10.4));
+  }
+
+  focusObservatory() {
+    this.flyTo(new THREE.Vector3(145.0, 12.5, 3.0), new THREE.Vector3(145.0, 2.2, -10.8));
+  }
+
+  focusCyberGym() {
+    this.flyTo(new THREE.Vector3(137.0, 9.5, 16.5), new THREE.Vector3(137.0, 1.2, 4.8));
+  }
+
+  focusMusicPlaza() {
+    this.flyTo(new THREE.Vector3(132.0, 13.5, 34.0), new THREE.Vector3(132.0, 1.4, 20.5));
+  }
+
+  focusRiverPier() {
+    this.flyTo(new THREE.Vector3(96.0, 10.5, 23.0), new THREE.Vector3(84.8, 1.0, 14.5));
+  }
+
   setAutoTour(enabled: boolean) {
     this.autoTourEnabled = enabled;
     this.autoTourTimer = 0;
     if (enabled) {
       this.setFollowing(null);
+      this.followingResidentId = null;
       this.stepAutoTour();
     }
   }
@@ -706,13 +794,21 @@ export class VillageEngine {
       () => this.focusOffice(),
       () => this.focusNightMarket(),
       () => this.focusArtisanQuarter(),
+      () => this.focusPostOffice(),
       () => this.focusCentralPark(),
       () => this.focusZoo(),
       () => this.focusMinions(),
       () => this.focusBots(),
+      () => this.focusRiverPier(),
       () => this.focusRiversideBots(),
       () => this.focusFamilyCity(),
+      () => this.focusZenGarden(),
+      () => this.focusObservatory(),
+      () => this.focusCyberGym(),
+      () => this.focusMusicPlaza(),
+      () => this.flyToWorldPoint(171.0, 14.0),
       () => this.focusMemoryLibrary(),
+      () => this.focusTechCoffeeLab(),
       () => this.focusFarmlands(),
     ];
     stops[this.autoTourIdx % stops.length]();
@@ -757,7 +853,7 @@ export class VillageEngine {
     } else if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.color.setHex(p.fog);
     }
-    this.renderer.toneMappingExposure = 1.06 + p.starOpacity * 0.28;
+    this.renderer.toneMappingExposure = 1.06;
     this.hemiLight.color.setHex(p.hemiSky);
     this.hemiLight.groundColor.setHex(p.hemiGround);
     this.hemiLight.intensity = p.hemiIntensity;
@@ -839,6 +935,7 @@ export class VillageEngine {
     }
     this.actors.clear();
     this.seatByAgent.clear();
+    this.venueSpotByAgent.clear();
 
     if (this.workshop) {
       this.homesRoot.remove(this.workshop.group);
@@ -850,6 +947,21 @@ export class VillageEngine {
       snap.agents,
       snap.helpers,
     );
+    // Register dynamic home obstacles so agents & residents never walk through Bot Cottages, Minion Pods, or Scout Houses
+    const homeBoxes: WorldObstacleBox[] = [];
+    for (const slot of agentSlots.values()) {
+      if (slot.kind === 'master' || slot.id === 'soul-agent') continue; // Already in static SOLID_BUILDING_OBSTACLES
+      const halfW = slot.kind === 'minion' ? 0.92 : 1.08;
+      const halfD = slot.kind === 'minion' ? 0.92 : 0.96;
+      homeBoxes.push({
+        id: `home:${slot.id}`,
+        minX: slot.homePos.x - halfW,
+        maxX: slot.homePos.x + halfW,
+        minZ: slot.homePos.z - halfD,
+        maxZ: slot.homePos.z + halfD,
+      });
+    }
+    setDynamicHomeObstacles(homeBoxes);
     this.vehicleManager.pruneUnknownOwners(new Set(snap.agents.map((a) => a.id)));
     const allSlots: BuildingSlot[] = [workshopSlot];
     const plateTheme = ENVIRONMENT_PALETTES[this.currentPhase].isDarkSky ? 'dark' : 'light';
@@ -933,7 +1045,7 @@ export class VillageEngine {
 
   private isHighActivity(now: number): boolean {
     if (this.camTransition !== null) return true;
-    if (this.followingAgentId !== null) return true;
+    if (this.followingAgentId !== null || this.followingResidentId !== null) return true;
     if (this.pressedKeys.size > 0) return true;
     if (now - this.lastOrbitTs < 700) return true;
     if (this.packetTrails.hasActivePackets) return true;
@@ -994,11 +1106,27 @@ export class VillageEngine {
       } else {
         this.setFollowing(null);
       }
+    } else if (this.followingResidentId) {
+      const rp = this.residentsProp.getResidentPosition(this.followingResidentId);
+      if (rp) {
+        this.followTargetVec.set(
+          Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, rp.x)),
+          Math.max(0.2, Math.min(12.0, rp.y + 0.9)),
+          Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, rp.z)),
+        );
+        const alpha = 1 - Math.exp(-dt * 6.0);
+        this.followDeltaVec.subVectors(this.followTargetVec, this.controls.target).multiplyScalar(alpha);
+        this.controls.target.add(this.followDeltaVec);
+        this.camera.position.add(this.followDeltaVec);
+      } else {
+        this.setFollowingResident(null);
+      }
     }
 
     if (this.pressedKeys.size > 0) {
       this.camTransition = null;
       this.setFollowing(null);
+      this.setFollowingResident(null);
       this.camera.getWorldDirection(this.keyPanForward);
       this.keyPanForward.y = 0;
       if (this.keyPanForward.lengthSq() > 1e-4) this.keyPanForward.normalize();
@@ -1149,10 +1277,10 @@ export class VillageEngine {
       ) {
         liftRiders.push(actor);
       }
-      if (!minionGateOpen && Math.hypot(p.x - MINION_GATE_X, p.z - 10.0) < 2.6) {
+      if (!minionGateOpen && Math.hypot(p.x - MINION_GATE_X, p.z - 23.2) < 2.8) {
         minionGateOpen = true;
       }
-      if (!botGateOpen && Math.hypot(p.x - BOT_GATE_X, p.z - 10.0) < 2.6) {
+      if (!botGateOpen && Math.hypot(p.x - BOT_GATE_X, p.z - 21.5) < 2.8) {
         botGateOpen = true;
       }
     }
@@ -1257,6 +1385,18 @@ export class VillageEngine {
       }
       return;
     }
+    if (hit.type === 'resident') {
+      const rp = this.residentsProp.getResidentPosition(hit.id);
+      if (rp) {
+        this.hoverRing.position.set(rp.x, rp.y + 0.09, rp.z);
+        this.hoverRingBaseScale = 0.85;
+        this.hoverRing.scale.set(0.85, 0.85, 1);
+        this.hoverRing.visible = true;
+      } else {
+        this.hoverRing.visible = false;
+      }
+      return;
+    }
     if (hit.type === 'helper' && this.workshop) {
       this.hoverRing.position.set(
         this.workshop.group.position.x,
@@ -1285,6 +1425,7 @@ export class VillageEngine {
       this.propsRoot,
     ];
     const hits = this.raycaster.intersectObjects(targets, true);
+    let fallbackHit: RaycastHit | null = null;
     for (const h of hits) {
       // Skip invisible meshes (e.g. sleeping_inside / at_home_inside agents hidden inside homes)
       let visCheck: THREE.Object3D | null = h.object;
@@ -1301,27 +1442,35 @@ export class VillageEngine {
       while (obj) {
         if (obj.userData?.hit) {
           const hit = obj.userData.hit as RaycastHit;
-          if (hit.type === 'office') {
-            const counts = [0, 0, 0, 0];
-            for (const actor of this.actors.values()) {
-              if (!actor.mesh.group.visible) continue;
-              const p = actor.currentPosition;
-              if (isInsideOffice(p)) {
-                const fl = Math.max(0, Math.min(3, Math.round((p.y - 0.28) / OFFICE_FLOOR_HEIGHT)));
-                counts[fl]++;
-              }
-            }
-            return {
-              ...hit,
-              subtitle: `G:${counts[0]} Minions · 1F:${counts[1]} Bots · 2F:${counts[2]} Café/Play · 3F:${counts[3]} Master`,
-            };
+          // Prioritize character clicks (agents & human residents) even when inside glass buildings
+          if (hit.type === 'agent' || hit.type === 'resident') {
+            return hit;
           }
-          return hit;
+          if (!fallbackHit) {
+            if (hit.type === 'office') {
+              const counts = [0, 0, 0, 0];
+              for (const actor of this.actors.values()) {
+                if (!actor.mesh.group.visible) continue;
+                const p = actor.currentPosition;
+                if (isInsideOffice(p)) {
+                  const fl = Math.max(0, Math.min(3, Math.round((p.y - 0.28) / OFFICE_FLOOR_HEIGHT)));
+                  counts[fl]++;
+                }
+              }
+              fallbackHit = {
+                ...hit,
+                subtitle: `G:${counts[0]} Minions · 1F:${counts[1]} Bots · 2F:${counts[2]} Café/Play · 3F:${counts[3]} Master`,
+              };
+            } else {
+              fallbackHit = hit;
+            }
+          }
+          break;
         }
         obj = obj.parent;
       }
     }
-    return null;
+    return fallbackHit;
   }
 
   private onPointerDown = (ev: PointerEvent) => {

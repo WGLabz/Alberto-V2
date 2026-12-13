@@ -39,6 +39,7 @@ import type { MinimapState, VillageEngine } from './engine/VillageEngine';
 const VISIBILITY_STORAGE_KEY = 'alberto_village_3d_visible_v1';
 const DRAMATIC_SEASONS_KEY = 'alberto_village_dramatic_seasons_v1';
 const MINIMAP_STORAGE_KEY = 'alberto_village_minimap_visible_v1';
+const SKY_MODE_STORAGE_KEY = 'alberto_village_sky_mode_v1';
 const SKY_MODE_CYCLE: SkyMode[] = ['auto', 'day', 'dusk', 'night', 'dawn', 'realtime'];
 const SOUL_MODE_CYCLE: SoulDirectorMode[] = ['live', 'events_only', 'off'];
 const WEATHER_MODE_CYCLE: WeatherMode[] = ['auto', 'clear', 'rain', 'snow'];
@@ -80,19 +81,21 @@ const villageWs = useVillageWs();
 const canvasHost = ref<HTMLElement | null>(null);
 const show3D = ref<boolean>(localStorage.getItem(VISIBILITY_STORAGE_KEY) !== 'false');
 const paused = ref(false);
-const skyMode = ref<SkyMode>('auto');
+const savedSky = localStorage.getItem(SKY_MODE_STORAGE_KEY) as SkyMode | null;
+const skyMode = ref<SkyMode>(savedSky && SKY_MODE_CYCLE.includes(savedSky) ? savedSky : 'auto');
 const weatherMode = ref<WeatherMode>('auto');
 const autoTour = ref(false);
 const dramaticSeasons = ref<boolean>(localStorage.getItem(DRAMATIC_SEASONS_KEY) === 'true');
 const soulMode = ref<SoulDirectorMode>('live');
 const cityClock = ref<CityClockState>(
-  resolveCityClock('auto', new Date(), { dramaticSeasons: dramaticSeasons.value }),
+  resolveCityClock(skyMode.value, new Date(), { dramaticSeasons: dramaticSeasons.value }),
 );
 let hudClockTimer: ReturnType<typeof setInterval> | null = null;
 const webglError = ref<string | null>(null);
 const loading3D = ref(false);
 const hoverTooltip = ref<{ hit: RaycastHit; x: number; y: number } | null>(null);
 const followingAgentId = ref<string | null>(null);
+const followingResidentId = ref<string | null>(null);
 const lastClickedAgentId = ref<string | null>(null);
 const soundEnabled = ref(false);
 const minimap = ref<MinimapState | null>(null);
@@ -217,6 +220,7 @@ function toggleAutoTour() {
 function cycleSkyMode() {
   const idx = SKY_MODE_CYCLE.indexOf(skyMode.value);
   skyMode.value = SKY_MODE_CYCLE[(idx + 1) % SKY_MODE_CYCLE.length];
+  localStorage.setItem(SKY_MODE_STORAGE_KEY, skyMode.value);
   cityClock.value = resolveCityClock(skyMode.value, new Date(), {
     dramaticSeasons: dramaticSeasons.value,
   });
@@ -258,10 +262,12 @@ function handleHitSelect(hit: RaycastHit) {
     const found = props.agents.find((a) => a.id === hit.id);
     if (found) {
       lastClickedAgentId.value = found.id;
+      toggleFollowAgent(found.id);
       emit('select', found);
     }
   } else if (hit.type === 'resident') {
-    emit('select-resident', hit.id);
+    // Follow human resident smoothly in 3D — never open a side drawer on character click
+    followResident(hit.id);
   } else if (hit.type === 'helper') {
     void router.push('/helpers');
   } else if (hit.type === 'office') {
@@ -290,6 +296,12 @@ function handleHitSelect(hit: RaycastHit) {
     else if (hit.id === 'minion-tech-park') engine?.flyToWorldPoint(-54.0, 31.0);
     else if (hit.id === 'harbor-heights') engine?.flyToWorldPoint(98.0, -9.5);
     else if (hit.id === 'river-farmlands') engine?.focusFarmlands();
+    else if (hit.id === 'tech-coffee-lab') engine?.focusTechCoffeeLab();
+    else if (hit.id === 'zen-garden') engine?.focusZenGarden();
+    else if (hit.id === 'rooftop-observatory') engine?.focusObservatory();
+    else if (hit.id === 'cyber-gym') engine?.focusCyberGym();
+    else if (hit.id === 'music-plaza') engine?.focusMusicPlaza();
+    else if (hit.id === 'river-pier') engine?.focusRiverPier();
   } else if (hit.id === 'minion-township') {
     engine?.focusMinions();
   } else if (hit.id === 'bot-colony') {
@@ -360,6 +372,9 @@ async function mountEngine() {
       },
       onFollowChange: (id) => {
         followingAgentId.value = id;
+      },
+      onResidentFollowChange: (id) => {
+        followingResidentId.value = id;
       },
       onMinimapUpdate: (state) => {
         minimap.value = state;
@@ -474,6 +489,53 @@ function focusRiversideBots() {
   autoTour.value = false;
   engine?.focusRiversideBots();
 }
+
+function focusTechCoffeeLab() {
+  autoTour.value = false;
+  engine?.focusTechCoffeeLab();
+}
+
+function focusZenGarden() {
+  autoTour.value = false;
+  engine?.focusZenGarden();
+}
+
+function focusObservatory() {
+  autoTour.value = false;
+  engine?.focusObservatory();
+}
+
+function focusCyberGym() {
+  autoTour.value = false;
+  engine?.focusCyberGym();
+}
+
+function focusMusicPlaza() {
+  autoTour.value = false;
+  engine?.focusMusicPlaza();
+}
+
+function focusRiverPier() {
+  autoTour.value = false;
+  engine?.focusRiverPier();
+}
+
+function followResident(residentId: string) {
+  autoTour.value = false;
+  if (followingResidentId.value === residentId) {
+    engine?.followResident(null);
+    followingResidentId.value = null;
+  } else {
+    engine?.followResident(residentId);
+    followingResidentId.value = residentId;
+  }
+}
+
+const activeFollowResident = computed(() =>
+  followingResidentId.value
+    ? props.residents.find((r) => r.id === followingResidentId.value) ?? null
+    : null,
+);
 
 function focusMaster() {
   engine?.focusMaster();
@@ -614,9 +676,10 @@ const embedHide = embedHiddenParts().join(' ');
       <strong>{{ hoverTooltip.hit.label }}</strong>
       <span v-if="hoverTooltip.hit.subtitle" class="muted mono">{{ hoverTooltip.hit.subtitle }}</span>
       <span v-if="hoverTooltip.hit.type === 'agent'" class="tip-hint">Click to follow · Double-click to chat</span>
+      <span v-else-if="hoverTooltip.hit.type === 'resident'" class="tip-hint">Click to follow in 3D</span>
     </div>
 
-    <!-- Top-Left Compact Clock & Season Badge -->
+    <!-- Top-Left Compact Clock, Phase & Season Badge -->
     <div class="hud-badge mono" aria-hidden="true">
       <span class="hud-radar" :class="{ paused: !show3D || paused }" />
       <span
@@ -624,6 +687,8 @@ const embedHide = embedHiddenParts().join(' ');
         :title="`10-min seasonal cycle: ${cityClock.daylightMinutes}m day / ${cityClock.nightMinutes}m night`"
       >
         <strong>{{ cityClock.formattedTime }}</strong>
+        <span class="hud-dot-sep">·</span>
+        <span>{{ cityClock.phase.charAt(0).toUpperCase() + cityClock.phase.slice(1) }}</span>
         <span class="hud-dot-sep">·</span>
         <span>{{ cityClock.season.charAt(0).toUpperCase() + cityClock.season.slice(1) }}</span>
       </span>
@@ -816,6 +881,12 @@ const embedHide = embedHiddenParts().join(' ');
             <button type="button" class="hud-btn" title="Artisan Quarter · Helpers & MCP Hub" @click="focusArtisanQuarter">Toolworks</button>
             <button type="button" class="hud-btn" title="Tool Shed Workshop" @click="focusToolShed">Tool Shed</button>
             <button type="button" class="hud-btn" @click="focusRiversideBots">Riverside</button>
+            <button type="button" class="hud-btn" @click="focusTechCoffeeLab">Coffee Lab</button>
+            <button type="button" class="hud-btn" @click="focusZenGarden">Zen Garden</button>
+            <button type="button" class="hud-btn" @click="focusObservatory">Observatory</button>
+            <button type="button" class="hud-btn" @click="focusCyberGym">Neon Dojo</button>
+            <button type="button" class="hud-btn" @click="focusMusicPlaza">Neon Stage</button>
+            <button type="button" class="hud-btn" @click="focusRiverPier">River Pier</button>
           </div>
           <template v-if="residents.length > 0">
             <div class="zones-section-label">Family</div>
@@ -825,8 +896,8 @@ const embedHide = embedHiddenParts().join(' ');
                 :key="r.id"
                 type="button"
                 class="hud-btn resident-chip"
-                :title="`${r.display_name} (${r.relationship_label || r.role})`"
-                @click="emit('select-resident', r.id)"
+                :title="`Follow ${r.display_name} (${r.relationship_label || r.role})`"
+                @click="followResident(r.id)"
               >
                 <span class="resident-dot" :style="{ background: r.avatar_color || '#38bdf8' }" />
                 <span>{{ r.display_name }}</span>
@@ -846,7 +917,16 @@ const embedHide = embedHiddenParts().join(' ');
         <span>{{ autoTour ? 'Tour On' : 'Tour' }}</span>
       </button>
       <button
-        v-if="activeFollowAgent && activeFollowAgent.id !== 'master'"
+        v-if="activeFollowResident"
+        type="button"
+        class="hud-btn primary"
+        title="Stop following resident"
+        @click="followResident(activeFollowResident.id)"
+      >
+        <span>Following {{ activeFollowResident.display_name }} ×</span>
+      </button>
+      <button
+        v-else-if="activeFollowAgent && activeFollowAgent.id !== 'master'"
         type="button"
         class="hud-btn"
         :class="{ primary: followingAgentId === activeFollowAgent.id }"
@@ -898,7 +978,9 @@ const embedHide = embedHiddenParts().join(' ');
         <line :x1="mapX(-106)" :y1="mapZ(0)" :x2="mapX(232)" :y2="mapZ(0)" class="mm-road" stroke-width="2.6" />
         <line :x1="mapX(98.0)" :y1="mapZ(-5.0)" :x2="mapX(98.0)" :y2="mapZ(40.0)" class="mm-road" stroke-width="1.4" />
         <line :x1="mapX(-38)" :y1="mapZ(-8.2)" :x2="mapX(64)" :y2="mapZ(-8.2)" class="mm-road" stroke-width="1.6" />
-        <line :x1="mapX(-60)" :y1="mapZ(8.6)" :x2="mapX(108)" :y2="mapZ(8.6)" class="mm-road" stroke-width="1.6" />
+        <line :x1="mapX(-60)" :y1="mapZ(8.6)" :x2="mapX(148)" :y2="mapZ(8.6)" class="mm-road" stroke-width="1.6" />
+        <line :x1="mapX(112)" :y1="mapZ(-4.2)" :x2="mapX(158)" :y2="mapZ(-4.2)" class="mm-road" stroke-width="1.3" />
+        <line :x1="mapX(146)" :y1="mapZ(0)" :x2="mapX(146)" :y2="mapZ(8.6)" class="mm-road" stroke-width="1.3" />
         <line :x1="mapX(-14.2)" :y1="mapZ(-8.2)" :x2="mapX(-14.2)" :y2="mapZ(8.6)" class="mm-road" stroke-width="1.4" />
         <line :x1="mapX(13.2)" :y1="mapZ(-8.2)" :x2="mapX(13.2)" :y2="mapZ(8.6)" class="mm-road" stroke-width="1.4" />
         <line :x1="mapX(56.0)" :y1="mapZ(-8.2)" :x2="mapX(56.0)" :y2="mapZ(24.0)" class="mm-road" stroke-width="1.4" />
@@ -918,6 +1000,13 @@ const embedHide = embedHiddenParts().join(' ');
         <rect :x="mapX(-88.0)" :y="mapZ(2.2)" :width="mapX(-68.0) - mapX(-88.0)" :height="mapZ(13.8) - mapZ(2.2)" fill="rgba(168, 85, 247, 0.35)" stroke="#A855F7" stroke-width="0.7" rx="1.5" />
         <rect :x="mapX(-30.2)" :y="mapZ(2.7)" :width="mapX(-24.8) - mapX(-30.2)" :height="mapZ(6.8) - mapZ(2.7)" fill="rgba(56, 189, 248, 0.35)" stroke="#38BDF8" stroke-width="0.7" rx="1" />
         <rect :x="mapX(102.0)" :y="mapZ(1.9)" :width="mapX(128.0) - mapX(102.0)" :height="mapZ(7.4) - mapZ(1.9)" fill="rgba(245, 158, 11, 0.35)" stroke="#F59E0B" stroke-width="0.7" rx="1.5" />
+        <!-- Option A Outer-District Venues -->
+        <rect :x="mapX(-81.0)" :y="mapZ(-7.2)" :width="mapX(-75.0) - mapX(-81.0)" :height="mapZ(-3.2) - mapZ(-7.2)" fill="rgba(245, 158, 11, 0.32)" stroke="#F59E0B" stroke-width="0.6" rx="1" />
+        <rect :x="mapX(119.0)" :y="mapZ(-14.0)" :width="mapX(129.0) - mapX(119.0)" :height="mapZ(-6.8) - mapZ(-14.0)" fill="rgba(52, 211, 153, 0.32)" stroke="#34D399" stroke-width="0.6" rx="1" />
+        <rect :x="mapX(141.2)" :y="mapZ(-13.8)" :width="mapX(148.8) - mapX(141.2)" :height="mapZ(-7.8) - mapZ(-13.8)" fill="rgba(56, 189, 248, 0.32)" stroke="#38BDF8" stroke-width="0.6" rx="1" />
+        <rect :x="mapX(133.8)" :y="mapZ(3.0)" :width="mapX(140.2) - mapX(133.8)" :height="mapZ(6.6) - mapZ(3.0)" fill="rgba(34, 211, 238, 0.32)" stroke="#22D3EE" stroke-width="0.6" rx="1" />
+        <rect :x="mapX(126.5)" :y="mapZ(16.5)" :width="mapX(137.5) - mapX(126.5)" :height="mapZ(24.5) - mapZ(16.5)" fill="rgba(236, 72, 153, 0.32)" stroke="#EC4899" stroke-width="0.6" rx="1" />
+        <rect :x="mapX(82.2)" :y="mapZ(11.5)" :width="mapX(87.4) - mapX(82.2)" :height="mapZ(17.5) - mapZ(11.5)" fill="rgba(56, 189, 248, 0.32)" stroke="#38BDF8" stroke-width="0.6" rx="1" />
         <text :x="mapX(171.0)" :y="mapZ(7.2)" font-size="4.4" fill="#99F6E4" text-anchor="middle" font-family="monospace">SCOUT</text>
         <text :x="mapX(-78.0)" :y="mapZ(10.0)" font-size="4.6" fill="#E9D5FF" text-anchor="middle" font-family="monospace">LIB</text>
         <text :x="mapX(115.0)" :y="mapZ(6.2)" font-size="4.6" fill="#FDE68A" text-anchor="middle" font-family="monospace">HOME</text>

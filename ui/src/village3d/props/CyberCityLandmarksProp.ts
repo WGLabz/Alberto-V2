@@ -12,7 +12,7 @@ import type {
 
 export const HUB_SPIRE_POS = { x: 4.6, y: 0, z: -12.0 } as const;
 export const MEMORY_VAULT_POS = { x: -10.5, y: 0, z: -11.8 } as const;
-export const APPROVALS_BEACON_POS = { x: 19.8, y: 0, z: -2.8 } as const;
+export const APPROVALS_BEACON_POS = { x: 19.8, y: 0, z: -3.4 } as const;
 export const CYBER_ARCADE_POS = { x: -2.0, y: 0, z: 14.5 } as const;
 export const ARCADE_SPOTS: ReadonlyArray<VenueSpot> = [
   { x: -3.5, y: 0.02, z: 12.25, facingAngle: 0, sit: false, indoor: false },

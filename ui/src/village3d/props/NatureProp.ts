@@ -236,6 +236,13 @@ export class NatureProp implements VillageProp {
       if (z < -21.5 && z > -39.5 && x > -64 && x < 112) return true; // Tall Uptown Cyber Skyline
       if (x > 152.0 && x < 192.0 && z > 1.7 && z < 64.0) return true; // Scout Town (East Gate District)
       if (x > 158.0 && x < 184.0 && z > -11.5 && z < -1.5) return true; // Town Planning Office & soul-agent home
+      // Option A Outer-District Souls Director Venues & New Road Corridors
+      if (x > -83.0 && x < -73.0 && z > -9.0 && z < -1.5) return true; // Roastery & Hackerspace Cafe
+      if (x > 110.0 && x < 160.0 && z > -15.5 && z < -2.0) return true; // NE Parkland Drive, Zen Garden & Sky Observatory
+      if (x > 132.0 && x < 149.0 && z > 1.5 && z < 10.5) return true; // Neon Fitness & East Leisure Cross St
+      if (x > 124.5 && x < 140.0 && z > 9.0 && z < 26.5) return true; // Neon Amphitheater & Festival Promenade
+      if (x > 80.5 && x < 89.0 && z > 9.0 && z < 19.5) return true; // Riverside Boardwalk & Fishing Pier
+      if (Math.abs(z - 8.6) < 2.6 && x > 80.0 && x < 150.0) return true; // Extended South Park Lane East
 
       if (z > -10 && z < 10 && (Math.abs(x + 14.2) < 2.4 || Math.abs(x - 13.2) < 2.4 || Math.abs(x - 56.0) < 2.8)) return true; // Cross streets
       if (Math.abs(x + 20.0) < 2.8 && z > 7.5 && z < 26.0) return true; // Minion Valley Expressway
@@ -626,7 +633,7 @@ export class NatureProp implements VillageProp {
 
     // 4. Plaza Crystal Fountain (West HQ shoulder — clean clearance from West Perimeter Walkway at x = -3.8)
     const fountain = new THREE.Group();
-    fountain.position.set(-5.6, 0, -3.4);
+    fountain.position.set(-6.1, 0, -4.1);
 
     const basinGeo = new THREE.CylinderGeometry(1.05, 1.2, 0.35, 12);
     const basinMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
@@ -784,7 +791,7 @@ export class NatureProp implements VillageProp {
 
     // 6. Cozy Dev Coffee Cart on Boulevard South-East corner (clear of Pool path & Workshop)
     const cart = new THREE.Group();
-    cart.position.set(3.45, 0, 2.35);
+    cart.position.set(2.85, 0, 3.30);
     cart.rotation.y = Math.PI - 0.3;
 
     const cartBodyGeo = new THREE.BoxGeometry(1.15, 0.72, 0.65);
@@ -836,10 +843,10 @@ export class NatureProp implements VillageProp {
     const bBackGeo = new THREE.BoxGeometry(1.15, 0.28, 0.06);
     const bLegGeo = new THREE.BoxGeometry(0.08, 0.28, 0.3);
     const benchSpecs: Array<[number, number, number]> = [
-      [0.8, 3.3, Math.PI],        // Central South Park Lawn facing Boulevard
-      [21.2, 3.18, 0],            // East Lakeside Pool Viewing Bench facing Pool
-      [-17.8, 4.1, -Math.PI / 2], // West Playground Bench facing Play Area
-      [-5.6, -1.95, Math.PI],     // Plaza Fountain Bench facing Fountain
+      [0.8, 3.3, Math.PI],         // Central South Park Lawn facing Boulevard
+      [23.6, 4.4, -Math.PI / 2],   // East Lakeside Pool side bench (clear of Pool Access Road & Apron)
+      [-16.9, 5.4, -Math.PI / 2],  // West Playground bench (clear of Playground border & parking)
+      [-6.1, -2.68, Math.PI],      // Plaza Fountain bench on outer edge of North Footpath facing Fountain
     ];
     for (const [bx, bz, rot] of benchSpecs) {
       const b = new THREE.Group();
@@ -931,7 +938,7 @@ export class NatureProp implements VillageProp {
     const sHeadGeo = new THREE.BoxGeometry(0.22, 0.22, 0.24);
     const sheepPlots: Array<[number, number, number]> = [
       [-15.8, 6.4, 0.0],
-      [20.2, 6.4, 2.1],
+      [25.4, 5.8, 2.1],
     ];
     for (const [sx, sz, ph] of sheepPlots) {
       const sg = new THREE.Group();

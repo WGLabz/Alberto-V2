@@ -91,6 +91,7 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
     }
   };
   addSegmentedCurb(BOULEVARD_Z - 1.62, [
+    [-80.2, -75.8], // Far-West Roastery & Hackerspace walkway
     [-56.3, -51.7], // Artisan Quarter connector
     [-15.5, -12.9], // West Cross St
     [-4.5, -3.1],   // West Promenade
@@ -100,6 +101,8 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
     [54.7, 57.3],   // Far East Cross St
     [72.0, 84.0],   // East River Bridge
     [96.7, 99.3],   // East-Bank Ave
+    [110.7, 113.3], // NE Parkland West Spur
+    [156.7, 159.3], // NE Parkland East Spur
   ]);
   addSegmentedCurb(BOULEVARD_Z + 1.62, [
     [-80.2, -75.8], // Grand Memory Library walkway
@@ -111,9 +114,58 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
     [54.7, 57.3],   // Far East Cross St
     [72.0, 84.0],   // East River Bridge
     [96.7, 99.3],   // East-Bank Ave
+    [135.5, 138.5], // Neon Fitness & Dojo walkway
+    [144.7, 147.3], // East Leisure Cross St
     [169.6, 172.4], // Scout Town Gate Road
   ]);
   disposables.push(curbGeo, curbMat);
+
+  // Dedicated Twin Stone Footpaths along North (z = -2.12) & South (z = +2.12) sides of Main Boulevard
+  // Cleanly separated from asphalt road lanes; broken only at cross streets, driveways, and the East River Bridge.
+  const footpathGeo = new THREE.BoxGeometry(1, 0.064, 0.84);
+  const addSegmentedFootpath = (zPos: number, gaps: Array<[number, number]>) => {
+    const startX = -94;
+    const endX = 192;
+    let cursor = startX;
+    for (const [gStart, gEnd] of gaps) {
+      if (gStart > cursor + 0.1) {
+        const len = gStart - cursor;
+        const seg = new THREE.Mesh(footpathGeo, walkMat);
+        seg.scale.x = len;
+        seg.position.set(cursor + len * 0.5, 0.012, zPos);
+        group.add(seg);
+      }
+      cursor = Math.max(cursor, gEnd);
+    }
+    if (endX > cursor + 0.1) {
+      const len = endX - cursor;
+      const seg = new THREE.Mesh(footpathGeo, walkMat);
+      seg.scale.x = len;
+      seg.position.set(cursor + len * 0.5, 0.012, zPos);
+      group.add(seg);
+    }
+  };
+  addSegmentedFootpath(BOULEVARD_Z - 2.12, [
+    [-56.3, -51.7], // Artisan Quarter connector
+    [-15.5, -12.9], // West Cross St
+    [11.9, 14.5],   // East Cross St
+    [23.1, 25.9],   // Office Campus Drive
+    [54.7, 57.3],   // Far East Cross St
+    [71.5, 84.5],   // East River Bridge
+    [96.7, 99.3],   // East-Bank Ave
+    [110.7, 113.3], // NE Parkland West Spur
+    [156.7, 159.3], // NE Parkland East Spur
+  ]);
+  addSegmentedFootpath(BOULEVARD_Z + 2.12, [
+    [-15.5, -12.9], // West Cross St
+    [11.9, 14.5],   // East Cross St
+    [54.7, 57.3],   // Far East Cross St
+    [71.5, 84.5],   // East River Bridge
+    [96.7, 99.3],   // East-Bank Ave
+    [144.7, 147.3], // East Leisure Cross St
+    [169.6, 172.4], // Scout Town Gate Road
+  ]);
+  disposables.push(footpathGeo);
 
   // Multi-Road City Grid: strict Y-elevation layering eliminates all road/walkway Z-fighting
   // Layer 4 (top 0.060): East-West Avenues (Main Blvd, Uptown Ave, South Park Lane)
@@ -134,13 +186,69 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   const southLaneGeo = new THREE.BoxGeometry(132.0, 0.072, 2.1);
   const southLane = new THREE.Mesh(southLaneGeo, roadMat);
   southLane.position.set(5.5, 0.024, SOUTH_PARK_LANE_Z);
-  const southLaneEastGeo = new THREE.BoxGeometry(27.0, 0.072, 2.1);
+  // Extended South Park Lane East (x = 81.5 .. 148.0) serving Riverside Pier, Homevale, Neon Fitness & Neon Amphitheater
+  const southLaneEastGeo = new THREE.BoxGeometry(66.5, 0.072, 2.1);
   const southLaneEast = new THREE.Mesh(southLaneEastGeo, roadMat);
-  southLaneEast.position.set(95.0, 0.024, SOUTH_PARK_LANE_Z);
-  // East-Bank Satellite Avenue (x = 98: Harbor Heights <-> Main Blvd <-> South Park Lane <-> Riverside Bot Town <-> Farmlands)
+  southLaneEast.position.set(114.75, 0.024, SOUTH_PARK_LANE_Z);
+  // East-Bank Satellite Avenue (x = 98: raised slightly to 0.036 to stay cleanly above Riverside Bot Town pad)
   const eastBankAveGeo = new THREE.BoxGeometry(2.2, 0.07, 45.0);
   const eastBankAve = new THREE.Mesh(eastBankAveGeo, roadMat);
-  eastBankAve.position.set(98.0, 0.029, 17.5);
+  eastBankAve.position.set(98.0, 0.036, 17.5);
+  // East Leisure Cross Street connecting Main Blvd <-> extended South Park Lane East at x = 146.0
+  const eastLeisureCrossGeo = new THREE.BoxGeometry(2.2, 0.07, 9.8);
+  const eastLeisureCross = new THREE.Mesh(eastLeisureCrossGeo, roadMat);
+  eastLeisureCross.position.set(146.0, 0.018, 4.3);
+  // North-East Parkland Drive (z = -4.2, x = 112..158) + twin spurs to Main Blvd (x = 112 & x = 158)
+  const neParkAveGeo = new THREE.BoxGeometry(48.0, 0.072, 2.0);
+  const neParkAve = new THREE.Mesh(neParkAveGeo, roadMat);
+  neParkAve.position.set(135.0, 0.024, -4.2);
+  const neSpurGeo = new THREE.BoxGeometry(2.1, 0.07, 4.6);
+  const neWestSpur = new THREE.Mesh(neSpurGeo, roadMat);
+  neWestSpur.position.set(112.0, 0.018, -2.1);
+  const neEastSpur = new THREE.Mesh(neSpurGeo, roadMat);
+  neEastSpur.position.set(158.0, 0.018, -2.1);
+  // Walkways to the 6 Option A outer-district Souls Director venues
+  const roasteryWalkGeo = new THREE.BoxGeometry(2.4, 0.06, 1.8);
+  const roasteryWalk = new THREE.Mesh(roasteryWalkGeo, walkMat);
+  roasteryWalk.position.set(-78.0, 0.014, -2.3);
+  const zenWalkGeo = new THREE.BoxGeometry(2.2, 0.06, 2.0);
+  const zenWalk = new THREE.Mesh(zenWalkGeo, walkMat);
+  zenWalk.position.set(124.0, 0.014, -6.0);
+  const obsWalkGeo = new THREE.BoxGeometry(2.2, 0.06, 2.8);
+  const obsWalk = new THREE.Mesh(obsWalkGeo, walkMat);
+  obsWalk.position.set(145.0, 0.014, -6.4);
+  const gymWalkGeo = new THREE.BoxGeometry(2.2, 0.06, 1.8);
+  const gymWalk = new THREE.Mesh(gymWalkGeo, walkMat);
+  gymWalk.position.set(137.0, 0.014, 2.25);
+  const musicWalkGeo = new THREE.BoxGeometry(3.2, 0.06, 7.2);
+  const musicWalk = new THREE.Mesh(musicWalkGeo, walkMat);
+  musicWalk.position.set(132.0, 0.014, 13.1);
+  const pierWalkGeo = new THREE.BoxGeometry(2.0, 0.06, 2.4);
+  const pierWalk = new THREE.Mesh(pierWalkGeo, walkMat);
+  pierWalk.position.set(84.8, 0.014, 10.6);
+  group.add(
+    eastLeisureCross,
+    neParkAve,
+    neWestSpur,
+    neEastSpur,
+    roasteryWalk,
+    zenWalk,
+    obsWalk,
+    gymWalk,
+    musicWalk,
+    pierWalk,
+  );
+  disposables.push(
+    eastLeisureCrossGeo,
+    neParkAveGeo,
+    neSpurGeo,
+    roasteryWalkGeo,
+    zenWalkGeo,
+    obsWalkGeo,
+    gymWalkGeo,
+    musicWalkGeo,
+    pierWalkGeo,
+  );
   // Bridge approach roads connecting East River Bridge (x = 78, z = 26.5) to BOTH Bot Colony (west) & Riverside Bot Town (east)
   const riverBotBridgeApproachGeo = new THREE.BoxGeometry(8.0, 0.072, 2.1);
   const riverBotBridgeApproach = new THREE.Mesh(riverBotBridgeApproachGeo, roadMat);
@@ -211,16 +319,17 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   bakeryWalk.position.set(16.4, 0.012, 2.45);
   const bookshopWalk = new THREE.Mesh(shortWalkGeo, walkMat);
   bookshopWalk.position.set(-11.0, 0.012, 2.45);
-  // Paved Minion Valley, Minion Tech Park & Bot Heights Expressways (Grand Central Park carries the Zoo walk)
-  const minionExpressGeo = new THREE.BoxGeometry(2.4, 0.07, 16.5);
+  // Paved Minion Valley, Minion Tech Park & Bot Heights Expressways (trimmed flush to colony north gates!)
+  const minionExpressGeo = new THREE.BoxGeometry(2.4, 0.07, 14.6);
   const minionGateWalk = new THREE.Mesh(minionExpressGeo, roadMat);
-  minionGateWalk.position.set(-20.0, 0.018, 16.8);
-  const minionWestExpress = new THREE.Mesh(minionExpressGeo, roadMat);
-  minionWestExpress.position.set(-54.0, 0.018, 16.8);
-  const botExpressGeo = new THREE.BoxGeometry(2.4, 0.07, 14.5);
+  minionGateWalk.position.set(-20.0, 0.018, 15.9);
+  const minionWestExpressGeo = new THREE.BoxGeometry(2.4, 0.07, 16.0);
+  const minionWestExpress = new THREE.Mesh(minionWestExpressGeo, roadMat);
+  minionWestExpress.position.set(-54.0, 0.018, 16.75);
+  const botExpressGeo = new THREE.BoxGeometry(2.4, 0.07, 12.9);
   const botGateWalk = new THREE.Mesh(botExpressGeo, roadMat);
-  botGateWalk.position.set(56.0, 0.014, 15.8);
-  disposables.push(minionExpressGeo, botExpressGeo);
+  botGateWalk.position.set(56.0, 0.014, 15.05);
+  disposables.push(minionExpressGeo, minionWestExpressGeo, botExpressGeo);
   group.add(minionWestExpress);
   // Paved Pool Access Road (Layer 1 top 0.042) + Viewing Apron (Layer 1b top 0.046)
   const poolWalkGeo = new THREE.BoxGeometry(1.3, 0.06, 2.25);
@@ -271,9 +380,9 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   disposables.push(arcadeWalkGeo);
   group.add(cinemaWalk, nightMarketWalk, clockWalk, arcadeWalk);
 
-  // Crisp white zebra crosswalk stripes at major intersections & Office Campus Gate (Layer 6 top 0.076)
+  // Crisp white zebra crosswalk stripes at major intersections, Office Gate & Far-West Campus (Layer 6 top 0.076)
   const stripeGeo = new THREE.BoxGeometry(0.9, 0.012, 0.22);
-  const crosswalkXs = [-20.2, -18.2, -14.2, 0, 9.4, 13.2, 17.2, 21.2, OFFICE_CENTER.x];
+  const crosswalkXs = [-78.0, -20.2, -18.2, -14.2, 0, 9.4, 13.2, 17.2, 21.2, OFFICE_CENTER.x, 112.0, 146.0];
   const crosswalkMesh = new THREE.InstancedMesh(stripeGeo, crosswalkMat, crosswalkXs.length * 5);
   const cwDummy = new THREE.Object3D();
   let cwIdx = 0;

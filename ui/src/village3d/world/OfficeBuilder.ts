@@ -639,15 +639,21 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
   group.add(crystal);
   disposables.push(crystalGeo, crystalMat);
 
+  let currentPhase: TimeOfDayPhase = initialPhase;
+
   function setEnvironment(phase: TimeOfDayPhase) {
+    currentPhase = phase;
     const isDark = ENVIRONMENT_PALETTES[phase].isDarkSky;
+    const isEvening = phase === 'dusk';
+    const isNight = phase === 'night';
     baseMat.color.setHex(isDark ? 0x2c384a : 0xdbe2ea);
     roofMat.color.setHex(isDark ? 0x1e293b : 0x334155);
     pillarMat.color.setHex(isDark ? 0x43536b : 0x64748b);
     deskMat.color.setHex(isDark ? 0x3b485e : 0x94a3b8);
     glassMat.opacity = isDark ? 0.22 : 0.28;
-    ceilingLightMat.emissiveIntensity = isDark ? 1.55 : 0.95;
-    floorWashMat.opacity = isDark ? 0.34 : 0.16;
+    // Evening: brightly lit office; Night: powered down to dim security lighting unless agents are working
+    ceilingLightMat.emissiveIntensity = isEvening ? 1.75 : isNight ? 0.18 : 0.95;
+    floorWashMat.opacity = isEvening ? 0.42 : isNight ? 0.06 : 0.16;
   }
   setEnvironment(initialPhase);
 
@@ -659,6 +665,10 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
     activeLiftY: number | null = null,
   ) {
     const busy = workingCount > 0 || hasPackets;
+    if (currentPhase === 'night') {
+      ceilingLightMat.emissiveIntensity = busy ? 1.55 : 0.18;
+      floorWashMat.opacity = busy ? 0.34 : 0.06;
+    }
     const targetLiftY = activeLiftY !== null ? activeLiftY : 0.28;
     liftCabin.position.y += (targetLiftY - liftCabin.position.y) * Math.min(1, dt * 16);
     cabLightMat.color.setHex(activeLiftY !== null ? 0xfbbf24 : 0x38bdf8);

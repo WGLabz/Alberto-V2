@@ -37,9 +37,9 @@ export const BISTRO_SEATS: ReadonlyArray<VenueSpot> = [
   // Indoor Table East (world x=10.32, z=4.15)
   { x: 9.92, y: 0.14, z: 4.15, facingAngle: Math.PI / 2, sit: true, indoor: true },
   { x: 10.72, y: 0.14, z: 4.15, facingAngle: -Math.PI / 2, sit: true, indoor: true },
-  // Outdoor Patio overflow chairs
-  { x: 8.05, y: 0.02, z: 2.35, facingAngle: Math.PI / 2, sit: true, indoor: false },
-  { x: 10.75, y: 0.02, z: 2.35, facingAngle: -Math.PI / 2, sit: true, indoor: false },
+  // Outdoor Patio overflow chairs (shifted cleanly behind South Footpath at z = 2.75)
+  { x: 8.05, y: 0.02, z: 2.75, facingAngle: Math.PI / 2, sit: true, indoor: false },
+  { x: 10.75, y: 0.02, z: 2.75, facingAngle: -Math.PI / 2, sit: true, indoor: false },
 ];
 
 // Backward-compatible alias
@@ -64,15 +64,15 @@ export const POOL_VIEW_SPOTS: ReadonlyArray<VenueSpot> = [
 // North-West Boulevard Grand Movie Theater & North-East Town Clocktower
 export const CINEMA_POS = { x: -18.2, y: 0, z: -4.2 } as const;
 export const CINEMA_SPOTS: ReadonlyArray<VenueSpot> = [
-  { x: -18.7, y: 0.02, z: -2.05, facingAngle: Math.PI, sit: false, indoor: false },
-  { x: -17.7, y: 0.02, z: -2.05, facingAngle: Math.PI, sit: false, indoor: false },
+  { x: -18.7, y: 0.02, z: -2.28, facingAngle: Math.PI, sit: false, indoor: false },
+  { x: -17.7, y: 0.02, z: -2.28, facingAngle: Math.PI, sit: false, indoor: false },
 ];
 // North-West Cyber Night Market & Ramen Bar (clean open plot west of West Terrace Lofts)
 export const NIGHT_MARKET_POS = { x: -33.2, y: 0, z: -4.2 } as const;
 export const NIGHT_MARKET_SPOTS: ReadonlyArray<VenueSpot> = [
-  { x: -34.0, y: 0.14, z: -2.35, facingAngle: Math.PI, sit: true, indoor: false },
-  { x: -33.2, y: 0.14, z: -2.35, facingAngle: Math.PI, sit: true, indoor: false },
-  { x: -32.4, y: 0.14, z: -2.35, facingAngle: Math.PI, sit: true, indoor: false },
+  { x: -34.0, y: 0.14, z: -2.62, facingAngle: Math.PI, sit: true, indoor: false },
+  { x: -33.2, y: 0.14, z: -2.62, facingAngle: Math.PI, sit: true, indoor: false },
+  { x: -32.4, y: 0.14, z: -2.62, facingAngle: Math.PI, sit: true, indoor: false },
 ];
 export const CLOCKTOWER_POS = { x: 17.2, y: 0, z: -4.2 } as const;
 
@@ -110,46 +110,46 @@ export function computeAnalogClockAngles(date: Date): {
 
 export const BAKERY_POS = { x: 16.4, y: 0, z: 4.4 } as const;
 export const BAKERY_SPOTS: ReadonlyArray<VenueSpot> = [
-  { x: 15.85, y: 0, z: 2.45, facingAngle: 0, sit: false, indoor: false },
-  { x: 16.95, y: 0, z: 2.45, facingAngle: 0, sit: false, indoor: false },
+  { x: 15.85, y: 0, z: 2.72, facingAngle: 0, sit: false, indoor: false },
+  { x: 16.95, y: 0, z: 2.72, facingAngle: 0, sit: false, indoor: false },
 ];
 
 export const BOOKSHOP_POS = { x: -11.0, y: 0, z: 4.4 } as const;
 export const BOOKSHOP_SPOTS: ReadonlyArray<VenueSpot> = [
-  { x: -10.45, y: 0, z: 2.45, facingAngle: 0, sit: false, indoor: false },
-  { x: -11.55, y: 0, z: 2.45, facingAngle: 0, sit: false, indoor: false },
+  { x: -10.45, y: 0, z: 2.72, facingAngle: 0, sit: false, indoor: false },
+  { x: -11.55, y: 0, z: 2.72, facingAngle: 0, sit: false, indoor: false },
 ];
 
-export const MOBILITY_DOCK_POS = { x: -2.5, y: 0, z: 2.45 } as const;
-export const MINION_TOWNSHIP_POS = { x: -20.0, y: 0, z: 31.5 } as const;
-export const BOT_COLONY_POS = { x: 56.0, y: 0, z: 30.5 } as const;
+export const MOBILITY_DOCK_POS = { x: -2.5, y: 0, z: 3.10 } as const;
+export const MINION_TOWNSHIP_POS = { x: -20.0, y: 0, z: 32.0 } as const;
+export const BOT_COLONY_POS = { x: 56.0, y: 0, z: 30.8 } as const;
 
-// Shared roadside bench spots (used both by instanced bench geometry and AgentActor sitting visits!)
+// Shared roadside bench spots (outer edge of twin footpaths at z = ±2.68, clear of walkers & fountains!)
 export const ROADSIDE_BENCHES: ReadonlyArray<VenueSpot> = [
-  // Main Boulevard North curb (facing South toward road, yaw = 0)
-  { x: -16.1, y: 0.02, z: -2.02, facingAngle: 0, sit: true, indoor: false },
-  { x: -1.6, y: 0.02, z: -2.02, facingAngle: 0, sit: true, indoor: false },
-  { x: 1.6, y: 0.02, z: -2.02, facingAngle: 0, sit: true, indoor: false },
-  { x: 15.2, y: 0.02, z: -2.02, facingAngle: 0, sit: true, indoor: false },
-  { x: 20.0, y: 0.02, z: -2.02, facingAngle: 0, sit: true, indoor: false },
-  // Main Boulevard South curb (facing North toward road, yaw = Math.PI)
-  { x: -16.2, y: 0.02, z: 2.02, facingAngle: Math.PI, sit: true, indoor: false },
-  { x: 1.5, y: 0.02, z: 2.02, facingAngle: Math.PI, sit: true, indoor: false },
-  { x: 4.9, y: 0.02, z: 2.02, facingAngle: Math.PI, sit: true, indoor: false },
-  { x: 25.4, y: 0.02, z: 2.02, facingAngle: Math.PI, sit: true, indoor: false },
+  // Main Boulevard North footpath outer edge (facing South toward footpath, yaw = 0)
+  { x: -22.4, y: 0.02, z: -2.68, facingAngle: 0, sit: true, indoor: false },
+  { x: -2.35, y: 0.02, z: -2.68, facingAngle: 0, sit: true, indoor: false },
+  { x: 2.35, y: 0.02, z: -2.68, facingAngle: 0, sit: true, indoor: false },
+  { x: 15.0, y: 0.02, z: -2.68, facingAngle: 0, sit: true, indoor: false },
+  { x: 29.8, y: 0.02, z: -2.68, facingAngle: 0, sit: true, indoor: false },
+  // Main Boulevard South footpath outer edge (facing North toward footpath, yaw = Math.PI)
+  { x: -16.2, y: 0.02, z: 2.68, facingAngle: Math.PI, sit: true, indoor: false },
+  { x: 0.2, y: 0.02, z: 2.68, facingAngle: Math.PI, sit: true, indoor: false },
+  { x: 1.4, y: 0.02, z: 2.68, facingAngle: Math.PI, sit: true, indoor: false },
+  { x: 25.4, y: 0.02, z: 2.68, facingAngle: Math.PI, sit: true, indoor: false },
   // Uptown Avenue South curb (facing North toward Uptown Ave, yaw = Math.PI)
   { x: -1.5, y: 0.02, z: -6.75, facingAngle: Math.PI, sit: true, indoor: false },
   { x: 1.5, y: 0.02, z: -6.75, facingAngle: Math.PI, sit: true, indoor: false },
-  // Minion Valley Central Plaza benches (x = -20, z = 27.45 / 33.95)
-  { x: -22.0, y: 0.08, z: 27.45, facingAngle: 0, sit: true, indoor: false },
-  { x: -18.0, y: 0.08, z: 27.45, facingAngle: 0, sit: true, indoor: false },
-  { x: -22.0, y: 0.08, z: 33.95, facingAngle: 0, sit: true, indoor: false },
-  { x: -18.0, y: 0.08, z: 33.95, facingAngle: 0, sit: true, indoor: false },
-  // Bot Residential Heights Central Garden benches (x = 56, z = 25.45 / 33.45)
-  { x: 53.9, y: 0.08, z: 25.45, facingAngle: 0, sit: true, indoor: false },
-  { x: 58.1, y: 0.08, z: 25.45, facingAngle: 0, sit: true, indoor: false },
-  { x: 53.9, y: 0.08, z: 33.45, facingAngle: 0, sit: true, indoor: false },
-  { x: 58.1, y: 0.08, z: 33.45, facingAngle: 0, sit: true, indoor: false },
+  // Minion Valley Central Plaza benches (x = -20, z = 27.0 / 35.2)
+  { x: -22.0, y: 0.08, z: 27.0, facingAngle: 0, sit: true, indoor: false },
+  { x: -18.0, y: 0.08, z: 27.0, facingAngle: 0, sit: true, indoor: false },
+  { x: -22.0, y: 0.08, z: 35.2, facingAngle: 0, sit: true, indoor: false },
+  { x: -18.0, y: 0.08, z: 35.2, facingAngle: 0, sit: true, indoor: false },
+  // Bot Residential Heights Central Garden benches (x = 56, z = 25.1 / 34.3)
+  { x: 53.9, y: 0.08, z: 25.1, facingAngle: 0, sit: true, indoor: false },
+  { x: 58.1, y: 0.08, z: 25.1, facingAngle: 0, sit: true, indoor: false },
+  { x: 53.9, y: 0.08, z: 34.3, facingAngle: 0, sit: true, indoor: false },
+  { x: 58.1, y: 0.08, z: 34.3, facingAngle: 0, sit: true, indoor: false },
 ];
 
 function createShopSignTexture(
@@ -332,6 +332,7 @@ export class CommunityProp implements VillageProp {
     this.mountRoadsideBenches();
     this.mountTownspeople();
     this.mountRoadTraffic();
+    this.onEnvironment(ctx.phase);
 
     ctx.root.add(this.group);
   }
@@ -521,17 +522,17 @@ export class CommunityProp implements VillageProp {
     const umbrellaGeo = new THREE.ConeGeometry(0.68, 0.28, 8);
     for (const tx of [-0.95, 0.95]) {
       const top = new THREE.Mesh(tableTopGeo, creamMat);
-      top.position.set(tx, 0.46, 2.05);
+      top.position.set(tx, 0.46, 1.65);
       const leg = new THREE.Mesh(tableLegGeo, woodMat);
-      leg.position.set(tx, 0.23, 2.05);
+      leg.position.set(tx, 0.23, 1.65);
       const pole = new THREE.Mesh(poleGeo, woodMat);
-      pole.position.set(tx, 0.98, 2.05);
+      pole.position.set(tx, 0.98, 1.65);
       const umb = new THREE.Mesh(umbrellaGeo, tx < 0 ? redMat : creamMat);
-      umb.position.set(tx, 1.62, 2.05);
+      umb.position.set(tx, 1.62, 1.65);
       bistro.add(top, leg, pole, umb);
     }
-    addChair(-1.35, 0.02, 2.05, -1);
-    addChair(1.35, 0.02, 2.05, 1);
+    addChair(-1.35, 0.02, 1.65, -1);
+    addChair(1.35, 0.02, 1.65, 1);
 
     this.group.add(bistro);
     this.disposables.push(
@@ -1054,12 +1055,12 @@ export class CommunityProp implements VillageProp {
       { a: [7.8, 1.85, 2.95], b: [11.0, 1.85, 2.95], sag: 0.24, count: 9 },
       // Market stall canopy garland
       { a: [-0.95, 1.88, 3.7], b: [1.35, 1.88, 3.7], sag: 0.16, count: 7 },
-      // Minion Township North gateway garlands (aligned to real Minion Township north gate at x = -20, z = 24.0)
-      { a: [-32.0, 0.95, 24.0], b: [-21.85, 2.55, 24.0], sag: 0.32, count: 11 },
-      { a: [-18.15, 2.55, 24.0], b: [-8.0, 0.95, 24.0], sag: 0.32, count: 11 },
-      // Bot Colony North gateway garlands (aligned to real Bot Colony north gate at x = 56, z = 22.0)
-      { a: [45.0, 0.95, 22.0], b: [54.15, 2.55, 22.0], sag: 0.3, count: 10 },
-      { a: [57.85, 2.55, 22.0], b: [67.0, 0.95, 22.0], sag: 0.3, count: 10 },
+      // Minion Township North gateway garlands (aligned to Minion Township north gate at x = -20, z = 23.2)
+      { a: [-32.0, 0.95, 23.2], b: [-21.85, 2.55, 23.2], sag: 0.32, count: 11 },
+      { a: [-18.15, 2.55, 23.2], b: [-8.0, 0.95, 23.2], sag: 0.32, count: 11 },
+      // Bot Colony North gateway garlands (aligned to Bot Colony north gate at x = 56, z = 21.5)
+      { a: [45.0, 0.95, 21.5], b: [54.15, 2.55, 21.5], sag: 0.3, count: 10 },
+      { a: [57.85, 2.55, 21.5], b: [67.0, 0.95, 21.5], sag: 0.3, count: 10 },
     ];
 
     const totalBulbs = strands.reduce((sum, s) => sum + s.count, 0);
@@ -1288,7 +1289,7 @@ export class CommunityProp implements VillageProp {
     };
 
     const tw = 28.0;
-    const td = 15.0;
+    const td = 17.6;
     const hw = tw / 2;
     const hd = td / 2;
 
@@ -1317,13 +1318,13 @@ export class CommunityProp implements VillageProp {
     plazaGlow.position.set(0, 0.1, -0.5);
     mt.add(plazaGlow);
 
-    // 2 parallel East-West Minion Avenues (local z = -3.0 -> world 14.5, local z = +3.5 -> world 21.0) + central N-S spine
+    // 2 parallel East-West Minion Avenues (local z = -4.0 -> world 28.0, local z = +4.2 -> world 36.2) + central N-S spine
     const aveMat = new THREE.MeshLambertMaterial({ color: 0x3b3355 });
     const aveGeo = new THREE.BoxGeometry(tw - 1.4, 0.04, 1.85);
     const aveNorth = new THREE.Mesh(aveGeo, aveMat);
-    aveNorth.position.set(0, 0.085, -3.0);
+    aveNorth.position.set(0, 0.085, -4.0);
     const aveSouth = new THREE.Mesh(aveGeo, aveMat);
-    aveSouth.position.set(0, 0.085, 3.5);
+    aveSouth.position.set(0, 0.085, 4.2);
     const entryGeo = new THREE.BoxGeometry(2.3, 0.04, td - 1.2);
     const entry = new THREE.Mesh(entryGeo, aveMat);
     entry.position.set(0, 0.085, -0.6);
@@ -1488,7 +1489,7 @@ export class CommunityProp implements VillageProp {
     };
 
     const cw = 24.0;
-    const cd = 17.0;
+    const cd = 18.6;
     const hw = cw / 2;
     const hd = cd / 2;
 
@@ -1518,13 +1519,13 @@ export class CommunityProp implements VillageProp {
     glow.position.set(0, 0.1, -0.5);
     bc.add(glow);
 
-    // 2 parallel East-West Bot Avenues (local z = -4.0 -> world 14.5, local z = +4.0 -> world 22.5) + central N-S spine
+    // 2 parallel East-West Bot Avenues (local z = -4.6 -> world 26.2, local z = +4.6 -> world 35.4) + central N-S spine
     const aveMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
     const aveGeo = new THREE.BoxGeometry(cw - 1.4, 0.04, 1.9);
     const aveN = new THREE.Mesh(aveGeo, aveMat);
-    aveN.position.set(0, 0.085, -4.0);
+    aveN.position.set(0, 0.085, -4.6);
     const aveS = new THREE.Mesh(aveGeo, aveMat);
-    aveS.position.set(0, 0.085, 4.0);
+    aveS.position.set(0, 0.085, 4.6);
     const spineGeo = new THREE.BoxGeometry(2.3, 0.04, cd - 1.2);
     const spine = new THREE.Mesh(spineGeo, aveMat);
     spine.position.set(0, 0.085, -0.4);
@@ -2176,23 +2177,23 @@ export class CommunityProp implements VillageProp {
       scale: number;
       officeVisitor?: boolean;
     }> = [
-      { shirt: 0xe11d48, hair: 0x1e293b, laneZ: 1.72, minX: -36, maxX: 36, startX: -11, speed: 1.35, scale: 0.96 },
-      { shirt: 0x0d9488, hair: 0x78350f, laneZ: -1.72, minX: -36, maxX: 38, startX: 6, speed: 1.15, scale: 1.0 },
-      { shirt: 0xd97706, hair: 0x334155, laneZ: 1.74, minX: -32, maxX: 34, startX: 14, speed: 1.55, scale: 0.94 },
-      { shirt: 0x6366f1, hair: 0x451a03, laneZ: -1.74, minX: -34, maxX: 28, startX: -17, speed: 1.25, scale: 0.98 },
-      { shirt: 0x16a34a, hair: 0x111827, laneZ: 1.76, minX: -30, maxX: 22, startX: -3, speed: 1.65, scale: 0.82 },
-      // Far-West Grand Memory Library scholar strolling the library terrace
-      { shirt: 0x7c3aed, hair: 0x1e293b, laneZ: 2.0, minX: -86.0, maxX: -70.0, startX: -78.0, speed: 1.05, scale: 0.96 },
-      // East-Bank & Homevale Family City neighbors strolling along the Homevale promenade
-      { shirt: 0xf59e0b, hair: 0x451a03, laneZ: 1.88, minX: 100.5, maxX: 126.0, startX: 108.0, speed: 1.15, scale: 0.96 },
-      { shirt: 0x0ea5e9, hair: 0x1e293b, laneZ: 1.88, minX: 102.0, maxX: 125.0, startX: 120.0, speed: 1.08, scale: 0.94 },
-      // Minion Valley residents strolling Avenue 1 (z=28.5), Avenue 2 (z=35.0) & South Park Lane (z=8.1)
-      { shirt: 0xc084fc, hair: 0x1e293b, laneZ: 28.5, minX: -31.5, maxX: -8.5, startX: -24.5, speed: 1.15, scale: 0.92 },
-      { shirt: 0x38bdf8, hair: 0x78350f, laneZ: 35.0, minX: -31.0, maxX: -9.0, startX: -14.0, speed: 1.1, scale: 0.9 },
-      { shirt: 0x10b981, hair: 0x451a03, laneZ: 7.2, minX: -18.0, maxX: 12.0, startX: -2.0, speed: 1.25, scale: 0.96 },
-      // Bot Residential Heights residents strolling Bot Avenue 1 (z=26.5) & Bot Avenue 2 (z=34.5)
-      { shirt: 0x0ea5e9, hair: 0x1e293b, laneZ: 26.5, minX: 46.0, maxX: 66.0, startX: 50.5, speed: 1.2, scale: 0.96 },
-      { shirt: 0x14b8a6, hair: 0x78350f, laneZ: 34.5, minX: 46.0, maxX: 66.0, startX: 60.5, speed: 1.15, scale: 0.94 },
+      { shirt: 0xe11d48, hair: 0x1e293b, laneZ: 2.12, minX: -36, maxX: 36, startX: -11, speed: 1.35, scale: 0.96 },
+      { shirt: 0x0d9488, hair: 0x78350f, laneZ: -2.12, minX: -36, maxX: 38, startX: 6, speed: 1.15, scale: 1.0 },
+      { shirt: 0xd97706, hair: 0x334155, laneZ: 2.12, minX: -32, maxX: 34, startX: 14, speed: 1.55, scale: 0.94 },
+      { shirt: 0x6366f1, hair: 0x451a03, laneZ: -2.12, minX: -34, maxX: 28, startX: -17, speed: 1.25, scale: 0.98 },
+      { shirt: 0x16a34a, hair: 0x111827, laneZ: 2.12, minX: -30, maxX: 22, startX: -3, speed: 1.65, scale: 0.82 },
+      // Far-West Grand Memory Library scholar strolling the south footpath
+      { shirt: 0x7c3aed, hair: 0x1e293b, laneZ: 2.12, minX: -86.0, maxX: -70.0, startX: -78.0, speed: 1.05, scale: 0.96 },
+      // East-Bank & Homevale Family City neighbors strolling along the Homevale south footpath
+      { shirt: 0xf59e0b, hair: 0x451a03, laneZ: 2.12, minX: 100.5, maxX: 126.0, startX: 108.0, speed: 1.15, scale: 0.96 },
+      { shirt: 0x0ea5e9, hair: 0x1e293b, laneZ: 2.12, minX: 102.0, maxX: 125.0, startX: 120.0, speed: 1.08, scale: 0.94 },
+      // Minion Valley residents strolling Avenue 1 (z=28.0), Avenue 2 (z=36.2) & South Park Lane (z=7.35)
+      { shirt: 0xc084fc, hair: 0x1e293b, laneZ: 28.0, minX: -31.5, maxX: -8.5, startX: -24.5, speed: 1.15, scale: 0.92 },
+      { shirt: 0x38bdf8, hair: 0x78350f, laneZ: 36.2, minX: -31.0, maxX: -9.0, startX: -14.0, speed: 1.1, scale: 0.9 },
+      { shirt: 0x10b981, hair: 0x451a03, laneZ: 7.35, minX: -15.0, maxX: 12.0, startX: -2.0, speed: 1.25, scale: 0.96 },
+      // Bot Residential Heights residents strolling Bot Avenue 1 (z=26.2) & Bot Avenue 2 (z=35.4)
+      { shirt: 0x0ea5e9, hair: 0x1e293b, laneZ: 26.2, minX: 46.0, maxX: 66.0, startX: 50.5, speed: 1.2, scale: 0.96 },
+      { shirt: 0x14b8a6, hair: 0x78350f, laneZ: 35.4, minX: 46.0, maxX: 66.0, startX: 60.5, speed: 1.15, scale: 0.94 },
       // 2 Office Campus visitors walking in & out of the Office Campus gate and saying Hi!
       { shirt: 0x0284c7, hair: 0x1e293b, laneZ: OFFICE_DOOR_POS.z, minX: OFFICE_CENTER.x - 0.5, maxX: OFFICE_CENTER.x - 0.5, startX: OFFICE_CENTER.x - 0.5, speed: 1.25, scale: 0.98, officeVisitor: true },
       { shirt: 0x9333ea, hair: 0x451a03, laneZ: OFFICE_DOOR_POS.z, minX: OFFICE_CENTER.x + 0.5, maxX: OFFICE_CENTER.x + 0.5, startX: OFFICE_CENTER.x + 0.5, speed: 1.15, scale: 0.96, officeVisitor: true },
@@ -2300,10 +2301,10 @@ export class CommunityProp implements VillageProp {
       { x: -14.2, z: -8.2 },
     ];
     const eastBankLoopWaypoints: ReadonlyArray<{ x: number; z: number }> = [
-      { x: 98.4, z: -4.2 },
+      { x: 98.4, z: -3.8 },
       { x: 98.4, z: 38.5 },
       { x: 97.6, z: 38.5 },
-      { x: 97.6, z: -4.2 },
+      { x: 97.6, z: -3.8 },
     ];
     const carConfigs: Array<{
       color: number;
@@ -2407,21 +2408,38 @@ export class CommunityProp implements VillageProp {
 
   onEnvironment(phase: TimeOfDayPhase) {
     const p = ENVIRONMENT_PALETTES[phase];
+    const isEvening = phase === 'dusk';
+    const isNightClosed = phase === 'night';
     for (const m of this.shopWinMats) {
-      m.color.setHex(p.windowOnEmissive);
-      m.emissive.setHex(p.windowOnEmissive);
-      m.emissiveIntensity = p.windowOnIntensity;
+      if (isNightClosed) {
+        // Shops close for the night -> interior lights off while streetlamps stay bright
+        m.color.setHex(p.windowOffColor);
+        m.emissive.setHex(p.windowOffColor);
+        m.emissiveIntensity = 0.08;
+      } else {
+        m.color.setHex(p.windowOnEmissive);
+        m.emissive.setHex(p.windowOnEmissive);
+        m.emissiveIntensity = isEvening ? 1.95 : p.windowOnIntensity;
+      }
     }
     for (const s of this.shopSpillMats) {
-      s.opacity = p.isDarkSky ? 0.54 : 0.15;
+      s.opacity = isEvening ? 0.62 : isNightClosed ? 0.06 : 0.15;
     }
     if (this.clockFaceMat) {
       this.clockFaceMat.emissive.setHex(p.windowOnEmissive);
-      this.clockFaceMat.emissiveIntensity = p.windowOnIntensity * 0.65;
+      this.clockFaceMat.emissiveIntensity = isEvening ? 1.35 : isNightClosed ? 0.75 : p.windowOnIntensity * 0.65;
     }
     if (this.fairyBulbMat) {
-      this.fairyBulbMat.emissiveIntensity = p.isDarkSky ? 1.8 : 0.35;
+      this.fairyBulbMat.emissiveIntensity = isEvening ? 2.1 : isNightClosed ? 0.55 : 0.35;
     }
+    // Daytime ambient townspeople & Office Campus visitors go home to sleep at night
+    for (const tp of this.townspeople) {
+      tp.group.visible = !isNightClosed;
+    }
+    // Thin road traffic by half at night so late hours feel calmer while keeping a few lit cars cruising
+    this.roadTraffic.forEach((veh, idx) => {
+      veh.group.visible = !isNightClosed || idx % 2 === 0;
+    });
   }
 
   update(dt: number, elapsed: number, snapshot?: VillageWorldSnapshot) {

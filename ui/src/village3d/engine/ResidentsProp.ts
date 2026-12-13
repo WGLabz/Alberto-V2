@@ -7,7 +7,12 @@ import {
   PLAYGROUND_POS,
   POOL_POS,
 } from '../props/CommunityProp';
-import { buildRoadRoute, clampOutOfSolids } from '../world/LayoutPlanner';
+import {
+  NORTH_FOOTPATH_Z,
+  SOUTH_FOOTPATH_Z,
+  buildRoadRoute,
+  clampOutOfSolids,
+} from '../world/LayoutPlanner';
 import { resolveCityClock } from './CityClock';
 import type {
   PropMountContext,
@@ -114,6 +119,7 @@ interface ResidentState {
   pcDeskIndex: number;
   phaseOffset: number;
   lastSoulIntentTs: number;
+  stuckSec?: number;
 }
 
 const APARTMENT_FLOOR_Y = 0.08;
@@ -256,6 +262,16 @@ function buildResidentMesh(r: ResidentSummary): ResidentRig {
 
   const bodyGroup = new THREE.Group();
   root.add(bodyGroup);
+
+  // Generous invisible click hitbox so user avatars are easy to click & follow from any zoom level
+  const clickProxy = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.55, 0.55, 1.95, 8),
+    new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false }),
+  );
+  clickProxy.position.y = 0.98;
+  clickProxy.userData.hit = hit;
+  clickProxy.userData.noShadowCast = true;
+  root.add(clickProxy);
 
   const outfitMat = new THREE.MeshStandardMaterial({ color: outfitColor, roughness: 0.48, metalness: 0.1 });
   const pantsMat = new THREE.MeshStandardMaterial({ color: pantsColor, roughness: 0.65 });
@@ -734,11 +750,32 @@ export class ResidentsProp implements VillageProp {
   }
 
   onEnvironment(phase: TimeOfDayPhase, hour: number): void {
+    const prevPhase = this.currentPhase;
     this.currentPhase = phase;
     this.currentHour = hour;
-    const isNightish = phase === 'night' || phase === 'dusk';
+    // Evening (dusk) has warm, bright family home lighting; at night, house lights turn off while residents sleep.
+    const lampIntensity = phase === 'dusk' ? 1.65 : phase === 'night' ? 0.06 : 0.22;
     for (const lamp of this.roomLampMats) {
-      lamp.emissiveIntensity = isNightish ? 1.1 : 0.18;
+      lamp.emissiveIntensity = lampIntensity;
+    }
+    if (prevPhase !== phase) {
+      for (const st of this.states.values()) {
+        if (st.activity === 'chatting_pc') continue;
+        if (phase === 'night' && st.activity !== 'sleeping_room') {
+          const room = APARTMENT_ROOMS[st.roomIndex];
+          this.setDestination(
+            st,
+            room.pos,
+            room.facingAngle,
+            'sleeping_room',
+            `Sleeping · ${room.name}`,
+            true,
+            24,
+          );
+        } else if (prevPhase === 'night' && st.activity === 'sleeping_room') {
+          st.stayRemainingSec = Math.min(st.stayRemainingSec, 1.5);
+        }
+      }
     }
   }
 
@@ -851,9 +888,11 @@ export class ResidentsProp implements VillageProp {
         path.push({ x: st.pos.x, y: APARTMENT_FLOOR_Y, z: APARTMENT_FOYER_Z });
       }
       path.push({ ...FAMILY_APARTMENT_DOOR });
-      path.push(...buildRoadRoute(FAMILY_APARTMENT_DOOR, dest));
+      const outLane = FAMILY_APARTMENT_DOOR.z + dest.z < 0 ? NORTH_FOOTPATH_Z : SOUTH_FOOTPATH_Z;
+      path.push(...buildRoadRoute(FAMILY_APARTMENT_DOOR, dest, outLane));
     } else if (!fromApt && toApt) {
-      path.push(...buildRoadRoute(st.pos, FAMILY_APARTMENT_DOOR));
+      const inLane = st.pos.z + FAMILY_APARTMENT_DOOR.z < 0 ? NORTH_FOOTPATH_Z : SOUTH_FOOTPATH_Z;
+      path.push(...buildRoadRoute(st.pos, FAMILY_APARTMENT_DOOR, inLane));
       if (toUpper) {
         path.push({ ...APARTMENT_STAIR_BOTTOM });
         path.push({ ...APARTMENT_STAIR_TOP });
@@ -864,7 +903,8 @@ export class ResidentsProp implements VillageProp {
       }
       path.push({ ...dest });
     } else {
-      path.push(...buildRoadRoute(st.pos, dest));
+      const walkLane = st.pos.z + dest.z < 0 ? NORTH_FOOTPATH_Z : SOUTH_FOOTPATH_Z;
+      path.push(...buildRoadRoute(st.pos, dest, walkLane));
     }
     st.waypoints = path;
   }
@@ -881,10 +921,10 @@ export class ResidentsProp implements VillageProp {
     const hour = this.currentHour ?? clock.hour;
     const cycle = Math.floor((elapsed / 18 + idx) % 6);
 
-    // Late night: rest in assigned bedroom
-    if (this.currentPhase === 'night' && (hour >= 22 || hour < 6) && cycle % 2 === 0) {
+    // Nighttime: household residents naturally sleep in their assigned apartment bedroom
+    if (this.currentPhase === 'night') {
       const room = APARTMENT_ROOMS[st.roomIndex];
-      this.setDestination(st, room.pos, room.facingAngle, 'sleeping_room', `Resting · ${room.name}`, true, 16);
+      this.setDestination(st, room.pos, room.facingAngle, 'sleeping_room', `Sleeping · ${room.name}`, true, 24);
       return;
     }
 
@@ -951,7 +991,7 @@ export class ResidentsProp implements VillageProp {
         this.setDestination(
           st,
           { x: HOMEVALE_PARK_POS.x + pairOffset * 0.65, y: 0, z: HOMEVALE_PARK_POS.z - 0.65 },
-          this.currentPhase === 'dusk' || this.currentPhase === 'night' ? Math.PI : 0,
+          this.currentPhase === 'dusk' ? Math.PI : 0,
           'strolling_together',
           'Strolling in Homevale',
           false,
@@ -978,13 +1018,13 @@ export class ResidentsProp implements VillageProp {
         this.setDestination(
           st,
           {
-            x: (this.currentPhase === 'dusk' || this.currentPhase === 'night' ? NIGHT_MARKET_POS.x : (idx % 2 === 0 ? BOOKSHOP_POS.x : POOL_POS.x)) + pairOffset * 0.5,
+            x: (this.currentPhase === 'dusk' ? NIGHT_MARKET_POS.x : (idx % 2 === 0 ? BOOKSHOP_POS.x : POOL_POS.x)) + pairOffset * 0.5,
             y: 0,
-            z: this.currentPhase === 'dusk' || this.currentPhase === 'night' ? NIGHT_MARKET_POS.z + 2.1 : (idx % 2 === 0 ? BOOKSHOP_POS.z - 1.8 : POOL_POS.z - 1.9),
+            z: this.currentPhase === 'dusk' ? NIGHT_MARKET_POS.z + 2.1 : (idx % 2 === 0 ? BOOKSHOP_POS.z - 1.8 : POOL_POS.z - 1.9),
           },
-          this.currentPhase === 'dusk' || this.currentPhase === 'night' ? Math.PI : 0,
+          this.currentPhase === 'dusk' ? Math.PI : 0,
           'strolling_together',
-          this.currentPhase === 'dusk' || this.currentPhase === 'night' ? 'Night Market stroll' : 'Visiting Cyber City',
+          this.currentPhase === 'dusk' ? 'Night Market stroll' : 'Visiting Cyber City',
           false,
           12,
         );
@@ -1078,6 +1118,24 @@ export class ResidentsProp implements VillageProp {
           this.setDestination(st, { x: -2.0 + pairOffset, y: 0, z: 12.2 }, 0, 'strolling_together', soulIntent.bubble || 'At Arcade', false, stay);
         } else if (venue === 'scout_town') {
           this.setDestination(st, { x: 171.0 + pairOffset, y: 0, z: 14.0 }, 0, 'strolling_together', soulIntent.bubble || 'Visiting Scout Town', false, stay);
+        } else if (venue === 'central_park') {
+          this.setDestination(st, { x: 18.0 + pairOffset, y: 0, z: 12.6 }, 0, 'strolling_together', soulIntent.bubble || 'At Central Park', false, stay);
+        } else if (venue === 'zen_garden') {
+          this.setDestination(st, { x: 123.0 + pairOffset, y: 0, z: -6.3 }, Math.PI, 'strolling_together', soulIntent.bubble || 'At Zen Tea Garden', false, stay);
+        } else if (venue === 'rooftop_observatory') {
+          this.setDestination(st, { x: 145.0 + pairOffset, y: 0, z: -7.2 }, Math.PI, 'strolling_together', soulIntent.bubble || 'At Sky Observatory', false, stay);
+        } else if (venue === 'cyber_gym') {
+          this.setDestination(st, { x: 137.0 + pairOffset, y: 0, z: 2.35 }, 0, 'strolling_together', soulIntent.bubble || 'At Neon Dojo', false, stay);
+        } else if (venue === 'music_plaza') {
+          this.setDestination(st, { x: 132.0 + pairOffset, y: 0, z: 17.8 }, 0, 'strolling_together', soulIntent.bubble || 'At Neon Stage', false, stay);
+        } else if (venue === 'river_pier') {
+          this.setDestination(st, { x: 82.8, y: 0.12, z: 14.5 + pairOffset }, -Math.PI / 2, 'strolling_together', soulIntent.bubble || 'At River Pier', false, stay);
+        } else if (venue === 'tech_coffee_lab') {
+          this.setDestination(st, { x: -78.0 + pairOffset, y: 0, z: -2.6 }, Math.PI, 'strolling_together', soulIntent.bubble || 'At Coffee Lab', false, stay);
+        } else if (venue === 'memory_library') {
+          this.setDestination(st, { x: -78.0 + pairOffset, y: 0, z: 1.9 }, 0, 'strolling_together', soulIntent.bubble || 'At Memory Library', false, stay);
+        } else if (venue === 'art_gallery') {
+          this.setDestination(st, { x: -1.2 + pairOffset, y: 0, z: -9.8 }, Math.PI, 'strolling_together', soulIntent.bubble || 'At Art Gallery', false, stay);
         } else if (venue === 'home' || venue === 'owner_house') {
           const room = APARTMENT_ROOMS[st.roomIndex];
           this.setDestination(st, room.pos, room.facingAngle, 'relaxing_room', soulIntent.bubble || `Home · ${room.name}`, true, stay);
@@ -1098,12 +1156,38 @@ export class ResidentsProp implements VillageProp {
           st.waypoints.shift();
         } else {
           const step = (speed * safeDt) / dist;
+          const prevX = st.pos.x;
+          const prevZ = st.pos.z;
           const next = clampOutOfSolids({
             x: st.pos.x + dx * step,
             y: st.pos.y + dy * step,
             z: st.pos.z + dz * step,
           });
-          st.pos = next;
+          const moved = Math.hypot(next.x - prevX, next.z - prevZ);
+          if (moved < speed * safeDt * 0.15 && dist > 0.25 && st.pos.y <= 0.5) {
+            // Slide tangentially around wall corner; re-route if blocked > 1.0s
+            const slide = clampOutOfSolids({
+              x: prevX + (-dz / dist) * speed * safeDt,
+              y: next.y,
+              z: prevZ + (dx / dist) * speed * safeDt,
+            });
+            st.pos = slide;
+            st.stuckSec = (st.stuckSec ?? 0) + safeDt;
+            if (st.stuckSec > 1.0) {
+              st.stuckSec = 0;
+              const goal = st.waypoints[st.waypoints.length - 1];
+              if (st.waypoints.length > 1) {
+                st.waypoints.shift();
+              } else if (goal) {
+                const walkLane = st.pos.z + goal.z < 0 ? NORTH_FOOTPATH_Z : SOUTH_FOOTPATH_Z;
+                const rerouted = buildRoadRoute(st.pos, goal, walkLane);
+                st.waypoints = rerouted.length > 1 ? rerouted : [];
+              }
+            }
+          } else {
+            st.pos = next;
+            st.stuckSec = Math.max(0, (st.stuckSec ?? 0) - safeDt * 2.0);
+          }
           if (Math.hypot(dx, dz) > 0.05) {
             st.facingAngle = Math.atan2(dx, dz);
           }
@@ -1164,6 +1248,14 @@ export class ResidentsProp implements VillageProp {
       }
     });
 
+    // Sync Family Apartment room lights: off at night when everyone sleeps, on if someone is up chatting at PC
+    if (this.currentPhase === 'night') {
+      const targetLamp = activePcDesks.size > 0 ? 1.35 : 0.06;
+      for (const lamp of this.roomLampMats) {
+        lamp.emissiveIntensity = targetLamp;
+      }
+    }
+
     // Brighten PC monitors when someone is actively chatting at that desk
     this.pcMonitorMats.forEach((mat, i) => {
       mat.emissiveIntensity = activePcDesks.has(i) ? 1.55 : 0.25;
@@ -1223,6 +1315,12 @@ export class ResidentsProp implements VillageProp {
         st.rig.root.position.set(st.pos.x, st.pos.y, st.pos.z);
       }
     }
+  }
+
+  /** Returns live world position of a single resident (used by camera follow). */
+  getResidentPosition(userId: string): Vec3Tuple | null {
+    const st = this.states.get(userId);
+    return st ? { x: st.pos.x, y: st.pos.y, z: st.pos.z } : null;
   }
 
   /** Exposed for unit tests & inspection. */

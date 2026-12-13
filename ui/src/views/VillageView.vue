@@ -1,9 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import BaseBadge from '@/components/base/BaseBadge.vue';
-import BaseCard from '@/components/base/BaseCard.vue';
-import BaseDrawer from '@/components/base/BaseDrawer.vue';
 import Village3DMap from '@/village3d/Village3DMap.vue';
 import type { HelperSummary, MemoryLibraryStats, PostOfficeStats } from '@/village3d/types';
 import ChatView from '@/views/ChatView.vue';
@@ -27,9 +24,7 @@ const agents = ref<VillageAgent[]>([]);
 const residents = ref<UserInfo[]>([]);
 const memoryStats = ref<MemoryLibraryStats>({ docs: 0, facts: 0, entities: 0, vectors: 0 });
 const postOfficeStats = ref<PostOfficeStats>({ inbound: 0, outbound: 0 });
-const selectedResident = ref<UserInfo | null>(null);
 const villageMapRef = ref<{ focusFamilyCity: () => void } | null>(null);
-const residentPersonality = ref('');
 const helpers = ref<HelperSummary[]>([]);
 const mcpToolCount = ref<number>(0);
 const pendingAgentIds = ref<Set<string>>(new Set());
@@ -131,20 +126,6 @@ async function loadBootstrap() {
   }
 }
 
-async function openResidentDrawer(person: UserInfo) {
-  villageMapRef.value?.focusFamilyCity();
-  selectedResident.value = person;
-  residentPersonality.value = '';
-  try {
-    const res = await request<{ content: string }>(
-      `/api/v1/users/${encodeURIComponent(person.id)}/personality`,
-    );
-    residentPersonality.value = res.content;
-  } catch {
-    residentPersonality.value = '';
-  }
-}
-
 // Derive live agent statuses & pending HITL agents directly from WS (zero stale state)
 const liveAgents = computed<VillageAgent[]>(() => {
   const base = ws.agents.value.length > 0 ? ws.agents.value : agents.value;
@@ -225,45 +206,8 @@ onUnmounted(() => {
         :pending-agent-ids="livePendingAgentIds"
         :active-packets="ws.activePackets.value"
         @chat="focusChatWith"
-        @select-resident="(id) => { const r = residents.find((x) => x.id === id); if (r) void openResidentDrawer(r); }"
       />
     </div>
-
-    <!-- Slide-over Resident Drawer -->
-    <BaseDrawer
-      :open="Boolean(selectedResident)"
-      :title="selectedResident?.display_name ?? 'Resident'"
-      @close="selectedResident = null"
-    >
-      <div v-if="selectedResident" class="stack">
-        <div class="row-between">
-          <code class="muted">@{{ selectedResident.username }}</code>
-          <BaseBadge :tone="selectedResident.role === 'owner' ? 'online' : selectedResident.role === 'child' ? 'approval' : 'neutral'">
-            {{ selectedResident.role }}
-          </BaseBadge>
-        </div>
-        <BaseCard class="stack">
-          <strong>Profile</strong>
-          <div v-if="selectedResident.relationship_label" class="muted">Family Role: {{ selectedResident.relationship_label }}</div>
-          <div v-if="selectedResident.school_or_work" class="muted">School / Work: {{ selectedResident.school_or_work }}</div>
-          <div v-if="selectedResident.email" class="muted">Email: {{ selectedResident.email }}</div>
-          <div v-if="selectedResident.dob" class="muted">DOB: {{ selectedResident.dob }}</div>
-          <div v-if="selectedResident.notes" class="muted">{{ selectedResident.notes }}</div>
-        </BaseCard>
-        <BaseCard v-if="(selectedResident.relationships?.length ?? 0) > 0" class="stack">
-          <strong>Relationships</strong>
-          <div class="row" style="flex-wrap: wrap; gap: 6px">
-            <BaseBadge v-for="rel in selectedResident.relationships" :key="rel.id" tone="neutral">
-              {{ rel.relation_type }} {{ rel.related_display_name }}
-            </BaseBadge>
-          </div>
-        </BaseCard>
-        <BaseCard v-if="residentPersonality" class="stack">
-          <strong>personality.md</strong>
-          <pre class="mono" style="white-space: pre-wrap; font-size: 12px; margin: 0">{{ residentPersonality }}</pre>
-        </BaseCard>
-      </div>
-    </BaseDrawer>
   </div>
 </template>
 

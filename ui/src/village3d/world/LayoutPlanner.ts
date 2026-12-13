@@ -3,11 +3,18 @@ import type { AgentKind, BuildingSlot, HelperSummary, Vec3Tuple } from '../types
 
 // Linear Boulevard coordinates: Main Avenue runs East-West along z = 0
 export const BOULEVARD_Z = 0;
+export const NORTH_FOOTPATH_Z = -2.12;
+export const SOUTH_FOOTPATH_Z = 2.12;
 export const UPTOWN_AVE_Z = -8.2;
 export const SOUTH_PARK_LANE_Z = 8.6;
 export const WEST_CROSS_ST_X = -14.2;
 export const EAST_CROSS_ST_X = 13.2;
 export const FAR_EAST_CROSS_ST_X = 56.0;
+export const EAST_BANK_AVE_X = 98.0;
+export const EAST_LEISURE_CROSS_X = 146.0;
+export const NE_PARKLAND_AVE_Z = -4.2;
+export const NE_WEST_SPUR_X = 112.0;
+export const NE_EAST_SPUR_X = 158.0;
 export const OFFICE_CENTER: Vec3Tuple = { x: 24.5, y: 0, z: -4.4 };
 export const OFFICE_DOOR_POS: Vec3Tuple = { x: 24.5, y: 0, z: -1.65 };
 export const NORTH_PROMENADE_Z = -6.2;
@@ -28,8 +35,10 @@ export interface WorldObstacleBox {
 export const WATER_OBSTACLES: ReadonlyArray<WorldObstacleBox> = [
   // Countryside Pool in East Outskirts (outside city core, past Bakery)
   { id: 'duck-pool', minX: 19.35, maxX: 23.05, minZ: 3.75, maxZ: 6.65 },
-  { id: 'plaza-fountain', minX: -6.9, maxX: -4.3, minZ: -4.7, maxZ: -2.1 },
+  { id: 'plaza-fountain', minX: -7.4, maxX: -4.8, minZ: -5.4, maxZ: -2.8 },
   { id: 'central-fountain', minX: -1.75, maxX: 1.75, minZ: -6.05, maxZ: -2.55 },
+  // Botanical Zen Garden Koi Pond (NE Parkland)
+  { id: 'zen-koi-pond', minX: 125.2, maxX: 128.4, minZ: -12.4, maxZ: -9.0 },
   // City Zoo Flamingo Lagoon
   { id: 'zoo-lagoon', minX: 20.6, maxX: 26.4, minZ: 35.2, maxZ: 41.0 },
   // Winding East River segments (bridge decks at z=0, z=8.6, z=26.5 stay passable)
@@ -129,14 +138,110 @@ export const SOLID_BUILDING_OBSTACLES: ReadonlyArray<WorldObstacleBox> = [
   { id: 'eastside-pharmacy', minX: 20.4, maxX: 23.2, minZ: -12.75, maxZ: -10.45 },
   { id: 'west-terrace-lofts', minX: -28.0, maxX: -24.4, minZ: -5.75, maxZ: -3.05 },
   { id: 'lakeside-inn', minX: 28.1, maxX: 31.5, minZ: 3.5, maxZ: 6.1 },
+  // Previously unregistered core structures & landmarks (prevents agents clipping/sticking in walls)
+  { id: 'central-office-hq', minX: 21.8, maxX: 27.2, minZ: -6.4, maxZ: -2.4 },
+  { id: 'farmers-market', minX: -1.1, maxX: 1.5, minZ: 3.6, maxZ: 5.2 },
+  { id: 'coffee-cart', minX: 2.1, maxX: 3.6, minZ: 2.8, maxZ: 3.85 },
+  { id: 'village-billboard', minX: 4.4, maxX: 8.3, minZ: -4.0, maxZ: -2.8 },
+  { id: 'approvals-beacon', minX: 19.2, maxX: 20.4, minZ: -4.0, maxZ: -2.8 },
+  { id: 'central-park-gazebo', minX: 15.6, maxX: 20.4, minZ: 13.6, maxZ: 18.4 },
+  { id: 'family-residence', minX: 110.5, maxX: 117.5, minZ: 2.7, maxZ: 7.3 },
+  { id: 'soul-agent-home', minX: 175.3, maxX: 177.7, minZ: -7.25, maxZ: -5.15 },
+  // Option A Outer-District Souls Director Venues
+  { id: 'tech-coffee-lab', minX: -81.0, maxX: -75.0, minZ: -7.2, maxZ: -3.2 },
+  { id: 'zen-garden-pavilion', minX: 119.5, maxX: 124.5, minZ: -13.6, maxZ: -9.4 },
+  { id: 'rooftop-observatory', minX: 141.2, maxX: 148.8, minZ: -13.8, maxZ: -7.8 },
+  { id: 'cyber-gym', minX: 133.8, maxX: 140.2, minZ: 3.0, maxZ: 6.6 },
+  { id: 'music-plaza-stage', minX: 127.0, maxX: 137.0, minZ: 20.8, maxZ: 24.5 },
+  { id: 'river-pier-shelter', minX: 84.8, maxX: 87.4, minZ: 12.2, maxZ: 16.8 },
 ];
 
-/** Hard physics guard: pushes any outdoor character outside both water basins and solid building cores. */
-export function clampOutOfSolids(p: Vec3Tuple): Vec3Tuple {
-  let out = clampOutOfWater(p);
-  if (out.y > 0.5) return out; // Upper floors handled by interior floor bounds
+let dynamicHomeObstacles: WorldObstacleBox[] = [];
+
+export function setDynamicHomeObstacles(boxes: WorldObstacleBox[]): void {
+  dynamicHomeObstacles = boxes;
+}
+
+export function getAllSolidObstacles(): ReadonlyArray<WorldObstacleBox> {
+  return dynamicHomeObstacles.length > 0
+    ? [...SOLID_BUILDING_OBSTACLES, ...dynamicHomeObstacles]
+    : SOLID_BUILDING_OBSTACLES;
+}
+
+export function isInsideFamilyApartment(p: Pick<Vec3Tuple, 'x' | 'z'>): boolean {
+  return p.x >= 110.5 && p.x <= 117.5 && p.z >= 2.7 && p.z <= 7.3;
+}
+
+export function isInSolidObstacle(
+  p: Pick<Vec3Tuple, 'x' | 'y' | 'z'>,
+  opts?: { allowOffice?: boolean; allowApartment?: boolean },
+): boolean {
+  if (p.y > 0.5) return false;
+  for (const box of getAllSolidObstacles()) {
+    if (opts?.allowOffice && box.id === 'central-office-hq') continue;
+    if (opts?.allowApartment && box.id === 'family-residence') continue;
+    if (p.x >= box.minX && p.x <= box.maxX && p.z >= box.minZ && p.z <= box.maxZ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function segmentHitsBox(
+  a: Pick<Vec3Tuple, 'x' | 'z'>,
+  b: Pick<Vec3Tuple, 'x' | 'z'>,
+  box: WorldObstacleBox,
+): boolean {
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  let tMin = 0;
+  let tMax = 1;
+  if (Math.abs(dx) < 1e-6) {
+    if (a.x < box.minX || a.x > box.maxX) return false;
+  } else {
+    let t1 = (box.minX - a.x) / dx;
+    let t2 = (box.maxX - a.x) / dx;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    tMin = Math.max(tMin, t1);
+    tMax = Math.min(tMax, t2);
+    if (tMin > tMax) return false;
+  }
+  if (Math.abs(dz) < 1e-6) {
+    if (a.z < box.minZ || a.z > box.maxZ) return false;
+  } else {
+    let t1 = (box.minZ - a.z) / dz;
+    let t2 = (box.maxZ - a.z) / dz;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    tMin = Math.max(tMin, t1);
+    tMax = Math.min(tMax, t2);
+    if (tMin > tMax) return false;
+  }
+  return tMin <= tMax && tMax >= 0 && tMin <= 1;
+}
+
+/** Hard physics guard: pushes any outdoor character outside water & solid walls, and clamps upper-floor office interior. */
+export function clampOutOfSolids(
+  p: Vec3Tuple,
+  opts?: { allowOffice?: boolean; allowApartment?: boolean },
+): Vec3Tuple {
+  const out = clampOutOfWater(p);
+  if (out.y > 0.5) {
+    // Keep upper-floor Office agents cleanly inside the glass walls (never pushed into facade!)
+    if (Math.abs(out.x - OFFICE_CENTER.x) <= 4.0 && Math.abs(out.z - OFFICE_CENTER.z) <= 3.5) {
+      return {
+        x: Math.max(OFFICE_CENTER.x - 2.15, Math.min(OFFICE_CENTER.x + 2.15, out.x)),
+        y: out.y,
+        z: Math.max(OFFICE_CENTER.z - 1.45, Math.min(OFFICE_CENTER.z + 1.45, out.z)),
+      };
+    }
+    return out;
+  }
   let { x, z } = out;
-  for (const box of SOLID_BUILDING_OBSTACLES) {
+  const allowOffice = opts?.allowOffice ?? isInsideOffice(out);
+  const allowApartment = opts?.allowApartment ?? (out.y >= 0.05 && isInsideFamilyApartment(out));
+  for (const box of getAllSolidObstacles()) {
+    if (allowOffice && box.id === 'central-office-hq') continue;
+    if (allowApartment && box.id === 'family-residence') continue;
     if (x >= box.minX && x <= box.maxX && z >= box.minZ && z <= box.maxZ) {
       const dLeft = Math.abs(x - box.minX);
       const dRight = Math.abs(box.maxX - x);
@@ -165,8 +270,8 @@ export function isInsideBistro(p: Pick<Vec3Tuple, 'x' | 'z'>): boolean {
 }
 
 export const MINION_GATE_X = -20.0;
-export const MINION_AVE_Z = 28.5;
-export const MINION_AVE2_Z = 35.0;
+export const MINION_AVE_Z = 28.0;
+export const MINION_AVE2_Z = 36.2;
 export const SCOUT_GATE_X = 171.0;
 export const SCOUT_AVE_Z = 14.0;
 export const SCOUT_BLOCK_PITCH = 13.5;
@@ -176,19 +281,45 @@ export const TOWN_PLANNING_OFFICE_DOOR: Vec3Tuple = { x: 166.0, y: 0, z: -3.2 };
 export const SOUL_AGENT_HOME_POS: Vec3Tuple = { x: 176.5, y: 0, z: -6.2 };
 export const SOUL_AGENT_PORCH_POS: Vec3Tuple = { x: 176.5, y: 0, z: -3.8 };
 export const BOT_GATE_X = 56.0;
-export const BOT_AVE_Z = 26.5;
-export const BOT_AVE2_Z = 34.5;
+export const BOT_AVE_Z = 26.2;
+export const BOT_AVE2_Z = 35.4;
 
 function minionAveZFor(z: number): number {
-  const block = Math.max(0, Math.floor((z - 24.0) / 13.5));
-  const localZ = z - 24.0 - block * 13.5;
-  return (localZ >= 8.0 ? MINION_AVE2_Z : MINION_AVE_Z) + block * 13.5;
+  const block = Math.max(0, Math.floor((z - 23.2) / 16.0));
+  const localZ = z - 23.2 - block * 16.0;
+  return (localZ >= 9.0 ? MINION_AVE2_Z : MINION_AVE_Z) + block * 16.0;
 }
 
 function botAveZFor(z: number): number {
-  const block = Math.max(0, Math.floor((z - 22.0) / 15.5));
-  const localZ = z - 22.0 - block * 15.5;
-  return (localZ >= 8.5 ? BOT_AVE2_Z : BOT_AVE_Z) + block * 15.5;
+  const block = Math.max(0, Math.floor((z - 21.5) / 17.5));
+  const localZ = z - 21.5 - block * 17.5;
+  return (localZ >= 9.2 ? BOT_AVE2_Z : BOT_AVE_Z) + block * 17.5;
+}
+
+function isInNEParkland(p: Pick<Vec3Tuple, 'x' | 'z'>): boolean {
+  return p.x >= 111.0 && p.x <= 159.0 && p.z <= -5.2;
+}
+
+function isInArtisanQuarter(p: Pick<Vec3Tuple, 'x' | 'z'>): boolean {
+  return p.x >= -63.5 && p.x <= -44.5 && p.z >= -13.5 && p.z <= -3.5;
+}
+
+function isInMidtownSouth(p: Pick<Vec3Tuple, 'x' | 'z'>): boolean {
+  return p.z > 9.6 && p.z < 21.2 && !isInScoutTown(p) && p.x >= -50.0 && p.x <= 150.0;
+}
+
+function nearestMidtownCrossX(x: number): number {
+  const candidates = [WEST_CROSS_ST_X, EAST_CROSS_ST_X, FAR_EAST_CROSS_ST_X, EAST_BANK_AVE_X, EAST_LEISURE_CROSS_X];
+  let best = candidates[0];
+  let bestDist = Math.abs(x - best);
+  for (const c of candidates) {
+    const d = Math.abs(x - c);
+    if (d < bestDist) {
+      best = c;
+      bestDist = d;
+    }
+  }
+  return best;
 }
 
 function isInScoutTown(p: Pick<Vec3Tuple, 'x' | 'z'>): boolean {
@@ -222,10 +353,56 @@ export function isInsidePlayground(p: Pick<Vec3Tuple, 'x' | 'z'>): boolean {
 export function buildRoadRoute(
   from: Vec3Tuple,
   to: Vec3Tuple,
-  laneZ = BOULEVARD_Z,
+  laneZ?: number,
 ): Vec3Tuple[] {
-  const raw = buildRoadRouteRaw(from, to, laneZ);
-  return detourAroundWater(from, raw);
+  const effectiveLaneZ =
+    laneZ !== undefined ? laneZ : from.z + to.z < 0 ? NORTH_FOOTPATH_Z : SOUTH_FOOTPATH_Z;
+  const raw = buildRoadRouteRaw(from, to, effectiveLaneZ);
+  const bridgeSafe = mergeFootpathAcrossBridge(from, raw);
+  const waterSafe = detourAroundWater(from, bridgeSafe);
+  return detourAroundSolids(from, waterSafe, from, to);
+}
+
+/**
+ * When a pedestrian walks along the North/South Boulevard footpath (|z| > 1.6) across the
+ * East River Bridge (x in [71.5, 84.5]), step cleanly onto the bridge edge (z = ±1.25)
+ * and back onto the footpath on the opposite bank.
+ */
+function mergeFootpathAcrossBridge(start: Vec3Tuple, waypoints: Vec3Tuple[]): Vec3Tuple[] {
+  const out: Vec3Tuple[] = [];
+  let prev: Vec3Tuple = { x: start.x, y: start.y, z: start.z };
+  const BRIDGE_W = 71.5;
+  const BRIDGE_E = 84.5;
+
+  for (const wp of waypoints) {
+    if (
+      prev.y <= 0.5 &&
+      wp.y <= 0.5 &&
+      Math.abs(prev.z) > 1.6 &&
+      Math.abs(wp.z) > 1.6 &&
+      Math.abs(prev.z - wp.z) < 0.35
+    ) {
+      const minX = Math.min(prev.x, wp.x);
+      const maxX = Math.max(prev.x, wp.x);
+      if (minX < BRIDGE_E && maxX > BRIDGE_W) {
+        const bridgeZ = prev.z < 0 ? -1.25 : 1.25;
+        if (prev.x < wp.x) {
+          if (prev.x < BRIDGE_W - 0.3) out.push({ x: BRIDGE_W - 0.3, y: 0, z: prev.z });
+          out.push({ x: BRIDGE_W, y: 0, z: bridgeZ });
+          out.push({ x: BRIDGE_E, y: 0, z: bridgeZ });
+          if (wp.x > BRIDGE_E + 0.3) out.push({ x: BRIDGE_E + 0.3, y: 0, z: wp.z });
+        } else {
+          if (prev.x > BRIDGE_E + 0.3) out.push({ x: BRIDGE_E + 0.3, y: 0, z: prev.z });
+          out.push({ x: BRIDGE_E, y: 0, z: bridgeZ });
+          out.push({ x: BRIDGE_W, y: 0, z: bridgeZ });
+          if (wp.x < BRIDGE_W - 0.3) out.push({ x: BRIDGE_W - 0.3, y: 0, z: wp.z });
+        }
+      }
+    }
+    out.push(wp);
+    prev = wp;
+  }
+  return out;
 }
 
 function buildRoadRouteRaw(
@@ -280,12 +457,69 @@ function buildRoadRouteRaw(
     cur = { x: PLAYGROUND_PATH_X, y: 0, z: PLAYGROUND_ENTRANCE_Z };
   }
 
-  const fromNorth = cur.z <= -6.8;
-  const toNorth = to.z <= -6.8;
+  const fromNEParkland = isInNEParkland(cur);
+  const toNEParkland = isInNEParkland(to);
+  const fromArtisan = isInArtisanQuarter(cur);
+  const toArtisan = isInArtisanQuarter(to);
+  const fromMidtown = isInMidtownSouth(cur);
+  const toMidtown = isInMidtownSouth(to);
+  const fromNorth = cur.z <= -6.8 && !fromNEParkland && !fromArtisan;
+  const toNorth = to.z <= -6.8 && !toNEParkland && !toArtisan;
   const fromScoutTown = isInScoutTown(cur);
   const toScoutTown = isInScoutTown(to);
   const fromSouthColony = southColonyFor(cur);
   const toSouthColony = southColonyFor(to);
+
+  // 1a-artisan. Artisan Quarter gate routing (-54, -3.7)
+  if (fromArtisan && toArtisan) {
+    push(to.x, to.y, to.z);
+    return raw;
+  }
+  if (fromArtisan) {
+    push(-54.0, 0, cur.z);
+    push(-54.0, 0, -3.7);
+    push(-54.0, 0, laneZ);
+    cur = { x: -54.0, y: 0, z: laneZ };
+  }
+
+  // 1a-ne. North-East Parkland Drive (z = -4.2, spurs at x = 112 & x = 158)
+  if (fromNEParkland && toNEParkland) {
+    push(cur.x, 0, NE_PARKLAND_AVE_Z);
+    push(to.x, 0, NE_PARKLAND_AVE_Z);
+    push(to.x, to.y, to.z);
+    return raw;
+  }
+  if (fromNEParkland) {
+    const spurX = Math.abs(to.x - NE_EAST_SPUR_X) < Math.abs(to.x - NE_WEST_SPUR_X) ? NE_EAST_SPUR_X : NE_WEST_SPUR_X;
+    push(cur.x, 0, NE_PARKLAND_AVE_Z);
+    push(spurX, 0, NE_PARKLAND_AVE_Z);
+    push(spurX, 0, laneZ);
+    cur = { x: spurX, y: 0, z: laneZ };
+  }
+
+  // 1a-midtown. Midtown South venues (Arcade, Central Park, River Pier, Neon Amphitheater) -> South Park Lane (z = 8.6)
+  if (fromMidtown && toMidtown) {
+    push(cur.x, 0, SOUTH_PARK_LANE_Z);
+    push(to.x, 0, SOUTH_PARK_LANE_Z);
+    push(to.x, to.y, to.z);
+    return raw;
+  }
+  if (fromMidtown) {
+    push(cur.x, 0, SOUTH_PARK_LANE_Z);
+    if (toSouthColony) {
+      const endGateX = toSouthColony === 'bot' ? BOT_GATE_X : MINION_GATE_X;
+      const endAve = toSouthColony === 'bot' ? botAveZFor(to.z) : minionAveZFor(to.z);
+      push(endGateX, 0, SOUTH_PARK_LANE_Z);
+      push(endGateX, 0, endAve);
+      push(to.x, 0, endAve);
+      push(to.x, to.y, to.z);
+      return raw;
+    }
+    const crossX = nearestMidtownCrossX(cur.x);
+    push(crossX, 0, SOUTH_PARK_LANE_Z);
+    push(crossX, 0, laneZ);
+    cur = { x: crossX, y: 0, z: laneZ };
+  }
 
   // 1b. Both inside Scout Town -> local Scout avenue & Scout Gate spine
   if (fromScoutTown && toScoutTown) {
@@ -393,19 +627,21 @@ function buildRoadRouteRaw(
   // 4. Leaving Uptown Avenue -> take nearest North-South Cross Street or Office Perimeter Walkway to Boulevard
   if (fromNorth) {
     const walkX =
-      cur.x >= 7.0
-        ? EAST_CROSS_ST_X
-        : cur.x <= -7.0
-          ? WEST_CROSS_ST_X
-          : destAccessX < 0
-            ? OFFICE_WEST_WALK_X
-            : OFFICE_EAST_WALK_X;
+      cur.x >= 35.0
+        ? FAR_EAST_CROSS_ST_X
+        : cur.x >= 7.0
+          ? EAST_CROSS_ST_X
+          : cur.x <= -7.0
+            ? WEST_CROSS_ST_X
+            : destAccessX < 0
+              ? OFFICE_WEST_WALK_X
+              : OFFICE_EAST_WALK_X;
     push(cur.x, 0, UPTOWN_AVE_Z);
     push(walkX, 0, UPTOWN_AVE_Z);
     push(walkX, 0, laneZ);
     cur = { x: walkX, y: 0, z: laneZ };
   } else {
-    const bothNearBoulevard = Math.abs(cur.z - laneZ) <= 1.3 && Math.abs(to.z - laneZ) <= 1.3;
+    const bothNearBoulevard = Math.abs(cur.z - laneZ) <= 0.35 && Math.abs(to.z - laneZ) <= 0.35;
     const sameFootpath = Math.abs(cur.x - destAccessX) <= 0.65 && Math.sign(cur.z) === Math.sign(to.z);
     if (!bothNearBoulevard && !sameFootpath) {
       push(cur.x, 0, laneZ);
@@ -416,16 +652,47 @@ function buildRoadRouteRaw(
   // 5. Heading to Uptown Avenue -> take nearest Cross Street or Office Perimeter Walkway
   if (toNorth) {
     const walkX =
-      to.x >= 7.0
-        ? EAST_CROSS_ST_X
-        : to.x <= -7.0
-          ? WEST_CROSS_ST_X
-          : cur.x < 0
-            ? OFFICE_WEST_WALK_X
-            : OFFICE_EAST_WALK_X;
+      to.x >= 35.0
+        ? FAR_EAST_CROSS_ST_X
+        : to.x >= 7.0
+          ? EAST_CROSS_ST_X
+          : to.x <= -7.0
+            ? WEST_CROSS_ST_X
+            : cur.x < 0
+              ? OFFICE_WEST_WALK_X
+              : OFFICE_EAST_WALK_X;
     push(walkX, 0, laneZ);
     push(walkX, 0, UPTOWN_AVE_Z);
     push(to.x, 0, UPTOWN_AVE_Z);
+    push(to.x, to.y, to.z);
+    return raw;
+  }
+
+  // 5a-artisan. Heading into Artisan Quarter -> Main Blvd -> Front Gate (-54, -3.7)
+  if (toArtisan) {
+    push(-54.0, 0, laneZ);
+    push(-54.0, 0, -3.7);
+    push(-54.0, 0, to.z);
+    push(to.x, to.y, to.z);
+    return raw;
+  }
+
+  // 5a-ne. Heading into NE Parkland -> Main Blvd -> nearest spur (112 / 158) -> NE Parkland Drive (-4.2)
+  if (toNEParkland) {
+    const spurX = Math.abs(cur.x - NE_EAST_SPUR_X) < Math.abs(cur.x - NE_WEST_SPUR_X) ? NE_EAST_SPUR_X : NE_WEST_SPUR_X;
+    push(spurX, 0, laneZ);
+    push(spurX, 0, NE_PARKLAND_AVE_Z);
+    push(to.x, 0, NE_PARKLAND_AVE_Z);
+    push(to.x, to.y, to.z);
+    return raw;
+  }
+
+  // 5a-midtown. Heading into Midtown South -> Main Blvd -> nearest Cross St -> South Park Lane (8.6) -> destination
+  if (toMidtown) {
+    const crossX = nearestMidtownCrossX(to.x);
+    push(crossX, 0, laneZ);
+    push(crossX, 0, SOUTH_PARK_LANE_Z);
+    push(to.x, 0, SOUTH_PARK_LANE_Z);
     push(to.x, to.y, to.z);
     return raw;
   }
@@ -532,6 +799,91 @@ function detourAroundWater(start: Vec3Tuple, waypoints: Vec3Tuple[]): Vec3Tuple[
             segmentHitsWater(prev, c1) ||
             segmentHitsWater(c1, c2) ||
             segmentHitsWater(c2, wp)
+          ) {
+            continue;
+          }
+          const len =
+            Math.hypot(c1.x - prev.x, c1.z - prev.z) +
+            Math.hypot(c2.x - c1.x, c2.z - c1.z) +
+            Math.hypot(wp.x - c2.x, wp.z - c2.z);
+          if (len < bestLen) {
+            bestLen = len;
+            bestPair = [c1, c2];
+          }
+        }
+        if (bestPair) {
+          out.push(bestPair[0]);
+          if (Math.hypot(bestPair[1].x - bestPair[0].x, bestPair[1].z - bestPair[0].z) > 0.15) {
+            out.push(bestPair[1]);
+          }
+          prev = bestPair[1];
+        }
+      }
+    }
+    out.push(wp);
+    prev = wp;
+  }
+  return out;
+}
+
+/** Inserts clean 2-corner detours whenever a ground-level route segment crosses a solid building box. */
+function detourAroundSolids(
+  start: Vec3Tuple,
+  waypoints: Vec3Tuple[],
+  routeFrom: Vec3Tuple,
+  routeTo: Vec3Tuple,
+): Vec3Tuple[] {
+  const out: Vec3Tuple[] = [];
+  let prev: Vec3Tuple = { x: start.x, y: start.y, z: start.z };
+  const margin = 0.35;
+  const allowOffice = isInsideOffice(routeFrom) || isInsideOffice(routeTo);
+  const allowApartment = isInsideFamilyApartment(routeFrom) || isInsideFamilyApartment(routeTo);
+  const solids = getAllSolidObstacles();
+
+  for (const wp of waypoints) {
+    if (wp.y <= 0.5 && prev.y <= 0.5) {
+      for (const box of solids) {
+        if (allowOffice && box.id === 'central-office-hq') continue;
+        if (allowApartment && box.id === 'family-residence') continue;
+        if (!segmentHitsBox(prev, wp, box)) continue;
+        // Skip if destination itself is inside this box (e.g. porch inside padding)
+        if (wp.x >= box.minX && wp.x <= box.maxX && wp.z >= box.minZ && wp.z <= box.maxZ) continue;
+        const leftX = box.minX - margin;
+        const rightX = box.maxX + margin;
+        const topZ = box.minZ - margin;
+        const botZ = box.maxZ + margin;
+
+        const candidates: Array<[Vec3Tuple, Vec3Tuple]> = [
+          [
+            { x: prev.x < (box.minX + box.maxX) / 2 ? leftX : rightX, y: 0, z: topZ },
+            { x: wp.x < (box.minX + box.maxX) / 2 ? leftX : rightX, y: 0, z: topZ },
+          ],
+          [
+            { x: prev.x < (box.minX + box.maxX) / 2 ? leftX : rightX, y: 0, z: botZ },
+            { x: wp.x < (box.minX + box.maxX) / 2 ? leftX : rightX, y: 0, z: botZ },
+          ],
+          [
+            { x: leftX, y: 0, z: prev.z < (box.minZ + box.maxZ) / 2 ? topZ : botZ },
+            { x: leftX, y: 0, z: wp.z < (box.minZ + box.maxZ) / 2 ? topZ : botZ },
+          ],
+          [
+            { x: rightX, y: 0, z: prev.z < (box.minZ + box.maxZ) / 2 ? topZ : botZ },
+            { x: rightX, y: 0, z: wp.z < (box.minZ + box.maxZ) / 2 ? topZ : botZ },
+          ],
+        ];
+
+        let bestPair: [Vec3Tuple, Vec3Tuple] | null = null;
+        let bestLen = Infinity;
+        for (const [c1, c2] of candidates) {
+          if (
+            isInWaterObstacle(c1) ||
+            isInWaterObstacle(c2) ||
+            segmentHitsWater(prev, c1) ||
+            segmentHitsWater(c1, c2) ||
+            segmentHitsWater(c2, wp) ||
+            segmentHitsBox(prev, c1, box) ||
+            segmentHitsBox(c1, c2, box) ||
+            segmentHitsBox(c2, wp, box)
           ) {
             continue;
           }
@@ -668,14 +1020,14 @@ export function computeVillageLayout(
     });
   }
 
-  // 2. Bots — Far East Bot Residential Heights Suburb (x ∈ [44.0, 68.0], z ∈ [22.0, 39.0])
+  // 2. Bots — Far East Bot Residential Heights Suburb (x ∈ [44.0, 68.0], z ∈ [21.5, 40.1])
   // Separated from Downtown & Minion Valley by wide green parkways; 24 cottage plots (auto-expanding South if >24)!
   const botColXs = [52.2, 59.8, 48.8, 63.2, 45.6, 66.4];
   const botRows: ReadonlyArray<{ homeZ: number; porchZ: number; facing: number }> = [
-    { homeZ: 23.8, porchZ: 25.3, facing: 0 },
-    { homeZ: 29.2, porchZ: 27.7, facing: Math.PI },
-    { homeZ: 31.8, porchZ: 33.3, facing: 0 },
-    { homeZ: 37.2, porchZ: 35.7, facing: Math.PI },
+    { homeZ: 23.5, porchZ: 25.0, facing: 0 },
+    { homeZ: 28.9, porchZ: 27.4, facing: Math.PI },
+    { homeZ: 32.7, porchZ: 34.2, facing: 0 },
+    { homeZ: 38.1, porchZ: 36.6, facing: Math.PI },
   ];
   bots.forEach((bot, idx) => {
     const perBlock = botColXs.length * botRows.length;
@@ -685,7 +1037,7 @@ export function computeVillageLayout(
     const colIdx = Math.floor(inBlock / botRows.length);
     const x = botColXs[colIdx];
     const row = botRows[rowIdx];
-    const extraZ = block * 15.5;
+    const extraZ = block * 17.5;
     maxAbsX = Math.max(maxAbsX, Math.abs(x));
     const homePos: Vec3Tuple = { x, y: 0, z: row.homeZ + extraZ };
     agentSlots.set(bot.id, {
@@ -702,14 +1054,14 @@ export function computeVillageLayout(
     });
   });
 
-  // 3. Minions — Outer South-West Minion Valley Campus (x ∈ [-34.0, -6.0], z ∈ [24.0, 39.0])
+  // 3. Minions — Outer South-West Minion Valley Campus (x ∈ [-34.0, -6.0], z ∈ [23.2, 40.8])
   // Moved outside Downtown core to free Midtown Central Park & Cyber Arcade!
   const minionColXs = [-23.4, -16.6, -26.8, -13.2, -30.2, -9.8];
   const minionRows: ReadonlyArray<{ homeZ: number; porchZ: number; facing: number }> = [
-    { homeZ: 25.8, porchZ: 27.2, facing: 0 },
-    { homeZ: 31.2, porchZ: 29.8, facing: Math.PI },
-    { homeZ: 32.8, porchZ: 34.1, facing: 0 },
-    { homeZ: 37.4, porchZ: 36.0, facing: Math.PI },
+    { homeZ: 25.4, porchZ: 26.8, facing: 0 },
+    { homeZ: 30.6, porchZ: 29.2, facing: Math.PI },
+    { homeZ: 33.6, porchZ: 35.0, facing: 0 },
+    { homeZ: 38.8, porchZ: 37.4, facing: Math.PI },
   ];
   minions.forEach((mn, idx) => {
     const perBlock = minionColXs.length * minionRows.length;
@@ -719,7 +1071,7 @@ export function computeVillageLayout(
     const colIdx = Math.floor(inBlock / minionRows.length);
     const x = minionColXs[colIdx];
     const row = minionRows[rowIdx];
-    const extraZ = block * 13.5;
+    const extraZ = block * 16.0;
     maxAbsX = Math.max(maxAbsX, Math.abs(x));
     const homePos: Vec3Tuple = { x, y: 0, z: row.homeZ + extraZ };
     agentSlots.set(mn.id, {
