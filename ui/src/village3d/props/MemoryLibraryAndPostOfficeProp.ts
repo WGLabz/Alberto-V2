@@ -387,13 +387,19 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
     this.bookStacksGroup.name = 'library-book-stacks';
     g.add(this.bookStacksGroup);
 
-    // Live Library Stats LED Board on the front terrace
+    // Live Library Stats LED Board on the front terrace (mounted on twin brushed-steel pedestals)
     this.libraryStatsCanvas = document.createElement('canvas');
     this.libraryStatsCanvas.width = 440;
     this.libraryStatsCanvas.height = 76;
     this.libraryStatsTex = new THREE.CanvasTexture(this.libraryStatsCanvas);
     const statsBoard = createDoubleSidedSign(5.6, 0.96, this.libraryStatsTex, false);
     statsBoard.position.set(0, 1.45, 5.15);
+    const standMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.4, metalness: 0.5 });
+    for (const sx of [-2.2, 2.2]) {
+      const stand = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.15, 0.14), standMat);
+      stand.position.set(sx, 0.58, 5.15);
+      g.add(stand);
+    }
     g.add(statsBoard);
     this.renderLibraryStats({ docs: 0, facts: 0, entities: 0, vectors: 0 });
   }
@@ -514,13 +520,19 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
     beacon.position.set(0, 3.65, 0);
     g.add(beacon);
 
-    // Marquee sign (back-to-back FrontSide planes, readable from both North & South)
+    // Marquee sign (back-to-back FrontSide planes, supported by twin steel struts)
     const sign = createDoubleSidedSign(
       4.2,
       0.92,
       makeBannerTex('TELEGRAM POST OFFICE', 'COURIER DISPATCH TO BUTLER', '#0c4a6e', '#38bdf8'),
     );
     sign.position.set(0, 3.55, -1.9);
+    const postStandMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.5 });
+    for (const sx of [-1.75, 1.75]) {
+      const strut = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.55, 0.12), postStandMat);
+      strut.position.set(sx, 2.95, -1.9);
+      g.add(strut);
+    }
     g.add(sign);
 
     // Dynamic 3D Mail Crates / Letter Stacks beside the Post Office door

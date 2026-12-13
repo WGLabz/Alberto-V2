@@ -195,7 +195,7 @@ function isInScoutTown(p: Pick<Vec3Tuple, 'x' | 'z'>): boolean {
   return p.x >= 152.0 && p.x <= 192.0 && p.z >= 7.0;
 }
 
-function scoutAveZFor(z: number): number {
+export function scoutAveZFor(z: number): number {
   const block = Math.max(0, Math.min(3, Math.floor((z - 8.5) / SCOUT_BLOCK_PITCH)));
   return SCOUT_AVE_Z + block * SCOUT_BLOCK_PITCH;
 }

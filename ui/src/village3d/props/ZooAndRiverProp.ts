@@ -465,7 +465,9 @@ export class ZooAndRiverProp implements VillageProp {
     };
     addFence(-7.5, -8.4, 12.5, true);
     addFence(7.5, -8.4, 12.5, true);
-    addFence(0, 8.4, 28, true);
+    // Split south fence for clean South Zoo Gate leading to Zoo South Bridge
+    addFence(-7.5, 8.4, 12.5, true);
+    addFence(7.5, 8.4, 12.5, true);
     addFence(-13.9, 0, 17, false);
     addFence(13.9, 0, 17, false);
 

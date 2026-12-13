@@ -11,6 +11,7 @@ import {
   TOWN_PLANNING_OFFICE_POS,
   UPTOWN_AVE_Z,
   WEST_CROSS_ST_X,
+  scoutAveZFor,
 } from './LayoutPlanner';
 import {
   ENVIRONMENT_PALETTES,
@@ -64,16 +65,54 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   group.add(road);
   disposables.push(roadGeo, roadMat, walkMat);
 
-  // Natural stone curbs flanking North & South edges of the boulevard
+  // Natural stone curbs flanking North & South edges of Main Boulevard, cleanly broken at intersections & bridges
   const curbGeo = new THREE.BoxGeometry(1, 0.13, 0.22);
   const curbMat = new THREE.MeshLambertMaterial({ color: palette.plaza });
-  const northCurb = new THREE.Mesh(curbGeo, curbMat);
-  northCurb.position.set(0, 0.05, BOULEVARD_Z - 1.62);
-  northCurb.frustumCulled = false;
-  const southCurb = new THREE.Mesh(curbGeo, curbMat);
-  southCurb.position.set(0, 0.05, BOULEVARD_Z + 1.62);
-  southCurb.frustumCulled = false;
-  group.add(northCurb, southCurb);
+  const addSegmentedCurb = (zPos: number, gaps: Array<[number, number]>) => {
+    const startX = -166;
+    const endX = 284;
+    let cursor = startX;
+    for (const [gStart, gEnd] of gaps) {
+      if (gStart > cursor + 0.1) {
+        const len = gStart - cursor;
+        const seg = new THREE.Mesh(curbGeo, curbMat);
+        seg.scale.x = len;
+        seg.position.set(cursor + len * 0.5, 0.05, zPos);
+        group.add(seg);
+      }
+      cursor = Math.max(cursor, gEnd);
+    }
+    if (endX > cursor + 0.1) {
+      const len = endX - cursor;
+      const seg = new THREE.Mesh(curbGeo, curbMat);
+      seg.scale.x = len;
+      seg.position.set(cursor + len * 0.5, 0.05, zPos);
+      group.add(seg);
+    }
+  };
+  addSegmentedCurb(BOULEVARD_Z - 1.62, [
+    [-56.3, -51.7], // Artisan Quarter connector
+    [-15.5, -12.9], // West Cross St
+    [-4.5, -3.1],   // West Promenade
+    [3.1, 4.5],     // East Promenade
+    [11.9, 14.5],   // East Cross St
+    [23.1, 25.9],   // Office Campus Drive
+    [54.7, 57.3],   // Far East Cross St
+    [72.0, 84.0],   // East River Bridge
+    [96.7, 99.3],   // East-Bank Ave
+  ]);
+  addSegmentedCurb(BOULEVARD_Z + 1.62, [
+    [-80.2, -75.8], // Grand Memory Library walkway
+    [-29.2, -25.8], // Telegram Post Office walkway
+    [-15.5, -12.9], // West Cross St
+    [-4.5, -3.1],   // West Promenade
+    [3.1, 4.5],     // East Promenade
+    [11.9, 14.5],   // East Cross St
+    [54.7, 57.3],   // Far East Cross St
+    [72.0, 84.0],   // East River Bridge
+    [96.7, 99.3],   // East-Bank Ave
+    [169.6, 172.4], // Scout Town Gate Road
+  ]);
   disposables.push(curbGeo, curbMat);
 
   // Multi-Road City Grid: strict Y-elevation layering eliminates all road/walkway Z-fighting
@@ -102,12 +141,42 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   const eastBankAveGeo = new THREE.BoxGeometry(2.2, 0.07, 45.0);
   const eastBankAve = new THREE.Mesh(eastBankAveGeo, roadMat);
   eastBankAve.position.set(98.0, 0.029, 17.5);
-  // Bridge approach road connecting East River Bridge (x = 78, z = 26.5) to Riverside Bot Town (x = 88, z = 26.5)
+  // Bridge approach roads connecting East River Bridge (x = 78, z = 26.5) to BOTH Bot Colony (west) & Riverside Bot Town (east)
   const riverBotBridgeApproachGeo = new THREE.BoxGeometry(8.0, 0.072, 2.1);
   const riverBotBridgeApproach = new THREE.Mesh(riverBotBridgeApproachGeo, roadMat);
   riverBotBridgeApproach.position.set(86.0, 0.024, 26.5);
-  disposables.push(southLaneEastGeo, eastBankAveGeo, riverBotBridgeApproachGeo);
-  group.add(southLaneEast, eastBankAve, riverBotBridgeApproach);
+  const riverBotWestApproachGeo = new THREE.BoxGeometry(5.0, 0.072, 2.1);
+  const riverBotWestApproach = new THREE.Mesh(riverBotWestApproachGeo, roadMat);
+  riverBotWestApproach.position.set(70.2, 0.024, 26.5);
+  // Zoo South Bridge north approach connecting Zoo South Gate (z = 41.9) to Zoo South Bridge (z = 46.3)
+  const zooSouthApproachGeo = new THREE.BoxGeometry(2.6, 0.068, 4.8);
+  const zooSouthApproach = new THREE.Mesh(zooSouthApproachGeo, walkMat);
+  zooSouthApproach.position.set(18.0, 0.018, 44.2);
+  // Boulevard walkways to Grand Memory Library (-78) & Telegram Post Office (-27.5)
+  const libWalkGeo = new THREE.BoxGeometry(3.6, 0.06, 1.2);
+  const libWalk = new THREE.Mesh(libWalkGeo, walkMat);
+  libWalk.position.set(-78.0, 0.015, 2.0);
+  const postWalkGeo = new THREE.BoxGeometry(2.8, 0.06, 1.3);
+  const postWalk = new THREE.Mesh(postWalkGeo, walkMat);
+  postWalk.position.set(-27.5, 0.015, 2.05);
+  disposables.push(
+    southLaneEastGeo,
+    eastBankAveGeo,
+    riverBotBridgeApproachGeo,
+    riverBotWestApproachGeo,
+    zooSouthApproachGeo,
+    libWalkGeo,
+    postWalkGeo,
+  );
+  group.add(
+    southLaneEast,
+    eastBankAve,
+    riverBotBridgeApproach,
+    riverBotWestApproach,
+    zooSouthApproach,
+    libWalk,
+    postWalk,
+  );
 
   // Master Manor Estate Driveway connecting porch (10.2, -9.8) directly onto Uptown Avenue (-8.2)
   const manorDriveGeo = new THREE.BoxGeometry(2.1, 0.07, 2.4);
@@ -415,20 +484,23 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
     const roadCenterX = 59.0;
     road.scale.x = roadLen;
     road.position.x = roadCenterX;
-    northCurb.scale.x = roadLen;
-    northCurb.position.x = roadCenterX;
-    southCurb.scale.x = roadLen;
-    southCurb.position.x = roadCenterX;
     laneLine.scale.x = roadLen - 2;
     laneLine.position.x = roadCenterX;
 
     let idx = 0;
     for (const slot of slots) {
-      if (slot.kind === 'master' || slot.kind === 'minion' || slot.homePos.z >= 9.6 || idx >= MAX_DRIVES) continue;
+      if (
+        slot.kind === 'master' ||
+        slot.kind === 'minion' ||
+        (slot.homePos.z >= 9.6 && slot.kind !== 'scout') ||
+        idx >= MAX_DRIVES
+      ) {
+        continue;
+      }
       const startZ = slot.porchPos.z;
       const endZ =
         slot.kind === 'scout'
-          ? SCOUT_AVE_Z
+          ? scoutAveZFor(slot.homePos.z)
           : startZ < -6.8
             ? UPTOWN_AVE_Z
             : startZ < BOULEVARD_Z
