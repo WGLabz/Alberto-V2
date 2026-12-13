@@ -139,3 +139,18 @@ def test_build_roster_for_llm_maps_opaque_ulids_to_readable_aliases() -> None:
     assert alias_map["weather"] == "agt_01M9Q65XS0QBX2WKECATJCWCA9"
     # Raw IDs also remain resolvable
     assert alias_map["agt_01M9QAVA9SX8FEAQ22K1H2J956"] == "agt_01M9QAVA9SX8FEAQ22K1H2J956"
+
+
+def test_merge_delegation_results_resets_each_turn_and_appends_within_turn() -> None:
+    from alberto.agents.butler.master_graph import DelegationResult, _merge_delegation_results
+
+    r1: DelegationResult = {"agent_id": "cal", "status": "ok", "response": "Turn 1"}
+    r2: DelegationResult = {
+        "agent_id": "cal",
+        "status": "ok",
+        "response": "Approval ID: `apr_123`",
+    }
+    # Appends within a turn
+    assert _merge_delegation_results([r1], [r2]) == [r1, r2]
+    # Empty list resets cleanly at start of a new turn (prevents Turn 1 leaking into Turn 2)
+    assert _merge_delegation_results([r1, r2], []) == []
