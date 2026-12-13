@@ -21,8 +21,8 @@ class AppShell extends ConsumerWidget {
     final pendingCount = session.pendingApprovals.length;
 
     final routes = isChild
-        ? const ['/village', '/chat', '/settings']
-        : const ['/village', '/chat', '/approvals', '/settings'];
+        ? const ['/village', '/memory', '/settings']
+        : const ['/village', '/memory', '/approvals', '/settings'];
     var selectedIdx = 0;
     for (var i = 0; i < routes.length; i++) {
       if (location.startsWith(routes[i])) {
@@ -55,9 +55,9 @@ class AppShell extends ConsumerWidget {
               label: 'Village',
             ),
             const NavigationDestination(
-              icon: Icon(Icons.chat_bubble_outline),
-              selectedIcon: Icon(Icons.chat_bubble),
-              label: 'Chat',
+              icon: Icon(Icons.auto_stories_outlined),
+              selectedIcon: Icon(Icons.auto_stories),
+              label: 'Memory',
             ),
             if (!isChild)
               NavigationDestination(

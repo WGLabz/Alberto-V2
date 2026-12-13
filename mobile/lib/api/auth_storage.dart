@@ -32,11 +32,13 @@ abstract class AuthCredentialStorage {
   Future<WebUiSettings> readWebUiSettings();
   Future<String?> readThemeMode();
   Future<String?> readVoiceEngine();
+  Future<String?> readVoiceId();
 
   Future<void> saveBaseUrl(String baseUrl);
   Future<void> saveWebUiSettings(WebUiSettings settings);
   Future<void> saveThemeMode(String mode);
   Future<void> saveVoiceEngine(String engine);
+  Future<void> saveVoiceId(String voiceId);
 
   Future<void> saveSession({
     required String baseUrl,
@@ -63,6 +65,7 @@ class SecureAuthStorage implements AuthCredentialStorage {
   static const _kWebUiSameOrigin = 'alberto_web_ui_same_origin';
   static const _kThemeMode = 'alberto_theme_mode';
   static const _kVoiceEngine = 'alberto_voice_engine';
+  static const _kVoiceId = 'alberto_voice_id';
 
   final FlutterSecureStorage _storage;
 
@@ -92,6 +95,9 @@ class SecureAuthStorage implements AuthCredentialStorage {
   Future<String?> readVoiceEngine() => _storage.read(key: _kVoiceEngine);
 
   @override
+  Future<String?> readVoiceId() => _storage.read(key: _kVoiceId);
+
+  @override
   Future<void> saveBaseUrl(String baseUrl) => _storage.write(key: _kBaseUrl, value: baseUrl);
 
   @override
@@ -107,6 +113,9 @@ class SecureAuthStorage implements AuthCredentialStorage {
 
   @override
   Future<void> saveVoiceEngine(String engine) => _storage.write(key: _kVoiceEngine, value: engine);
+
+  @override
+  Future<void> saveVoiceId(String voiceId) => _storage.write(key: _kVoiceId, value: voiceId);
 
   @override
   Future<void> saveSession({
@@ -141,6 +150,7 @@ class InMemoryAuthStorage implements AuthCredentialStorage {
   WebUiSettings _webUi = const WebUiSettings();
   String? _themeMode;
   String? _voiceEngine;
+  String? _voiceId;
 
   @override
   Future<String?> readBaseUrl() async => _baseUrl;
@@ -164,6 +174,9 @@ class InMemoryAuthStorage implements AuthCredentialStorage {
   Future<String?> readVoiceEngine() async => _voiceEngine;
 
   @override
+  Future<String?> readVoiceId() async => _voiceId;
+
+  @override
   Future<void> saveBaseUrl(String baseUrl) async => _baseUrl = baseUrl;
 
   @override
@@ -174,6 +187,9 @@ class InMemoryAuthStorage implements AuthCredentialStorage {
 
   @override
   Future<void> saveVoiceEngine(String engine) async => _voiceEngine = engine;
+
+  @override
+  Future<void> saveVoiceId(String voiceId) async => _voiceId = voiceId;
 
   @override
   Future<void> saveSession({

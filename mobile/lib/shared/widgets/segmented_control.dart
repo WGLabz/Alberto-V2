@@ -135,7 +135,10 @@ class _SegmentTab<T> extends StatelessWidget {
                     decoration: BoxDecoration(
                       color: selected
                           ? colors.accentSoft
-                          : colors.borderSubtle.withValues(alpha: 0.7),
+                          : (isDark ? colors.bgElevated : colors.bgSurface),
+                      border: selected
+                          ? null
+                          : Border.all(color: colors.borderSubtle, width: 1),
                       borderRadius: BorderRadius.circular(4),
                     ),
                     child: Text(
@@ -145,7 +148,7 @@ class _SegmentTab<T> extends StatelessWidget {
                         fontWeight: FontWeight.w600,
                         color: selected
                             ? colors.accentPrimary
-                            : colors.textSecondary,
+                            : colors.textPrimary.withValues(alpha: 0.82),
                         fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),

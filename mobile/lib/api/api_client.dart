@@ -42,7 +42,8 @@ class AlbertoApiClient {
 
   final AuthCredentialStorage _storage;
   final Dio _dio;
-  bool _refreshing = false;
+  Future<AuthTokens?>? _refreshFuture;
+  VoidCallback? onSessionExpired;
 
   String get baseUrl => _dio.options.baseUrl;
 
@@ -53,11 +54,16 @@ class AlbertoApiClient {
   InterceptorsWrapper _buildAuthAndIdempotencyInterceptor() {
     return InterceptorsWrapper(
       onRequest: (options, handler) async {
-        final token = await _storage.readAccessToken();
-        if (token != null &&
-            token.isNotEmpty &&
-            !options.headers.containsKey('Authorization')) {
-          options.headers['Authorization'] = 'Bearer $token';
+        final isAuthPublic = options.path.contains('/auth/refresh') ||
+            options.path.contains('/auth/login') ||
+            options.path.contains('/auth/pair/claim');
+        if (!isAuthPublic) {
+          final token = await _storage.readAccessToken();
+          if (token != null &&
+              token.isNotEmpty &&
+              !options.headers.containsKey('Authorization')) {
+            options.headers['Authorization'] = 'Bearer $token';
+          }
         }
         // Attach Idempotency-Key on mutating POSTs unless already present
         if (options.method.toUpperCase() == 'POST' &&
@@ -68,26 +74,45 @@ class AlbertoApiClient {
       },
       onError: (err, handler) async {
         final status = err.response?.statusCode;
-        final isRefreshCall = err.requestOptions.path.contains('/auth/refresh') ||
-            err.requestOptions.path.contains('/auth/login');
-        if (status == 401 && !isRefreshCall && !_refreshing) {
-          _refreshing = true;
-          try {
-            final refreshed = await refreshTokens();
-            if (refreshed != null) {
-              final opts = err.requestOptions;
-              opts.headers['Authorization'] = 'Bearer ${refreshed.accessToken}';
+        final opts = err.requestOptions;
+        final isAuthPublic = opts.path.contains('/auth/refresh') ||
+            opts.path.contains('/auth/login') ||
+            opts.path.contains('/auth/pair/claim');
+        final alreadyRetried = opts.extra['_auth_retried'] == true;
+        if (status == 401 && !isAuthPublic && !alreadyRetried) {
+          final refreshed = await _refreshSingleFlight();
+          if (refreshed != null && refreshed.accessToken.isNotEmpty) {
+            opts.extra['_auth_retried'] = true;
+            opts.headers['Authorization'] = 'Bearer ${refreshed.accessToken}';
+            try {
               final retryResp = await _dio.fetch<dynamic>(opts);
               handler.resolve(retryResp);
               return;
+            } catch (retryErr) {
+              if (retryErr is DioException) {
+                handler.next(retryErr);
+                return;
+              }
             }
-          } finally {
-            _refreshing = false;
           }
         }
         handler.next(err);
       },
     );
+  }
+
+  /// Single-flight token refresh so concurrent 401 responses share one refresh rotation.
+  Future<AuthTokens?> _refreshSingleFlight() {
+    final existing = _refreshFuture;
+    if (existing != null) return existing;
+    final fut = refreshTokens();
+    _refreshFuture = fut;
+    fut.whenComplete(() {
+      if (identical(_refreshFuture, fut)) {
+        _refreshFuture = null;
+      }
+    });
+    return fut;
   }
 
   // --- Auth & Pairing ---
@@ -159,22 +184,34 @@ class AlbertoApiClient {
 
   Future<AuthTokens?> refreshTokens() async {
     final rt = await _storage.readRefreshToken();
-    if (rt == null || rt.isEmpty) return null;
+    if (rt == null || rt.isEmpty) {
+      await _storage.clearSession();
+      onSessionExpired?.call();
+      return null;
+    }
     try {
       final resp = await _dio.post<Map<String, dynamic>>(
         '/api/v1/auth/refresh',
         data: {'refresh_token': rt},
       );
       final tokens = AuthTokens.fromJson(resp.data ?? const {});
+      final existingSid = await _storage.readSessionId();
       await _storage.saveSession(
         baseUrl: baseUrl,
         accessToken: tokens.accessToken,
-        refreshToken: tokens.refreshToken,
-        sessionId: tokens.sessionId,
+        refreshToken: tokens.refreshToken.isNotEmpty ? tokens.refreshToken : rt,
+        sessionId: tokens.sessionId.isNotEmpty ? tokens.sessionId : (existingSid ?? ''),
       );
       return tokens;
+    } on DioException catch (err) {
+      final code = err.response?.statusCode;
+      // Only clear credentials when the Hub explicitly rejects the refresh token.
+      if (code == 401 || code == 403) {
+        await _storage.clearSession();
+        onSessionExpired?.call();
+      }
+      return null;
     } catch (_) {
-      await _storage.clearSession();
       return null;
     }
   }
@@ -255,6 +292,7 @@ class AlbertoApiClient {
     String? sessionId,
     List<String> attachmentIds = const [],
     bool enableThinking = true,
+    bool enableSubagentThinking = false,
     String? idempotencyKey,
   }) async* {
     final resp = await _dio.post<ResponseBody>(
@@ -264,6 +302,7 @@ class AlbertoApiClient {
         if (sessionId != null) 'session_id': sessionId,
         'attachment_ids': attachmentIds,
         'enable_thinking': enableThinking,
+        'enable_subagent_thinking': enableSubagentThinking,
       },
       options: Options(
         responseType: ResponseType.stream,
@@ -319,14 +358,28 @@ class AlbertoApiClient {
     }
   }
 
+  Future<List<ChatSessionSummary>> listAgentSessions({
+    required String agentId,
+    int limit = 25,
+  }) async {
+    final resp = await _dio.get<Map<String, dynamic>>(
+      '/api/v1/agents/$agentId/sessions',
+      queryParameters: {'limit': limit},
+    );
+    final items = (resp.data?['items'] as List<dynamic>? ?? const []);
+    return items.whereType<Map<String, dynamic>>().map(ChatSessionSummary.fromJson).toList();
+  }
+
   Future<List<ChatMessageItem>> fetchSessionMessages({
     required String sessionId,
+    String agentId = 'master',
     String? afterId,
     int limit = 50,
   }) async {
     final resp = await _dio.get<Map<String, dynamic>>(
       '/api/v1/sessions/$sessionId/messages',
       queryParameters: {
+        'agent_id': agentId,
         'limit': limit,
         if (afterId != null && afterId.isNotEmpty) 'after_id': afterId,
       },
@@ -361,24 +414,25 @@ class AlbertoApiClient {
 
   // --- Approvals & Schedules ---
 
-  Future<List<ApprovalItem>> listApprovals({String status = 'pending'}) async {
+  Future<List<ApprovalItem>> listApprovals({String? status = 'pending'}) async {
     final resp = await _dio.get<Map<String, dynamic>>(
       '/api/v1/approvals',
-      queryParameters: {'status': status},
+      queryParameters: status != null ? {'status': status} : null,
     );
     final items = (resp.data?['items'] as List<dynamic>? ?? const []);
     return items.whereType<Map<String, dynamic>>().map(ApprovalItem.fromJson).toList();
   }
 
-  Future<void> decideApproval({
+  Future<Map<String, dynamic>> decideApproval({
     required String approvalId,
     required String decision,
     required String toolArgsHash,
   }) async {
-    await _dio.post<Map<String, dynamic>>(
-      '/api/v1/approvals/$approvalId/decision',
+    final resp = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/approvals/$approvalId/resolve',
       data: {'decision': decision, 'tool_args_hash': toolArgsHash},
     );
+    return resp.data ?? const {};
   }
 
   Future<List<ScheduleItem>> listSchedules() async {
@@ -387,7 +441,47 @@ class AlbertoApiClient {
     return items.whereType<Map<String, dynamic>>().map(ScheduleItem.fromJson).toList();
   }
 
+  Future<void> deleteSchedule(String scheduleId) async {
+    await _dio.delete<void>('/api/v1/schedules/$scheduleId');
+  }
+
+  Future<List<int>> synthesizeSpeech({
+    required String text,
+    String? voice,
+    String responseFormat = 'mp3',
+  }) async {
+    final resp = await _dio.post<List<int>>(
+      '/api/v1/audio/speech',
+      data: {
+        'text': text,
+        'response_format': responseFormat,
+        if (voice != null && voice.isNotEmpty) 'voice': voice,
+      },
+      options: Options(
+        responseType: ResponseType.bytes,
+        receiveTimeout: const Duration(seconds: 45),
+      ),
+    );
+    return resp.data ?? const [];
+  }
+
   // --- Memory ---
+
+  Future<Map<String, dynamic>> searchMemory(String query) async {
+    final resp = await _dio.get<Map<String, dynamic>>(
+      '/api/v1/memory/search',
+      queryParameters: {'q': query},
+    );
+    return resp.data ?? const {};
+  }
+
+  Future<Map<String, dynamic>> fetchMemoryGraph({bool includeHistorical = false}) async {
+    final resp = await _dio.get<Map<String, dynamic>>(
+      '/api/v1/memory/graph',
+      queryParameters: {'include_historical': includeHistorical},
+    );
+    return resp.data ?? const {};
+  }
 
   Future<List<MemoryDocumentSummary>> listMemoryDocuments() async {
     final resp = await _dio.get<Map<String, dynamic>>('/api/v1/memory/documents');
@@ -400,15 +494,29 @@ class AlbertoApiClient {
     return MemoryDocumentDetail.fromJson(resp.data ?? const {});
   }
 
-  Future<void> saveMemoryDocument({
+  Future<Map<String, dynamic>> saveMemoryDocument({
     required String docId,
-    required String content,
-    required String ifMatchHash,
+    required String relPath,
+    required String title,
+    required String scope,
+    required String ownerId,
+    required String body,
+    List<String> tags = const [],
+    String? ifMatchHash,
   }) async {
-    await _dio.put<Map<String, dynamic>>(
+    final resp = await _dio.put<Map<String, dynamic>>(
       '/api/v1/memory/documents/$docId',
-      data: {'content': content, 'if_match_hash': ifMatchHash},
+      data: {
+        'rel_path': relPath,
+        'title': title,
+        'scope': scope,
+        'owner_id': ownerId,
+        'body': body,
+        'tags': tags,
+        if (ifMatchHash != null && ifMatchHash.isNotEmpty) 'if_match_hash': ifMatchHash,
+      },
     );
+    return resp.data ?? const {};
   }
 
   Future<Map<String, dynamic>> fetchPushStatus() async {

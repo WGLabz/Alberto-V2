@@ -7,6 +7,7 @@ import '../../shared/theme.dart';
 import '../../shared/widgets/segmented_control.dart';
 import '../../shared/widgets/status_badge.dart';
 import '../../shared/widgets/surface_card.dart';
+import '../voice/voice_picker_sheet.dart';
 import 'server_settings_card.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -21,6 +22,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Map<String, dynamic> _audioStatus = const {};
   List<UserInfo> _users = const [];
   List<Map<String, dynamic>> _sessions = const [];
+  List<ScheduleItem> _schedules = const [];
+  String? _currentSessionId;
 
   @override
   void initState() {
@@ -31,9 +34,11 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Future<void> _loadMeta() async {
     try {
       final api = ref.read(apiClientProvider);
+      final currentSid = await ref.read(authStorageProvider).readSessionId();
       final results = await Future.wait([api.fetchPushStatus(), api.fetchAudioStatus()]);
       List<UserInfo> users = const [];
       List<Map<String, dynamic>> sessions = const [];
+      List<ScheduleItem> schedules = const [];
       if (ref.read(sessionProvider).currentUser?.isOwner == true) {
         try {
           users = await api.listUsers();
@@ -42,15 +47,626 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       try {
         sessions = await api.listSessions();
       } catch (_) {}
+      try {
+        schedules = await api.listSchedules();
+      } catch (_) {}
       if (mounted) {
         setState(() {
           _pushStatus = results[0];
           _audioStatus = results[1];
           _users = users;
           _sessions = sessions;
+          _schedules = schedules;
+          _currentSessionId = currentSid;
         });
       }
     } catch (_) {}
+  }
+
+  Future<void> _showPeopleSheet() async {
+    final c = context.albertoColors;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (sheetCtx, setSheetState) => SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.78,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AlbertoSpacing.s4,
+                0,
+                AlbertoSpacing.s4,
+                AlbertoSpacing.s4,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'People & Accounts (${_users.length})',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: c.textPrimary,
+                          ),
+                        ),
+                      ),
+                      FilledButton.tonalIcon(
+                        onPressed: () async {
+                          await _showAddPersonDialog();
+                          if (sheetCtx.mounted) setSheetState(() {});
+                        },
+                        icon: const Icon(Icons.person_add_outlined, size: 15),
+                        label: const Text('Add'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Divider(height: 1, color: c.borderSubtle),
+                  Flexible(
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      itemCount: _users.length,
+                      separatorBuilder: (_, __) => Divider(height: 1, color: c.borderSubtle),
+                      itemBuilder: (_, i) {
+                        final u = _users[i];
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          u.displayName,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                            fontSize: 13.5,
+                                          ),
+                                        ),
+                                        Text(
+                                          '@${u.username} · ${u.role}${u.isActive ? '' : ' · inactive'}',
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            color: c.textSecondary,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  if (u.isActive)
+                                    IconButton(
+                                      icon: const Icon(Icons.qr_code_2, size: 18),
+                                      tooltip: 'Pair Device',
+                                      constraints:
+                                          const BoxConstraints(minWidth: 36, minHeight: 36),
+                                      padding: EdgeInsets.zero,
+                                      onPressed: () => _showPairUserDialog(u),
+                                    ),
+                                  if (u.id != 'usr_primary' || _users.length > 1)
+                                    PopupMenuButton<String>(
+                                      tooltip: 'Manage account',
+                                      icon: Icon(Icons.more_vert, size: 18, color: c.textSecondary),
+                                      onSelected: (action) async {
+                                        if (action == 'edit') {
+                                          await _showEditUserDialog(u);
+                                        } else if (action == 'relation') {
+                                          await _showAddRelationDialog(u);
+                                        } else if (action == 'toggle') {
+                                          await ref.read(apiClientProvider).setUserActive(
+                                                userId: u.id,
+                                                isActive: !u.isActive,
+                                              );
+                                          await _loadMeta();
+                                        }
+                                        if (sheetCtx.mounted) setSheetState(() {});
+                                      },
+                                      itemBuilder: (_) => [
+                                        if (u.id != 'usr_primary')
+                                          const PopupMenuItem(
+                                            value: 'edit',
+                                            child: Text('Edit role / password'),
+                                          ),
+                                        if (_users.length > 1)
+                                          const PopupMenuItem(
+                                            value: 'relation',
+                                            child: Text('Add relationship'),
+                                          ),
+                                        if (u.id != 'usr_primary')
+                                          PopupMenuItem(
+                                            value: 'toggle',
+                                            child: Text(u.isActive ? 'Deactivate' : 'Activate'),
+                                          ),
+                                      ],
+                                    ),
+                                ],
+                              ),
+                              if (u.relationships.isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  children: [
+                                    for (final rel in u.relationships)
+                                      InputChip(
+                                        label: Text(
+                                          '${rel.relationType} ${rel.relatedDisplayName}',
+                                          style: const TextStyle(fontSize: 11),
+                                        ),
+                                        visualDensity: VisualDensity.compact,
+                                        onDeleted: () async {
+                                          await ref
+                                              .read(apiClientProvider)
+                                              .deleteUserRelationship(
+                                                userId: u.id,
+                                                relId: rel.id,
+                                              );
+                                          await _loadMeta();
+                                          if (sheetCtx.mounted) setSheetState(() {});
+                                        },
+                                      ),
+                                  ],
+                                ),
+                              ],
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showServerSettingsSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetCtx) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheetCtx).bottom),
+        child: const SafeArea(
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(
+              AlbertoSpacing.s4,
+              0,
+              AlbertoSpacing.s4,
+              AlbertoSpacing.s4,
+            ),
+            child: ServerSettingsCard(),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showSchedulesSheet() async {
+    final c = context.albertoColors;
+    String? deletingId;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (sheetCtx, setSheetState) => SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.72,
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AlbertoSpacing.s4,
+                0,
+                AlbertoSpacing.s4,
+                AlbertoSpacing.s4,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Schedules (${_schedules.length})',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: c.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Divider(height: 1, color: c.borderSubtle),
+                  if (_schedules.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 28),
+                      child: Center(
+                        child: Text(
+                          'No active schedules. Ask Butler Master in Chat to create reminders or recurring tasks.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 12.5, color: c.textSecondary),
+                        ),
+                      ),
+                    )
+                  else
+                    Flexible(
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        itemCount: _schedules.length,
+                        separatorBuilder: (_, __) => Divider(height: 1, color: c.borderSubtle),
+                        itemBuilder: (_, idx) {
+                          final s = _schedules[idx];
+                          final timing = s.cronExpr ??
+                              (s.runAt != null && s.runAt!.isNotEmpty ? s.runAt! : s.scheduleKind);
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 8),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              s.title,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontWeight: FontWeight.w600,
+                                                fontSize: 13.5,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          StatusBadge(
+                                            label: s.status,
+                                            tone: s.status == 'active'
+                                                ? BadgeTone.online
+                                                : BadgeTone.offline,
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        timing,
+                                        style: AlbertoTypography.mono(
+                                          fontSize: 11,
+                                          color: c.textSecondary,
+                                        ),
+                                      ),
+                                      if (s.promptOrMessage.isNotEmpty) ...[
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          s.promptOrMessage,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: c.textSecondary,
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                ),
+                                IconButton(
+                                  tooltip: 'Delete schedule',
+                                  icon: Icon(
+                                    Icons.delete_outline,
+                                    size: 18,
+                                    color: c.statusDanger,
+                                  ),
+                                  onPressed: deletingId == s.id
+                                      ? null
+                                      : () async {
+                                          setSheetState(() => deletingId = s.id);
+                                          try {
+                                            await ref.read(apiClientProvider).deleteSchedule(s.id);
+                                            await _loadMeta();
+                                          } finally {
+                                            if (sheetCtx.mounted) {
+                                              setSheetState(() => deletingId = null);
+                                            }
+                                          }
+                                        },
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _navRow({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+    required AlbertoColors c,
+    String? badge,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(AlbertoSpacing.radiusMd),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.all(AlbertoSpacing.s3),
+        child: Row(
+          children: [
+            Container(
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                color: c.accentPrimary.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
+              ),
+              child: Icon(icon, size: 16, color: c.accentPrimary),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+                  ),
+                  Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11.5, color: c.textSecondary),
+                  ),
+                ],
+              ),
+            ),
+            if (badge != null) ...[
+              StatusBadge(label: badge, tone: BadgeTone.neutral),
+              const SizedBox(width: 4),
+            ],
+            Icon(Icons.chevron_right_rounded, size: 18, color: c.textSecondary),
+          ],
+        ),
+      ),
+    );
+  }
+
+  IconData _platformIcon(String platform) {
+    final p = platform.toLowerCase();
+    if (p.contains('android') || p.contains('ios') || p.contains('mobile')) {
+      return Icons.smartphone_outlined;
+    }
+    if (p.contains('web') || p.contains('desktop') || p.contains('mac') || p.contains('win')) {
+      return Icons.computer_outlined;
+    }
+    return Icons.devices_other_outlined;
+  }
+
+  Future<void> _showActiveDevicesSheet() async {
+    final c = context.albertoColors;
+    var revokingAll = false;
+    String? revokingId;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (sheetCtx, setSheetState) {
+            final sorted = [..._sessions]..sort((a, b) {
+                final aCur = (a['id'] ?? '').toString() == _currentSessionId;
+                final bCur = (b['id'] ?? '').toString() == _currentSessionId;
+                if (aCur && !bCur) return -1;
+                if (!aCur && bCur) return 1;
+                return 0;
+              });
+            final otherIds = [
+              for (final s in sorted)
+                if ((s['id'] ?? '').toString().isNotEmpty &&
+                    (s['id'] ?? '').toString() != _currentSessionId)
+                  (s['id'] ?? '').toString(),
+            ];
+
+            return SafeArea(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.72,
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AlbertoSpacing.s4,
+                    0,
+                    AlbertoSpacing.s4,
+                    AlbertoSpacing.s4,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Active Devices (${sorted.length})',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: c.textPrimary,
+                              ),
+                            ),
+                          ),
+                          if (otherIds.isNotEmpty)
+                            TextButton(
+                              style: TextButton.styleFrom(foregroundColor: c.statusDanger),
+                              onPressed: revokingAll
+                                  ? null
+                                  : () async {
+                                      setSheetState(() => revokingAll = true);
+                                      final api = ref.read(apiClientProvider);
+                                      for (final sid in otherIds) {
+                                        try {
+                                          await api.revokeSession(sid);
+                                        } catch (_) {}
+                                      }
+                                      await _loadMeta();
+                                      if (sheetCtx.mounted) {
+                                        setSheetState(() => revokingAll = false);
+                                      }
+                                    },
+                              child: Text(revokingAll ? 'Revoking…' : 'Revoke others'),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Divider(height: 1, color: c.borderSubtle),
+                      if (sorted.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 24),
+                          child: Text(
+                            'No active device sessions.',
+                            style: TextStyle(fontSize: 13, color: c.textSecondary),
+                          ),
+                        )
+                      else
+                        Flexible(
+                          child: ListView.separated(
+                            shrinkWrap: true,
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            itemCount: sorted.length,
+                            separatorBuilder: (_, __) => Divider(height: 1, color: c.borderSubtle),
+                            itemBuilder: (_, idx) {
+                              final s = sorted[idx];
+                              final sid = (s['id'] ?? '').toString();
+                              final isCurrent =
+                                  _currentSessionId != null && sid == _currentSessionId;
+                              final deviceName = (s['device_name'] ?? 'Device').toString();
+                              final platform = (s['platform'] ?? '').toString().trim();
+                              final userName = (s['user'] is Map
+                                      ? ((s['user'] as Map)['display_name'] ?? '')
+                                      : '')
+                                  .toString()
+                                  .trim();
+                              final metaParts = [
+                                if (platform.isNotEmpty) platform,
+                                if (userName.isNotEmpty) userName,
+                              ].join(' · ');
+
+                              return Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 8),
+                                child: Row(
+                                  children: [
+                                    Container(
+                                      width: 30,
+                                      height: 30,
+                                      decoration: BoxDecoration(
+                                        color: (isCurrent ? c.accentPrimary : c.textSecondary)
+                                            .withValues(alpha: 0.12),
+                                        borderRadius:
+                                            BorderRadius.circular(AlbertoSpacing.radiusSm),
+                                      ),
+                                      child: Icon(
+                                        _platformIcon(platform),
+                                        size: 16,
+                                        color: isCurrent ? c.accentPrimary : c.textSecondary,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Flexible(
+                                                child: Text(
+                                                  deviceName,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: const TextStyle(
+                                                    fontWeight: FontWeight.w600,
+                                                    fontSize: 13,
+                                                  ),
+                                                ),
+                                              ),
+                                              if (isCurrent) ...[
+                                                const SizedBox(width: 6),
+                                                const StatusBadge(
+                                                  label: 'THIS DEVICE',
+                                                  tone: BadgeTone.online,
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                          if (metaParts.isNotEmpty)
+                                            Text(
+                                              metaParts,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                color: c.textSecondary,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                    if (!isCurrent)
+                                      TextButton(
+                                        style: TextButton.styleFrom(
+                                          foregroundColor: c.statusDanger,
+                                        ),
+                                        onPressed: revokingAll || revokingId == sid
+                                            ? null
+                                            : () async {
+                                                if (sid.isEmpty) return;
+                                                setSheetState(() => revokingId = sid);
+                                                try {
+                                                  await ref
+                                                      .read(apiClientProvider)
+                                                      .revokeSession(sid);
+                                                  await _loadMeta();
+                                                } finally {
+                                                  if (sheetCtx.mounted) {
+                                                    setSheetState(() => revokingId = null);
+                                                  }
+                                                }
+                                              },
+                                        child: Text(revokingId == sid ? '…' : 'Revoke'),
+                                      ),
+                                  ],
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   Future<void> _showAddPersonDialog() async {
@@ -438,14 +1054,22 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
           ),
           Expanded(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(
-                AlbertoSpacing.s3,
-                AlbertoSpacing.s3,
-                AlbertoSpacing.s3,
-                AlbertoSpacing.s6,
-              ),
-              children: [
+            child: RefreshIndicator(
+              onRefresh: () async {
+                await Future.wait([
+                  ref.read(sessionProvider.notifier).syncBootstrap(),
+                  _loadMeta(),
+                ]);
+              },
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(
+                  AlbertoSpacing.s3,
+                  AlbertoSpacing.s3,
+                  AlbertoSpacing.s3,
+                  AlbertoSpacing.s6,
+                ),
+                children: [
           if (currentUser != null) ...[
             _sectionLabel('Signed-In Person', c),
             SurfaceCard(
@@ -498,166 +1122,58 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             ),
             const SizedBox(height: AlbertoSpacing.s4),
           ],
-          if (currentUser?.isOwner == true) ...[
-            _sectionLabel('People & Accounts', c),
-            SurfaceCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (var i = 0; i < _users.length; i++) ...[
-                    Builder(builder: (_) {
-                      final u = _users[i];
-                      return Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      u.displayName,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
-                                    ),
-                                    Text(
-                                      '@${u.username} · ${u.role}${u.isActive ? '' : ' · inactive'}',
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(fontSize: 11.5, color: c.textSecondary),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              if (u.isActive)
-                                IconButton(
-                                  icon: const Icon(Icons.qr_code_2, size: 18),
-                                  tooltip: 'Pair Device',
-                                  constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
-                                  padding: EdgeInsets.zero,
-                                  onPressed: () => _showPairUserDialog(u),
-                                ),
-                              if (u.id != 'usr_primary' || _users.length > 1)
-                                PopupMenuButton<String>(
-                                  tooltip: 'Manage account',
-                                  icon: Icon(Icons.more_vert, size: 18, color: c.textSecondary),
-                                  onSelected: (action) async {
-                                    if (action == 'edit') {
-                                      await _showEditUserDialog(u);
-                                    } else if (action == 'relation') {
-                                      await _showAddRelationDialog(u);
-                                    } else if (action == 'toggle') {
-                                      await ref.read(apiClientProvider).setUserActive(
-                                            userId: u.id,
-                                            isActive: !u.isActive,
-                                          );
-                                      await _loadMeta();
-                                    }
-                                  },
-                                  itemBuilder: (_) => [
-                                    if (u.id != 'usr_primary')
-                                      const PopupMenuItem(
-                                        value: 'edit',
-                                        child: Text('Edit role / password'),
-                                      ),
-                                    if (_users.length > 1)
-                                      const PopupMenuItem(
-                                        value: 'relation',
-                                        child: Text('Add relationship'),
-                                      ),
-                                    if (u.id != 'usr_primary')
-                                      PopupMenuItem(
-                                        value: 'toggle',
-                                        child: Text(u.isActive ? 'Deactivate' : 'Activate'),
-                                      ),
-                                  ],
-                                ),
-                            ],
-                          ),
-                          if (u.relationships.isNotEmpty) ...[
-                            const SizedBox(height: 4),
-                            Wrap(
-                              spacing: 6,
-                              runSpacing: 4,
-                              children: [
-                                for (final rel in u.relationships)
-                                  InputChip(
-                                    label: Text(
-                                      '${rel.relationType} ${rel.relatedDisplayName}',
-                                      style: const TextStyle(fontSize: 11),
-                                    ),
-                                    visualDensity: VisualDensity.compact,
-                                    onDeleted: () async {
-                                      await ref.read(apiClientProvider).deleteUserRelationship(
-                                            userId: u.id,
-                                            relId: rel.id,
-                                          );
-                                      await _loadMeta();
-                                    },
-                                  ),
-                              ],
-                            ),
-                          ],
-                          if (i < _users.length - 1) const Divider(height: 12),
-                        ],
-                      );
-                    }),
-                  ],
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: FilledButton.tonalIcon(
-                      onPressed: _showAddPersonDialog,
-                      icon: const Icon(Icons.person_add_outlined, size: 16),
-                      label: const Text('Add Person'),
-                    ),
+          _sectionLabel('Household & Server', c),
+          SurfaceCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                if (currentUser?.isOwner == true) ...[
+                  _navRow(
+                    icon: Icons.group_outlined,
+                    title: 'People & Accounts',
+                    subtitle:
+                        '${_users.length} household ${_users.length == 1 ? 'member' : 'members'} · roles & QR pairing',
+                    badge: '${_users.length}',
+                    onTap: _showPeopleSheet,
+                    c: c,
                   ),
+                  Divider(height: 1, color: c.borderSubtle),
                 ],
-              ),
-            ),
-            const SizedBox(height: AlbertoSpacing.s4),
-          ],
-          if (_sessions.isNotEmpty) ...[
-            _sectionLabel('Active Devices', c),
-            SurfaceCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final s in _sessions)
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                (s['device_name'] ?? 'Device').toString(),
-                                style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
-                              ),
-                              Text(
-                                '${s['platform'] ?? ''} · ${(s['user'] is Map ? (s['user'] as Map)['display_name'] : '') ?? ''}',
-                                style: TextStyle(fontSize: 11.5, color: c.textSecondary),
-                              ),
-                            ],
-                          ),
-                        ),
-                        TextButton(
-                          onPressed: () async {
-                            final sid = (s['id'] ?? '').toString();
-                            if (sid.isEmpty) return;
-                            await ref.read(apiClientProvider).revokeSession(sid);
-                            await _loadMeta();
-                          },
-                          child: const Text('Revoke'),
-                        ),
-                      ],
-                    ),
+                if (_sessions.isNotEmpty) ...[
+                  _navRow(
+                    icon: Icons.devices_outlined,
+                    title: 'Active Devices',
+                    subtitle:
+                        '${_sessions.length} signed-in ${_sessions.length == 1 ? 'device' : 'devices'} · tap to manage',
+                    badge: '${_sessions.length}',
+                    onTap: _showActiveDevicesSheet,
+                    c: c,
+                  ),
+                  Divider(height: 1, color: c.borderSubtle),
                 ],
-              ),
+                _navRow(
+                  icon: Icons.schedule_outlined,
+                  title: 'Schedules & Reminders',
+                  subtitle: _schedules.isEmpty
+                      ? 'No active schedules'
+                      : '${_schedules.length} active ${_schedules.length == 1 ? 'schedule' : 'schedules'}',
+                  badge: _schedules.isNotEmpty ? '${_schedules.length}' : null,
+                  onTap: _showSchedulesSheet,
+                  c: c,
+                ),
+                Divider(height: 1, color: c.borderSubtle),
+                _navRow(
+                  icon: Icons.dns_outlined,
+                  title: 'Hub & Village Server',
+                  subtitle: ref.watch(sessionProvider).baseUrl.isNotEmpty
+                      ? ref.watch(sessionProvider).baseUrl
+                      : 'Configure API endpoint & Web UI port',
+                  onTap: _showServerSettingsSheet,
+                  c: c,
+                ),
+              ],
             ),
-            const SizedBox(height: AlbertoSpacing.s4),
-          ],
-          _sectionLabel('Connection', c),
-          const SurfaceCard(child: ServerSettingsCard()),
+          ),
           const SizedBox(height: AlbertoSpacing.s4),
           _sectionLabel('Appearance', c),
           SurfaceCard(
@@ -794,7 +1310,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                 Text(
                                   voiceEngine == 'device'
                                       ? 'On-device STT & TTS (instant)'
-                                      : 'Hub STT & TTS ($sttModel · $ttsModel)',
+                                      : 'On-device STT · Hub TTS ($ttsModel)',
                                   style: TextStyle(fontSize: 11.5, color: c.textSecondary),
                                 ),
                               ],
@@ -820,7 +1336,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       const SizedBox(height: AlbertoSpacing.s3),
                       AlbertoSegmentedControl<String>(
                         value: voiceEngine,
-                        onChanged: (v) => ref.read(voiceEngineProvider.notifier).setEngine(v),
+                        onChanged: (v) {
+                          ref.read(voiceEngineProvider.notifier).setEngine(v);
+                          ref.read(voiceIdProvider.notifier).setVoiceId('');
+                        },
                         options: const [
                           SegmentOption(
                             value: 'device',
@@ -829,10 +1348,42 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                           ),
                           SegmentOption(
                             value: 'hub',
-                            label: 'Hub (Whisper/Kokoro)',
+                            label: 'Hub (Kokoro)',
                             icon: Icons.dns_outlined,
                           ),
                         ],
+                      ),
+                      const SizedBox(height: AlbertoSpacing.s2),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
+                        onTap: () => showVoicePickerSheet(context, ref),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.record_voice_over_outlined,
+                                size: 15,
+                                color: c.textSecondary,
+                              ),
+                              const SizedBox(width: 8),
+                              const Text(
+                                'Voice',
+                                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w500),
+                              ),
+                              const Spacer(),
+                              Text(
+                                voiceDisplayLabel(
+                                  ref.watch(voiceIdProvider),
+                                  isHub: voiceEngine == 'hub',
+                                ),
+                                style: TextStyle(fontSize: 12, color: c.accentPrimary),
+                              ),
+                              const SizedBox(width: 4),
+                              Icon(Icons.chevron_right_rounded, size: 16, color: c.textSecondary),
+                            ],
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -862,7 +1413,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               style: TextStyle(fontSize: 11, color: c.textSecondary),
             ),
           ),
-              ],
+                ],
+              ),
             ),
           ),
         ],

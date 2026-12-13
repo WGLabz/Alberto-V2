@@ -83,6 +83,30 @@ final voiceEngineProvider = StateNotifierProvider<VoiceEngineNotifier, String>(
   (ref) => VoiceEngineNotifier(ref.watch(authStorageProvider)),
 );
 
+/// Persists selected TTS voice ID (empty string = engine/OS default).
+class VoiceIdNotifier extends StateNotifier<String> {
+  VoiceIdNotifier(this._storage) : super('') {
+    _hydrate();
+  }
+
+  final AuthCredentialStorage _storage;
+
+  Future<void> _hydrate() async {
+    final saved = await _storage.readVoiceId();
+    if (!mounted) return;
+    if (saved != null) state = saved;
+  }
+
+  Future<void> setVoiceId(String voiceId) async {
+    state = voiceId;
+    await _storage.saveVoiceId(voiceId);
+  }
+}
+
+final voiceIdProvider = StateNotifierProvider<VoiceIdNotifier, String>(
+  (ref) => VoiceIdNotifier(ref.watch(authStorageProvider)),
+);
+
 class AppSessionState {
   const AppSessionState({
     this.initialized = false,
@@ -135,7 +159,21 @@ class AppSessionState {
 
 class SessionController extends StateNotifier<AppSessionState> {
   SessionController(this._storage, this._api, this._ws) : super(const AppSessionState()) {
+    _api.onSessionExpired = _handleSessionExpired;
     _wsSub = _ws.events.listen(_onVillageEvent);
+  }
+
+  void _handleSessionExpired() {
+    if (!mounted || !state.authenticated) return;
+    unawaited(_ws.disconnect());
+    state = state.copyWith(
+      authenticated: false,
+      agents: const [],
+      pendingApprovals: const [],
+      latestEventId: 0,
+      clearUser: true,
+      error: 'Session expired — please sign in again.',
+    );
   }
 
   final AuthCredentialStorage _storage;
@@ -166,9 +204,16 @@ class SessionController extends StateNotifier<AppSessionState> {
 
   Future<void> initialize() async {
     final savedUrl = await _storage.readBaseUrl();
-    final savedToken = await _storage.readAccessToken();
+    var savedToken = await _storage.readAccessToken();
+    final savedRefresh = await _storage.readRefreshToken();
     if (savedUrl != null && savedUrl.isNotEmpty) {
       _api.setBaseUrl(savedUrl);
+    }
+    if ((savedToken == null || savedToken.isEmpty) &&
+        savedRefresh != null &&
+        savedRefresh.isNotEmpty) {
+      final refreshed = await _api.refreshTokens();
+      savedToken = refreshed?.accessToken;
     }
     if (savedToken != null && savedToken.isNotEmpty) {
       state = state.copyWith(

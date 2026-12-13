@@ -1,9 +1,13 @@
 import 'dart:async';
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:speech_to_text/speech_to_text.dart';
+
+import '../../api/api_client.dart';
+import '../../shared/providers/session_provider.dart';
 
 /// Strips Markdown formatting so TTS reads natural prose instead of punctuation/code fences.
 String stripMarkdownForSpeech(String raw) {
@@ -14,6 +18,8 @@ String stripMarkdownForSpeech(String raw) {
   text = text.replaceAll('`', '');
   // Markdown links [label](url) -> label.
   text = text.replaceAllMapped(RegExp(r'\[([^\]]+)\]\([^\)]+\)'), (m) => m.group(1) ?? '');
+  // Bare URLs -> "link" so TTS doesn't spell out raw query strings.
+  text = text.replaceAll(RegExp(r'https?://\S+'), 'link');
   // Headings, bold, italic, strikethrough, blockquotes, list markers.
   text = text.replaceAll(RegExp(r'^\s{0,3}(#{1,6}\s+|>\s+|[-*+]\s+)', multiLine: true), '');
   text = text.replaceAll(RegExp(r'[*_~]{1,3}'), '');
@@ -22,19 +28,184 @@ String stripMarkdownForSpeech(String raw) {
   return text;
 }
 
-/// On-device Speech-to-Text + Text-to-Speech controller with normalized mic level feedback.
+/// Parses spoken HITL approval responses into `'approved'`, `'denied'`, or `null` if unclear.
+/// Checks deny phrases first so `"no go"` never matches `"go"`.
+String? parseVoiceApprovalDecision(String raw) {
+  final normalized = raw
+      .toLowerCase()
+      .replaceAll(RegExp(r"[^a-z0-9'\s]"), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  if (normalized.isEmpty) return null;
+
+  const denyPhrases = [
+    'no go',
+    'nogo',
+    'do not',
+    "don't",
+    'deny',
+    'denied',
+    'cancel',
+    'reject',
+    'abort',
+    'stop',
+    'nope',
+    'nah',
+    'no',
+  ];
+  for (final phrase in denyPhrases) {
+    if (normalized == phrase ||
+        normalized.startsWith('$phrase ') ||
+        normalized.endsWith(' $phrase') ||
+        normalized.contains(' $phrase ')) {
+      return 'denied';
+    }
+  }
+
+  const approvePhrases = [
+    'go ahead',
+    'approve',
+    'approved',
+    'confirm',
+    'proceed',
+    'do it',
+    'yes',
+    'yeah',
+    'yep',
+    'okay',
+    'ok',
+    'sure',
+    'go',
+  ];
+  for (final phrase in approvePhrases) {
+    if (normalized == phrase ||
+        normalized.startsWith('$phrase ') ||
+        normalized.endsWith(' $phrase') ||
+        normalized.contains(' $phrase ')) {
+      return 'approved';
+    }
+  }
+
+  return null;
+}
+
+/// Selectable TTS voice metadata (Hub Kokoro preset or on-device OS voice).
+class VoiceOption {
+  const VoiceOption({
+    required this.id,
+    required this.label,
+    required this.subtitle,
+    this.locale = 'en-US',
+  });
+
+  final String id;
+  final String label;
+  final String subtitle;
+  final String locale;
+}
+
+/// Curated Kokoro Hub TTS voices supported by `/api/v1/audio/speech`.
+const List<VoiceOption> kHubKokoroVoices = [
+  VoiceOption(id: '', label: 'Hub Default', subtitle: 'Server configured voice'),
+  VoiceOption(id: 'af_heart', label: 'Heart', subtitle: 'Warm · American Female'),
+  VoiceOption(id: 'af_bella', label: 'Bella', subtitle: 'Clear · American Female'),
+  VoiceOption(id: 'af_nicole', label: 'Nicole', subtitle: 'Soft · American Female'),
+  VoiceOption(id: 'af_sky', label: 'Sky', subtitle: 'Bright · American Female'),
+  VoiceOption(id: 'am_adam', label: 'Adam', subtitle: 'Calm · American Male'),
+  VoiceOption(id: 'am_michael', label: 'Michael', subtitle: 'Natural · American Male'),
+  VoiceOption(id: 'bf_emma', label: 'Emma', subtitle: 'Crisp · British Female', locale: 'en-GB'),
+  VoiceOption(id: 'bm_george', label: 'George', subtitle: 'Butler · British Male', locale: 'en-GB'),
+];
+
+/// On-device Speech-to-Text + Text-to-Speech controller with optional Hub TTS (Kokoro)
+/// streaming playback, multi-voice selection, and automatic on-device fallback.
 class VoiceService {
-  VoiceService()
+  VoiceService({AlbertoApiClient? api})
       : _stt = SpeechToText(),
-        _tts = FlutterTts();
+        _tts = FlutterTts(),
+        _player = AudioPlayer(),
+        _api = api;
 
   final SpeechToText _stt;
   final FlutterTts _tts;
+  final AudioPlayer _player;
+  AlbertoApiClient? _api;
+  bool _useHubTts = false;
+  String _voiceId = '';
+  String _voiceLocale = 'en-US';
+
+  void configureHubTts({AlbertoApiClient? api, required bool enabled}) {
+    if (api != null) _api = api;
+    _useHubTts = enabled;
+  }
+
+  bool get useHubTts => _useHubTts;
+  String get voiceId => _voiceId;
+
+  Future<void> setVoice(String voiceId, {String? locale}) async {
+    _voiceId = voiceId;
+    if (locale != null && locale.isNotEmpty) _voiceLocale = locale;
+    if (!_useHubTts && _ttsInitialized && voiceId.isNotEmpty) {
+      try {
+        await _tts.setVoice({'name': voiceId, 'locale': _voiceLocale});
+      } catch (e) {
+        debugPrint('VoiceService setVoice warning: $e');
+      }
+    }
+  }
+
+  /// Returns selectable voices for the active engine (Kokoro presets for Hub; OS voices for device).
+  Future<List<VoiceOption>> listAvailableVoices({required bool isHub}) async {
+    if (isHub) return kHubKokoroVoices;
+    final options = <VoiceOption>[
+      const VoiceOption(id: '', label: 'Device Default', subtitle: 'System TTS voice'),
+    ];
+    try {
+      final raw = await _tts.getVoices;
+      if (raw is List) {
+        final seen = <String>{};
+        for (final item in raw) {
+          if (item is! Map) continue;
+          final name = (item['name'] ?? '').toString().trim();
+          final locale = (item['locale'] ?? '').toString().trim();
+          if (name.isEmpty || !locale.toLowerCase().startsWith('en')) continue;
+          if (!seen.add(name)) continue;
+          final pretty = name
+              .replaceAll(RegExp(r'^en-[a-z]{2}-x-', caseSensitive: false), '')
+              .replaceAll('-local', '')
+              .replaceAll('-network', ' (HD)')
+              .replaceAll('_', ' ');
+          options.add(
+            VoiceOption(
+              id: name,
+              label: pretty.isNotEmpty ? pretty : name,
+              subtitle: locale,
+              locale: locale,
+            ),
+          );
+          if (options.length >= 16) break;
+        }
+      }
+    } catch (e) {
+      debugPrint('VoiceService getVoices warning: $e');
+    }
+    return options;
+  }
 
   bool _sttInitialized = false;
   bool _ttsInitialized = false;
   bool _speaking = false;
+  bool _muted = false;
+  double _speechRate = 0.54;
   int _listenGen = 0;
+
+  /// Returns true when the platform STT error simply indicates silence / end-of-speech timeout.
+  static bool isSilenceTimeoutError(String err) {
+    final lower = err.toLowerCase();
+    return lower.contains('no_match') ||
+        lower.contains('timeout') ||
+        lower.contains('error_client') && lower.contains('empty');
+  }
 
   // Dynamic callbacks so every new startListening() session receives its own events
   // (SpeechToText.initialize only binds its callbacks once per app lifetime).
@@ -43,6 +214,24 @@ class VoiceService {
 
   bool get isListening => _stt.isListening;
   bool get isSpeaking => _speaking;
+  bool get isMuted => _muted;
+  double get speechRate => _speechRate;
+
+  Future<void> setSpeechRate(double rate) async {
+    _speechRate = rate.clamp(0.35, 0.80);
+    if (_ttsInitialized) {
+      try {
+        await _tts.setSpeechRate(_speechRate);
+      } catch (_) {}
+    }
+  }
+
+  Future<void> setMuted(bool muted) async {
+    _muted = muted;
+    if (muted) {
+      await stopSpeaking();
+    }
+  }
 
   Future<bool> _ensureSttReady() async {
     if (_sttInitialized) return true;
@@ -62,9 +251,14 @@ class VoiceService {
     if (_ttsInitialized) return;
     _ttsInitialized = true;
     try {
-      await _tts.setLanguage('en-US');
-      await _tts.setSpeechRate(0.5);
+      await _tts.setLanguage(_voiceLocale);
+      await _tts.setSpeechRate(_speechRate);
       await _tts.setPitch(1.0);
+      if (_voiceId.isNotEmpty && !_useHubTts) {
+        try {
+          await _tts.setVoice({'name': _voiceId, 'locale': _voiceLocale});
+        } catch (_) {}
+      }
       await _tts.awaitSpeakCompletion(true);
     } catch (e) {
       debugPrint('VoiceService TTS init warning: $e');
@@ -159,20 +353,52 @@ class VoiceService {
 
   /// Enqueues a streaming sentence chunk for immediate sequential TTS playback.
   void enqueueSpeech(String markdownChunk) {
+    if (_muted) return;
     final clean = stripMarkdownForSpeech(markdownChunk);
     if (clean.isEmpty) return;
     _speechQueue.add(clean);
     _drainFuture ??= _drainSpeechQueue(_speechGen);
   }
 
-  Future<void> _drainSpeechQueue(int gen) async {
+  Future<void> _speakSingle(String clean, int gen) async {
+    if (_useHubTts && _api != null) {
+      try {
+        final bytes = await _api!.synthesizeSpeech(
+          text: clean,
+          voice: _voiceId.isNotEmpty ? _voiceId : null,
+        );
+        if (gen != _speechGen || _muted) return;
+        if (bytes.isNotEmpty) {
+          final done = Completer<void>();
+          late final StreamSubscription<void> sub;
+          sub = _player.onPlayerComplete.listen((_) {
+            if (!done.isCompleted) done.complete();
+          });
+          try {
+            await _player.setPlaybackRate((_speechRate / 0.50).clamp(0.75, 1.5));
+            await _player.play(BytesSource(Uint8List.fromList(bytes)));
+            await done.future.timeout(const Duration(seconds: 60), onTimeout: () {});
+            return;
+          } finally {
+            await sub.cancel();
+          }
+        }
+      } catch (e) {
+        debugPrint('VoiceService Hub TTS fallback to on-device: $e');
+      }
+    }
+    if (gen != _speechGen || _muted) return;
     await _ensureTtsReady();
+    await _tts.speak(clean);
+  }
+
+  Future<void> _drainSpeechQueue(int gen) async {
     _speaking = true;
     try {
       while (_speechQueue.isNotEmpty && gen == _speechGen) {
         final next = _speechQueue.removeAt(0);
         try {
-          await _tts.speak(next);
+          await _speakSingle(next, gen);
         } catch (e) {
           debugPrint('VoiceService queued TTS error: $e');
         }
@@ -194,20 +420,26 @@ class VoiceService {
 
   /// Speaks [markdownText] using on-device TTS and resolves when playback completes or is stopped.
   Future<void> speak(String markdownText, {VoidCallback? onComplete}) async {
+    if (_muted) {
+      onComplete?.call();
+      return;
+    }
     final clean = stripMarkdownForSpeech(markdownText);
     if (clean.isEmpty) {
       onComplete?.call();
       return;
     }
-    await _ensureTtsReady();
     await stopSpeaking();
+    final gen = _speechGen;
     _speaking = true;
     try {
-      await _tts.speak(clean);
+      await _speakSingle(clean, gen);
     } catch (e) {
       debugPrint('VoiceService TTS speak error: $e');
     } finally {
-      _speaking = false;
+      if (gen == _speechGen) {
+        _speaking = false;
+      }
       onComplete?.call();
     }
   }
@@ -221,17 +453,28 @@ class VoiceService {
       try {
         await _tts.stop();
       } catch (_) {}
+      try {
+        await _player.stop();
+      } catch (_) {}
     }
   }
 
   Future<void> dispose() async {
     await cancelListening();
     await stopSpeaking();
+    try {
+      await _player.dispose();
+    } catch (_) {}
   }
 }
 
 final voiceServiceProvider = Provider<VoiceService>((ref) {
-  final svc = VoiceService();
+  final api = ref.watch(apiClientProvider);
+  final engine = ref.watch(voiceEngineProvider);
+  final voiceId = ref.watch(voiceIdProvider);
+  final svc = VoiceService(api: api)
+    ..configureHubTts(api: api, enabled: engine == 'hub')
+    ..setVoice(voiceId);
   ref.onDispose(() {
     unawaited(svc.dispose());
   });

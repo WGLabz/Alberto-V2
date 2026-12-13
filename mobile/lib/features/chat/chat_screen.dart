@@ -8,7 +8,6 @@ import 'package:intl/intl.dart';
 import '../../api/models.dart';
 import '../../shared/providers/session_provider.dart';
 import '../../shared/theme.dart';
-import '../voice/voice_orb_screen.dart';
 import '../voice/voice_service.dart';
 import 'chat_controller.dart';
 
@@ -20,10 +19,26 @@ class _PendingFile {
 }
 
 /// Butler & direct-bot SSE chat screen with file upload & native OS dictation input (P6-03).
+/// Supports standalone tab mode and [embedded] collapsible sheet mode for the Village landing page.
 class ChatScreen extends ConsumerStatefulWidget {
-  const ChatScreen({super.key, this.initialAgentId});
+  const ChatScreen({
+    super.key,
+    this.initialAgentId,
+    this.embedded = false,
+    this.collapsed = false,
+    this.hideCollapsedPreview = false,
+    this.expandedHeight,
+    this.onRequestExpand,
+    this.onRequestCollapse,
+  });
 
   final String? initialAgentId;
+  final bool embedded;
+  final bool collapsed;
+  final bool hideCollapsedPreview;
+  final double? expandedHeight;
+  final VoidCallback? onRequestExpand;
+  final VoidCallback? onRequestCollapse;
 
   @override
   ConsumerState<ChatScreen> createState() => _ChatScreenState();
@@ -37,6 +52,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   bool _uploading = false;
   bool _dictating = false;
   String? _speakingMsgId;
+  String? _resolvingApprovalId;
 
   @override
   void initState() {
@@ -123,25 +139,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
-  Future<void> _openVoiceOrb() async {
-    final voice = ref.read(voiceServiceProvider);
-    if (_dictating) {
-      await voice.cancelListening();
-      if (mounted) setState(() => _dictating = false);
-    }
-    if (_speakingMsgId != null) {
-      await voice.stopSpeaking();
-      if (mounted) setState(() => _speakingMsgId = null);
-    }
-    if (!mounted) return;
-    await Navigator.of(context, rootNavigator: true).push(
-      MaterialPageRoute<void>(
-        fullscreenDialog: true,
-        builder: (_) => const VoiceOrbScreen(),
-      ),
-    );
-  }
-
   void _onInputChanged() {
     final next = _inputCtrl.text.trim().isNotEmpty;
     if (next != _hasText) setState(() => _hasText = next);
@@ -182,9 +179,300 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
   }
 
+  void _toast(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          duration: const Duration(milliseconds: 1400),
+        ),
+      );
+  }
+
+  Future<void> _resolveInlineApproval(ApprovalItem item, String decision) async {
+    setState(() => _resolvingApprovalId = item.id);
+    try {
+      await ref.read(apiClientProvider).decideApproval(
+            approvalId: item.id,
+            decision: decision,
+            toolArgsHash: item.toolArgsHash,
+          );
+      await ref.read(sessionProvider.notifier).syncBootstrap();
+      await ref.read(chatControllerProvider.notifier).catchUpDelta();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              decision == 'approved'
+                  ? 'Approved ${item.toolName} · Agent resumed'
+                  : 'Denied ${item.toolName}',
+            ),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+      }
+    } catch (err) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Approval failed: $err')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _resolvingApprovalId = null);
+    }
+  }
+
+  Future<void> _showSessionHistorySheet(String agentId, String agentName) async {
+    final c = context.albertoColors;
+    final currentSid = ref.read(chatControllerProvider).sessionId;
+    List<ChatSessionSummary> sessions = const [];
+    String? loadErr;
+    var loading = true;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (sheetCtx, setSheetState) {
+          if (loading) {
+            loading = false;
+            ref.read(apiClientProvider).listAgentSessions(agentId: agentId).then((items) {
+              if (sheetCtx.mounted) setSheetState(() => sessions = items);
+            }).catchError((Object e) {
+              if (sheetCtx.mounted) setSheetState(() => loadErr = e.toString());
+            });
+          }
+          return SafeArea(
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.65,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AlbertoSpacing.s4,
+                  0,
+                  AlbertoSpacing.s4,
+                  AlbertoSpacing.s4,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '$agentName · Past Chats',
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w600,
+                              color: c.textPrimary,
+                            ),
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: () {
+                            ref.read(chatControllerProvider.notifier).newChat();
+                            Navigator.of(sheetCtx).pop();
+                            _toast('Started new chat');
+                          },
+                          icon: const Icon(Icons.add, size: 15),
+                          label: const Text('New'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Divider(height: 1, color: c.borderSubtle),
+                    if (loadErr != null)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 20),
+                        child: Text(loadErr!, style: TextStyle(fontSize: 12, color: c.statusDanger)),
+                      )
+                    else if (sessions.isEmpty)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 24),
+                        child: Center(
+                          child: Text(
+                            'No previous conversations yet.',
+                            style: TextStyle(fontSize: 13, color: c.textSecondary),
+                          ),
+                        ),
+                      )
+                    else
+                      Flexible(
+                        child: ListView.separated(
+                          shrinkWrap: true,
+                          itemCount: sessions.length,
+                          separatorBuilder: (_, __) => Divider(height: 1, color: c.borderSubtle),
+                          itemBuilder: (_, idx) {
+                            final s = sessions[idx];
+                            final selected = s.id == currentSid;
+                            final ts = _formatTime(s.updatedAt);
+                            return ListTile(
+                              dense: true,
+                              contentPadding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                              title: Text(
+                                s.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                                  color: selected ? c.accentPrimary : c.textPrimary,
+                                ),
+                              ),
+                              subtitle: Text(
+                                [
+                                  if (s.messageCount > 0) '${s.messageCount} msgs',
+                                  if (ts.isNotEmpty) ts,
+                                ].join(' · '),
+                                style: TextStyle(fontSize: 11, color: c.textSecondary),
+                              ),
+                              trailing: selected
+                                  ? Icon(Icons.check, size: 16, color: c.accentPrimary)
+                                  : null,
+                              onTap: () {
+                                Navigator.of(sheetCtx).pop();
+                                ref.read(chatControllerProvider.notifier).loadSession(s.id);
+                              },
+                            );
+                          },
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildInlineApprovalCard(ApprovalItem item, AlbertoColors c) {
+    final busy = _resolvingApprovalId == item.id;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(AlbertoSpacing.s3, 4, AlbertoSpacing.s3, 4),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: c.statusApproval.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(AlbertoSpacing.radiusMd),
+        border: Border.all(color: c.statusApproval.withValues(alpha: 0.45)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.shield_outlined, size: 15, color: c.statusApproval),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Approval needed · ${item.toolName}',
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: c.textPrimary,
+                  ),
+                ),
+              ),
+              Text(
+                item.displayAgent,
+                style: TextStyle(fontSize: 10.5, color: c.textSecondary),
+              ),
+            ],
+          ),
+          if (item.reason.isNotEmpty || item.summary.isNotEmpty) ...[
+            const SizedBox(height: 4),
+            Text(
+              item.reason.isNotEmpty ? item.reason : item.summary,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11.5, color: c.textSecondary),
+            ),
+          ],
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(0, 30),
+                    side: BorderSide(color: c.statusDanger.withValues(alpha: 0.5)),
+                    foregroundColor: c.statusDanger,
+                  ),
+                  onPressed: busy ? null : () => _resolveInlineApproval(item, 'denied'),
+                  child: const Text('Deny', style: TextStyle(fontSize: 12)),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: FilledButton(
+                  style: FilledButton.styleFrom(minimumSize: const Size(0, 30)),
+                  onPressed: busy ? null : () => _resolveInlineApproval(item, 'approved'),
+                  child: busy
+                      ? SizedBox(
+                          width: 13,
+                          height: 13,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: c.textOnAccent,
+                          ),
+                        )
+                      : const Text('Approve', style: TextStyle(fontSize: 12)),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildQueuedStrip(ChatState chat, AlbertoColors c) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(AlbertoSpacing.s3, 4, AlbertoSpacing.s3, 0),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            for (var i = 0; i < chat.queuedMessages.length; i++)
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: InputChip(
+                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  avatar: Icon(Icons.schedule_send_outlined, size: 13, color: c.accentPrimary),
+                  label: Text(
+                    chat.queuedMessages[i],
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: c.textPrimary),
+                  ),
+                  backgroundColor: c.bgElevated,
+                  side: BorderSide(color: c.borderSubtle),
+                  onDeleted: () =>
+                      ref.read(chatControllerProvider.notifier).removeQueuedMessage(i),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _send([String? overrideText]) async {
     final text = overrideText ?? _inputCtrl.text;
     if (text.trim().isEmpty) return;
+    if (widget.embedded && widget.collapsed) {
+      widget.onRequestExpand?.call();
+    }
     final attachmentIds = _pendingAttachments.map((f) => f.id).toList();
     if (overrideText == null) _inputCtrl.clear();
     if (_pendingAttachments.isNotEmpty) {
@@ -288,36 +576,257 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final agentName = activeAgent?.name ?? 'Butler Master';
     final agentStatus = activeAgent?.status ?? 'online';
 
+    final inlineApproval =
+        session.currentUser?.isChild == true || session.pendingApprovals.isEmpty
+            ? null
+            : session.pendingApprovals.first;
+
+    if (widget.embedded) {
+      return _buildEmbeddedSheet(
+        context,
+        chat: chat,
+        activeAgent: activeAgent,
+        agentName: agentName,
+        inlineApproval: inlineApproval,
+        c: c,
+        theme: theme,
+      );
+    }
+
+    return Scaffold(
+      backgroundColor: c.bgCanvas,
+      body: SafeArea(
+        child: Column(
+          children: [
+            _buildHeader(chattable, chat, activeAgent, agentName, agentStatus, c),
+            if (chat.error != null) _buildErrorBanner(chat.error!, c),
+            Expanded(
+              child: chat.messages.isEmpty
+                  ? _buildEmptyState(activeAgent, agentName, c)
+                  : ListView.builder(
+                      controller: _scrollCtrl,
+                      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                      padding: const EdgeInsets.fromLTRB(
+                        AlbertoSpacing.s3,
+                        AlbertoSpacing.s2,
+                        AlbertoSpacing.s3,
+                        AlbertoSpacing.s2,
+                      ),
+                      itemCount: chat.messages.length,
+                      itemBuilder: (context, idx) => _buildMessage(
+                        context,
+                        chat.messages[idx],
+                        agentName,
+                        c,
+                        theme,
+                      ),
+                    ),
+            ),
+            if (inlineApproval != null) _buildInlineApprovalCard(inlineApproval, c),
+            if (chat.queuedMessages.isNotEmpty) _buildQueuedStrip(chat, c),
+            if (_pendingAttachments.isNotEmpty) _buildAttachmentChips(c),
+            _buildComposer(chat, agentName, c),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmbeddedSheet(
+    BuildContext context, {
+    required ChatState chat,
+    required AgentSummary? activeAgent,
+    required String agentName,
+    required ApprovalItem? inlineApproval,
+    required AlbertoColors c,
+    required ThemeData theme,
+  }) {
+    final collapsed = widget.collapsed;
+    final listHeight = collapsed ? 0.0 : (widget.expandedHeight ?? 300.0);
+    final latestMsg = chat.messages.isNotEmpty ? chat.messages.last : null;
+
     return Container(
-      color: c.bgCanvas,
-      child: Column(
-        children: [
-          _buildHeader(chattable, chat, activeAgent, agentName, agentStatus, c),
-          if (chat.error != null) _buildErrorBanner(chat.error!, c),
-          Expanded(
-            child: chat.messages.isEmpty
-                ? _buildEmptyState(activeAgent, agentName, c)
-                : ListView.builder(
-                    controller: _scrollCtrl,
-                    keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-                    padding: const EdgeInsets.fromLTRB(
-                      AlbertoSpacing.s3,
-                      AlbertoSpacing.s2,
-                      AlbertoSpacing.s3,
-                      AlbertoSpacing.s2,
-                    ),
-                    itemCount: chat.messages.length,
-                    itemBuilder: (context, idx) => _buildMessage(
-                      context,
-                      chat.messages[idx],
-                      agentName,
-                      c,
-                      theme,
-                    ),
-                  ),
+      decoration: BoxDecoration(
+        color: c.bgSurface.withValues(alpha: collapsed ? 0.92 : 0.97),
+        borderRadius: collapsed
+            ? BorderRadius.circular(AlbertoSpacing.radiusLg)
+            : const BorderRadius.vertical(top: Radius.circular(AlbertoSpacing.radiusLg)),
+        border: Border.all(color: c.borderSubtle, width: 1),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.24),
+            blurRadius: 16,
+            offset: const Offset(0, -2),
           ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (!collapsed)
+            GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: widget.onRequestCollapse,
+              onVerticalDragEnd: (details) {
+                if ((details.primaryVelocity ?? 0) > 150) {
+                  widget.onRequestCollapse?.call();
+                }
+              },
+              child: Container(
+                padding: const EdgeInsets.fromLTRB(
+                  AlbertoSpacing.s3,
+                  6,
+                  AlbertoSpacing.s2,
+                  6,
+                ),
+                decoration: BoxDecoration(
+                  border: Border(bottom: BorderSide(color: c.borderSubtle, width: 1)),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 32,
+                      height: 3.5,
+                      margin: const EdgeInsets.only(bottom: 6),
+                      decoration: BoxDecoration(
+                        color: c.borderStrong,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            agentName,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: c.textPrimary,
+                            ),
+                          ),
+                        ),
+                        if (chat.messages.isNotEmpty && !chat.streaming)
+                          InkWell(
+                            borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
+                            onTap: () {
+                              ref.read(chatControllerProvider.notifier).newChat();
+                              _toast('Started new chat');
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                              child: Icon(
+                                Icons.add_comment_outlined,
+                                size: 15,
+                                color: c.textSecondary,
+                              ),
+                            ),
+                          ),
+                        const SizedBox(width: 2),
+                        IconButton(
+                          tooltip: 'Collapse chat',
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
+                          icon: Icon(
+                            Icons.keyboard_arrow_down_rounded,
+                            size: 20,
+                            color: c.textSecondary,
+                          ),
+                          onPressed: widget.onRequestCollapse,
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else if (latestMsg != null && !widget.hideCollapsedPreview)
+            InkWell(
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(AlbertoSpacing.radiusLg),
+              ),
+              onTap: widget.onRequestExpand,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AlbertoSpacing.s3,
+                  vertical: 7,
+                ),
+                decoration: BoxDecoration(
+                  border: Border(bottom: BorderSide(color: c.borderSubtle, width: 1)),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      latestMsg.role == 'assistant'
+                          ? Icons.smart_toy_outlined
+                          : Icons.person_outline,
+                      size: 13,
+                      color: c.accentPrimary,
+                    ),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        latestMsg.content.isEmpty && latestMsg.streaming
+                            ? 'Thinking…'
+                            : latestMsg.content.replaceAll('\n', ' '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12, color: c.textSecondary),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Icon(
+                      Icons.keyboard_arrow_up_rounded,
+                      size: 18,
+                      color: c.textSecondary,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          if (!collapsed && chat.error != null) _buildErrorBanner(chat.error!, c),
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            height: listHeight,
+            clipBehavior: Clip.hardEdge,
+            decoration: const BoxDecoration(),
+            child: collapsed
+                ? const SizedBox.shrink()
+                : chat.messages.isEmpty
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(AlbertoSpacing.s4),
+                          child: Text(
+                            'Ask $agentName anything…',
+                            style: TextStyle(fontSize: 13, color: c.textSecondary),
+                          ),
+                        ),
+                      )
+                    : ListView.builder(
+                        controller: _scrollCtrl,
+                        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                        padding: const EdgeInsets.fromLTRB(
+                          AlbertoSpacing.s3,
+                          AlbertoSpacing.s2,
+                          AlbertoSpacing.s3,
+                          AlbertoSpacing.s2,
+                        ),
+                        itemCount: chat.messages.length,
+                        itemBuilder: (context, idx) => _buildMessage(
+                          context,
+                          chat.messages[idx],
+                          agentName,
+                          c,
+                          theme,
+                        ),
+                      ),
+          ),
+          if (!collapsed && inlineApproval != null) _buildInlineApprovalCard(inlineApproval, c),
+          if (chat.queuedMessages.isNotEmpty) _buildQueuedStrip(chat, c),
           if (_pendingAttachments.isNotEmpty) _buildAttachmentChips(c),
-          _buildComposer(chat, agentName, c),
+          _buildComposer(chat, agentName, c, transparentBg: true),
         ],
       ),
     );
@@ -332,24 +841,34 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     AlbertoColors c,
   ) {
     final statusColor = _statusColor(agentStatus, c);
+    final ctxPct = _contextFillPercent(chat);
+    final modelLabel = activeAgent?.modelName?.split('/').last;
+    final canPop = Navigator.of(context).canPop();
     return Container(
-      height: 42,
-      padding: const EdgeInsets.symmetric(horizontal: AlbertoSpacing.s3),
+      height: 44,
+      padding: EdgeInsets.only(left: canPop ? 4 : AlbertoSpacing.s3, right: AlbertoSpacing.s2),
       decoration: BoxDecoration(
         color: c.bgSurface,
         border: Border(bottom: BorderSide(color: c.borderSubtle)),
       ),
       child: Row(
         children: [
+          if (canPop)
+            IconButton(
+              tooltip: 'Back to Village',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+              icon: Icon(Icons.arrow_back_rounded, size: 19, color: c.textPrimary),
+              onPressed: () => Navigator.of(context).pop(),
+            ),
           Expanded(
-            flex: 3,
             child: DropdownButtonHideUnderline(
               child: DropdownButton<String>(
                 isDense: true,
                 isExpanded: true,
                 dropdownColor: c.bgElevated,
                 style: TextStyle(
-                  fontSize: 13.5,
+                  fontSize: 14,
                   fontWeight: FontWeight.w600,
                   color: c.textPrimary,
                 ),
@@ -420,56 +939,93 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 onChanged: (v) {
                   if (v != null) {
                     ref.read(chatControllerProvider.notifier).selectAgent(v);
+                    final target = chattable.where((a) => a.id == v).firstOrNull;
+                    _toast('Active agent: ${target?.name ?? v}');
                   }
                 },
               ),
             ),
           ),
-          if (activeAgent?.modelName != null && activeAgent!.modelName!.isNotEmpty) ...[
-            const SizedBox(width: 6),
-            Flexible(
-              flex: 2,
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: c.bgElevated,
-                  borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
-                  border: Border.all(color: c.borderSubtle),
-                ),
-                child: Text(
-                  activeAgent.modelName!.split('/').last,
-                  overflow: TextOverflow.ellipsis,
-                  style: AlbertoTypography.mono(
-                    fontSize: 10.5,
-                    color: c.textSecondary,
+          const SizedBox(width: 4),
+          PopupMenuButton<String>(
+            tooltip: 'Chat options',
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+            icon: Icon(Icons.more_horiz_rounded, size: 20, color: c.textSecondary),
+            onSelected: (value) {
+              switch (value) {
+                case 'history':
+                  _showSessionHistorySheet(chat.agentId, agentName);
+                  break;
+                case 'new':
+                  ref.read(chatControllerProvider.notifier).newChat();
+                  _toast('Started new chat');
+                  break;
+                case 'sync':
+                  ref.read(chatControllerProvider.notifier).catchUpDelta();
+                  _toast('Syncing missed messages…');
+                  break;
+                case 'compact':
+                  _compactChat();
+                  break;
+              }
+            },
+            itemBuilder: (_) => [
+              if (modelLabel != null && modelLabel.isNotEmpty)
+                PopupMenuItem<String>(
+                  enabled: false,
+                  height: 30,
+                  child: Text(
+                    modelLabel,
+                    overflow: TextOverflow.ellipsis,
+                    style: AlbertoTypography.mono(fontSize: 11, color: c.textSecondary),
                   ),
                 ),
+              PopupMenuItem<String>(
+                value: 'history',
+                enabled: !chat.streaming,
+                child: Row(
+                  children: [
+                    Icon(Icons.history_rounded, size: 16, color: c.textPrimary),
+                    const SizedBox(width: 10),
+                    const Text('Past chats'),
+                  ],
+                ),
               ),
-            ),
-          ],
-          const SizedBox(width: 2),
-          IconButton(
-            tooltip: 'Hands-free Voice Mode',
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-            icon: Icon(Icons.graphic_eq_rounded, size: 18, color: c.accentPrimary),
-            onPressed: _openVoiceOrb,
-          ),
-          IconButton(
-            tooltip: 'New chat',
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-            icon: Icon(Icons.add_comment_outlined, size: 17, color: c.textSecondary),
-            onPressed: chat.streaming || chat.messages.isEmpty
-                ? null
-                : () => ref.read(chatControllerProvider.notifier).newChat(),
-          ),
-          IconButton(
-            tooltip: 'Sync missed messages',
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-            icon: Icon(Icons.sync, size: 17, color: c.textSecondary),
-            onPressed: () => ref.read(chatControllerProvider.notifier).catchUpDelta(),
+              PopupMenuItem<String>(
+                value: 'new',
+                enabled: !chat.streaming && chat.messages.isNotEmpty,
+                child: Row(
+                  children: [
+                    Icon(Icons.add_comment_outlined, size: 16, color: c.textPrimary),
+                    const SizedBox(width: 10),
+                    const Text('New chat'),
+                  ],
+                ),
+              ),
+              PopupMenuItem<String>(
+                value: 'sync',
+                child: Row(
+                  children: [
+                    Icon(Icons.sync, size: 16, color: c.textPrimary),
+                    const SizedBox(width: 10),
+                    const Text('Sync missed messages'),
+                  ],
+                ),
+              ),
+              if (chat.messages.isNotEmpty)
+                PopupMenuItem<String>(
+                  value: 'compact',
+                  enabled: chat.messages.length > 4 && !chat.streaming && !chat.compacting,
+                  child: Row(
+                    children: [
+                      Icon(Icons.compress_rounded, size: 16, color: c.textPrimary),
+                      const SizedBox(width: 10),
+                      Text('Compact context ($ctxPct%)'),
+                    ],
+                  ),
+                ),
+            ],
           ),
         ],
       ),
@@ -840,22 +1396,29 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
-  Widget _buildComposer(ChatState chat, String agentName, AlbertoColors c) {
-    final canSend = _hasText && !chat.streaming;
+  Widget _buildComposer(
+    ChatState chat,
+    String agentName,
+    AlbertoColors c, {
+    bool transparentBg = false,
+  }) {
+    final canSend = _hasText;
     final ctxPct = _contextFillPercent(chat);
     final ctxColor = ctxPct >= 80
         ? c.statusDanger
         : ctxPct >= 60
             ? c.statusApproval
             : c.textSecondary;
+    final showSend = widget.embedded || _hasText || chat.streaming;
+
     return Container(
-      padding: const EdgeInsets.fromLTRB(
-        AlbertoSpacing.s3,
+      padding: EdgeInsets.fromLTRB(
+        transparentBg ? AlbertoSpacing.s2 : AlbertoSpacing.s3,
         6,
-        AlbertoSpacing.s3,
-        AlbertoSpacing.s2,
+        transparentBg ? AlbertoSpacing.s2 : AlbertoSpacing.s3,
+        transparentBg ? 6 : AlbertoSpacing.s2,
       ),
-      color: c.bgSurface,
+      color: transparentBg ? Colors.transparent : c.bgSurface,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
         decoration: BoxDecoration(
@@ -866,37 +1429,99 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
-            IconButton(
-              tooltip: 'Attach file',
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-              icon: _uploading
-                  ? SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: c.textSecondary),
-                    )
-                  : Icon(Icons.attach_file_rounded, size: 19, color: c.textSecondary),
-              onPressed: chat.streaming || _uploading ? null : _pickAndUpload,
-            ),
-            IconButton(
-              tooltip: chat.enableThinking
-                  ? 'Thinking: ON (deeper reasoning)'
-                  : 'Thinking: OFF (fast mode)',
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 32, minHeight: 34),
-              icon: Icon(
-                Icons.psychology_rounded,
-                size: 19,
-                color: chat.enableThinking ? c.accentPrimary : c.textSecondary,
+            if (_uploading || chat.compacting)
+              SizedBox(
+                width: 34,
+                height: 34,
+                child: Center(
+                  child: SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: c.accentPrimary,
+                    ),
+                  ),
+                ),
+              )
+            else
+              PopupMenuButton<String>(
+                tooltip: 'Attach & options',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                icon: Icon(Icons.add_rounded, size: 20, color: c.textSecondary),
+                onSelected: (value) {
+                  switch (value) {
+                    case 'attach':
+                      _pickAndUpload();
+                      break;
+                    case 'think':
+                      ref.read(chatControllerProvider.notifier).cycleThinkingMode();
+                      final mode = ref.read(chatControllerProvider).thinkingMode;
+                      _toast(
+                        switch (mode) {
+                          ThinkingMode.fast => 'Thinking: Fast (low latency)',
+                          ThinkingMode.butler => 'Thinking: Butler only',
+                          ThinkingMode.deep => 'Thinking: Deep (Butler + Bots)',
+                        },
+                      );
+                      break;
+                    case 'compact':
+                      _compactChat();
+                      break;
+                  }
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem<String>(
+                    value: 'attach',
+                    enabled: !chat.streaming && !_uploading,
+                    child: Row(
+                      children: [
+                        Icon(Icons.attach_file_rounded, size: 17, color: c.textPrimary),
+                        const SizedBox(width: 10),
+                        const Text('Attach file'),
+                      ],
+                    ),
+                  ),
+                  PopupMenuItem<String>(
+                    value: 'think',
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.psychology_rounded,
+                          size: 17,
+                          color: chat.thinkingMode == ThinkingMode.fast
+                              ? c.textSecondary
+                              : c.accentPrimary,
+                        ),
+                        const SizedBox(width: 10),
+                        Text(
+                          switch (chat.thinkingMode) {
+                            ThinkingMode.fast => 'Think: Fast (all off)',
+                            ThinkingMode.butler => 'Think: Butler (sub-agents fast)',
+                            ThinkingMode.deep => 'Think: Deep (all on)',
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (chat.messages.isNotEmpty)
+                    PopupMenuItem<String>(
+                      value: 'compact',
+                      enabled: chat.messages.length > 4 && !chat.streaming && !chat.compacting,
+                      child: Row(
+                        children: [
+                          Icon(Icons.compress_rounded, size: 17, color: ctxColor),
+                          const SizedBox(width: 10),
+                          Text('Compact context ($ctxPct%)'),
+                        ],
+                      ),
+                    ),
+                ],
               ),
-              onPressed: () => ref.read(chatControllerProvider.notifier).toggleThinking(),
-            ),
-            if (chat.messages.isNotEmpty)
+            if (chat.messages.isNotEmpty && ctxPct >= 75)
               Tooltip(
-                message: chat.messages.length > 4 && !chat.streaming
-                    ? 'Context fill ($ctxPct%) — tap to compact'
-                    : 'Context fill ($ctxPct%)',
+                message: 'Context fill ($ctxPct%) — tap to compact',
                 child: InkWell(
                   borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
                   onTap: chat.messages.length > 4 && !chat.streaming && !chat.compacting
@@ -904,19 +1529,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                       : null,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-                    child: chat.compacting
-                        ? SizedBox(
-                            width: 12,
-                            height: 12,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 1.8,
-                              color: c.accentPrimary,
-                            ),
-                          )
-                        : Text(
-                            '$ctxPct%',
-                            style: AlbertoTypography.mono(fontSize: 10, color: ctxColor),
-                          ),
+                    child: Text(
+                      '$ctxPct%',
+                      style: AlbertoTypography.mono(fontSize: 10, color: ctxColor),
+                    ),
                   ),
                 ),
               ),
@@ -941,46 +1557,51 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               ),
             ),
             const SizedBox(width: 2),
-            IconButton(
-              tooltip: _dictating ? 'Stop dictation' : 'Voice dictation',
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
-              icon: Icon(
-                _dictating ? Icons.mic_rounded : Icons.mic_none_rounded,
-                size: 19,
-                color: _dictating ? c.statusDanger : c.textSecondary,
+            if (!widget.embedded && (_dictating || !showSend))
+              IconButton(
+                tooltip: _dictating ? 'Stop dictation' : 'Voice dictation',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                icon: Icon(
+                  _dictating ? Icons.mic_rounded : Icons.mic_none_rounded,
+                  size: 19,
+                  color: _dictating ? c.statusDanger : c.textSecondary,
+                ),
+                onPressed: chat.streaming ? null : _toggleDictation,
               ),
-              onPressed: chat.streaming ? null : _toggleDictation,
-            ),
-            const SizedBox(width: 2),
-            SizedBox(
-              width: 34,
-              height: 34,
-              child: Material(
-                color: canSend ? c.accentPrimary : c.borderSubtle.withValues(alpha: 0.5),
-                borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
-                child: InkWell(
+            if (showSend) ...[
+              const SizedBox(width: 2),
+              SizedBox(
+                width: 34,
+                height: 34,
+                child: Material(
+                  color: canSend ? c.accentPrimary : c.borderSubtle.withValues(alpha: 0.5),
                   borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
-                  onTap: canSend ? _send : null,
-                  child: Center(
-                    child: chat.streaming
-                        ? SizedBox(
-                            width: 15,
-                            height: 15,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: c.textOnAccent,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
+                    onTap: canSend ? _send : null,
+                    child: Center(
+                      child: chat.streaming && !_hasText
+                          ? SizedBox(
+                              width: 15,
+                              height: 15,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: c.textOnAccent,
+                              ),
+                            )
+                          : Icon(
+                              chat.streaming
+                                  ? Icons.schedule_send_rounded
+                                  : Icons.arrow_upward_rounded,
+                              size: 18,
+                              color: canSend ? c.textOnAccent : c.textSecondary,
                             ),
-                          )
-                        : Icon(
-                            Icons.arrow_upward_rounded,
-                            size: 18,
-                            color: canSend ? c.textOnAccent : c.textSecondary,
-                          ),
+                    ),
                   ),
                 ),
               ),
-            ),
+            ],
           ],
         ),
       ),

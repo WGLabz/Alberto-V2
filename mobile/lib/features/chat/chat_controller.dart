@@ -4,13 +4,16 @@ import '../../api/api_client.dart';
 import '../../api/models.dart';
 import '../../shared/providers/session_provider.dart';
 
+enum ThinkingMode { fast, butler, deep }
+
 class ChatState {
   const ChatState({
     this.agentId = 'master',
     this.sessionId,
     this.messages = const [],
+    this.queuedMessages = const [],
     this.streaming = false,
-    this.enableThinking = true,
+    this.thinkingMode = ThinkingMode.butler,
     this.compacting = false,
     this.compactedTokensAfter,
     this.error,
@@ -19,11 +22,15 @@ class ChatState {
   final String agentId;
   final String? sessionId;
   final List<ChatMessageItem> messages;
+  final List<String> queuedMessages;
   final bool streaming;
-  final bool enableThinking;
+  final ThinkingMode thinkingMode;
   final bool compacting;
   final int? compactedTokensAfter;
   final String? error;
+
+  bool get enableThinking => thinkingMode != ThinkingMode.fast;
+  bool get enableSubagentThinking => thinkingMode == ThinkingMode.deep;
 
   String? get lastConfirmedMessageId {
     for (var i = messages.length - 1; i >= 0; i--) {
@@ -38,8 +45,9 @@ class ChatState {
     String? agentId,
     String? sessionId,
     List<ChatMessageItem>? messages,
+    List<String>? queuedMessages,
     bool? streaming,
-    bool? enableThinking,
+    ThinkingMode? thinkingMode,
     bool? compacting,
     int? compactedTokensAfter,
     bool clearCompactedTokens = false,
@@ -50,8 +58,9 @@ class ChatState {
       agentId: agentId ?? this.agentId,
       sessionId: sessionId ?? this.sessionId,
       messages: messages ?? this.messages,
+      queuedMessages: queuedMessages ?? this.queuedMessages,
       streaming: streaming ?? this.streaming,
-      enableThinking: enableThinking ?? this.enableThinking,
+      thinkingMode: thinkingMode ?? this.thinkingMode,
       compacting: compacting ?? this.compacting,
       compactedTokensAfter: clearCompactedTokens
           ? null
@@ -66,20 +75,42 @@ class ChatController extends StateNotifier<ChatState> {
   ChatController(this._api) : super(const ChatState());
 
   final AlbertoApiClient _api;
+  int _turnGen = 0;
 
   void selectAgent(String agentId) {
     if (state.agentId == agentId) return;
+    _turnGen++;
     state = ChatState(agentId: agentId);
+  }
+
+  /// Cancels any active streaming turn locally (used by hands-free voice barge-in/cancel).
+  void cancelActiveTurn() {
+    if (!state.streaming) return;
+    _turnGen++;
+    state = state.copyWith(
+      streaming: false,
+      messages: [
+        for (final m in state.messages)
+          if (m.streaming) m.copyWith(streaming: false) else m,
+      ],
+    );
   }
 
   void newChat() {
     if (state.streaming) return;
-    state = ChatState(agentId: state.agentId, enableThinking: state.enableThinking);
+    state = ChatState(agentId: state.agentId, thinkingMode: state.thinkingMode);
   }
 
-  void toggleThinking() {
-    state = state.copyWith(enableThinking: !state.enableThinking);
+  void cycleThinkingMode() {
+    final next = switch (state.thinkingMode) {
+      ThinkingMode.fast => ThinkingMode.butler,
+      ThinkingMode.butler => ThinkingMode.deep,
+      ThinkingMode.deep => ThinkingMode.fast,
+    };
+    state = state.copyWith(thinkingMode: next);
   }
+
+  void toggleThinking() => cycleThinkingMode();
 
   Future<Map<String, dynamic>?> compactSession() async {
     final sid = state.sessionId;
@@ -106,13 +137,48 @@ class ChatController extends StateNotifier<ChatState> {
     }
   }
 
+  void removeQueuedMessage(int index) {
+    if (index < 0 || index >= state.queuedMessages.length) return;
+    final next = [...state.queuedMessages]..removeAt(index);
+    state = state.copyWith(queuedMessages: next);
+  }
+
+  /// Loads a previous session's messages for the currently selected agent.
+  Future<void> loadSession(String sessionId) async {
+    if (state.streaming) return;
+    _turnGen++;
+    try {
+      final msgs = await _api.fetchSessionMessages(
+        sessionId: sessionId,
+        agentId: state.agentId,
+        limit: 80,
+      );
+      state = ChatState(
+        agentId: state.agentId,
+        sessionId: sessionId,
+        messages: msgs,
+        thinkingMode: state.thinkingMode,
+      );
+    } catch (err) {
+      state = state.copyWith(error: err.toString());
+    }
+  }
+
   Future<void> sendMessage(
     String text, {
     List<String> attachmentIds = const [],
     void Function(String sentence)? onSentence,
+    bool? enableThinkingOverride,
   }) async {
     final trimmed = text.trim();
-    if (trimmed.isEmpty || state.streaming) return;
+    if (trimmed.isEmpty) return;
+    if (state.streaming) {
+      if (onSentence == null) {
+        state = state.copyWith(queuedMessages: [...state.queuedMessages, trimmed]);
+      }
+      return;
+    }
+    final turnGen = ++_turnGen;
 
     final now = DateTime.now();
     final userMsg = ChatMessageItem(
@@ -141,11 +207,13 @@ class ChatController extends StateNotifier<ChatState> {
     var acc = '';
     var spokenCursor = 0;
     final sentenceBoundary = RegExp(r'[.!?]+(?:\s+|$)|\n+');
+    final clauseBoundary = RegExp(r'(?:[,;:]|\s—|\s-)\s+');
     String? discoveredSessionId = state.sessionId;
 
     void emitReadySentences({bool flush = false}) {
       if (onSentence == null) return;
-      final cleaned = acc.replaceFirst(RegExp(r'^\s*\[Speaker:[^\]]*\]\s*\n?', caseSensitive: false), '');
+      final cleaned =
+          acc.replaceFirst(RegExp(r'^\s*\[Speaker:[^\]]*\]\s*\n?', caseSensitive: false), '');
       if (spokenCursor >= cleaned.length) return;
       final remaining = cleaned.substring(spokenCursor);
       if (flush) {
@@ -155,11 +223,25 @@ class ChatController extends StateNotifier<ChatState> {
         return;
       }
       final matches = sentenceBoundary.allMatches(remaining).toList();
-      if (matches.isEmpty) return;
-      final lastEnd = matches.last.end;
-      final chunk = remaining.substring(0, lastEnd).trim();
-      spokenCursor += lastEnd;
-      if (chunk.isNotEmpty) onSentence(chunk);
+      if (matches.isNotEmpty) {
+        final lastEnd = matches.last.end;
+        final chunk = remaining.substring(0, lastEnd).trim();
+        spokenCursor += lastEnd;
+        if (chunk.isNotEmpty) onSentence(chunk);
+        return;
+      }
+      // Don't wait for a long sentence to finish: flush on a natural clause break once >= 45 chars.
+      if (remaining.length >= 45) {
+        final clauseMatches = clauseBoundary.allMatches(remaining).toList();
+        if (clauseMatches.isNotEmpty) {
+          final lastEnd = clauseMatches.last.end;
+          if (lastEnd >= 28) {
+            final chunk = remaining.substring(0, lastEnd).trim();
+            spokenCursor += lastEnd;
+            if (chunk.isNotEmpty) onSentence(chunk);
+          }
+        }
+      }
     }
     final sendStart = DateTime.now();
     DateTime? firstTokenAt;
@@ -177,14 +259,20 @@ class ChatController extends StateNotifier<ChatState> {
     }
 
     try {
+      final effThinking = enableThinkingOverride ?? state.enableThinking;
+      final effSubagentThinking = enableThinkingOverride != null
+          ? enableThinkingOverride && state.enableSubagentThinking
+          : state.enableSubagentThinking;
       await for (final ev in _api.streamChat(
         agentId: state.agentId,
         message: trimmed,
         sessionId: state.sessionId,
         attachmentIds: attachmentIds,
-        enableThinking: state.enableThinking,
+        enableThinking: effThinking,
+        enableSubagentThinking: effSubagentThinking,
         idempotencyKey: idemKey,
       )) {
+        if (turnGen != _turnGen) return;
         if (ev['session_id'] != null) {
           discoveredSessionId = ev['session_id'].toString();
         }
@@ -226,7 +314,22 @@ class ChatController extends StateNotifier<ChatState> {
             ],
           );
         } else if (fullContent.isNotEmpty || usageObj != null) {
-          if (fullContent.isNotEmpty) acc = fullContent;
+          if (fullContent.isNotEmpty) {
+            // If a delegated specialist pass-through replaces an earlier routing preamble,
+            // reset spokenCursor so the final delegated answer is spoken cleanly.
+            final prevClean = acc
+                .replaceFirst(RegExp(r'^\s*\[Speaker:[^\]]*\]\s*\n?', caseSensitive: false), '')
+                .trimLeft();
+            final nextClean = fullContent
+                .replaceFirst(RegExp(r'^\s*\[Speaker:[^\]]*\]\s*\n?', caseSensitive: false), '')
+                .trimLeft();
+            final alreadySpoken =
+                prevClean.substring(0, spokenCursor.clamp(0, prevClean.length));
+            if (alreadySpoken.isNotEmpty && !nextClean.startsWith(alreadySpoken)) {
+              spokenCursor = 0;
+            }
+            acc = fullContent;
+          }
           final tok = (exactCompletion != null && exactCompletion > 0)
               ? exactCompletion
               : estimateTokens(acc, ev);
@@ -249,6 +352,7 @@ class ChatController extends StateNotifier<ChatState> {
           );
         }
       }
+      if (turnGen != _turnGen) return;
       emitReadySentences(flush: true);
       state = state.copyWith(
         sessionId: discoveredSessionId,
@@ -258,7 +362,15 @@ class ChatController extends StateNotifier<ChatState> {
             if (m.id == assistantId) m.copyWith(streaming: false) else m,
         ],
       );
+      // Automatically drain the next queued follow-up message if any.
+      if (state.queuedMessages.isNotEmpty) {
+        final nextMsg = state.queuedMessages.first;
+        final rest = state.queuedMessages.sublist(1);
+        state = state.copyWith(queuedMessages: rest);
+        await sendMessage(nextMsg);
+      }
     } catch (err) {
+      if (turnGen != _turnGen) return;
       // Disconnect-safe: keep sessionId so lock-screen resume can catch up via ?after_id=
       state = state.copyWith(
         sessionId: discoveredSessionId,
@@ -276,6 +388,7 @@ class ChatController extends StateNotifier<ChatState> {
       final afterId = state.lastConfirmedMessageId;
       final delta = await _api.fetchSessionMessages(
         sessionId: sid,
+        agentId: state.agentId,
         afterId: afterId,
       );
       if (delta.isEmpty) return;

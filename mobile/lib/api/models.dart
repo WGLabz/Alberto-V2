@@ -1,5 +1,7 @@
 // Typed Dart DTOs mirroring Alberto v2 `/api/v1/openapi.json` contract.
 
+import 'dart:convert';
+
 class UserRelationshipInfo {
   const UserRelationshipInfo({
     required this.id,
@@ -198,26 +200,61 @@ class ApprovalItem {
     required this.toolArgsHash,
     required this.status,
     required this.summary,
+    this.agentName = '',
+    this.reason = '',
+    this.toolArgs = const {},
     this.createdAt = '',
+    this.expiresAt = '',
+    this.resolvedAt = '',
+    this.decidedBy = '',
   });
 
   final String id;
   final String agentId;
+  final String agentName;
   final String toolName;
   final String toolArgsHash;
   final String status;
   final String summary;
+  final String reason;
+  final Map<String, dynamic> toolArgs;
   final String createdAt;
+  final String expiresAt;
+  final String resolvedAt;
+  final String decidedBy;
+
+  String get displayAgent => agentName.isNotEmpty ? agentName : agentId;
 
   factory ApprovalItem.fromJson(Map<String, dynamic> json) {
+    Map<String, dynamic> parsedArgs = const {};
+    final rawArgs = json['tool_args'] ?? json['tool_args_json'];
+    if (rawArgs is Map) {
+      parsedArgs = Map<String, dynamic>.from(rawArgs);
+    } else if (rawArgs is String && rawArgs.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawArgs);
+        if (decoded is Map) {
+          parsedArgs = Map<String, dynamic>.from(decoded);
+        }
+      } catch (_) {}
+    }
+
+    final agentId = (json['agent_id'] ?? '').toString();
+    final agentName = (json['agent_name'] ?? '').toString();
     return ApprovalItem(
       id: (json['id'] ?? '').toString(),
-      agentId: (json['agent_id'] ?? '').toString(),
+      agentId: agentId,
+      agentName: agentName.isNotEmpty ? agentName : agentId,
       toolName: (json['tool_name'] ?? '').toString(),
       toolArgsHash: (json['tool_args_hash'] ?? '').toString(),
       status: (json['status'] ?? 'pending').toString(),
       summary: (json['summary'] ?? json['args_preview'] ?? '').toString(),
+      reason: (json['reason'] ?? '').toString(),
+      toolArgs: parsedArgs,
       createdAt: (json['created_at'] ?? '').toString(),
+      expiresAt: (json['expires_at'] ?? '').toString(),
+      resolvedAt: (json['resolved_at'] ?? '').toString(),
+      decidedBy: (json['decided_by'] ?? '').toString(),
     );
   }
 }
@@ -250,6 +287,30 @@ class ScheduleItem {
       promptOrMessage: (json['prompt_or_message'] ?? '').toString(),
       cronExpr: json['cron_expr']?.toString(),
       runAt: json['run_at']?.toString(),
+    );
+  }
+}
+
+class ChatSessionSummary {
+  const ChatSessionSummary({
+    required this.id,
+    required this.title,
+    this.updatedAt = '',
+    this.messageCount = 0,
+  });
+
+  final String id;
+  final String title;
+  final String updatedAt;
+  final int messageCount;
+
+  factory ChatSessionSummary.fromJson(Map<String, dynamic> json) {
+    final rawTitle = (json['title'] ?? json['preview'] ?? '').toString().trim();
+    return ChatSessionSummary(
+      id: (json['id'] ?? json['session_id'] ?? '').toString(),
+      title: rawTitle.isNotEmpty ? rawTitle : 'Untitled chat',
+      updatedAt: (json['updated_at'] ?? json['created_at'] ?? '').toString(),
+      messageCount: (json['message_count'] as num?)?.toInt() ?? 0,
     );
   }
 }
@@ -342,12 +403,14 @@ class MemoryDocumentSummary {
     required this.title,
     required this.scope,
     required this.contentHash,
+    this.ownerId = 'system',
   });
 
   final String docId;
   final String relPath;
   final String title;
   final String scope;
+  final String ownerId;
   final String contentHash;
 
   factory MemoryDocumentSummary.fromJson(Map<String, dynamic> json) {
@@ -356,6 +419,7 @@ class MemoryDocumentSummary {
       relPath: (json['rel_path'] ?? '').toString(),
       title: (json['title'] ?? json['rel_path'] ?? '').toString(),
       scope: (json['scope'] ?? 'global').toString(),
+      ownerId: (json['owner_id'] ?? 'system').toString(),
       contentHash: (json['content_hash'] ?? '').toString(),
     );
   }
@@ -367,18 +431,31 @@ class MemoryDocumentDetail {
     required this.relPath,
     required this.content,
     required this.contentHash,
+    this.title = '',
+    this.scope = 'global',
+    this.ownerId = 'system',
+    this.tags = const [],
   });
 
   final String docId;
   final String relPath;
+  final String title;
+  final String scope;
+  final String ownerId;
   final String content;
+  final List<String> tags;
   final String contentHash;
 
   factory MemoryDocumentDetail.fromJson(Map<String, dynamic> json) {
+    final rawTags = json['tags'] as List<dynamic>? ?? const [];
     return MemoryDocumentDetail(
       docId: (json['doc_id'] ?? '').toString(),
       relPath: (json['rel_path'] ?? '').toString(),
-      content: (json['content'] ?? json['body'] ?? '').toString(),
+      title: (json['title'] ?? json['rel_path'] ?? '').toString(),
+      scope: (json['scope'] ?? 'global').toString(),
+      ownerId: (json['owner_id'] ?? 'system').toString(),
+      content: (json['body'] ?? json['content'] ?? '').toString(),
+      tags: rawTags.map((e) => e.toString()).toList(),
       contentHash: (json['content_hash'] ?? '').toString(),
     );
   }
