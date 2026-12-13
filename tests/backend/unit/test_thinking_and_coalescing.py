@@ -102,3 +102,40 @@ def test_compact_prior_tool_messages_elides_old_turns_and_preserves_current_turn
     assert out[6].content == big_cur
     # Original message objects were not mutated in-place
     assert msgs[2].content == big_old
+
+
+def test_build_roster_for_llm_maps_opaque_ulids_to_readable_aliases() -> None:
+    from alberto.agents.butler.master_graph import _build_roster_for_llm
+
+    roster_md, alias_map = _build_roster_for_llm(
+        [
+            {
+                "agent_id": "agt_01M9QAVA9SX8FEAQ22K1H2J956",
+                "name": "WealthFam Agent",
+                "category": "finance",
+                "status": "sleeping",
+                "summary": "Household net worth and expenses.",
+            },
+            {
+                "agent_id": "agt_01M9Q65XS0QBX2WKECATJCWCA9",
+                "name": "Weather Agent",
+                "category": "utility",
+                "status": "online",
+                "summary": "Live weather and forecasts.",
+            },
+            {
+                "agent_id": "agt_01M9Q5TV1KXVKK1KM3NKJP5D9M",
+                "name": "Weather Agent",
+                "category": "utility",
+                "status": "detached",
+                "summary": "Old detached weather bot.",
+            },
+        ]
+    )
+    assert "`wealthfam`" in roster_md
+    assert "`weather`" in roster_md
+    assert "agt_01M9" not in roster_md
+    assert alias_map["wealthfam"] == "agt_01M9QAVA9SX8FEAQ22K1H2J956"
+    assert alias_map["weather"] == "agt_01M9Q65XS0QBX2WKECATJCWCA9"
+    # Raw IDs also remain resolvable
+    assert alias_map["agt_01M9QAVA9SX8FEAQ22K1H2J956"] == "agt_01M9QAVA9SX8FEAQ22K1H2J956"
