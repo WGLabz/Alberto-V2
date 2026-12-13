@@ -131,8 +131,8 @@ function goApprovals() {
         <div class="row">
           <ShieldAlert :size="18" class="hitl-icon" />
           <div class="stack" style="gap: 2px">
-            <strong>{{ pendingApprovalCount }} HITL {{ pendingApprovalCount === 1 ? 'Approval' : 'Approvals' }} Pending</strong>
-            <span class="muted">High-risk tool execution requires your review.</span>
+            <strong>{{ pendingApprovalCount }} {{ pendingApprovalCount === 1 ? 'Approval' : 'Approvals' }} Pending</strong>
+            <span class="muted">Pending actions require your review.</span>
           </div>
         </div>
         <BaseBadge tone="approval">Review</BaseBadge>

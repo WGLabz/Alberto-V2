@@ -122,10 +122,6 @@ async function handleLogout() {
           {{ hubConnected ? 'Hub Live' : 'Hub Sync' }}
         </BaseBadge>
 
-        <RouterLink v-if="!auth.isChild && (pendingApprovalCount ?? 0) > 0" to="/approvals">
-          <BaseBadge tone="approval">{{ pendingApprovalCount }} HITL</BaseBadge>
-        </RouterLink>
-
         <NotificationCenter v-if="!auth.isChild" :pending-approval-count="pendingApprovalCount" />
 
         <BaseButton
