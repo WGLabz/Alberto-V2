@@ -141,11 +141,29 @@ class _VoiceOrbScreenState extends ConsumerState<VoiceOrbScreen>
       _error = null;
     });
 
-    await ref.read(chatControllerProvider.notifier).sendMessage(text);
+    var startedSpeaking = false;
+    await ref.read(chatControllerProvider.notifier).sendMessage(
+      text,
+      onSentence: (sentence) {
+        if (_disposed || !mounted) return;
+        if (!startedSpeaking) {
+          startedSpeaking = true;
+          setState(() {
+            _phase = _OrbPhase.speaking;
+            _targetLevel = 0.45;
+          });
+        }
+        setState(() {
+          _replyPreview = _replyPreview.isEmpty ? sentence : '$_replyPreview $sentence';
+        });
+        voice.enqueueSpeech(sentence);
+      },
+    );
     if (_disposed || !mounted) return;
 
     final chat = ref.read(chatControllerProvider);
     if (chat.error != null) {
+      await voice.stopSpeaking();
       setState(() {
         _phase = _OrbPhase.idle;
         _targetLevel = 0.0;
@@ -158,7 +176,7 @@ class _VoiceOrbScreenState extends ConsumerState<VoiceOrbScreen>
         ? chat.messages.last.content.trim()
         : '';
 
-    if (reply.isEmpty) {
+    if (reply.isEmpty && !startedSpeaking) {
       setState(() {
         _phase = _OrbPhase.idle;
         _targetLevel = 0.0;
@@ -166,13 +184,19 @@ class _VoiceOrbScreenState extends ConsumerState<VoiceOrbScreen>
       return;
     }
 
-    setState(() {
-      _phase = _OrbPhase.speaking;
-      _replyPreview = reply;
-      _targetLevel = 0.45;
-    });
-
-    await voice.speak(reply);
+    if (startedSpeaking) {
+      setState(() {
+        if (reply.isNotEmpty) _replyPreview = reply;
+      });
+      await voice.waitUntilSpeechDone();
+    } else {
+      setState(() {
+        _phase = _OrbPhase.speaking;
+        _replyPreview = reply;
+        _targetLevel = 0.45;
+      });
+      await voice.speak(reply);
+    }
     if (_disposed || !mounted) return;
 
     // Only auto-continue if we weren't interrupted mid-sentence.

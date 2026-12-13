@@ -65,6 +65,7 @@ class ChatController extends StateNotifier<ChatState> {
   Future<void> sendMessage(
     String text, {
     List<String> attachmentIds = const [],
+    void Function(String sentence)? onSentence,
   }) async {
     final trimmed = text.trim();
     if (trimmed.isEmpty || state.streaming) return;
@@ -93,7 +94,28 @@ class ChatController extends StateNotifier<ChatState> {
 
     final idemKey = generateIdempotencyKey();
     var acc = '';
+    var spokenCursor = 0;
+    final sentenceBoundary = RegExp(r'[.!?]+(?:\s+|$)|\n+');
     String? discoveredSessionId = state.sessionId;
+
+    void emitReadySentences({bool flush = false}) {
+      if (onSentence == null) return;
+      final cleaned = acc.replaceFirst(RegExp(r'^\s*\[Speaker:[^\]]*\]\s*\n?', caseSensitive: false), '');
+      if (spokenCursor >= cleaned.length) return;
+      final remaining = cleaned.substring(spokenCursor);
+      if (flush) {
+        final tail = remaining.trim();
+        spokenCursor = cleaned.length;
+        if (tail.isNotEmpty) onSentence(tail);
+        return;
+      }
+      final matches = sentenceBoundary.allMatches(remaining).toList();
+      if (matches.isEmpty) return;
+      final lastEnd = matches.last.end;
+      final chunk = remaining.substring(0, lastEnd).trim();
+      spokenCursor += lastEnd;
+      if (chunk.isNotEmpty) onSentence(chunk);
+    }
     final sendStart = DateTime.now();
     DateTime? firstTokenAt;
 
@@ -140,6 +162,7 @@ class ChatController extends StateNotifier<ChatState> {
             (firstTokenAt.difference(sendStart).inMilliseconds / 1000.0).toStringAsFixed(2),
           );
           acc += delta;
+          emitReadySentences();
           final tok = estimateTokens(acc, ev);
           state = state.copyWith(
             sessionId: discoveredSessionId,
@@ -180,6 +203,7 @@ class ChatController extends StateNotifier<ChatState> {
           );
         }
       }
+      emitReadySentences(flush: true);
       state = state.copyWith(
         sessionId: discoveredSessionId,
         streaming: false,
@@ -201,16 +225,26 @@ class ChatController extends StateNotifier<ChatState> {
   /// Lock-screen resume delta catch-up (`GET /api/v1/sessions/{id}/messages?after_id=`).
   Future<void> catchUpDelta() async {
     final sid = state.sessionId;
-    if (sid == null || sid.isEmpty) return;
+    if (sid == null || sid.isEmpty || state.streaming) return;
     try {
+      final afterId = state.lastConfirmedMessageId;
       final delta = await _api.fetchSessionMessages(
         sessionId: sid,
-        afterId: state.lastConfirmedMessageId,
+        afterId: afterId,
       );
       if (delta.isEmpty) return;
+      // Full catch-up (no confirmed server IDs yet): replace local_* optimistic placeholders cleanly
+      if (afterId == null) {
+        state = state.copyWith(messages: delta, streaming: false, clearError: true);
+        return;
+      }
+      final serverKeys = delta.map((m) => '${m.role}::${m.content.trim()}').toSet();
       final existingIds = state.messages.map((m) => m.id).toSet();
       final merged = [
-        ...state.messages.where((m) => !m.streaming),
+        for (final m in state.messages)
+          if (!m.streaming &&
+              !(m.id.startsWith('local_') && serverKeys.contains('${m.role}::${m.content.trim()}')))
+            m,
         for (final m in delta)
           if (!existingIds.contains(m.id)) m,
       ];

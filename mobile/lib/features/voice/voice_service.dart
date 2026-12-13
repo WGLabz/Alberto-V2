@@ -153,6 +153,45 @@ class VoiceService {
     }
   }
 
+  final List<String> _speechQueue = [];
+  Future<void>? _drainFuture;
+  int _speechGen = 0;
+
+  /// Enqueues a streaming sentence chunk for immediate sequential TTS playback.
+  void enqueueSpeech(String markdownChunk) {
+    final clean = stripMarkdownForSpeech(markdownChunk);
+    if (clean.isEmpty) return;
+    _speechQueue.add(clean);
+    _drainFuture ??= _drainSpeechQueue(_speechGen);
+  }
+
+  Future<void> _drainSpeechQueue(int gen) async {
+    await _ensureTtsReady();
+    _speaking = true;
+    try {
+      while (_speechQueue.isNotEmpty && gen == _speechGen) {
+        final next = _speechQueue.removeAt(0);
+        try {
+          await _tts.speak(next);
+        } catch (e) {
+          debugPrint('VoiceService queued TTS error: $e');
+        }
+      }
+    } finally {
+      if (gen == _speechGen) {
+        _speaking = false;
+        _drainFuture = null;
+      }
+    }
+  }
+
+  /// Waits until all queued streaming speech chunks finish playing (or are stopped).
+  Future<void> waitUntilSpeechDone() async {
+    while (_drainFuture != null) {
+      await _drainFuture;
+    }
+  }
+
   /// Speaks [markdownText] using on-device TTS and resolves when playback completes or is stopped.
   Future<void> speak(String markdownText, {VoidCallback? onComplete}) async {
     final clean = stripMarkdownForSpeech(markdownText);
@@ -174,6 +213,9 @@ class VoiceService {
   }
 
   Future<void> stopSpeaking() async {
+    _speechGen++;
+    _speechQueue.clear();
+    _drainFuture = null;
     if (_speaking) {
       _speaking = false;
       try {

@@ -6,6 +6,7 @@ import '../../api/auth_storage.dart';
 import '../../shared/providers/session_provider.dart';
 import '../../shared/theme.dart';
 import '../chat/chat_screen.dart';
+import 'city_voice_screen.dart';
 
 /// Persists whether the 3D Village top pane and bottom Chat pane are visible across tab switches.
 final villageShow3dProvider = StateProvider<bool>((ref) => true);
@@ -233,6 +234,20 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
                 ),
               ),
               const Spacer(),
+              if (show3d)
+                IconButton(
+                  tooltip: 'Full-screen Voice City',
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                  icon: Icon(Icons.record_voice_over_outlined, size: 16, color: c.accentPrimary),
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const CityVoiceScreen(),
+                      ),
+                    );
+                  },
+                ),
               if (show3d)
                 IconButton(
                   tooltip: 'Reload 3D Village',
