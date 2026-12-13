@@ -350,6 +350,10 @@ onMounted(() => void loadGraph());
   border-radius: var(--radius-sm);
   background: var(--bg-surface);
   min-width: 165px;
+  transition: border-color var(--transition-fast);
+}
+.kg-search-box:focus-within {
+  border-color: var(--accent-primary);
 }
 .kg-search-input {
   border: none;
@@ -387,7 +391,7 @@ onMounted(() => void loadGraph());
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   background:
-    radial-gradient(circle at 50% 45%, rgba(79, 140, 255, 0.08), transparent 55%),
+    radial-gradient(circle at 50% 45%, color-mix(in srgb, var(--accent-primary) 7%, transparent), transparent 55%),
     var(--bg-canvas);
   overflow: hidden;
 }

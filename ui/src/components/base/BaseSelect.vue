@@ -48,14 +48,15 @@ const emit = defineEmits<{ (e: 'update:modelValue', value: string): void }>();
 }
 .field-select {
   width: 100%;
-  padding: 7px 32px 7px var(--space-3);
+  height: var(--control-h-md);
+  padding: 0 30px 0 var(--space-3);
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background-color: var(--bg-input);
   color: var(--text-primary);
   font-size: var(--text-sm);
   cursor: pointer;
-  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+  transition: border-color var(--transition-fast);
 }
 .field-select:hover:not(:disabled):not(:focus) {
   border-color: var(--border-strong);
@@ -63,7 +64,7 @@ const emit = defineEmits<{ (e: 'update:modelValue', value: string): void }>();
 .field-select:focus {
   outline: none;
   border-color: var(--accent-primary);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  box-shadow: none;
 }
 .field-select.has-error {
   border-color: var(--status-danger);

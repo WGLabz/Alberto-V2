@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import {
   Cpu,
@@ -718,7 +718,71 @@ function applyDraft(content: string) {
   ui.showToast('Applied Town Planner draft to editor (click Save to persist)', 'info');
 }
 
-onMounted(() => void loadSouls());
+const ROSTER_W_KEY = 'alberto_souls_roster_w';
+const CHAT_W_KEY = 'alberto_souls_chat_w';
+const PLANNER_OPEN_KEY = 'alberto_souls_planner_open';
+const soulsGridEl = ref<HTMLElement | null>(null);
+const plannerOpen = ref<boolean>(localStorage.getItem(PLANNER_OPEN_KEY) === 'true');
+const rosterWidth = ref<number>(
+  Math.min(340, Math.max(160, Number(localStorage.getItem(ROSTER_W_KEY) || 200))),
+);
+const chatWidth = ref<number>(
+  Math.min(520, Math.max(240, Number(localStorage.getItem(CHAT_W_KEY) || 300))),
+);
+const draggingPane = ref<'left' | 'right' | null>(null);
+
+function togglePlanner() {
+  plannerOpen.value = !plannerOpen.value;
+  localStorage.setItem(PLANNER_OPEN_KEY, String(plannerOpen.value));
+}
+
+function startResize(which: 'left' | 'right') {
+  draggingPane.value = which;
+}
+
+function resetPaneWidth(which: 'left' | 'right') {
+  if (which === 'left') {
+    rosterWidth.value = 200;
+    localStorage.setItem(ROSTER_W_KEY, '200');
+  } else {
+    chatWidth.value = 300;
+    localStorage.setItem(CHAT_W_KEY, '300');
+  }
+}
+
+function onPointerMove(ev: MouseEvent) {
+  if (!draggingPane.value || !soulsGridEl.value) return;
+  const rect = soulsGridEl.value.getBoundingClientRect();
+  const minCenter = 320;
+  if (draggingPane.value === 'left') {
+    const rightReserve = plannerOpen.value ? chatWidth.value + 10 : 0;
+    const maxLeft = Math.min(340, Math.max(160, rect.width - rightReserve - minCenter - 10));
+    const next = Math.round(ev.clientX - rect.left);
+    rosterWidth.value = Math.min(maxLeft, Math.max(160, next));
+  } else {
+    const maxRight = Math.min(520, Math.max(240, rect.width - rosterWidth.value - minCenter - 20));
+    const next = Math.round(rect.right - ev.clientX);
+    chatWidth.value = Math.min(maxRight, Math.max(240, next));
+  }
+}
+
+function onPointerUp() {
+  if (!draggingPane.value) return;
+  localStorage.setItem(ROSTER_W_KEY, String(rosterWidth.value));
+  localStorage.setItem(CHAT_W_KEY, String(chatWidth.value));
+  draggingPane.value = null;
+}
+
+onMounted(() => {
+  void loadSouls();
+  window.addEventListener('mousemove', onPointerMove);
+  window.addEventListener('mouseup', onPointerUp);
+});
+
+onUnmounted(() => {
+  window.removeEventListener('mousemove', onPointerMove);
+  window.removeEventListener('mouseup', onPointerUp);
+});
 </script>
 
 <template>
@@ -735,6 +799,14 @@ onMounted(() => void loadSouls());
         </p>
       </div>
       <div class="row">
+        <BaseButton
+          size="sm"
+          :variant="plannerOpen ? 'primary' : 'secondary'"
+          @click="togglePlanner"
+        >
+          <MessageSquare :size="14" />
+          Town Planner
+        </BaseButton>
         <BaseButton size="sm" @click="openDirectorModal">
           <Sliders :size="14" />
           Soul Director
@@ -750,7 +822,12 @@ onMounted(() => void loadSouls());
       </div>
     </div>
 
-    <div class="souls-grid">
+    <div
+      ref="soulsGridEl"
+      class="souls-grid"
+      :class="{ dragging: Boolean(draggingPane), 'planner-open': plannerOpen }"
+      :style="{ '--roster-w': `${rosterWidth}px`, '--chat-w': `${chatWidth}px` }"
+    >
       <!-- LEFT: RESIDENT LIST -->
       <BaseCard class="roster-card" padding="sm">
         <div class="roster-filters stack">
@@ -803,6 +880,18 @@ onMounted(() => void loadSouls());
           </button>
         </div>
       </BaseCard>
+
+      <div
+        class="splitter"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="Resize roster and editor"
+        title="Drag to resize · Double-click to reset"
+        @mousedown="startResize('left')"
+        @dblclick="resetPaneWidth('left')"
+      >
+        <div class="drag-grip" />
+      </div>
 
       <!-- CENTER: SOUL / PERSONALITY EDITOR -->
       <BaseCard v-if="selectedItem" class="editor-card stack">
@@ -879,7 +968,17 @@ onMounted(() => void loadSouls());
             </div>
             <div v-if="selectedItem.summary" class="muted-sm">{{ selectedItem.summary }}</div>
             <div class="muted-sm">
-              {{ selectedItem.is_person ? 'data/users/' + selectedItem.id + '/personality.md' : 'soul.md' }}
+              {{
+                selectedItem.is_person
+                  ? 'data/users/' + selectedItem.id + '/personality.md'
+                  : centerTab === 'prompt'
+                    ? 'prompt.md'
+                    : centerTab === 'skills'
+                      ? 'skills.md'
+                      : centerTab === 'llm'
+                        ? 'Runtime LLM Config'
+                        : 'soul.md'
+              }}
             </div>
           </div>
           <div v-if="centerTab === 'soul' || selectedItem.is_person" class="row">
@@ -952,9 +1051,9 @@ onMounted(() => void loadSouls());
           </div>
         </div>
 
-        <div v-if="!selectedItem.is_person" class="editor-tabs row">
+        <div v-if="!selectedItem.is_person" class="segmented editor-tabs">
           <button
-            class="etab"
+            class="segmented-btn"
             :class="{ active: centerTab === 'soul' }"
             @click="centerTab = 'soul'"
           >
@@ -962,7 +1061,7 @@ onMounted(() => void loadSouls());
             <span v-if="hasSoulChanges" class="tab-dirty-dot" title="Unsaved changes" />
           </button>
           <button
-            class="etab"
+            class="segmented-btn"
             :class="{ active: centerTab === 'prompt' }"
             @click="centerTab = 'prompt'"
           >
@@ -970,7 +1069,7 @@ onMounted(() => void loadSouls());
             <span v-if="hasPromptChanges" class="tab-dirty-dot" title="Unsaved changes" />
           </button>
           <button
-            class="etab"
+            class="segmented-btn"
             :class="{ active: centerTab === 'skills' }"
             @click="centerTab = 'skills'"
           >
@@ -978,7 +1077,7 @@ onMounted(() => void loadSouls());
             <span v-if="hasSkillsChanges" class="tab-dirty-dot" title="Unsaved changes" />
           </button>
           <button
-            class="etab"
+            class="segmented-btn"
             :class="{ active: centerTab === 'llm' }"
             @click="centerTab = 'llm'"
           >
@@ -1086,15 +1185,39 @@ onMounted(() => void loadSouls());
         </div>
       </BaseCard>
 
-      <!-- RIGHT: EXCLUSIVE TOWN PLANNER CHAT -->
-      <BaseCard class="chat-card stack">
-        <div class="row-between">
-          <div class="row">
-            <MessageSquare :size="15" />
-            <strong>Town Planner Chat</strong>
-          </div>
-          <BaseBadge tone="online">Town Planning Office</BaseBadge>
+      <template v-if="plannerOpen">
+        <div
+          class="splitter"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize editor and Town Planner chat"
+          title="Drag to resize · Double-click to reset"
+          @mousedown="startResize('right')"
+          @dblclick="resetPaneWidth('right')"
+        >
+          <div class="drag-grip" />
         </div>
+
+        <!-- RIGHT: EXCLUSIVE TOWN PLANNER CHAT -->
+        <BaseCard class="chat-card stack">
+          <div class="row-between">
+            <div class="row">
+              <MessageSquare :size="15" />
+              <strong>Town Planner Chat</strong>
+            </div>
+            <div class="row">
+              <BaseBadge tone="online">Office</BaseBadge>
+              <BaseButton
+                size="sm"
+                variant="ghost"
+                aria-label="Hide Town Planner Chat"
+                title="Hide Town Planner Chat"
+                @click="togglePlanner"
+              >
+                <X :size="14" />
+              </BaseButton>
+            </div>
+          </div>
         <div class="chat-log stack">
           <div
             v-for="(m, idx) in chatMessages"
@@ -1127,6 +1250,7 @@ onMounted(() => void loadSouls());
           </BaseButton>
         </form>
       </BaseCard>
+      </template>
     </div>
 
     <!-- SOUL DIRECTOR SETTINGS MODAL -->
@@ -1244,20 +1368,52 @@ onMounted(() => void loadSouls());
 
 <style scoped>
 .souls-page {
-  height: calc(100vh - 84px);
-  min-height: 540px;
+  flex: 1;
+  height: 100%;
+  min-height: 520px;
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-2);
 }
 
 .souls-grid {
   flex: 1;
   min-height: 0;
   display: grid;
-  grid-template-columns: 220px 1fr 360px;
-  gap: var(--space-3);
+  grid-template-columns: var(--roster-w, 200px) 10px minmax(0, 1fr);
+  gap: 0;
   align-items: stretch;
+}
+
+.souls-grid.planner-open {
+  grid-template-columns: var(--roster-w, 200px) 10px minmax(0, 1fr) 10px var(--chat-w, 300px);
+}
+
+.souls-grid.dragging {
+  user-select: none;
+  cursor: col-resize;
+}
+
+.splitter {
+  width: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: col-resize;
+}
+
+.drag-grip {
+  width: 3px;
+  height: 44px;
+  border-radius: var(--radius-sm);
+  background: var(--border-subtle);
+  transition: background var(--transition-fast), height var(--transition-fast);
+}
+
+.splitter:hover .drag-grip,
+.souls-grid.dragging .drag-grip {
+  background: var(--accent-primary);
+  height: 68px;
 }
 
 @media (max-width: 1100px) {
@@ -1266,6 +1422,10 @@ onMounted(() => void loadSouls());
   }
   .souls-grid {
     grid-template-columns: 1fr;
+    gap: var(--space-2);
+  }
+  .splitter {
+    display: none;
   }
 }
 
@@ -1313,38 +1473,18 @@ onMounted(() => void loadSouls());
 
 .filter-select {
   width: 100%;
-  padding: 6px 8px;
+  height: 30px;
+  padding: 0 26px 0 8px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
-  background: var(--bg-surface);
+  background-color: var(--bg-surface);
   color: var(--text);
   font-size: var(--text-xs);
 }
 
 .editor-tabs {
-  gap: 4px;
-  border-bottom: 1px solid var(--border);
-  padding-bottom: 6px;
-}
-
-.etab {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 4px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--text-muted);
-  font-size: var(--text-xs);
-  cursor: pointer;
-}
-
-.etab.active {
-  background: var(--bg-elevated);
-  border-color: var(--border);
-  color: var(--text);
-  font-weight: 600;
+  width: fit-content;
+  flex-wrap: wrap;
 }
 
 .llm-panel {
@@ -1384,15 +1524,15 @@ onMounted(() => void loadSouls());
 }
 
 .roster-item.active {
-  background: var(--bg-elevated);
-  border-color: var(--accent);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent-primary) 35%, transparent);
   font-weight: 600;
 }
 
 .accent-dot {
   width: 8px;
   height: 8px;
-  border-radius: 50%;
+  border-radius: var(--radius-full);
   flex-shrink: 0;
 }
 
@@ -1417,7 +1557,7 @@ onMounted(() => void loadSouls());
 }
 
 .editor-title {
-  font-size: var(--text-md);
+  font-size: var(--text-base);
 }
 
 .muted-sm {
@@ -1474,27 +1614,27 @@ onMounted(() => void loadSouls());
   padding: 1px 10px;
   white-space: pre-wrap;
   word-break: break-word;
-  border-left: 3px solid transparent;
+  border-left: 2px solid transparent;
 }
 
 .diff-line.add {
-  background: rgba(22, 163, 74, 0.15);
-  border-left-color: #16a34a;
+  background: color-mix(in srgb, var(--status-online) 14%, transparent);
+  border-left-color: var(--status-online);
   color: var(--text);
 }
 
 .diff-line.add .diff-prefix {
-  color: #16a34a;
+  color: var(--status-online);
 }
 
 .diff-line.del {
-  background: rgba(220, 38, 38, 0.14);
-  border-left-color: #dc2626;
+  background: color-mix(in srgb, var(--status-danger) 14%, transparent);
+  border-left-color: var(--status-danger);
   color: var(--text);
 }
 
 .diff-line.del .diff-prefix {
-  color: #dc2626;
+  color: var(--status-danger);
 }
 
 .diff-line.same {
@@ -1544,7 +1684,7 @@ onMounted(() => void loadSouls());
 }
 
 .chat-bubble.user {
-  background: var(--accent-soft, rgba(56, 189, 248, 0.14));
+  background: var(--accent-soft);
   align-self: flex-end;
 }
 

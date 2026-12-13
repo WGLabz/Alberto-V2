@@ -445,21 +445,21 @@ onMounted(() => void loadAll());
       </div>
     </div>
 
-    <div class="tab-bar row">
+    <div class="segmented" style="width: fit-content">
       <button
-        class="tab-btn"
+        class="segmented-btn"
         :class="{ active: activeTab === 'scouts' }"
         @click="activeTab = 'scouts'"
       >
-        <Compass :size="14" />
+        <Compass :size="13" />
         Scouts ({{ scouts.length }})
       </button>
       <button
-        class="tab-btn"
+        class="segmented-btn"
         :class="{ active: activeTab === 'schedules' }"
         @click="activeTab = 'schedules'"
       >
-        <Clock :size="14" />
+        <Clock :size="13" />
         Cron Jobs ({{ schedules.length }})
       </button>
     </div>
@@ -486,7 +486,7 @@ onMounted(() => void loadAll());
       </BaseCard>
 
       <div v-else class="grid-auto">
-        <BaseCard v-for="sc in scouts" :key="sc.id" interactive>
+        <BaseCard v-for="sc in scouts" :key="sc.id">
           <div class="sched-card">
             <div class="row-between">
               <div class="row">
@@ -561,7 +561,7 @@ onMounted(() => void loadAll());
       </BaseCard>
 
       <div v-else class="grid-auto">
-        <BaseCard v-for="s in schedules" :key="s.id" interactive>
+        <BaseCard v-for="s in schedules" :key="s.id">
           <div class="sched-card">
             <div class="row-between">
               <span class="sched-title">{{ s.title }}</span>
@@ -845,42 +845,6 @@ onMounted(() => void loadAll());
 </template>
 
 <style scoped>
-.tab-bar {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  padding: 3px;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  width: fit-content;
-}
-
-.tab-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 12px;
-  border-radius: var(--radius-sm);
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
-  font-weight: 500;
-  cursor: pointer;
-  transition: background var(--transition-fast), color var(--transition-fast), box-shadow var(--transition-fast);
-}
-
-.tab-btn:hover {
-  color: var(--text-primary);
-}
-
-.tab-btn.active {
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  box-shadow: var(--highlight-top), var(--shadow-sm);
-}
-
 .sched-card {
   display: flex;
   flex-direction: column;
@@ -888,7 +852,7 @@ onMounted(() => void loadAll());
 }
 
 .sched-title {
-  font-size: var(--text-md);
+  font-size: var(--text-base);
   font-weight: 600;
 }
 
@@ -897,7 +861,7 @@ onMounted(() => void loadAll());
   flex-wrap: wrap;
   gap: var(--space-2);
   font-size: var(--text-xs);
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 
 .sched-msg {
@@ -911,29 +875,19 @@ onMounted(() => void loadAll());
 }
 
 .id-label {
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
-.empty-state {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: var(--space-2);
-  text-align: center;
-  padding: var(--space-5);
-  color: var(--text-muted);
+  font-size: var(--text-2xs);
+  color: var(--text-secondary);
 }
 
 .empty-title {
   font-weight: 600;
-  color: var(--text);
+  color: var(--text-primary);
 }
 
 .empty-sub {
   margin: 0;
   font-size: var(--text-sm);
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 
 .scout-form {
@@ -956,25 +910,30 @@ onMounted(() => void loadAll());
 
 .field-input {
   width: 100%;
-  padding: 7px 10px;
+  padding: 6px 10px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--bg-surface);
-  color: var(--text);
+  border: 1px solid var(--border-subtle);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
   font-size: var(--text-sm);
   font-family: inherit;
 }
 
+select.field-input {
+  height: var(--control-h-md);
+  padding: 0 28px 0 10px;
+}
+
 .preset-row {
-  gap: 4px;
+  gap: var(--space-1);
   flex-wrap: wrap;
 }
 
 .preset-chip {
-  font-size: 11px;
+  font-size: var(--text-2xs);
   padding: 2px 7px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
   background: var(--bg-elevated);
   color: var(--text-secondary);
   cursor: pointer;
@@ -1010,13 +969,13 @@ onMounted(() => void loadAll());
   padding: var(--space-2);
   border-radius: var(--radius-sm);
   background: var(--bg-elevated);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-subtle);
   font-size: var(--text-sm);
 }
 
 .test-block.err {
-  border-color: var(--danger);
-  color: var(--danger);
+  border-color: var(--status-danger);
+  color: var(--status-danger);
 }
 
 .preview-pre {
@@ -1035,14 +994,14 @@ onMounted(() => void loadAll());
 .history-item {
   padding: var(--space-2);
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .err-text {
-  color: var(--danger);
+  color: var(--status-danger);
 }
 
 .spin {

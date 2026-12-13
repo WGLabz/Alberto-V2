@@ -678,11 +678,11 @@ onMounted(() => void loadAll());
       </div>
     </div>
 
-    <div class="tabs" role="tablist">
+    <div class="segmented" role="tablist" style="width: fit-content">
       <button
         v-for="t in tabs"
         :key="t.id"
-        class="tab"
+        class="segmented-btn"
         :class="{ active: activeTab === t.id }"
         role="tab"
         :aria-selected="activeTab === t.id"
@@ -822,7 +822,7 @@ onMounted(() => void loadAll());
             <BaseBadge tone="neutral">{{ vectorState.dimensions }}d · {{ vectorState.total_vectors }} vectors</BaseBadge>
           </div>
         </div>
-        <div class="grid-3">
+        <div class="grid-3 grid-3--weighted">
           <BaseInput v-model="embBaseUrl" label="Base URL" placeholder="http://192.168.0.8:8000/v1" monospace />
           <BaseInput v-model="embModel" label="Model" placeholder="BAAI/bge-m3" monospace />
           <BaseInput v-model="embDims" label="Dimensions" placeholder="1024" monospace />
@@ -1077,7 +1077,7 @@ onMounted(() => void loadAll());
           <BaseInput v-model="newUser.school_or_work" label="School / Class / Work" placeholder="Grade 4" />
           <BaseInput v-model="newUser.dob" label="DOB" placeholder="2016-08-20" />
         </div>
-        <div class="row-between">
+        <div class="row-between" style="align-items: flex-end">
           <BaseSelect
             v-model="newUser.role"
             label="Role"
@@ -1116,38 +1116,17 @@ onMounted(() => void loadAll());
 </template>
 
 <style scoped>
-.tabs {
-  display: flex;
-  gap: var(--space-1);
-  border-bottom: 1px solid var(--border-subtle);
-}
-.tab {
-  background: none;
-  border: none;
-  border-bottom: 2px solid transparent;
-  padding: var(--space-2) var(--space-4);
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
-  cursor: pointer;
-}
-.tab:hover {
-  color: var(--text-primary);
-}
-.tab.active {
-  color: var(--text-primary);
-  border-bottom-color: var(--accent-primary);
-  font-weight: 600;
-}
 .section-title {
   margin: 0;
-  font-size: var(--text-md, 1rem);
+  font-size: var(--text-base);
 }
 .model-select {
-  min-width: 260px;
-  padding: var(--space-2) var(--space-3);
+  min-width: 240px;
+  height: 32px;
+  padding: 0 28px 0 10px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  background: var(--bg-canvas);
+  background-color: var(--bg-canvas);
   color: var(--text-primary);
   font-size: var(--text-sm);
   transition: border-color var(--transition-fast);
@@ -1166,11 +1145,15 @@ onMounted(() => void loadAll());
 }
 .grid-3 {
   display: grid;
-  grid-template-columns: 1.4fr 1fr 0.6fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-3);
 }
+.grid-3--weighted {
+  grid-template-columns: 1.4fr 1fr 0.6fr;
+}
 @media (max-width: 900px) {
-  .grid-3 {
+  .grid-3,
+  .grid-3--weighted {
     grid-template-columns: 1fr;
   }
 }

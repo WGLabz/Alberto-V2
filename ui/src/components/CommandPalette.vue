@@ -246,6 +246,13 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown));
   font-size: var(--text-sm);
   outline: none;
 }
+.cmd-input:hover,
+.cmd-input:focus,
+.cmd-input:focus-visible {
+  border: none;
+  outline: none;
+  box-shadow: none;
+}
 .cmd-kbd {
   font-family: var(--font-mono);
   font-size: 11px;

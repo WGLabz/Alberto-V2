@@ -349,21 +349,21 @@ onMounted(() => {
 
     <!-- MCP / Integration Tools Registry -->
     <div v-if="shedSection === 'mcp'" class="stack">
-      <div class="row-between" style="gap: 12px; flex-wrap: wrap;">
-        <div class="row" style="gap: 8px; flex: 1; min-width: 240px;">
-          <BaseInput v-model="mcpSearch" placeholder="Search MCP tools..." style="max-width: 280px;" />
+      <div class="row-between mcp-toolbar">
+        <div class="row mcp-filters">
+          <BaseInput v-model="mcpSearch" placeholder="Search MCP tools..." class="mcp-search" />
           <select v-model="mcpIntegrationFilter">
             <option v-for="lbl in mcpIntegrations" :key="lbl" :value="lbl">
               {{ lbl === 'all' ? 'All Integrations' : lbl }}
             </option>
           </select>
         </div>
-        <span class="muted mono" style="font-size: 12px;">
+        <span class="muted mono text-xs">
           Showing {{ filteredMcpTools.length }} of {{ mcpTools.length }} discovered tools
         </span>
       </div>
 
-      <BaseCard v-if="filteredMcpTools.length === 0" padding="lg">
+      <BaseCard v-if="filteredMcpTools.length === 0" padding="md">
         <div class="empty-state">
           <Wrench :size="24" class="muted" />
           <p class="empty-state-title">No MCP tools discovered yet</p>
@@ -375,8 +375,8 @@ onMounted(() => {
         <div class="mcp-tool-list">
           <div v-for="t in filteredMcpTools" :key="`${t.agent_id}:${t.tool_name}`" class="mcp-tool-row">
             <div class="mcp-tool-info">
-              <div class="row" style="gap: 8px; flex-wrap: wrap;">
-                <code class="mono" style="font-weight: 600; font-size: 13px;">{{ t.tool_name }}</code>
+              <div class="row-wrap">
+                <code class="mono mcp-tool-name">{{ t.tool_name }}</code>
                 <BaseBadge :tone="permTone(t.permission_class)">{{ t.permission_class }}</BaseBadge>
                 <BaseBadge tone="neutral">{{ t.integration_label }}</BaseBadge>
                 <BaseBadge v-if="t.quarantined" tone="danger">Quarantined</BaseBadge>
@@ -385,8 +385,8 @@ onMounted(() => {
                 {{ t.description.split('\n')[0] }}
               </p>
             </div>
-            <div class="row" style="gap: 14px; flex-shrink: 0;">
-              <label class="row" style="gap: 6px; font-size: 12px; cursor: pointer;">
+            <div class="row mcp-toggles">
+              <label class="row mcp-toggle-lbl">
                 <input
                   type="checkbox"
                   :checked="t.enabled"
@@ -394,7 +394,7 @@ onMounted(() => {
                 />
                 <span>Enabled</span>
               </label>
-              <label class="row" style="gap: 6px; font-size: 12px; cursor: pointer;">
+              <label class="row mcp-toggle-lbl">
                 <input
                   type="checkbox"
                   :checked="t.requires_approval"
@@ -564,17 +564,17 @@ onMounted(() => {
 
     <!-- New Helper Modal -->
     <BaseModal :open="createOpen" title="New Custom Helper" @close="createOpen = false">
-      <form class="stack" @submit.prevent="createHelper">
+      <form id="create-helper-form" class="stack" @submit.prevent="createHelper">
         <BaseInput v-model="newId" label="Helper ID" placeholder="slug_case_id" monospace />
         <BaseInput v-model="newName" label="Display Name" placeholder="Unit Converter" />
         <BaseInput v-model="newSummary" label="Summary" placeholder="Converts metric and imperial units" />
-        <div class="row" style="justify-content: flex-end; margin-top: 8px">
-          <BaseButton variant="ghost" size="sm" @click="createOpen = false">Cancel</BaseButton>
-          <BaseButton variant="primary" size="sm" type="submit" :loading="saving">
-            Create Helper
-          </BaseButton>
-        </div>
       </form>
+      <template #footer>
+        <BaseButton variant="ghost" size="sm" @click="createOpen = false">Cancel</BaseButton>
+        <BaseButton variant="primary" size="sm" type="submit" form="create-helper-form" :loading="saving">
+          Create Helper
+        </BaseButton>
+      </template>
     </BaseModal>
 
     <!-- Delete Confirmation Modal -->
@@ -584,18 +584,16 @@ onMounted(() => {
       destructive
       @close="deleteOpen = false"
     >
-      <div class="stack">
-        <p>
-          Permanently delete custom helper <strong>{{ selectedHelper?.name }}</strong>
-          (<span class="mono">{{ selectedHelper?.id }}</span>)?
-        </p>
-        <div class="row" style="justify-content: flex-end">
-          <BaseButton variant="ghost" size="sm" @click="deleteOpen = false">Cancel</BaseButton>
-          <BaseButton variant="danger" size="sm" :loading="saving" @click="confirmDelete">
-            Delete Helper
-          </BaseButton>
-        </div>
-      </div>
+      <p>
+        Permanently delete custom helper <strong>{{ selectedHelper?.name }}</strong>
+        (<span class="mono">{{ selectedHelper?.id }}</span>)?
+      </p>
+      <template #footer>
+        <BaseButton variant="ghost" size="sm" @click="deleteOpen = false">Cancel</BaseButton>
+        <BaseButton variant="danger" size="sm" :loading="saving" @click="confirmDelete">
+          Delete Helper
+        </BaseButton>
+      </template>
     </BaseModal>
   </div>
 </template>
@@ -606,14 +604,41 @@ onMounted(() => {
   max-width: var(--page-max-width);
   margin: 0 auto;
 }
+.mcp-toolbar {
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.mcp-filters {
+  flex: 1;
+  min-width: 240px;
+}
+.mcp-search {
+  max-width: 280px;
+}
+.mcp-tool-name {
+  font-weight: 600;
+  font-size: var(--text-sm);
+}
+.mcp-toggles {
+  gap: var(--space-3);
+  flex-shrink: 0;
+}
+.mcp-toggle-lbl {
+  gap: 6px;
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
 .studio-grid {
   display: grid;
-  grid-template-columns: 280px minmax(0, 1fr);
-  gap: var(--space-4);
+  grid-template-columns: 244px minmax(0, 1fr);
+  gap: var(--space-3);
   align-items: start;
 }
 .search-box {
   position: relative;
+}
+.search-box :deep(.field-input) {
+  padding-right: 30px;
 }
 .search-ic {
   position: absolute;
@@ -631,8 +656,8 @@ onMounted(() => {
   text-align: left;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: var(--space-3);
+  gap: 3px;
+  padding: 8px 10px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
   background: var(--bg-surface);
@@ -644,7 +669,7 @@ onMounted(() => {
   background: var(--bg-elevated);
 }
 .helper-item.active {
-  border-color: var(--accent-primary);
+  border-color: color-mix(in srgb, var(--accent-primary) 35%, transparent);
   background: var(--accent-soft);
 }
 .helper-name {

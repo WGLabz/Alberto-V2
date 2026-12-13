@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import {
   Database,
   FileText,
@@ -447,14 +447,73 @@ function openSynthesizedNote() {
   void openDocument(rel);
 }
 
+const MEM_SIDEBAR_W_KEY = 'alberto_memory_sidebar_w';
+const MEM_INSPECTOR_W_KEY = 'alberto_memory_inspector_w';
+const workspaceEl = ref<HTMLElement | null>(null);
+const sidebarWidth = ref<number>(
+  Math.min(340, Math.max(180, Number(localStorage.getItem(MEM_SIDEBAR_W_KEY) || 220))),
+);
+const inspectorWidth = ref<number>(
+  Math.min(440, Math.max(220, Number(localStorage.getItem(MEM_INSPECTOR_W_KEY) || 272))),
+);
+const draggingPane = ref<'left' | 'right' | null>(null);
+
+function startResize(which: 'left' | 'right') {
+  draggingPane.value = which;
+}
+
+function resetPaneWidth(which: 'left' | 'right') {
+  if (which === 'left') {
+    sidebarWidth.value = 220;
+    localStorage.setItem(MEM_SIDEBAR_W_KEY, '220');
+  } else {
+    inspectorWidth.value = 272;
+    localStorage.setItem(MEM_INSPECTOR_W_KEY, '272');
+  }
+}
+
+function onPointerMove(ev: MouseEvent) {
+  if (!draggingPane.value || !workspaceEl.value) return;
+  const rect = workspaceEl.value.getBoundingClientRect();
+  const minCenter = 340;
+  if (draggingPane.value === 'left') {
+    const maxLeft = Math.min(340, Math.max(180, rect.width - inspectorWidth.value - minCenter - 20));
+    const next = Math.round(ev.clientX - rect.left);
+    sidebarWidth.value = Math.min(maxLeft, Math.max(180, next));
+  } else {
+    const maxRight = Math.min(440, Math.max(220, rect.width - sidebarWidth.value - minCenter - 20));
+    const next = Math.round(rect.right - ev.clientX);
+    inspectorWidth.value = Math.min(maxRight, Math.max(220, next));
+  }
+}
+
+function onPointerUp() {
+  if (!draggingPane.value) return;
+  localStorage.setItem(MEM_SIDEBAR_W_KEY, String(sidebarWidth.value));
+  localStorage.setItem(MEM_INSPECTOR_W_KEY, String(inspectorWidth.value));
+  draggingPane.value = null;
+}
+
 onMounted(() => {
   void loadDocuments();
   void loadVectors();
+  window.addEventListener('mousemove', onPointerMove);
+  window.addEventListener('mouseup', onPointerUp);
+});
+
+onUnmounted(() => {
+  window.removeEventListener('mousemove', onPointerMove);
+  window.removeEventListener('mouseup', onPointerUp);
 });
 </script>
 
 <template>
-  <div class="vault-workspace">
+  <div
+    ref="workspaceEl"
+    class="vault-workspace"
+    :class="{ dragging: Boolean(draggingPane) }"
+    :style="{ '--mem-left-w': `${sidebarWidth}px`, '--mem-right-w': `${inspectorWidth}px` }"
+  >
     <!-- LEFT PANE: Vault Explorer (Search + Notes + Entities) -->
     <aside class="vault-sidebar" aria-label="Memory vault explorer">
       <form class="vault-search" @submit.prevent="runSearch">
@@ -545,6 +604,18 @@ onMounted(() => {
         </div>
       </div>
     </aside>
+
+    <div
+      class="splitter"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize vault explorer and center pane"
+      title="Drag to resize · Double-click to reset"
+      @mousedown="startResize('left')"
+      @dblclick="resetPaneWidth('left')"
+    >
+      <div class="drag-grip" />
+    </div>
 
     <!-- CENTER PANE: Mode Switcher + Graph / Note / Facts Canvas -->
     <section class="vault-center">
@@ -793,6 +864,18 @@ onMounted(() => {
       </div>
     </section>
 
+    <div
+      class="splitter"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize center pane and inspector"
+      title="Drag to resize · Double-click to reset"
+      @mousedown="startResize('right')"
+      @dblclick="resetPaneWidth('right')"
+    >
+      <div class="drag-grip" />
+    </div>
+
     <!-- RIGHT PANE: Context Inspector -->
     <aside class="vault-inspector" aria-label="Memory inspector">
       <template v-if="selectedEntity">
@@ -983,15 +1066,43 @@ onMounted(() => {
 <style scoped>
 .vault-workspace {
   display: grid;
-  grid-template-columns: 256px 1fr 308px;
-  gap: var(--space-3);
-  height: calc(100vh - var(--topbar-height) - var(--space-8));
-  min-height: 540px;
+  grid-template-columns: var(--mem-left-w, 220px) 10px minmax(0, 1fr) 10px var(--mem-right-w, 272px);
+  gap: 0;
+  flex: 1;
+  height: 100%;
+  min-height: 520px;
+}
+.vault-workspace.dragging {
+  user-select: none;
+  cursor: col-resize;
+}
+.splitter {
+  width: 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: col-resize;
+}
+.drag-grip {
+  width: 3px;
+  height: 44px;
+  border-radius: var(--radius-sm);
+  background: var(--border-subtle);
+  transition: background var(--transition-fast), height var(--transition-fast);
+}
+.splitter:hover .drag-grip,
+.vault-workspace.dragging .drag-grip {
+  background: var(--accent-primary);
+  height: 68px;
 }
 @media (max-width: 1120px) {
   .vault-workspace {
     grid-template-columns: 220px 1fr;
+    gap: var(--space-2);
     height: auto;
+  }
+  .splitter {
+    display: none;
   }
   .vault-inspector {
     grid-column: 1 / -1;
@@ -1028,10 +1139,14 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 8px;
+  padding: 5px 8px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   background: var(--bg-canvas);
+  transition: border-color var(--transition-fast);
+}
+.vault-search:focus-within {
+  border-color: var(--accent-primary);
 }
 .vault-search-input {
   border: none;
@@ -1085,8 +1200,8 @@ onMounted(() => {
   background: var(--bg-elevated);
 }
 .tree-item.active {
-  background: var(--bg-elevated);
-  border-color: var(--accent-primary);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent-primary) 35%, transparent);
 }
 .tree-icon {
   margin-top: 2px;
@@ -1117,31 +1232,41 @@ onMounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: var(--space-2);
   padding-bottom: var(--space-2);
   border-bottom: 1px solid var(--border-subtle);
 }
 .mode-tabs {
   display: inline-flex;
-  gap: 4px;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
 }
 .mode-tab {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  border: 1px solid var(--border-subtle);
+  gap: 5px;
+  padding: 4px 10px;
+  border: none;
   border-radius: var(--radius-sm);
-  background: var(--bg-canvas);
+  background: transparent;
   color: var(--text-secondary);
   font-size: var(--text-xs);
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast);
+}
+.mode-tab:hover {
+  color: var(--text-primary);
 }
 .mode-tab.active {
-  background: var(--bg-elevated);
-  border-color: var(--accent-primary);
+  background: var(--bg-surface);
   color: var(--text-primary);
+  box-shadow: var(--highlight-top), var(--shadow-sm);
 }
 
 .center-body {
@@ -1177,11 +1302,11 @@ onMounted(() => {
   color: var(--text-secondary);
 }
 .native-select {
-  height: 34px;
-  padding: 0 8px;
+  height: 32px;
+  padding: 0 28px 0 8px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  background: var(--bg-canvas);
+  background-color: var(--bg-canvas);
   color: var(--text-primary);
   font-size: var(--text-xs);
 }

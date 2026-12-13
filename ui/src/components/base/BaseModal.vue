@@ -55,9 +55,11 @@ watch(
     if (isOpen) {
       previousFocus = document.activeElement as HTMLElement | null;
       await nextTick();
-      const focusables = getFocusable();
-      if (focusables.length > 0) {
-        focusables[0].focus();
+      const bodyInput = boxEl.value?.querySelector<HTMLElement>(
+        '.modal-body input:not([disabled]), .modal-body textarea:not([disabled]), .modal-body select:not([disabled])',
+      );
+      if (bodyInput) {
+        bodyInput.focus();
       } else {
         boxEl.value?.focus();
       }
@@ -129,7 +131,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown));
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: var(--space-3) var(--space-4);
+  padding: 10px 14px;
   border-bottom: 1px solid var(--border-subtle);
 }
 .modal-title {
@@ -137,12 +139,12 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown));
   font-weight: 600;
 }
 .modal-body {
-  padding: var(--space-4);
+  padding: 14px;
   max-height: 75vh;
   overflow: auto;
 }
 .modal-foot {
-  padding: var(--space-3) var(--space-4);
+  padding: 10px 14px;
   border-top: 1px solid var(--border-subtle);
   display: flex;
   justify-content: flex-end;

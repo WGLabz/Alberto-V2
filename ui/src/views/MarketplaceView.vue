@@ -936,6 +936,9 @@ onMounted(() => void loadAll());
   position: relative;
   width: 100%;
 }
+.search-box :deep(.field-input) {
+  padding-right: 30px;
+}
 .search-ic {
   position: absolute;
   right: 10px;

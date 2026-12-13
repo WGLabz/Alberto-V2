@@ -270,7 +270,8 @@ onUnmounted(() => {
 <style scoped>
 .hq-split {
   display: flex;
-  height: calc(100vh - var(--topbar-height) - 32px);
+  flex: 1;
+  height: 100%;
   width: 100%;
   gap: 0;
   min-height: 0;
@@ -310,26 +311,6 @@ onUnmounted(() => {
 .hq-split.dragging .drag-grip {
   background: var(--accent-primary);
   height: 72px;
-}
-.select-input {
-  width: 100%;
-  padding: var(--space-2);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-canvas);
-  color: var(--text-primary);
-  font-size: var(--text-sm);
-}
-.md-area {
-  width: 100%;
-  padding: var(--space-2);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-canvas);
-  color: var(--text-primary);
-  font-size: 12px;
-  line-height: 1.45;
-  resize: vertical;
 }
 @media (max-width: 900px) {
   .hq-split {

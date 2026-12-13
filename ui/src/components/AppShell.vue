@@ -49,7 +49,6 @@ const allNavItems = [
   { name: 'approvals', path: '/approvals', label: 'Approvals', icon: CheckSquare, hideForChild: true },
   { name: 'schedules', path: '/schedules', label: 'Schedules', icon: Clock, hideForChild: false },
   { name: 'agents', path: '/agents', label: 'Agents', icon: Sparkles, hideForChild: true },
-  { name: 'observability', path: '/observability', label: 'Observability', icon: Activity, hideForChild: false },
   { name: 'memory', path: '/memory', label: 'Memory', icon: Brain, hideForChild: false },
   { name: 'marketplace', path: '/marketplace', label: 'Marketplace', icon: Store, hideForChild: false },
   { name: 'helpers', path: '/helpers', label: 'Tool Shed', icon: Wrench, hideForChild: false },
@@ -58,7 +57,10 @@ const navItems = computed(() =>
   allNavItems.filter((item) => !(item.hideForChild && auth.isChild)),
 );
 
-const settingsNavItem = { name: 'settings', path: '/settings', label: 'Settings', icon: Settings };
+const bottomNavItems = [
+  { name: 'observability', path: '/observability', label: 'Observability', icon: Activity },
+  { name: 'settings', path: '/settings', label: 'Settings', icon: Settings },
+];
 
 const viewTitle = computed(() => String(route.meta.title ?? 'Alberto v2'));
 
@@ -176,15 +178,19 @@ async function handleLogout() {
         </span>
       </RouterLink>
 
-      <RouterLink
-        :to="settingsNavItem.path"
-        class="nav-item nav-item-bottom"
-        :class="{ active: route.name === settingsNavItem.name }"
-        :title="settingsNavItem.label"
-      >
-        <component :is="settingsNavItem.icon" :size="20" class="nav-icon" />
-        <span v-if="ui.sidebarExpanded" class="nav-label">{{ settingsNavItem.label }}</span>
-      </RouterLink>
+      <div class="nav-bottom-group">
+        <RouterLink
+          v-for="item in bottomNavItems"
+          :key="item.name"
+          :to="item.path"
+          class="nav-item"
+          :class="{ active: route.name === item.name }"
+          :title="item.label"
+        >
+          <component :is="item.icon" :size="20" class="nav-icon" />
+          <span v-if="ui.sidebarExpanded" class="nav-label">{{ item.label }}</span>
+        </RouterLink>
+      </div>
     </aside>
 
     <main class="main-content">
@@ -297,16 +303,19 @@ async function handleLogout() {
   padding: 0 3px;
   font-size: 9px;
 }
-.nav-item-bottom {
+.nav-bottom-group {
   margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
 }
 .nav-item.active::before {
   content: '';
   position: absolute;
   left: -8px;
-  top: 6px;
-  bottom: 6px;
-  width: 3px;
+  top: 7px;
+  bottom: 7px;
+  width: 2px;
   border-radius: var(--radius-full);
   background: var(--accent-primary);
 }

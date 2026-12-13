@@ -76,30 +76,32 @@ const resolvedType = computed(() => (isPassword.value && showPassword.value ? 't
 }
 .field-input {
   width: 100%;
-  padding: 7px var(--space-3);
+  height: var(--control-h-md);
+  padding: 0 var(--space-3);
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background: var(--bg-input);
   color: var(--text-primary);
   font-size: var(--text-sm);
-  transition: border-color var(--transition-fast), box-shadow var(--transition-fast), background var(--transition-fast);
+  transition: border-color var(--transition-fast), background var(--transition-fast);
 }
 .field-input:hover:not(:disabled):not(:focus) {
   border-color: var(--border-strong);
 }
 .field-input.has-toggle {
-  padding-right: 36px;
+  padding-right: 34px;
 }
 .field-input:focus {
   outline: none;
   border-color: var(--accent-primary);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  box-shadow: none;
 }
 .field-input.has-error {
   border-color: var(--status-danger);
 }
 .field-input.has-error:focus {
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--status-danger) 18%, transparent);
+  border-color: var(--status-danger);
+  box-shadow: none;
 }
 .pw-toggle {
   position: absolute;

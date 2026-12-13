@@ -227,6 +227,9 @@ onMounted(() => void loadAudit());
   position: relative;
   min-width: 220px;
 }
+.search-box :deep(.field-input) {
+  padding-right: 30px;
+}
 .search-ic {
   position: absolute;
   right: 10px;
@@ -243,7 +246,7 @@ onMounted(() => void loadAudit());
   width: 100%;
   text-align: left;
   display: grid;
-  grid-template-columns: 140px 1fr auto;
+  grid-template-columns: minmax(156px, 184px) minmax(0, 1fr) auto;
   align-items: center;
   justify-items: start;
   gap: var(--space-3);

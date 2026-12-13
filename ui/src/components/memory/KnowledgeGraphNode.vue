@@ -73,23 +73,24 @@ const typeMeta = computed(() => {
   padding: 8px 10px;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  border-top: 3px solid var(--node-accent, var(--accent-primary));
+  border-top: 2px solid var(--node-accent, var(--accent-primary));
   border-radius: var(--radius-sm);
   box-shadow: var(--shadow-sm);
   color: var(--text-primary);
   cursor: pointer;
-  transition: border-color var(--transition-fast), box-shadow var(--transition-fast), transform var(--transition-fast);
+  transition: border-color var(--transition-fast), background var(--transition-fast);
 }
 .kg-card:hover {
-  border-color: var(--node-accent, var(--accent-primary));
-  transform: translateY(-1px);
+  border-color: var(--border-strong);
+  background: var(--bg-elevated);
 }
 .kg-card.is-selected {
   border-color: var(--accent-primary);
-  box-shadow: 0 0 0 2px rgba(79, 140, 255, 0.28);
+  box-shadow: none;
 }
 .kg-card.is-focused {
-  box-shadow: 0 0 0 2px rgba(46, 160, 67, 0.35);
+  border-color: var(--status-online);
+  box-shadow: none;
 }
 .kg-card.is-dim {
   opacity: 0.56;

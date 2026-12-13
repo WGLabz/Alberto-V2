@@ -218,7 +218,7 @@ onMounted(() => void loadApprovals());
 
     <!-- History Tab -->
     <template v-else>
-      <BaseCard v-if="historyApprovals.length === 0" padding="lg">
+      <BaseCard v-if="historyApprovals.length === 0" padding="md">
         <div class="empty-state">
           <Clock :size="26" class="muted" />
           <p class="empty-state-title">No approval history yet</p>
@@ -228,14 +228,14 @@ onMounted(() => void loadApprovals());
 
       <div v-else class="approval-list stack">
         <BaseCard v-for="h in historyApprovals" :key="h.id" padding="md">
-          <div class="row-between" style="gap: 12px; flex-wrap: wrap;">
-            <div class="row" style="gap: 8px; flex-wrap: wrap;">
+          <div class="row-between hist-head">
+            <div class="row-wrap">
               <BaseBadge :tone="historyTone(h.status)">{{ historyStatusLabel(h.status) }}</BaseBadge>
-              <strong style="font-size: 13.5px;">
+              <strong class="hist-title">
                 {{ h.agent_name || h.agent_id }} — {{ humanizeToolName(h.tool_name) }}
               </strong>
             </div>
-            <div class="muted" style="font-size: 11.5px;">
+            <div class="muted text-2xs">
               <template v-if="h.status === 'expired'">
                 Expired {{ formatWhen(h.resolved_at || h.expires_at || h.created_at) }}
               </template>
@@ -248,7 +248,7 @@ onMounted(() => void loadApprovals());
           <p v-if="h.reason" class="muted hist-reason">{{ h.reason }}</p>
           <p v-if="summarizeArgs(h)" class="muted hist-summary">{{ summarizeArgs(h) }}</p>
           <details class="hist-args">
-            <summary class="muted" style="font-size: 12px; cursor: pointer;">
+            <summary class="muted text-xs hist-toggle">
               Technical details ({{ h.tool_name }})
             </summary>
             <pre class="mono hist-pre">{{ formatArgs(h) }}</pre>
@@ -263,6 +263,16 @@ onMounted(() => void loadApprovals());
 .approvals-page {
   width: 100%;
   margin: 0 auto;
+}
+.hist-head {
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.hist-title {
+  font-size: var(--text-sm);
+}
+.hist-toggle {
+  cursor: pointer;
 }
 .approval-list {
   gap: var(--space-3);

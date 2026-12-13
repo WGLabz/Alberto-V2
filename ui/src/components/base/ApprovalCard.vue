@@ -188,7 +188,7 @@ const statusTone = computed<'online' | 'danger' | 'offline' | 'neutral'>(() => {
 
 <style scoped>
 .approval-card {
-  border-left: 3px solid var(--status-approval);
+  border-left: 2px solid var(--status-approval);
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -206,8 +206,8 @@ const statusTone = computed<'online' | 'danger' | 'offline' | 'neutral'>(() => {
   flex-wrap: wrap;
 }
 .action-headline {
-  font-size: var(--text-md, 14px);
-  color: var(--text-primary, var(--text));
+  font-size: var(--text-base);
+  color: var(--text-primary);
 }
 .expiry-label {
   font-size: var(--text-xs);

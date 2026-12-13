@@ -64,8 +64,8 @@ const emit = defineEmits<{ (e: 'select', prompt: string): void }>();
   transition: border-color var(--transition-fast), background var(--transition-fast);
 }
 .starter-chip:hover:not(:disabled) {
-  border-color: var(--accent-primary);
-  background: var(--accent-soft);
+  border-color: var(--border-strong);
+  background: var(--bg-elevated);
 }
 .starter-chip:disabled {
   opacity: 0.5;

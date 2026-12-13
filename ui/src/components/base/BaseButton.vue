@@ -35,7 +35,7 @@ withDefaults(
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-sm);
   border: 1px solid transparent;
   font-weight: 500;
   cursor: pointer;
@@ -50,19 +50,19 @@ withDefaults(
   cursor: not-allowed;
 }
 .s-sm {
-  padding: var(--space-1) var(--space-2);
+  padding: 3px var(--space-2);
   font-size: var(--text-xs);
-  min-height: 28px;
+  min-height: var(--control-h-sm);
 }
 .s-md {
-  padding: var(--space-2) var(--space-3);
+  padding: 5px var(--space-3);
   font-size: var(--text-sm);
-  min-height: 34px;
+  min-height: var(--control-h-md);
 }
 .s-lg {
-  padding: var(--space-2) var(--space-4);
+  padding: 7px var(--space-4);
   font-size: var(--text-base);
-  min-height: 40px;
+  min-height: var(--control-h-lg);
 }
 .v-primary {
   background: var(--accent-primary);
@@ -80,7 +80,7 @@ withDefaults(
 }
 .v-secondary:hover:not(:disabled) {
   border-color: var(--border-strong);
-  background: var(--bg-hover);
+  background: var(--bg-elevated-hover);
 }
 .v-ghost {
   background: transparent;

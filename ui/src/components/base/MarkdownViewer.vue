@@ -80,8 +80,74 @@ const sanitizedHtml = computed(() => {
 .md-rendered {
   font-size: var(--text-sm);
   line-height: 1.55;
+  word-break: break-word;
+}
+.md-rendered :deep(> :first-child) {
+  margin-top: 0;
+}
+.md-rendered :deep(> :last-child) {
+  margin-bottom: 0;
+}
+.md-rendered :deep(p + p),
+.md-rendered :deep(p + ul),
+.md-rendered :deep(p + ol),
+.md-rendered :deep(ul + p),
+.md-rendered :deep(ol + p),
+.md-rendered :deep(pre + p),
+.md-rendered :deep(blockquote + p),
+.md-rendered :deep(table + p) {
+  margin-top: 0.6em;
+}
+.md-rendered :deep(h1),
+.md-rendered :deep(h2),
+.md-rendered :deep(h3),
+.md-rendered :deep(h4) {
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  margin: 0.85em 0 0.35em;
+}
+.md-rendered :deep(h1) { font-size: 1.15em; }
+.md-rendered :deep(h2) { font-size: 1.08em; }
+.md-rendered :deep(h3),
+.md-rendered :deep(h4) { font-size: 1em; }
+.md-rendered :deep(ul),
+.md-rendered :deep(ol) {
+  margin: 0.45em 0;
+  padding-left: 1.35em;
+}
+.md-rendered :deep(li + li) {
+  margin-top: 0.2em;
+}
+.md-rendered :deep(blockquote) {
+  margin: 0.5em 0;
+  padding: 4px 10px;
+  border-left: 2px solid var(--border-strong);
+  color: var(--text-secondary);
+}
+.md-rendered :deep(hr) {
+  border: none;
+  border-top: 1px solid var(--border-subtle);
+  margin: 0.75em 0;
+}
+.md-rendered :deep(table) {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.5em 0;
+  font-size: var(--text-xs);
+}
+.md-rendered :deep(th),
+.md-rendered :deep(td) {
+  padding: 5px 8px;
+  border: 1px solid var(--border-subtle);
+  text-align: left;
+}
+.md-rendered :deep(th) {
+  background: var(--bg-elevated);
+  font-weight: 600;
 }
 .md-rendered :deep(pre) {
+  margin: 0.5em 0;
   padding: var(--space-2);
   background: var(--bg-canvas);
   border: 1px solid var(--border-subtle);
@@ -91,5 +157,11 @@ const sanitizedHtml = computed(() => {
 .md-rendered :deep(code) {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+}
+.md-rendered :deep(:not(pre) > code) {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
 }
 </style>

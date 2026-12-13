@@ -178,10 +178,11 @@ watch(
   padding: 6px;
 }
 .user-select {
-  padding: 4px 8px;
+  height: 30px;
+  padding: 0 28px 0 8px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
-  background: var(--bg-elevated);
+  background-color: var(--bg-elevated);
   color: var(--text-primary);
   font-size: var(--text-sm);
 }
