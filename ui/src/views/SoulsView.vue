@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import {
   Cpu,
@@ -7,6 +7,7 @@ import {
   History,
   Map as MapIcon,
   MessageSquare,
+  Pencil,
   Redo2,
   RefreshCw,
   RotateCcw,
@@ -17,6 +18,7 @@ import {
   Sparkles,
   Undo2,
   Check,
+  X,
 } from 'lucide-vue-next';
 import BaseBadge from '@/components/base/BaseBadge.vue';
 import BaseButton from '@/components/base/BaseButton.vue';
@@ -31,6 +33,7 @@ interface SoulItem {
   group: 'master' | 'town_planner' | 'bots' | 'minions' | 'scouts' | 'people';
   kind: string;
   is_person: boolean;
+  is_oob?: boolean;
   summary: string;
   prompt_md?: string;
   skills_md?: string;
@@ -101,6 +104,10 @@ const redoStack = ref<string[]>([]);
 const showDiff = ref(false);
 const saving = ref(false);
 const generating = ref(false);
+const editingName = ref(false);
+const renameDraft = ref('');
+const renaming = ref(false);
+const renameInputRef = ref<HTMLInputElement | null>(null);
 
 // Soul Director modal
 const directorOpen = ref(false);
@@ -208,13 +215,34 @@ function computeLineDiff(beforeText: string, afterText: string): DiffLine[] {
   return out;
 }
 
-const hasChanges = computed(
-  () => Boolean(selectedItem.value && draftContent.value !== (selectedItem.value.content || '')),
+const hasSoulChanges = computed(() =>
+  Boolean(selectedItem.value && draftContent.value !== (selectedItem.value.content || '')),
+);
+const hasPromptChanges = computed(() =>
+  Boolean(selectedItem.value && !selectedItem.value.is_person && draftPrompt.value !== (selectedItem.value.prompt_md || '')),
+);
+const hasSkillsChanges = computed(() =>
+  Boolean(selectedItem.value && !selectedItem.value.is_person && draftSkills.value !== (selectedItem.value.skills_md || '')),
 );
 
+const hasChanges = computed(() => {
+  const cur = selectedItem.value;
+  if (!cur) return false;
+  if (centerTab.value === 'prompt' && !cur.is_person) return hasPromptChanges.value;
+  if (centerTab.value === 'skills' && !cur.is_person) return hasSkillsChanges.value;
+  return hasSoulChanges.value;
+});
+
 const diffLines = computed<DiffLine[]>(() => {
-  if (!selectedItem.value) return [];
-  return computeLineDiff(selectedItem.value.content || '', draftContent.value);
+  const cur = selectedItem.value;
+  if (!cur) return [];
+  if (centerTab.value === 'prompt' && !cur.is_person) {
+    return computeLineDiff(cur.prompt_md || '', draftPrompt.value);
+  }
+  if (centerTab.value === 'skills' && !cur.is_person) {
+    return computeLineDiff(cur.skills_md || '', draftSkills.value);
+  }
+  return computeLineDiff(cur.content || '', draftContent.value);
 });
 
 const diffStats = computed(() => {
@@ -274,7 +302,56 @@ function selectItem(item: SoulItem) {
   undoStack.value = [];
   redoStack.value = [];
   showDiff.value = false;
+  editingName.value = false;
+  stagedTemplateFiles.value = new Set();
   if (item.is_person) centerTab.value = 'soul';
+}
+
+function startRename() {
+  const cur = selectedItem.value;
+  if (!cur || cur.is_person || cur.is_oob) return;
+  renameDraft.value = cur.name;
+  editingName.value = true;
+  void nextTick(() => {
+    renameInputRef.value?.focus();
+    renameInputRef.value?.select();
+  });
+}
+
+function cancelRename() {
+  editingName.value = false;
+  renameDraft.value = '';
+}
+
+async function saveRename() {
+  const cur = selectedItem.value;
+  if (!cur || cur.is_person || cur.is_oob || renaming.value) return;
+  const clean = renameDraft.value.trim();
+  if (!clean) {
+    ui.showToast('Agent name cannot be empty', 'info');
+    return;
+  }
+  if (clean === cur.name) {
+    editingName.value = false;
+    return;
+  }
+  renaming.value = true;
+  try {
+    const res = await request<{ agent_id: string; name: string }>(
+      `/api/v1/agents/${encodeURIComponent(cur.id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ name: clean }),
+      },
+    );
+    cur.name = res.name || clean;
+    editingName.value = false;
+    ui.showToast(`Renamed agent to "${cur.name}"`, 'success');
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    renaming.value = false;
+  }
 }
 
 async function openDirectorModal() {
@@ -314,37 +391,60 @@ async function saveDirectorConfig() {
   }
 }
 
-const applyingTemplate = ref(false);
+interface TemplatePreviewData {
+  provider_id: string;
+  updated_files: string[];
+  current: Record<string, string>;
+  template: Record<string, string>;
+}
 
-async function applyShippedTemplate() {
+const loadingTemplatePreview = ref(false);
+const stagedTemplateFiles = ref<Set<string>>(new Set());
+
+async function loadTemplateIntoEditor() {
   const cur = selectedItem.value;
   if (!cur || cur.is_person) return;
-  applyingTemplate.value = true;
+  loadingTemplatePreview.value = true;
   try {
-    const res = await request<{
-      applied_files: string[];
-      prompt_md: string;
-      skills_md: string;
-      content: string;
-      traits?: SoulItem['traits'];
-    }>(`/api/v1/souls/${encodeURIComponent(cur.id)}/apply-template`, {
-      method: 'POST',
-      body: JSON.stringify({}),
-    });
-    cur.prompt_md = res.prompt_md;
-    cur.skills_md = res.skills_md;
-    cur.content = res.content;
-    if (res.traits) cur.traits = res.traits;
-    cur.template_update_available = false;
-    cur.template_updated_files = [];
-    draftPrompt.value = res.prompt_md;
-    draftSkills.value = res.skills_md;
-    draftContent.value = res.content;
-    ui.showToast(`Updated ${res.applied_files.join(', ')} from latest template`, 'success');
+    const res = await request<TemplatePreviewData>(
+      `/api/v1/souls/${encodeURIComponent(cur.id)}/template-preview`,
+    );
+    const files = res.updated_files.length > 0 ? res.updated_files : Object.keys(res.template);
+    const staged = new Set(stagedTemplateFiles.value);
+    for (const fname of files) {
+      const nextText = res.template[fname];
+      if (typeof nextText !== 'string') continue;
+      if (fname === 'soul.md') {
+        pushDraft(nextText);
+      } else if (fname === 'prompt.md') {
+        draftPrompt.value = nextText;
+      } else if (fname === 'skills.md') {
+        draftSkills.value = nextText;
+      }
+      staged.add(fname);
+    }
+    stagedTemplateFiles.value = staged;
+    const currentFile =
+      centerTab.value === 'prompt'
+        ? 'prompt.md'
+        : centerTab.value === 'skills'
+          ? 'skills.md'
+          : 'soul.md';
+    if (!files.includes(currentFile)) {
+      const first = files[0];
+      if (first === 'prompt.md') centerTab.value = 'prompt';
+      else if (first === 'skills.md') centerTab.value = 'skills';
+      else if (first === 'soul.md') centerTab.value = 'soul';
+    }
+    showDiff.value = true;
+    ui.showToast(
+      `Loaded ${files.join(', ')} into editor — review diff & click Save to apply`,
+      'info',
+    );
   } catch (err) {
     ui.showToast((err as Error).message, 'danger');
   } finally {
-    applyingTemplate.value = false;
+    loadingTemplatePreview.value = false;
   }
 }
 
@@ -353,15 +453,58 @@ async function savePromptOrSkills() {
   if (!cur || cur.is_person) return;
   saving.value = true;
   try {
-    await request(`/api/v1/agents/${encodeURIComponent(cur.id)}/files`, {
-      method: 'PUT',
-      body: JSON.stringify({
-        prompt_md: draftPrompt.value,
-        skills_md: draftSkills.value,
-      }),
-    });
-    cur.prompt_md = draftPrompt.value;
-    cur.skills_md = draftSkills.value;
+    const stagedPromptOrSkills = ['prompt.md', 'skills.md'].filter((f) =>
+      stagedTemplateFiles.value.has(f),
+    );
+    if (stagedPromptOrSkills.length > 0 && cur.template_provider_id) {
+      const res = await request<{
+        applied_files: string[];
+        prompt_md: string;
+        skills_md: string;
+        template_update_available?: boolean;
+        template_updated_files?: string[];
+      }>(`/api/v1/souls/${encodeURIComponent(cur.id)}/apply-template`, {
+        method: 'POST',
+        body: JSON.stringify({
+          files: stagedPromptOrSkills,
+          contents: {
+            'prompt.md': draftPrompt.value,
+            'skills.md': draftSkills.value,
+          },
+        }),
+      });
+      cur.prompt_md = res.prompt_md;
+      cur.skills_md = res.skills_md;
+      cur.template_update_available = Boolean(res.template_update_available);
+      cur.template_updated_files = res.template_updated_files ?? [];
+      for (const f of res.applied_files) stagedTemplateFiles.value.delete(f);
+      // Also persist the non-staged file if edited
+      const otherNeedsSave =
+        (!stagedPromptOrSkills.includes('prompt.md') && draftPrompt.value !== (cur.prompt_md || '')) ||
+        (!stagedPromptOrSkills.includes('skills.md') && draftSkills.value !== (cur.skills_md || ''));
+      if (otherNeedsSave) {
+        await request(`/api/v1/agents/${encodeURIComponent(cur.id)}/files`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            prompt_md: draftPrompt.value,
+            skills_md: draftSkills.value,
+          }),
+        });
+        cur.prompt_md = draftPrompt.value;
+        cur.skills_md = draftSkills.value;
+      }
+    } else {
+      await request(`/api/v1/agents/${encodeURIComponent(cur.id)}/files`, {
+        method: 'PUT',
+        body: JSON.stringify({
+          prompt_md: draftPrompt.value,
+          skills_md: draftSkills.value,
+        }),
+      });
+      cur.prompt_md = draftPrompt.value;
+      cur.skills_md = draftSkills.value;
+    }
+    showDiff.value = false;
     ui.showToast(`Saved prompt.md & skills.md for ${cur.name}`, 'success');
   } catch (err) {
     ui.showToast((err as Error).message, 'danger');
@@ -431,15 +574,36 @@ async function saveCurrent() {
   if (!cur) return;
   saving.value = true;
   try {
-    const url = cur.is_person
-      ? `/api/v1/souls/person/${encodeURIComponent(cur.id)}`
-      : `/api/v1/souls/agent/${encodeURIComponent(cur.id)}`;
-    const res = await request<{ content: string; traits?: SoulItem['traits'] }>(url, {
-      method: 'PUT',
-      body: JSON.stringify({ content: draftContent.value }),
-    });
-    cur.content = res.content;
-    if (res.traits) cur.traits = res.traits;
+    if (!cur.is_person && stagedTemplateFiles.value.has('soul.md') && cur.template_provider_id) {
+      const res = await request<{
+        content: string;
+        traits?: SoulItem['traits'];
+        template_update_available?: boolean;
+        template_updated_files?: string[];
+      }>(`/api/v1/souls/${encodeURIComponent(cur.id)}/apply-template`, {
+        method: 'POST',
+        body: JSON.stringify({
+          files: ['soul.md'],
+          contents: { 'soul.md': draftContent.value },
+        }),
+      });
+      cur.content = res.content;
+      if (res.traits) cur.traits = res.traits;
+      cur.template_update_available = Boolean(res.template_update_available);
+      cur.template_updated_files = res.template_updated_files ?? [];
+      stagedTemplateFiles.value.delete('soul.md');
+    } else {
+      const url = cur.is_person
+        ? `/api/v1/souls/person/${encodeURIComponent(cur.id)}`
+        : `/api/v1/souls/agent/${encodeURIComponent(cur.id)}`;
+      const res = await request<{ content: string; traits?: SoulItem['traits'] }>(url, {
+        method: 'PUT',
+        body: JSON.stringify({ content: draftContent.value }),
+      });
+      cur.content = res.content;
+      if (res.traits) cur.traits = res.traits;
+    }
+    showDiff.value = false;
     ui.showToast(`Saved ${cur.is_person ? 'personality.md' : 'soul.md'} for ${cur.name}`, 'success');
   } catch (err) {
     ui.showToast((err as Error).message, 'danger');
@@ -657,17 +821,60 @@ onMounted(() => void loadSouls());
           <BaseButton
             size="sm"
             variant="secondary"
-            :loading="applyingTemplate"
-            @click="applyShippedTemplate"
+            :loading="loadingTemplatePreview"
+            @click="loadTemplateIntoEditor"
           >
-            Update from Template
+            <GitCompare :size="13" />
+            Load Template Diff
           </BaseButton>
         </div>
 
         <div class="row-between">
           <div>
             <div class="row">
-              <strong class="editor-title">{{ selectedItem.name }}</strong>
+              <template v-if="editingName && !selectedItem.is_person && !selectedItem.is_oob">
+                <input
+                  ref="renameInputRef"
+                  v-model="renameDraft"
+                  class="rename-input"
+                  maxlength="80"
+                  placeholder="Agent display name"
+                  :disabled="renaming"
+                  @keydown.enter.prevent="saveRename"
+                  @keydown.esc.prevent="cancelRename"
+                />
+                <BaseButton
+                  size="sm"
+                  variant="primary"
+                  title="Save name (Enter)"
+                  :loading="renaming"
+                  @click="saveRename"
+                >
+                  <Check :size="13" />
+                </BaseButton>
+                <BaseButton
+                  size="sm"
+                  variant="ghost"
+                  title="Cancel (Esc)"
+                  :disabled="renaming"
+                  @click="cancelRename"
+                >
+                  <X :size="13" />
+                </BaseButton>
+              </template>
+              <template v-else>
+                <strong class="editor-title">{{ selectedItem.name }}</strong>
+                <BaseButton
+                  v-if="!selectedItem.is_person && !selectedItem.is_oob"
+                  size="sm"
+                  variant="ghost"
+                  title="Rename agent"
+                  aria-label="Rename agent"
+                  @click="startRename"
+                >
+                  <Pencil :size="13" />
+                </BaseButton>
+              </template>
               <BaseBadge tone="neutral">{{ selectedItem.kind }}</BaseBadge>
             </div>
             <div v-if="selectedItem.summary" class="muted-sm">{{ selectedItem.summary }}</div>
@@ -720,6 +927,18 @@ onMounted(() => void loadSouls());
             </BaseButton>
           </div>
           <div v-else-if="centerTab === 'prompt' || centerTab === 'skills'" class="row">
+            <BaseButton
+              size="sm"
+              :variant="showDiff ? 'primary' : 'secondary'"
+              :disabled="!hasChanges && !showDiff"
+              @click="showDiff = !showDiff"
+            >
+              <GitCompare :size="13" />
+              {{ showDiff ? 'Edit' : 'Diff' }}
+              <span v-if="hasChanges" class="diff-count">
+                +{{ diffStats.added }}/-{{ diffStats.removed }}
+              </span>
+            </BaseButton>
             <BaseButton variant="primary" size="sm" :loading="saving" @click="savePromptOrSkills">
               <Save :size="13" />
               Save {{ centerTab === 'prompt' ? 'prompt.md' : 'skills.md' }}
@@ -740,6 +959,7 @@ onMounted(() => void loadSouls());
             @click="centerTab = 'soul'"
           >
             soul.md
+            <span v-if="hasSoulChanges" class="tab-dirty-dot" title="Unsaved changes" />
           </button>
           <button
             class="etab"
@@ -747,6 +967,7 @@ onMounted(() => void loadSouls());
             @click="centerTab = 'prompt'"
           >
             prompt.md
+            <span v-if="hasPromptChanges" class="tab-dirty-dot" title="Unsaved changes" />
           </button>
           <button
             class="etab"
@@ -754,6 +975,7 @@ onMounted(() => void loadSouls());
             @click="centerTab = 'skills'"
           >
             skills.md
+            <span v-if="hasSkillsChanges" class="tab-dirty-dot" title="Unsaved changes" />
           </button>
           <button
             class="etab"
@@ -803,19 +1025,45 @@ onMounted(() => void loadSouls());
           />
         </template>
 
-        <textarea
-          v-else-if="centerTab === 'prompt'"
-          v-model="draftPrompt"
-          class="soul-textarea mono"
-          placeholder="Agent system prompt (prompt.md)..."
-        />
+        <template v-else-if="centerTab === 'prompt'">
+          <div v-if="showDiff" class="diff-view mono">
+            <div
+              v-for="(line, idx) in diffLines"
+              :key="idx"
+              class="diff-line"
+              :class="line.kind"
+            >
+              <span class="diff-prefix">{{ line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ' ' }}</span>
+              <span class="diff-text">{{ line.text || ' ' }}</span>
+            </div>
+          </div>
+          <textarea
+            v-else
+            v-model="draftPrompt"
+            class="soul-textarea mono"
+            placeholder="Agent system prompt (prompt.md)..."
+          />
+        </template>
 
-        <textarea
-          v-else-if="centerTab === 'skills'"
-          v-model="draftSkills"
-          class="soul-textarea mono"
-          placeholder="Agent domain skills & playbooks (skills.md)..."
-        />
+        <template v-else-if="centerTab === 'skills'">
+          <div v-if="showDiff" class="diff-view mono">
+            <div
+              v-for="(line, idx) in diffLines"
+              :key="idx"
+              class="diff-line"
+              :class="line.kind"
+            >
+              <span class="diff-prefix">{{ line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ' ' }}</span>
+              <span class="diff-text">{{ line.text || ' ' }}</span>
+            </div>
+          </div>
+          <textarea
+            v-else
+            v-model="draftSkills"
+            class="soul-textarea mono"
+            placeholder="Agent domain skills & playbooks (skills.md)..."
+          />
+        </template>
 
         <div v-else-if="centerTab === 'llm'" class="stack llm-panel">
           <label class="stack" style="gap: 4px">
@@ -1148,6 +1396,20 @@ onMounted(() => void loadSouls());
   flex-shrink: 0;
 }
 
+.rename-input {
+  height: 28px;
+  min-width: 180px;
+  max-width: 300px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--accent);
+  background: var(--bg-elevated);
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  outline: none;
+}
+
 .roster-name {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1341,5 +1603,14 @@ onMounted(() => void loadSouls());
   border: 1px solid color-mix(in srgb, var(--status-approval) 35%, transparent);
   background: color-mix(in srgb, var(--status-approval) 10%, transparent);
   gap: 10px;
+}
+.tab-dirty-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--status-approval);
+  margin-left: 5px;
+  vertical-align: middle;
 }
 </style>

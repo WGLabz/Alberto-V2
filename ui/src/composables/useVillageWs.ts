@@ -280,6 +280,12 @@ export function useVillageWs() {
             if (aid && traits) {
               agents.value = agents.value.map((a) => (a.id === aid ? { ...a, soul: traits } : a));
             }
+          } else if (msg.type === 'agent.renamed') {
+            const aid = String(msg.data.agent_id ?? '');
+            const newName = String(msg.data.name ?? '').trim();
+            if (aid && newName) {
+              agents.value = agents.value.map((a) => (a.id === aid ? { ...a, name: newName } : a));
+            }
           } else if (msg.type === 'bot.status_changed') {
             const id = String(msg.data.agent_id ?? '');
             const st = String(msg.data.status ?? 'online');
