@@ -17,7 +17,11 @@ from alberto.agents.bots.soul.versioning import (
 from alberto.api.v1.auth import make_require_owner, make_require_user
 from alberto.api.v1.errors import api_error as _api_error
 from alberto.api.v1.village_ws import VillageEventBus
-from alberto.agents.templates.loader import apply_template_update, check_template_update
+from alberto.agents.templates.loader import (
+    apply_template_update,
+    check_template_update,
+    render_provider_templates,
+)
 from alberto.core.bot_files import (
     read_bot_prompt_files,
     resolve_bot_files_dir,
@@ -28,6 +32,7 @@ from alberto.core.user_files import read_user_personality, write_user_personalit
 from alberto.hub.auth import AuthService
 from alberto.stores.auth import get_user_by_id, list_users as repo_list_users
 from alberto.stores.registry import (
+    is_oob_agent,
     list_agents as repo_list_agents,
     list_integrations as repo_list_integrations,
 )
@@ -112,6 +117,7 @@ def create_souls_v1_router(
                     "group": group,
                     "kind": cat,
                     "is_person": False,
+                    "is_oob": is_oob_agent(aid),
                     "summary": str(a.get("summary") or ""),
                     "prompt_md": str(files.get("prompt_md") or ""),
                     "skills_md": str(files.get("skills_md") or ""),
@@ -237,13 +243,49 @@ def create_souls_v1_router(
             history=body.history,
         )
 
+    @router.get("/souls/{agent_id}/template-preview")
+    async def preview_soul_template_endpoint(
+        agent_id: str,
+        _owner: dict[str, Any] = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        """Preview the latest shipped developer template vs current files without writing to disk."""
+        agents = await repo_list_agents(settings=settings)
+        agent = next((a for a in agents if str(a["id"]) == agent_id), None)
+        if agent is None:
+            raise _api_error(404, "AGENT_NOT_FOUND", f"Agent '{agent_id}' not found")
+        integrations = await repo_list_integrations(settings=settings)
+        int_row = next((i for i in integrations if str(i.get("agent_id") or "") == agent_id), None)
+        provider_id = str((int_row or {}).get("provider_id") or "")
+        display_label = str((int_row or {}).get("display_label") or agent.get("name") or agent_id)
+        if not provider_id:
+            raise _api_error(400, "NO_PROVIDER_TEMPLATE", "Agent has no shipped provider template")
+        rendered_res = render_provider_templates(provider_id, display_label=display_label)
+        if rendered_res is None:
+            raise _api_error(
+                404, "TEMPLATE_NOT_FOUND", f"No shipped template found for provider '{provider_id}'"
+            )
+        rendered, _hashes = rendered_res
+        bdir = resolve_bot_files_dir(settings, agent_id)
+        tpl_info = check_template_update(bdir, provider_id=provider_id)
+        current_files = read_bot_prompt_files(agent_id, settings=settings)
+        return {
+            "provider_id": provider_id,
+            "updated_files": tpl_info["updated_files"],
+            "current": {
+                "prompt.md": str(current_files.get("prompt_md") or ""),
+                "skills.md": str(current_files.get("skills_md") or ""),
+                "soul.md": str(current_files.get("soul_md") or ""),
+            },
+            "template": rendered,
+        }
+
     @router.post("/souls/{agent_id}/apply-template")
     async def apply_soul_template_endpoint(
         agent_id: str,
         body: dict[str, Any] | None = None,
         _owner: dict[str, Any] = Depends(require_owner),  # noqa: B008
     ) -> dict[str, Any]:
-        """Apply the latest shipped developer template to a provisioned bot on user request."""
+        """Apply the latest shipped developer template (or user-reviewed edits) to a provisioned bot."""
         agents = await repo_list_agents(settings=settings)
         agent = next((a for a in agents if str(a["id"]) == agent_id), None)
         if agent is None:
@@ -255,27 +297,45 @@ def create_souls_v1_router(
         if not provider_id:
             raise _api_error(400, "NO_PROVIDER_TEMPLATE", "Agent has no shipped provider template")
         files_filter = None
-        if isinstance(body, dict) and isinstance(body.get("files"), list):
-            files_filter = [str(f) for f in body["files"]]
+        custom_contents: dict[str, str] | None = None
+        if isinstance(body, dict):
+            if isinstance(body.get("files"), list):
+                files_filter = [str(f) for f in body["files"]]
+            if isinstance(body.get("contents"), dict):
+                custom_contents = {str(k): str(v) for k, v in body["contents"].items()}
         bdir = resolve_bot_files_dir(settings, agent_id)
+        before_files = read_bot_prompt_files(agent_id, settings=settings)
+        old_soul = str(before_files.get("soul_md") or "")
         try:
             res = apply_template_update(
                 bdir,
                 provider_id=provider_id,
                 display_label=display_label,
                 files=files_filter,
+                contents=custom_contents,
             )
         except FileNotFoundError as exc:
             raise _api_error(404, "TEMPLATE_NOT_FOUND", str(exc)) from exc
         refreshed = read_bot_prompt_files(agent_id, settings=settings)
+        version = None
+        if "soul.md" in res.get("applied_files", []):
+            new_soul = str(refreshed.get("soul_md") or "")
+            existing_versions = list_soul_versions("agent", agent_id, settings=settings)
+            if old_soul and (not existing_versions or existing_versions[0].get("content") != old_soul):
+                snapshot_soul_version("agent", agent_id, old_soul, settings=settings)
+            version = snapshot_soul_version("agent", agent_id, new_soul, settings=settings)
+            if village_bus is not None:
+                village_bus.publish("agent.soul_updated", {"source": "souls", "agent_id": agent_id})
+        remaining = check_template_update(bdir, provider_id=provider_id)
         return {
             **res,
             "prompt_md": str(refreshed.get("prompt_md") or ""),
             "skills_md": str(refreshed.get("skills_md") or ""),
             "content": str(refreshed.get("soul_md") or ""),
             "traits": refreshed.get("soul") or {},
-            "template_update_available": False,
-            "template_updated_files": [],
+            "version": version,
+            "template_update_available": remaining["update_available"],
+            "template_updated_files": remaining["updated_files"],
         }
 
     return router

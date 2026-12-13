@@ -117,8 +117,9 @@ def apply_template_update(
     provider_id: str,
     display_label: str,
     files: list[str] | None = None,
+    contents: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Apply latest shipped template files into `bot_dir` and update `.template_meta.json`."""
+    """Apply latest shipped template files (or user-reviewed overrides) into `bot_dir` and update `.template_meta.json`."""
     res = render_provider_templates(provider_id, display_label=display_label)
     if res is None:
         raise FileNotFoundError(f"No shipped template found for provider '{provider_id}'")
@@ -128,7 +129,12 @@ def apply_template_update(
     target_files = [f for f in (files or list(rendered.keys())) if f in rendered]
     applied: list[str] = []
     for fname in target_files:
-        (bot_dir / fname).write_text(rendered[fname], encoding="utf-8")
+        text_to_write = (
+            str(contents[fname])
+            if isinstance(contents, dict) and fname in contents
+            else rendered[fname]
+        )
+        (bot_dir / fname).write_text(text_to_write, encoding="utf-8")
         merged_hashes[fname] = latest_hashes[fname]
         applied.append(fname)
     write_template_meta(
