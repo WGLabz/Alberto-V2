@@ -322,6 +322,7 @@ class MeshHub:
         caller_role: str = "master",
         hop_count: int = 0,
         context_id: str | None = None,
+        enable_thinking: bool | None = None,
     ) -> dict[str, Any]:
         """Delegate a task over A2A 1.4.0 enforcing strict star topology (max_hops=1)."""
         if caller_role != "master" or caller_agent_id != "master":
@@ -387,18 +388,19 @@ class MeshHub:
         reg = self._workers[target_agent_id]
         reg.last_activity_monotonic = time.monotonic()
         t0 = time.perf_counter()
+        msg_payload: dict[str, Any] = {
+            "messageId": new_ulid("msg"),
+            "contextId": context_id or new_ulid("ctx"),
+            "role": "ROLE_USER",
+            "parts": [{"text": instruction}],
+        }
+        if enable_thinking is not None:
+            msg_payload["metadata"] = {"enable_thinking": bool(enable_thinking)}
         payload = {
             "jsonrpc": "2.0",
             "id": new_ulid("rpc"),
             "method": "SendMessage",
-            "params": {
-                "message": {
-                    "messageId": new_ulid("msg"),
-                    "contextId": context_id or new_ulid("ctx"),
-                    "role": "ROLE_USER",
-                    "parts": [{"text": instruction}],
-                }
-            },
+            "params": {"message": msg_payload},
         }
         headers = {
             "A2A-Version": "1.0",

@@ -18,7 +18,7 @@ from alberto.agents.butler.master_graph import (
     build_master_graph,
 )
 from alberto.models.domain.worker import WorkerBootBundle
-from alberto.worker.compaction_ctx import (
+from alberto.core.compaction_ctx import (
     DEFAULT_KEEP_RECENT,
     get_session_compaction_summary,
 )

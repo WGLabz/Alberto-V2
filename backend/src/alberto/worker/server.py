@@ -39,18 +39,22 @@ from alberto.core.fs import ensure_secure_dir
 from alberto.core.logging import get_logger
 from alberto.models.domain.worker import WorkerBootBundle
 from alberto.worker.adapters import build_runtime_graph
-from alberto.worker.compaction_ctx import (
+from alberto.core.compaction_ctx import (
     DEFAULT_COMPACT_RATIO,
     DEFAULT_KEEP_RECENT,
     estimate_transcript_tokens,
     resolve_context_window,
     session_compaction_summary_context,
 )
-from alberto.worker.compaction_ctx import (
+from alberto.core.compaction_ctx import (
     deterministic_fallback_summary as _deterministic_fallback_summary,
 )
 from alberto.worker.mcp_manager import MCPClientManager
-from alberto.worker.model_factory import ModelFactory, enable_thinking_context
+from alberto.worker.model_factory import (
+    ModelFactory,
+    enable_thinking_context,
+    is_thinking_enabled,
+)
 from alberto.worker.sessions import SessionStore
 from alberto.worker.usage import AsyncUsageCallback, UsageLedger
 
@@ -406,8 +410,13 @@ class ButlerAgentExecutor(AgentExecutor):
 
         run_task = asyncio.create_task(_run_graph())
         self._active_tasks[task_id] = run_task
+        effective_timeout = (
+            max(self._bundle.task_timeout_sec * 2, 240)
+            if self._bundle.runtime_type == "master_graph"
+            else self._bundle.task_timeout_sec
+        )
         try:
-            result = await asyncio.wait_for(run_task, timeout=self._bundle.task_timeout_sec)
+            result = await asyncio.wait_for(run_task, timeout=effective_timeout)
             graph = await self._get_graph()
             state = (
                 await graph.aget_state({"configurable": {"thread_id": context_id}})
@@ -513,7 +522,7 @@ class ButlerAgentExecutor(AgentExecutor):
             )
             await updater.failed(
                 message=updater.new_agent_message(
-                    [Part(text=f"Task timed out after {self._bundle.task_timeout_sec}s.")]
+                    [Part(text=f"Task timed out after {effective_timeout}s.")]
                 )
             )
         except Exception as exc:  # noqa: BLE001
@@ -629,7 +638,8 @@ def create_worker_app(
 
                     if eff_ask is None:
                         async def _hub_ask(target_agent_id: str, instruction: str) -> str:
-                            async with httpx.AsyncClient(timeout=120.0) as cli:
+                            ask_timeout = max(float(bundle.task_timeout_sec) + 60.0, 180.0)
+                            async with httpx.AsyncClient(timeout=ask_timeout) as cli:
                                 resp = await cli.post(
                                     f"{hub_url}/internal/mcp/master",
                                     json={
@@ -637,6 +647,7 @@ def create_worker_app(
                                         "arguments": {
                                             "agent_id": target_agent_id,
                                             "instruction": instruction,
+                                            "enable_thinking": is_thinking_enabled(),
                                         },
                                     },
                                     headers=hub_headers,

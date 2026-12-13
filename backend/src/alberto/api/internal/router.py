@@ -216,6 +216,7 @@ def create_internal_router(
                     detail=f"Agent '{target}' is not accessible to child speaker",
                 )
         try:
+            raw_think = body.arguments.get("enable_thinking")
             result = await hub.ask_bot(
                 target_agent_id=target,
                 instruction=instruction,
@@ -223,6 +224,7 @@ def create_internal_router(
                 caller_role=caller.role,
                 hop_count=body.hop_count,
                 context_id=body.arguments.get("context_id"),
+                enable_thinking=bool(raw_think) if raw_think is not None else None,
             )
         except StarTopologyViolationError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc

@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from alberto.models.domain.worker import CandidateAgentMeta
 from alberto.models.llm.routing import DelegationSubtask, RoutingPlan
-from alberto.worker.compaction_ctx import (
+from alberto.core.compaction_ctx import (
     DEFAULT_KEEP_RECENT,
     get_session_compaction_summary,
 )
@@ -43,6 +43,11 @@ MASTER_LAYER1_PROMPT = (
     "NEVER say 'I don't have access', 'Let me check', 'I'll retrieve', or 'Would you like me "
     "to look it up?' in plain text (emit the tool call directly; sleeping bots wake "
     "automatically).\n"
+    "- Route domain queries — including past-tense queries like 'yesterday' or 'last month' — "
+    "to the matching domain specialist (e.g. expenses/budgets/transactions/net worth -> "
+    "finance specialist, meetings/events -> calendar specialist, emails -> email specialist), "
+    "NOT `memory-agent`. Only delegate to `memory-agent` for personal notes, saved facts, or "
+    "preferences, and do not add `memory-agent` alongside a domain specialist unless asked.\n"
     "- Only explain unavailability if the needed specialist is offline, unconfigured, "
     "or detached.\n"
     "Never invent agent_ids not present in the roster."

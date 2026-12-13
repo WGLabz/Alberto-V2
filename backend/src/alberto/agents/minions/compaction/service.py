@@ -15,10 +15,10 @@ from alberto.core.logging import get_logger
 from alberto.core.vault import CredentialVault
 from alberto.models.domain.llm import LLMEndpointConfig, LLMProviderType
 from alberto.stores.registry import fetch_agent_boot_records
-from alberto.worker.compaction_ctx import (
+from alberto.core.compaction_ctx import (
     deterministic_fallback_summary as _deterministic_fallback_summary,
 )
-from alberto.worker.compaction_ctx import (
+from alberto.core.compaction_ctx import (
     estimate_text_tokens,
     estimate_transcript_tokens,
 )

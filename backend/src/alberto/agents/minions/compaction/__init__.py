@@ -4,7 +4,7 @@ from alberto.agents.minions.compaction.service import (
     COMPACTION_MINION_ID,
     CompactionMinionService,
 )
-from alberto.worker.compaction_ctx import (
+from alberto.core.compaction_ctx import (
     DEFAULT_COMPACT_RATIO,
     DEFAULT_KEEP_RECENT,
     estimate_text_tokens,
@@ -13,7 +13,7 @@ from alberto.worker.compaction_ctx import (
     resolve_context_window,
     session_compaction_summary_context,
 )
-from alberto.worker.compaction_ctx import (
+from alberto.core.compaction_ctx import (
     deterministic_fallback_summary as _deterministic_fallback_summary,
 )
 
