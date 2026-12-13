@@ -10,6 +10,7 @@ from typing import Literal
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 
+from alberto.agents.templates.loader import render_provider_templates, write_template_meta
 from alberto.core.bot_files import ensure_bot_prompt_files
 from alberto.core.config import Settings, get_settings
 from alberto.core.ids import new_ulid
@@ -303,26 +304,42 @@ class ProvisioningService:
             summary=role_summary,
             settings=Settings(data_dir=self._registry_db_path.parent.parent),
         )
-        prompt_md = (
-            f"# {display_label} Prompt\n\n"
-            f"You are **{display_label}**, a dedicated specialist bot for `{provider_id}`.\n\n"
-            f"## Role & Behavior\n"
-            f"{role_summary}\n\n"
-            f"- Always use your connected MCP tools to read real data rather than guessing.\n"
-            f"- For Google Calendar tools, always pass `calendarId: \"primary\"` unless the user explicitly specifies another calendar ID.\n"
-            f"- Be concise, accurate, and include dates, times, and titles clearly.\n"
-            f"- Confirm before destructive actions (such as deleting events or messages).\n"
+        shipped = render_provider_templates(
+            provider_id,
+            display_label=display_label,
+            tool_bullets=tool_bullets,
         )
-        skills_md = (
-            f"# {display_label} Skills\n\n"
-            f"## Connected MCP Tools ({provider_id})\n"
-            f"{tool_bullets}\n\n"
-            f"## Playbook\n"
-            f"- Prefer read/search tools first to gather context before making changes.\n"
-            f"- Report exact results and any errors clearly back to Master Butler or the user.\n"
-        )
-        (bdir / "prompt.md").write_text(prompt_md, encoding="utf-8")
-        (bdir / "skills.md").write_text(skills_md, encoding="utf-8")
+        if shipped is not None:
+            rendered_files, template_hashes = shipped
+            for fname, content in rendered_files.items():
+                (bdir / fname).write_text(content, encoding="utf-8")
+            write_template_meta(
+                bdir,
+                provider_id=provider_id,
+                display_label=display_label,
+                hashes=template_hashes,
+            )
+        else:
+            prompt_md = (
+                f"# {display_label} Prompt\n\n"
+                f"You are **{display_label}**, a dedicated specialist bot for `{provider_id}`.\n\n"
+                f"## Role & Behavior\n"
+                f"{role_summary}\n\n"
+                f"- Always use your connected MCP tools immediately to fetch real data rather than guessing or explaining tool names to the user.\n"
+                f"- Never ask for permission before running read-only search/list tools; just run them and report the results.\n"
+                f"- Be concise, accurate, and include dates, times, and titles clearly.\n"
+                f"- Confirm before destructive actions (such as deleting files, events, or messages).\n"
+            )
+            skills_md = (
+                f"# {display_label} Skills\n\n"
+                f"## Connected MCP Tools ({provider_id})\n"
+                f"{tool_bullets}\n\n"
+                f"## Playbook\n"
+                f"- Prefer read/search tools first to gather context before making changes.\n"
+                f"- Report exact results and any errors clearly back to Master Butler or the user.\n"
+            )
+            (bdir / "prompt.md").write_text(prompt_md, encoding="utf-8")
+            (bdir / "skills.md").write_text(skills_md, encoding="utf-8")
 
         return ProvisioningResult(
             integration_instance_id=int_id,

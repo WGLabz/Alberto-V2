@@ -17,12 +17,20 @@ from alberto.agents.bots.soul.versioning import (
 from alberto.api.v1.auth import make_require_owner, make_require_user
 from alberto.api.v1.errors import api_error as _api_error
 from alberto.api.v1.village_ws import VillageEventBus
-from alberto.core.bot_files import read_bot_prompt_files, write_bot_prompt_files
+from alberto.agents.templates.loader import apply_template_update, check_template_update
+from alberto.core.bot_files import (
+    read_bot_prompt_files,
+    resolve_bot_files_dir,
+    write_bot_prompt_files,
+)
 from alberto.core.config import Settings
 from alberto.core.user_files import read_user_personality, write_user_personality
 from alberto.hub.auth import AuthService
 from alberto.stores.auth import get_user_by_id, list_users as repo_list_users
-from alberto.stores.registry import list_agents as repo_list_agents
+from alberto.stores.registry import (
+    list_agents as repo_list_agents,
+    list_integrations as repo_list_integrations,
+)
 
 
 class SoulUpdateBody(BaseModel):
@@ -71,12 +79,20 @@ def create_souls_v1_router(
     ) -> dict[str, Any]:
         """List every character (Master, Bots, Minions, Scouts, Town Planner) and Person with their soul/personality."""
         agents = await repo_list_agents(settings=settings)
+        integrations = await repo_list_integrations(settings=settings)
+        provider_by_agent = {
+            str(i["agent_id"]): str(i["provider_id"])
+            for i in integrations
+            if i.get("agent_id") and i.get("provider_id")
+        }
         users = await repo_list_users(auth_db)
 
         items: list[dict[str, Any]] = []
         for a in agents:
             aid = str(a["id"])
             files = read_bot_prompt_files(aid, settings=settings)
+            bdir = resolve_bot_files_dir(settings, aid)
+            tpl_info = check_template_update(bdir, provider_id=provider_by_agent.get(aid))
             role = str(a.get("role") or "specialist")
             cat = str(a.get("category") or "general")
             if aid == "master" or role == "master":
@@ -104,6 +120,9 @@ def create_souls_v1_router(
                     "llm_endpoint_id": a.get("llm_endpoint_id"),
                     "model_name": a.get("model_name"),
                     "lifecycle_status": str(a.get("lifecycle_status") or "active"),
+                    "template_provider_id": tpl_info["provider_id"],
+                    "template_update_available": tpl_info["update_available"],
+                    "template_updated_files": tpl_info["updated_files"],
                 }
             )
 
@@ -217,5 +236,46 @@ def create_souls_v1_router(
             current_content=body.current_content,
             history=body.history,
         )
+
+    @router.post("/souls/{agent_id}/apply-template")
+    async def apply_soul_template_endpoint(
+        agent_id: str,
+        body: dict[str, Any] | None = None,
+        _owner: dict[str, Any] = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        """Apply the latest shipped developer template to a provisioned bot on user request."""
+        agents = await repo_list_agents(settings=settings)
+        agent = next((a for a in agents if str(a["id"]) == agent_id), None)
+        if agent is None:
+            raise _api_error(404, "AGENT_NOT_FOUND", f"Agent '{agent_id}' not found")
+        integrations = await repo_list_integrations(settings=settings)
+        int_row = next((i for i in integrations if str(i.get("agent_id") or "") == agent_id), None)
+        provider_id = str((int_row or {}).get("provider_id") or "")
+        display_label = str((int_row or {}).get("display_label") or agent.get("name") or agent_id)
+        if not provider_id:
+            raise _api_error(400, "NO_PROVIDER_TEMPLATE", "Agent has no shipped provider template")
+        files_filter = None
+        if isinstance(body, dict) and isinstance(body.get("files"), list):
+            files_filter = [str(f) for f in body["files"]]
+        bdir = resolve_bot_files_dir(settings, agent_id)
+        try:
+            res = apply_template_update(
+                bdir,
+                provider_id=provider_id,
+                display_label=display_label,
+                files=files_filter,
+            )
+        except FileNotFoundError as exc:
+            raise _api_error(404, "TEMPLATE_NOT_FOUND", str(exc)) from exc
+        refreshed = read_bot_prompt_files(agent_id, settings=settings)
+        return {
+            **res,
+            "prompt_md": str(refreshed.get("prompt_md") or ""),
+            "skills_md": str(refreshed.get("skills_md") or ""),
+            "content": str(refreshed.get("soul_md") or ""),
+            "traits": refreshed.get("soul") or {},
+            "template_update_available": False,
+            "template_updated_files": [],
+        }
 
     return router
