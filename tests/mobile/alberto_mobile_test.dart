@@ -5,10 +5,17 @@ import 'package:alberto_mobile/api/api_client.dart';
 import 'package:alberto_mobile/api/auth_storage.dart';
 import 'package:alberto_mobile/api/models.dart';
 import 'package:alberto_mobile/features/chat/chat_controller.dart';
+import 'package:alberto_mobile/features/chat/chat_screen.dart';
+import 'package:alberto_mobile/features/memory/memory_graph_view.dart';
+import 'package:alberto_mobile/features/village/village_screen.dart';
+import 'package:alberto_mobile/features/voice/voice_picker_sheet.dart';
+import 'package:alberto_mobile/features/voice/voice_service.dart';
+import 'package:alberto_mobile/shared/providers/session_provider.dart';
 import 'package:alberto_mobile/shared/theme.dart';
 import 'package:alberto_mobile/shared/widgets/status_badge.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _RecordingAdapter implements HttpClientAdapter {
@@ -75,9 +82,30 @@ void main() {
         toolArgsHash: 'sha256_abc',
       );
       final decisionReq = adapter.requests.last;
+      expect(decisionReq.path, '/api/v1/approvals/apr_1/resolve');
       expect(decisionReq.headers['Authorization'], 'Bearer acc_tok_1');
       expect(decisionReq.headers['Idempotency-Key'], isNotNull);
       expect(decisionReq.headers['Idempotency-Key'].toString(), startsWith('mob_'));
+    });
+
+    test('ApprovalItem parses structured tool_args_json, agent_name, reason, and expiry', () {
+      final item = ApprovalItem.fromJson({
+        'id': 'apr_99',
+        'agent_id': 'agt_gmail',
+        'agent_name': 'Gmail Bot',
+        'tool_name': 'send_email',
+        'tool_args_json': '{"to":"alice@example.com","subject":"Hello"}',
+        'tool_args_hash': 'sha256_deadbeef',
+        'reason': 'Sending external email requires confirmation',
+        'status': 'pending',
+        'expires_at': '2026-12-13T20:00:00Z',
+        'decided_by': 'owner:usr_primary',
+      });
+      expect(item.displayAgent, 'Gmail Bot');
+      expect(item.reason, 'Sending external email requires confirmation');
+      expect(item.toolArgs['to'], 'alice@example.com');
+      expect(item.toolArgs['subject'], 'Hello');
+      expect(item.expiresAt, '2026-12-13T20:00:00Z');
     });
 
     test('parses SSE frames cleanly', () {
@@ -162,6 +190,294 @@ void main() {
         ),
       );
       expect(find.text('online'), findsOneWidget);
+    });
+  });
+
+  group('Mobile Landing & Decluttered Composer', () {
+    test('buildVillageEmbedUri uses ui=minimal and puts tokens in fragment', () {
+      final uri = buildVillageEmbedUri(
+        hubBaseUrl: 'http://192.168.1.50:8000',
+        webUi: const WebUiSettings(sameOrigin: false, port: 5173),
+        accessToken: 'tok_a',
+        refreshToken: 'tok_r',
+      );
+      expect(uri.path, '/embed/village');
+      expect(uri.queryParameters['ui'], 'minimal');
+      expect(uri.queryParameters.containsKey('access'), isFalse);
+      expect(uri.fragment, contains('access=tok_a'));
+      expect(uri.fragment, contains('refresh=tok_r'));
+    });
+
+    testWidgets('ChatScreen composer shows clean + menu and swaps mic for send when typing',
+        (tester) async {
+      final storage = InMemoryAuthStorage();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authStorageProvider.overrideWithValue(storage),
+          ],
+          child: MaterialApp(
+            theme: AlbertoTheme.build(Brightness.dark),
+            home: const Scaffold(body: ChatScreen()),
+          ),
+        ),
+      );
+
+      // Header has overflow menu, no inline voice/sync/new-chat clutter
+      expect(find.byIcon(Icons.more_horiz_rounded), findsOneWidget);
+
+      // Composer starts with +, TextField, and mic (no inline attach/think/send)
+      expect(find.byIcon(Icons.add_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.mic_none_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.arrow_upward_rounded), findsNothing);
+      expect(find.byIcon(Icons.psychology_rounded), findsNothing);
+
+      // Typing text swaps mic to Send button
+      await tester.enterText(find.byType(TextField), 'Hello Butler');
+      await tester.pump();
+      expect(find.byIcon(Icons.arrow_upward_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.mic_none_rounded), findsNothing);
+    });
+
+    testWidgets('Embedded collapsed ChatScreen hides standalone header and renders docked bar',
+        (tester) async {
+      final storage = InMemoryAuthStorage();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            authStorageProvider.overrideWithValue(storage),
+          ],
+          child: MaterialApp(
+            theme: AlbertoTheme.build(Brightness.dark),
+            home: const Scaffold(
+              body: Align(
+                alignment: Alignment.bottomCenter,
+                child: ChatScreen(embedded: true, collapsed: true),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // No duplicate standalone header or bulky empty-state chips
+      expect(find.byIcon(Icons.more_horiz_rounded), findsNothing);
+      expect(find.text('What can you help with?'), findsNothing);
+      // Docked composer is ready to type
+      expect(find.byType(TextField), findsOneWidget);
+      expect(find.byIcon(Icons.add_rounded), findsOneWidget);
+    });
+  });
+
+  group('Hands-Free Voice Helpers', () {
+    test('stripMarkdownForSpeech cleans markdown and bare URLs', () {
+      const raw = '## Update\nCheck **this** [doc](https://example.com/a) and https://foo.bar/baz?x=1';
+      final clean = stripMarkdownForSpeech(raw);
+      expect(clean, 'Update Check this doc and link');
+    });
+
+    test('VoiceService.isSilenceTimeoutError detects timeout and no_match errors', () {
+      expect(VoiceService.isSilenceTimeoutError('error_speech_timeout'), isTrue);
+      expect(VoiceService.isSilenceTimeoutError('error_no_match'), isTrue);
+      expect(VoiceService.isSilenceTimeoutError('error_audio'), isFalse);
+    });
+
+    test('ChatSessionSummary parses title, fallback, and message_count', () {
+      final s1 = ChatSessionSummary.fromJson({
+        'id': 'sess_1',
+        'title': 'Weekend groceries',
+        'message_count': 6,
+      });
+      expect(s1.id, 'sess_1');
+      expect(s1.title, 'Weekend groceries');
+      expect(s1.messageCount, 6);
+
+      final s2 = ChatSessionSummary.fromJson({'session_id': 'sess_2'});
+      expect(s2.id, 'sess_2');
+      expect(s2.title, 'Untitled chat');
+    });
+
+    test('MemoryDocumentDetail parses body, tags, scope, and owner_id', () {
+      final doc = MemoryDocumentDetail.fromJson({
+        'doc_id': 'doc_1',
+        'rel_path': 'household/groceries.md',
+        'title': 'Groceries',
+        'scope': 'global',
+        'owner_id': 'system',
+        'body': '# Milk\n- Oat milk',
+        'tags': ['home', 'food'],
+        'content_hash': 'sha256_xyz',
+      });
+      expect(doc.title, 'Groceries');
+      expect(doc.content, '# Milk\n- Oat milk');
+      expect(doc.tags, ['home', 'food']);
+      expect(doc.ownerId, 'system');
+    });
+
+    test('parseVoiceApprovalDecision handles go, no go, yes, no, and unclear speech', () {
+      expect(parseVoiceApprovalDecision('go'), 'approved');
+      expect(parseVoiceApprovalDecision('Go ahead!'), 'approved');
+      expect(parseVoiceApprovalDecision('yes'), 'approved');
+      expect(parseVoiceApprovalDecision('Yes, approve it'), 'approved');
+      expect(parseVoiceApprovalDecision('no go'), 'denied');
+      expect(parseVoiceApprovalDecision('No go, cancel that'), 'denied');
+      expect(parseVoiceApprovalDecision('no'), 'denied');
+      expect(parseVoiceApprovalDecision('deny'), 'denied');
+      expect(parseVoiceApprovalDecision('what is the weather'), isNull);
+      expect(parseVoiceApprovalDecision('   '), isNull);
+    });
+
+    test('concurrent 401s share one single-flight refresh and both retry cleanly', () async {
+      final storage = InMemoryAuthStorage();
+      await storage.saveSession(
+        baseUrl: 'http://192.168.1.50:8000',
+        accessToken: 'expired_tok',
+        refreshToken: 'valid_rt',
+        sessionId: 'sess_1',
+      );
+      var refreshCalls = 0;
+      final dio = Dio(BaseOptions(baseUrl: 'http://192.168.1.50:8000'));
+      final adapter = _RecordingAdapter((opts) {
+        if (opts.path == '/api/v1/auth/refresh') {
+          refreshCalls++;
+          return ResponseBody.fromString(
+            jsonEncode({
+              'access_token': 'fresh_tok',
+              'refresh_token': 'fresh_rt',
+              'session_id': 'sess_1',
+            }),
+            200,
+            headers: {
+              Headers.contentTypeHeader: [Headers.jsonContentType],
+            },
+          );
+        }
+        if (opts.headers['Authorization'] != 'Bearer fresh_tok') {
+          return ResponseBody.fromString('{"detail":"expired"}', 401);
+        }
+        return ResponseBody.fromString(
+          jsonEncode({'items': []}),
+          200,
+          headers: {
+            Headers.contentTypeHeader: [Headers.jsonContentType],
+          },
+        );
+      });
+      dio.httpClientAdapter = adapter;
+
+      final api = AlbertoApiClient(storage: storage, dio: dio);
+      final results = await Future.wait([
+        api.listMemoryDocuments(),
+        api.fetchMemoryGraph(),
+      ]);
+      expect(results.length, 2);
+      expect(refreshCalls, 1);
+      expect(await storage.readAccessToken(), 'fresh_tok');
+    });
+
+    test('failed 401 refresh clears storage and triggers onSessionExpired', () async {
+      final storage = InMemoryAuthStorage();
+      await storage.saveSession(
+        baseUrl: 'http://192.168.1.50:8000',
+        accessToken: 'expired_tok',
+        refreshToken: 'revoked_rt',
+        sessionId: 'sess_1',
+      );
+      var expiredTriggered = false;
+      final dio = Dio(BaseOptions(baseUrl: 'http://192.168.1.50:8000'));
+      dio.httpClientAdapter = _RecordingAdapter((opts) {
+        return ResponseBody.fromString('{"detail":"revoked"}', 401);
+      });
+
+      final api = AlbertoApiClient(storage: storage, dio: dio)
+        ..onSessionExpired = () => expiredTriggered = true;
+
+      await expectLater(api.listMemoryDocuments(), throwsA(isA<DioException>()));
+      expect(expiredTriggered, isTrue);
+      expect(await storage.readAccessToken(), isNull);
+    });
+
+    test('computeGraphLayout places connected nodes within canvas bounds', () {
+      final nodes = [
+        {'id': 'n1', 'name': 'Alice', 'entity_type': 'person'},
+        {'id': 'n2', 'name': 'Coffee', 'entity_type': 'preference'},
+        {'id': 'n3', 'name': 'Home', 'entity_type': 'place'},
+      ];
+      final edges = [
+        {'subject_id': 'n1', 'object_id': 'n2', 'predicate': 'likes'},
+      ];
+      final pos = computeGraphLayout(nodes: nodes, edges: edges, width: 760, height: 640);
+      expect(pos.keys, containsAll(['n1', 'n2', 'n3']));
+      for (final p in pos.values) {
+        expect(p.dx, inInclusiveRange(0, 760));
+        expect(p.dy, inInclusiveRange(0, 640));
+      }
+    });
+
+    testWidgets('MemoryGraphView renders interactive entity pills', (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AlbertoTheme.build(Brightness.dark),
+          home: const Scaffold(
+            body: MemoryGraphView(
+              nodes: [
+                {'id': 'n1', 'name': 'Alice', 'entity_type': 'person'},
+                {'id': 'n2', 'name': 'Espresso', 'entity_type': 'preference'},
+              ],
+              edges: [
+                {
+                  'subject_id': 'n1',
+                  'object_id': 'n2',
+                  'predicate': 'prefers',
+                  'statement': 'Alice prefers espresso.',
+                },
+              ],
+            ),
+          ),
+        ),
+      );
+      expect(find.text('Alice'), findsOneWidget);
+      expect(find.text('Espresso'), findsOneWidget);
+      expect(find.textContaining('2 entities'), findsOneWidget);
+    });
+
+    test('multi-voice labels resolve Hub Kokoro presets and device names cleanly', () {
+      expect(voiceDisplayLabel('', isHub: true), 'Hub Default');
+      expect(voiceDisplayLabel('bm_george', isHub: true), 'George');
+      expect(voiceDisplayLabel('', isHub: false), 'Device Default');
+      expect(voiceDisplayLabel('en-us-x-sfg-local', isHub: false), 'sfg');
+    });
+
+    test('delegated pass-through event:message replaces preamble and speaks full answer', () async {
+      final storage = InMemoryAuthStorage();
+      await storage.saveSession(
+        baseUrl: 'http://127.0.0.1:8000',
+        accessToken: 'acc_1',
+        refreshToken: 'ref_1',
+        sessionId: 'cli_1',
+      );
+      final dio = Dio(BaseOptions(baseUrl: 'http://127.0.0.1:8000'));
+      dio.httpClientAdapter = _RecordingAdapter((opts) {
+        return ResponseBody.fromString(
+          'event: delta\ndata: {"session_id":"s1","delta":"Checking your calendar."}\n\n'
+          'event: message\ndata: {"session_id":"s1","content":"You have 2 meetings today: 10am Standup and 3pm Review."}\n\n'
+          'event: done\ndata: {"session_id":"s1"}\n\n',
+          200,
+          headers: {
+            Headers.contentTypeHeader: ['text/event-stream'],
+          },
+        );
+      });
+
+      final api = AlbertoApiClient(storage: storage, dio: dio);
+      final ctrl = ChatController(api);
+      final spoken = <String>[];
+      await ctrl.sendMessage('Do I have any meeting today?', onSentence: spoken.add);
+
+      expect(
+        ctrl.state.messages.last.content,
+        'You have 2 meetings today: 10am Standup and 3pm Review.',
+      );
+      expect(spoken.last, contains('You have 2 meetings today'));
     });
   });
 }
