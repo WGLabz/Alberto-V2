@@ -615,6 +615,56 @@ onMounted(() => void loadAll());
           {{ activePreset.setup_hint }}
         </p>
 
+        <div v-if="activePreset?.provider_id === 'open_meteo'" class="oauth-guide-box">
+          <div style="font-weight: 600; font-size: var(--text-xs); margin-bottom: 6px">
+            How Open-Meteo works (Zero API Key)
+          </div>
+          <ul class="oauth-guide-steps" style="list-style: disc; margin-top: 0">
+            <li>
+              <strong>No sign-up or secret needed:</strong> Connects directly to free, open-source
+              <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">
+                Open-Meteo
+              </a>
+              APIs via a built-in local MCP server.
+            </li>
+            <li>
+              <strong>Included tools (read-only, no approval prompts):</strong> Current weather,
+              1–14 day forecasts, Air Quality (US/EU AQI, PM2.5, PM10, UV), and city lookup.
+            </li>
+            <li>
+              <strong>Optional defaults below:</strong> Set a home city so you can just ask
+              <em>"What's the weather?"</em>, or leave both blank and name any city in chat.
+            </li>
+          </ul>
+        </div>
+
+        <div v-if="activePreset?.provider_id === 'openrouteservice'" class="oauth-guide-box">
+          <div style="font-weight: 600; font-size: var(--text-xs); margin-bottom: 6px">
+            Step-by-step OpenRouteService setup (Free, no credit card)
+          </div>
+          <ol class="oauth-guide-steps" style="margin-top: 0">
+            <li>
+              Create a free account at
+              <a
+                href="https://openrouteservice.org/dev/#/signup"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                openrouteservice.org
+              </a>
+              (includes 2,000 free routing &amp; geocoding requests/day).
+            </li>
+            <li>
+              Open your <strong>Dashboard → Tokens</strong>, choose <strong>Free</strong>, and
+              click <strong>Create Token</strong>.
+            </li>
+            <li>
+              Copy the API key, paste it into <strong>OpenRouteService API Key</strong> below
+              (stored encrypted in <code>vault.db</code>), and click <strong>Connect</strong>.
+            </li>
+          </ol>
+        </div>
+
         <BaseSelect
           v-if="householdUsers.length > 0"
           :model-value="ownerUserId"
