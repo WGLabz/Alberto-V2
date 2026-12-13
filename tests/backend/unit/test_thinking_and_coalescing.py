@@ -74,3 +74,31 @@ def test_coalesce_subtasks_merges_same_agent_but_preserves_multi_agent_plans() -
     assert "1. Check weather" in mixed[0].instruction
     assert "2. Check AQI" in mixed[0].instruction
     assert mixed[1].instruction == "Check calendar"
+
+
+def test_compact_prior_tool_messages_elides_old_turns_and_preserves_current_turn() -> None:
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+    from alberto.worker.adapters import compact_prior_tool_messages
+
+    big_old = "x" * 2_500
+    big_cur = "y" * 2_500
+    msgs = [
+        HumanMessage(content="Budget check"),
+        AIMessage(content="", tool_calls=[{"id": "c1", "name": "get_budget_status", "args": {}}]),
+        ToolMessage(content=big_old, tool_call_id="c1", name="get_budget_status"),
+        AIMessage(content="Summary of turn 1"),
+        HumanMessage(content="What about today?"),
+        AIMessage(content="", tool_calls=[{"id": "c2", "name": "search_transactions", "args": {}}]),
+        ToolMessage(content=big_cur, tool_call_id="c2", name="search_transactions"),
+    ]
+    out = compact_prior_tool_messages(msgs, max_prior_tool_chars=400)
+    # Turn 1 giant ToolMessage is compacted
+    assert isinstance(out[2], ToolMessage)
+    assert len(str(out[2].content)) < 200
+    assert "get_budget_status" in str(out[2].content)
+    # Turn 2 (active turn) giant ToolMessage is preserved 100% intact
+    assert isinstance(out[6], ToolMessage)
+    assert out[6].content == big_cur
+    # Original message objects were not mutated in-place
+    assert msgs[2].content == big_old

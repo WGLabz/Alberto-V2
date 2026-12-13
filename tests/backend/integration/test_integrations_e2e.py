@@ -204,6 +204,7 @@ async def test_e2e_openmeteo_provisioning_template_update_and_multi_preset_isola
             "admin-agent",
             "soul-agent",
             "graph-minion",
+            "synthesis-minion",
         ):
             oob_resp = await client.patch(
                 f"/api/v1/agents/{oob_id}",

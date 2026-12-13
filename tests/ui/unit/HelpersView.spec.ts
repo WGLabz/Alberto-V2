@@ -51,6 +51,11 @@ describe('Tool Shed (HelpersView)', () => {
     expect(wrapper.text()).toContain('JSON to Markdown Table');
     expect(wrapper.text()).toContain('Deno · 0 perms · 2s');
 
+    const sandboxTab = wrapper.findAll('button').find((b) => b.text().includes('Test Sandbox'));
+    expect(sandboxTab).toBeDefined();
+    await sandboxTab!.trigger('click');
+    await flushPromises();
+
     await wrapper.find('[data-testid="run-helper-btn"]').trigger('click');
     await flushPromises();
 
