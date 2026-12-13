@@ -20,6 +20,7 @@ import {
   getGrassTexture,
   getPlazaSealTexture,
 } from '../engine/LightingTheme';
+import { buildSculptedTerrainGeometry } from './RiverAndTerrain';
 import type { BuildingSlot, TimeOfDayPhase } from '../types';
 
 export interface TerrainRig {
@@ -36,19 +37,21 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
 
   const disposables: Array<{ dispose(): void }> = [];
 
-  // Expansive circular meadow terrain enclosing the full Mega Cyber-Metropolis valley
-  const groundGeo = new THREE.CylinderGeometry(320, 325, 1.1, 64);
+  // Sculpted undulating valley terrain enclosing the Mega Cyber-Metropolis (flat city pads + carved river channel + rolling hills)
+  const groundGeo = buildSculptedTerrainGeometry();
   const groundMat = new THREE.MeshStandardMaterial({
     map: getGrassTexture(initialPhase),
+    vertexColors: true,
     roughness: 0.94,
     metalness: 0.0,
   });
   const ground = new THREE.Mesh(groundGeo, groundMat);
-  ground.position.set(14, -0.56, 12);
+  ground.position.set(0, 0, 0);
   group.add(ground);
   disposables.push(groundGeo, groundMat);
 
   // Main East-West Bitumen Black Asphalt Highway (z = 0) — Layer 4 (top y = 0.060)
+  // Split cleanly at the East River Bridge (x = 72.0 .. 84.0) so road never overlaps/z-fights the arched bridge deck.
   const roadGeo = new THREE.BoxGeometry(1, 0.072, 3.1);
   const roadMat = new THREE.MeshLambertMaterial({
     map: getAsphaltRoadTexture(initialPhase),
@@ -59,10 +62,13 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   const walkMat = new THREE.MeshLambertMaterial({
     map: getCobblestoneRoadTexture(initialPhase),
   });
-  const road = new THREE.Mesh(roadGeo, roadMat);
-  road.position.set(0, 0.024, BOULEVARD_Z);
-  road.frustumCulled = false;
-  group.add(road);
+  const roadWest = new THREE.Mesh(roadGeo, roadMat);
+  roadWest.position.set(0, 0.024, BOULEVARD_Z);
+  roadWest.frustumCulled = false;
+  const roadEast = new THREE.Mesh(roadGeo, roadMat);
+  roadEast.position.set(0, 0.024, BOULEVARD_Z);
+  roadEast.frustumCulled = false;
+  group.add(roadWest, roadEast);
   disposables.push(roadGeo, roadMat, walkMat);
 
   // Natural stone curbs flanking North & South edges of Main Boulevard, cleanly broken at intersections & bridges
@@ -358,13 +364,16 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
   });
-  const laneLine = new THREE.Mesh(laneGeo, laneMat);
-  laneLine.position.set(0, 0.066, BOULEVARD_Z);
-  laneLine.frustumCulled = false;
+  const laneLineWest = new THREE.Mesh(laneGeo, laneMat);
+  laneLineWest.position.set(0, 0.066, BOULEVARD_Z);
+  laneLineWest.frustumCulled = false;
+  const laneLineEast = new THREE.Mesh(laneGeo, laneMat);
+  laneLineEast.position.set(0, 0.066, BOULEVARD_Z);
+  laneLineEast.frustumCulled = false;
   const uptownLaneGeo = new THREE.BoxGeometry(98, 0.012, 0.07);
   const uptownLane = new THREE.Mesh(uptownLaneGeo, laneMat);
   uptownLane.position.set(13.0, 0.066, UPTOWN_AVE_Z);
-  group.add(laneLine, uptownLane);
+  group.add(laneLineWest, laneLineEast, uptownLane);
 
   // Paved North-West Cinema, Night Market, Midtown Arcade & North-East Clocktower walkways (Layer 1 top 0.042)
   const northWalkGeo = new THREE.BoxGeometry(1.4, 0.06, 1.6);
@@ -588,13 +597,22 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
     const gateEndZ = SCOUT_AVE_Z + (scoutBlocks - 1) * SCOUT_BLOCK_PITCH;
     scoutGateRoad.scale.z = gateEndZ - gateStartZ;
     scoutGateRoad.position.set(SCOUT_GATE_X, 0.018, (gateStartZ + gateEndZ) * 0.5);
-    // Bitumen Main Boulevard runs continuously through BOTH outer tunnels to the horizon fog
-    const roadLen = 450; // Main Boulevard spans x = -166 .. +284 (East Pass tunnel at x = 224)
-    const roadCenterX = 59.0;
-    road.scale.x = roadLen;
-    road.position.x = roadCenterX;
-    laneLine.scale.x = roadLen - 2;
-    laneLine.position.x = roadCenterX;
+    // Bitumen Main Boulevard runs through BOTH outer tunnels, cleanly split across East River Bridge (x = 72.0 .. 84.0)
+    const westStart = -166;
+    const westEnd = 72.0;
+    const westLen = westEnd - westStart;
+    roadWest.scale.x = westLen;
+    roadWest.position.x = (westStart + westEnd) * 0.5;
+    laneLineWest.scale.x = westLen - 1.4;
+    laneLineWest.position.x = (westStart + westEnd) * 0.5;
+
+    const eastStart = 84.0;
+    const eastEnd = 284;
+    const eastLen = eastEnd - eastStart;
+    roadEast.scale.x = eastLen;
+    roadEast.position.x = (eastStart + eastEnd) * 0.5;
+    laneLineEast.scale.x = eastLen - 1.4;
+    laneLineEast.position.x = (eastStart + eastEnd) * 0.5;
 
     let idx = 0;
     for (const slot of slots) {

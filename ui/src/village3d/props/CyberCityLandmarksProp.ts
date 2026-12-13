@@ -434,11 +434,12 @@ export class CyberCityLandmarksProp implements VillageProp {
       railGroup.add(underStrip);
     }
 
-    // Support piers spaced every 16 units all the way to the horizon (skipping river channel at x = 69..85)
+    // Support piers spaced every 16 units all the way to the horizon (skipping river channel x = 69..85 and Hydro Dam road x = 109..114)
     for (let x = startX + 6; x <= endX - 6; x += 16) {
       if (x > 69 && x < 85) continue;
+      const pierX = x > 109 && x < 114 ? 116.5 : x;
       const pier = new THREE.Mesh(new THREE.BoxGeometry(0.65, railY, 1.95), pierMat);
-      pier.position.set(x, railY / 2, railZ);
+      pier.position.set(pierX, railY / 2, railZ);
       railGroup.add(pier);
     }
 
@@ -489,13 +490,18 @@ export class CyberCityLandmarksProp implements VillageProp {
       { x: 36, z: -29, w: 5.8, h: 22, d: 5.0, accent: 0xf59e0b },
       { x: 49, z: -31, w: 6.6, h: 28, d: 5.6, accent: 0x38bdf8 },
       { x: 62, z: -27, w: 5.4, h: 18, d: 4.8, accent: 0xec4899 },
-      { x: 88, z: -29, w: 6.2, h: 26, d: 5.4, accent: 0x22d3ee },
-      { x: 102, z: -27, w: 5.8, h: 21, d: 5.0, accent: 0xa855f7 },
+      // Shifted cleanly east of the Hydroelectric Dam & winding access road corridor (x = 72..101)
+      { x: 106, z: -29, w: 6.2, h: 26, d: 5.4, accent: 0x22d3ee },
+      { x: 118, z: -27, w: 5.8, h: 21, d: 5.0, accent: 0xa855f7 },
     ];
 
-    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.45 });
-    for (const spec of towerSpecs) {
-      const tower = new THREE.Mesh(new THREE.BoxGeometry(spec.w, spec.h, spec.d), bodyMat);
+    const bodyShades = [0x1e293b, 0x0f172a, 0x263449, 0x1e1b4b];
+    const bodyMats = bodyShades.map(
+      (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.42, metalness: 0.48 }),
+    );
+    towerSpecs.forEach((spec, idx) => {
+      const mat = bodyMats[idx % bodyMats.length];
+      const tower = new THREE.Mesh(new THREE.BoxGeometry(spec.w, spec.h, spec.d), mat);
       tower.position.set(spec.x, spec.h / 2, spec.z);
       skyline.add(tower);
 
@@ -507,16 +513,46 @@ export class CyberCityLandmarksProp implements VillageProp {
       });
       this.skylineGlowMats.push(accentMat);
 
+      // Stepped upper penthouse tier on taller/alternate skyscrapers for organic silhouette diversity
+      let topY = spec.h;
+      if (idx % 2 === 0 || spec.h >= 28) {
+        const tierH = 3.2 + (idx % 3) * 1.4;
+        const tierW = spec.w * 0.68;
+        const tierD = spec.d * 0.68;
+        const tier = new THREE.Mesh(new THREE.BoxGeometry(tierW, tierH, tierD), mat);
+        tier.position.set(spec.x + ((idx % 3) - 1) * 0.35, spec.h + tierH * 0.5, spec.z);
+        skyline.add(tier);
+        topY = spec.h + tierH;
+      }
+
       // Rooftop neon crown trim
       const crown = new THREE.Mesh(new THREE.BoxGeometry(spec.w + 0.16, 0.28, spec.d + 0.16), accentMat);
       crown.position.set(spec.x, spec.h - 0.35, spec.z);
       skyline.add(crown);
 
-      // Vertical neon light rib on front facade
-      const rib = new THREE.Mesh(new THREE.BoxGeometry(0.24, spec.h * 0.78, 0.16), accentMat);
-      rib.position.set(spec.x, spec.h * 0.5, spec.z + spec.d / 2 + 0.04);
-      skyline.add(rib);
-    }
+      // Rooftop comms spire + glowing beacon on select tall towers
+      if (spec.h >= 24 || idx % 3 === 1) {
+        const spireH = 3.5 + (idx % 4) * 1.1;
+        const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.16, spireH, 6), mat);
+        spire.position.set(spec.x, topY + spireH * 0.5, spec.z);
+        const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.22, 6, 5), accentMat);
+        beacon.position.set(spec.x, topY + spireH + 0.15, spec.z);
+        skyline.add(spire, beacon);
+      }
+
+      // Varied facade neon light ribs (single center or twin asymmetric side ribs)
+      if (idx % 2 === 0) {
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.24, spec.h * 0.78, 0.16), accentMat);
+        rib.position.set(spec.x, spec.h * 0.5, spec.z + spec.d / 2 + 0.04);
+        skyline.add(rib);
+      } else {
+        for (const side of [-1, 1]) {
+          const rib = new THREE.Mesh(new THREE.BoxGeometry(0.18, spec.h * 0.72, 0.14), accentMat);
+          rib.position.set(spec.x + side * spec.w * 0.34, spec.h * 0.48, spec.z + spec.d / 2 + 0.04);
+          skyline.add(rib);
+        }
+      }
+    });
 
     this.group.add(skyline);
   }

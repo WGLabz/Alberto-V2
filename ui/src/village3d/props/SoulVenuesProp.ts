@@ -489,10 +489,21 @@ export class SoulVenuesProp implements VillageProp {
     };
 
     const timberMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.72 });
+    const pilingMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.85 });
     const deck = new THREE.Mesh(new THREE.BoxGeometry(5.2, 0.16, 6.0), timberMat);
     deck.position.y = 0.08;
     deck.userData.hit = hit;
     g.add(deck);
+
+    // Timber support pilings anchoring the boardwalk & fishing pier solidly into the sloped riverbank
+    const pilingGeo = new THREE.CylinderGeometry(0.11, 0.13, 2.15, 7);
+    for (const px of [-2.35, -0.4, 1.8]) {
+      for (const pz of [-2.55, 0, 2.55]) {
+        const piling = new THREE.Mesh(pilingGeo, pilingMat);
+        piling.position.set(px, -1.02, pz);
+        g.add(piling);
+      }
+    }
 
     // Timber shelter pavilion on East side of boardwalk (matches SOLID_BUILDING_OBSTACLES['river-pier-shelter'])
     const roofMat = new THREE.MeshStandardMaterial({ color: 0x0f766e, roughness: 0.5 });
