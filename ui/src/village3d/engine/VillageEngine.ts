@@ -177,6 +177,7 @@ export class VillageEngine {
   private vehicleManager = new VehicleManager();
   private communityProp = new CommunityProp();
   private residentsProp = new ResidentsProp();
+  private zooAndRiverProp = new ZooAndRiverProp();
   private libraryAndPostProp!: MemoryLibraryAndPostOfficeProp;
   private packetTrails = new PacketTrailSystem();
   private propRegistry = new PropRegistry();
@@ -458,7 +459,7 @@ export class VillageEngine {
     this.propRegistry.register(this.communityProp);
     this.propRegistry.register(new CyberCityLandmarksProp());
     this.propRegistry.register(new SoulVenuesProp());
-    this.propRegistry.register(new ZooAndRiverProp());
+    this.propRegistry.register(this.zooAndRiverProp);
     this.propRegistry.register(new WeatherProp());
     this.propRegistry.register(new HelperCommuterProp());
     this.propRegistry.register(new NatureProp());
@@ -1224,10 +1225,11 @@ export class VillageEngine {
       }
     }
     this.updateDustPuffs(dt);
-    // Unified crowd separation: agents, human residents, and ambient townspeople all avoid each other
+    // Unified crowd separation: agents, human residents, and ambient townspeople/NPCs all avoid each other
     const extraCrowd = [
       ...this.residentsProp.getCrowdPositions(),
       ...this.communityProp.getTownspeoplePositions(),
+      ...this.zooAndRiverProp.getCrowdPositions(),
     ];
     for (const actor of this.actors.values()) {
       actor.applySeparation(this.actors.values(), dt, extraCrowd);

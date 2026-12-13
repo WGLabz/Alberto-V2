@@ -1300,8 +1300,11 @@ export class AgentActor {
           pushZ += Math.sin(seed) * 0.8;
         } else {
           const strength = (minDist - d) / minDist;
-          pushX += (dx / d) * strength;
-          pushZ += (dz / d) * strength;
+          const nx = dx / d;
+          const nz = dz / d;
+          // Radial separation + gentle right-hand pedestrian sidestep so head-on paths pass smoothly
+          pushX += (nx - nz * 0.35) * strength;
+          pushZ += (nz + nx * 0.35) * strength;
         }
       }
     };

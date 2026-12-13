@@ -1298,8 +1298,11 @@ export class ResidentsProp implements VillageProp {
             pushZ += Math.sin(st.phaseOffset + i) * 0.7;
           } else {
             const strength = (minDist - d) / minDist;
-            pushX += (dx / d) * strength;
-            pushZ += (dz / d) * strength;
+            const nx = dx / d;
+            const nz = dz / d;
+            // Radial separation + gentle right-hand sidestep so head-on pedestrians pass smoothly
+            pushX += (nx - nz * 0.35) * strength;
+            pushZ += (nz + nx * 0.35) * strength;
           }
         }
       }
