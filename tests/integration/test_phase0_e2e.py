@@ -53,6 +53,28 @@ class _DeterministicMasterModel(BaseChatModel):
     ) -> ChatResult:
         return ChatResult(generations=[ChatGeneration(message=AIMessage(content="ok"))])
 
+    def bind_tools(self, tools: Any, **kwargs: Any) -> Runnable[Any, Any]:
+        del tools, kwargs
+        msg = AIMessage(
+            content="",
+            tool_calls=[
+                {
+                    "name": "delegate_to_specialists",
+                    "args": {
+                        "subtasks": [
+                            {
+                                "agent_id": self.target_agent_id,
+                                "instruction": "Create a task titled 'Ship Phase 0'",
+                            }
+                        ]
+                    },
+                    "id": "call_delegate_phase0",
+                    "type": "tool_call",
+                }
+            ],
+        )
+        return RunnableLambda(lambda _msgs: msg)
+
     def with_structured_output(  # type: ignore[override]
         self, schema: Any, **kwargs: Any
     ) -> Runnable[Any, Any]:
