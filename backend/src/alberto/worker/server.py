@@ -40,7 +40,7 @@ from alberto.core.logging import get_logger
 from alberto.models.domain.worker import WorkerBootBundle
 from alberto.worker.adapters import build_runtime_graph
 from alberto.worker.mcp_manager import MCPClientManager
-from alberto.worker.model_factory import ModelFactory
+from alberto.worker.model_factory import ModelFactory, enable_thinking_context
 from alberto.worker.sessions import SessionStore
 from alberto.worker.usage import AsyncUsageCallback, UsageLedger
 
@@ -157,10 +157,14 @@ class ButlerAgentExecutor(AgentExecutor):
         display_user_text = _strip_injected_memory_context(user_text)
         raw_meta = getattr(context.message, "metadata", None)
         caller_user_id = "usr_primary"
+        turn_enable_thinking = False
         if isinstance(raw_meta, dict):
             caller_user_id = str(raw_meta.get("user_id") or "usr_primary")
+            turn_enable_thinking = bool(raw_meta.get("enable_thinking", False))
         elif raw_meta is not None and "user_id" in raw_meta:
             caller_user_id = str(raw_meta["user_id"] or "usr_primary")
+            if "enable_thinking" in raw_meta:
+                turn_enable_thinking = bool(raw_meta["enable_thinking"])
         await self._sessions.ensure_session(
             context_id, title=display_user_text[:60], user_id=caller_user_id
         )
@@ -186,6 +190,10 @@ class ButlerAgentExecutor(AgentExecutor):
         self.last_turn_usage.pop(context_id, None)
 
         async def _run_graph() -> Any:
+            with enable_thinking_context(turn_enable_thinking):
+                return await _run_graph_inner()
+
+        async def _run_graph_inner() -> Any:
             graph = await self._get_graph()
             cfg: dict[str, Any] = {
                 "configurable": {"thread_id": context_id},
@@ -263,7 +271,17 @@ class ButlerAgentExecutor(AgentExecutor):
                         t_args_dict = {}
                     created_approval_id = ""
                     try:
-                        created = await ApprovalService.from_settings().create_approval(
+                        auto_db = (
+                            self._bundle.checkpoints_db_path.parent.parent.parent
+                            / "control"
+                            / "automation.db"
+                        )
+                        approval_svc = (
+                            ApprovalService(auto_db)
+                            if auto_db.parent.is_dir()
+                            else ApprovalService.from_settings()
+                        )
+                        created = await approval_svc.create_approval(
                             request_id=task_id,
                             agent_id=self._bundle.agent_id,
                             thread_id=context_id,

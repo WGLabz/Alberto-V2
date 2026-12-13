@@ -110,6 +110,33 @@ def _ai_text(msg: BaseMessage) -> str:
     return str(content).strip() if content else ""
 
 
+def _coalesce_subtasks(subtasks: list[DelegationSubtask]) -> list[DelegationSubtask]:
+    """Merge duplicate subtasks targeting the same specialist while preserving order.
+
+    Cross-specialist subtasks remain separate so multi-agent parallel orchestration
+    and synthesis behave identically.
+    """
+    if len(subtasks) <= 1:
+        return subtasks
+    grouped: dict[str, list[str]] = {}
+    order: list[str] = []
+    for st in subtasks:
+        if st.agent_id not in grouped:
+            grouped[st.agent_id] = []
+            order.append(st.agent_id)
+        grouped[st.agent_id].append(st.instruction.strip())
+    merged: list[DelegationSubtask] = []
+    for aid in order:
+        instrs = grouped[aid]
+        combined = (
+            instrs[0]
+            if len(instrs) == 1
+            else "\n".join(f"{idx}. {text}" for idx, text in enumerate(instrs, start=1))
+        )
+        merged.append(DelegationSubtask(agent_id=aid, instruction=combined))
+    return merged
+
+
 def _extract_delegation_subtasks(msg: BaseMessage) -> list[DelegationSubtask]:
     tool_calls = getattr(msg, "tool_calls", None) or []
     subtasks: list[DelegationSubtask] = []
@@ -132,7 +159,7 @@ def _extract_delegation_subtasks(msg: BaseMessage) -> list[DelegationSubtask]:
                 subtasks.append(DelegationSubtask.model_validate(item))
             except ValidationError:  # noqa: S112
                 continue
-    return subtasks
+    return _coalesce_subtasks(subtasks)
 
 
 def build_master_graph(

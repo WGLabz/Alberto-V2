@@ -403,6 +403,7 @@ def create_core_v1_router(
                             "user_id": viewer.id,
                             "display_name": viewer.display_name,
                             "role": viewer.role,
+                            "enable_thinking": bool(body.enable_thinking),
                         },
                     }
                 },

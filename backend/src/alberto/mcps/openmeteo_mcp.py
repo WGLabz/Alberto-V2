@@ -151,7 +151,11 @@ async def geocode_location(query: str, limit: int = 3) -> dict[str, Any]:
 
 @mcp.tool(annotations=_READ_ONLY)
 async def get_current_weather(location: str = "", unit: str = "") -> dict[str, Any]:
-    """Get current weather conditions and today's high/low for a city or 'lat,lon'."""
+    """Get current weather and today's high/low.
+
+    Leave `location` empty ("") to use the user's configured default home city.
+    NEVER guess or invent a city name (like New York or London) if none was mentioned.
+    """
     temp_unit = _resolve_unit(unit)
     async with httpx.AsyncClient(timeout=15.0) as client:
         lat, lon, label, tz = await _resolve_location(client, location)
@@ -218,7 +222,11 @@ async def get_weather_forecast(
     days: int = 5,
     unit: str = "",
 ) -> dict[str, Any]:
-    """Get a daily weather forecast (1 to 14 days) for a city or 'lat,lon'."""
+    """Get a daily weather forecast (1 to 14 days).
+
+    Leave `location` empty ("") to use the user's configured default home city.
+    NEVER guess or invent a city name if none was mentioned.
+    """
     temp_unit = _resolve_unit(unit)
     clamped_days = max(1, min(int(days), 14))
     async with httpx.AsyncClient(timeout=15.0) as client:
@@ -283,7 +291,11 @@ async def get_weather_forecast(
 
 @mcp.tool(annotations=_READ_ONLY)
 async def get_air_quality(location: str = "") -> dict[str, Any]:
-    """Get current Air Quality Index (US & EU AQI), PM2.5, PM10, and UV index for a location."""
+    """Get current Air Quality Index (US & EU AQI), PM2.5, PM10, and UV index.
+
+    Leave `location` empty ("") to use the user's configured default home city.
+    NEVER guess or invent a city name if none was mentioned.
+    """
     async with httpx.AsyncClient(timeout=15.0) as client:
         lat, lon, label, tz = await _resolve_location(client, location)
         resp = await client.get(

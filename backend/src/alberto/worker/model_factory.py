@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import importlib
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any, cast
 
 from langchain.chat_models import init_chat_model
@@ -31,6 +34,43 @@ _CLOUD_PRICING_PER_1M: dict[str, tuple[float, float]] = {
     "gemini-2.5-pro": (1.25, 10.00),
     "gemini-2.5-flash": (0.15, 0.60),
 }
+
+
+_ENABLE_THINKING_VAR: ContextVar[bool] = ContextVar("alberto_enable_thinking", default=False)
+
+
+def is_thinking_enabled() -> bool:
+    """Return whether extended thinking is enabled for the current async turn."""
+    return bool(_ENABLE_THINKING_VAR.get())
+
+
+@contextmanager
+def enable_thinking_context(enabled: bool) -> Iterator[None]:
+    """Scope `enable_thinking` for the duration of a worker turn."""
+    token = _ENABLE_THINKING_VAR.set(bool(enabled))
+    try:
+        yield
+    finally:
+        _ENABLE_THINKING_VAR.reset(token)
+
+
+class _ThinkingAwareChatOpenAI(ChatOpenAI):
+    """ChatOpenAI subclass injecting chat_template_kwargs.enable_thinking per turn."""
+
+    def _get_request_payload(
+        self,
+        input_: Any,
+        *,
+        stop: list[str] | None = None,
+        **kwargs: Any,
+    ) -> dict[str, Any]:
+        payload = super()._get_request_payload(input_, stop=stop, **kwargs)
+        extra_body = dict(payload.get("extra_body") or {})
+        ctk = dict(extra_body.get("chat_template_kwargs") or {})
+        ctk["enable_thinking"] = bool(_ENABLE_THINKING_VAR.get())
+        extra_body["chat_template_kwargs"] = ctk
+        payload["extra_body"] = extra_body
+        return payload
 
 
 class MissingProviderPackageError(ImportError):
@@ -94,6 +134,8 @@ class ModelFactory:
                 kwargs["base_url"] = config.base_url.rstrip("/")
             if api_key is not None:
                 kwargs["api_key"] = api_key
+            if config.provider_type == "openai_compatible":
+                return _ThinkingAwareChatOpenAI(**kwargs)
             return ChatOpenAI(**kwargs)
 
         init_kwargs: dict[str, Any] = {
