@@ -335,6 +335,17 @@ class AlbertoApiClient {
     return items.whereType<Map<String, dynamic>>().map(ChatMessageItem.fromJson).toList();
   }
 
+  Future<Map<String, dynamic>> compactSession({
+    required String sessionId,
+    String agentId = 'master',
+  }) async {
+    final resp = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/sessions/$sessionId/compact',
+      queryParameters: {'agent_id': agentId},
+    );
+    return resp.data ?? const {};
+  }
+
   Future<String> uploadFile({
     required List<int> bytes,
     required String filename,

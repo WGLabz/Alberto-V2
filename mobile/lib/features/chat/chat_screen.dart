@@ -804,15 +804,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   int _contextFillPercent(ChatState chat) {
     const maxTokens = 32768;
-    var used = 0;
-    for (var i = chat.messages.length - 1; i >= 0; i--) {
-      final m = chat.messages[i];
-      if (m.role == 'assistant' && m.promptTokens != null && m.promptTokens! > 0) {
-        used = m.promptTokens! + (m.tokens ?? 0);
-        for (var j = i + 1; j < chat.messages.length; j++) {
-          used += (chat.messages[j].content.length / 4).ceil().clamp(1, 100000);
+    var used = chat.compactedTokensAfter ?? 0;
+    if (used == 0) {
+      for (var i = chat.messages.length - 1; i >= 0; i--) {
+        final m = chat.messages[i];
+        if (m.role == 'assistant' && m.promptTokens != null && m.promptTokens! > 0) {
+          used = m.promptTokens! + (m.tokens ?? 0);
+          for (var j = i + 1; j < chat.messages.length; j++) {
+            used += (chat.messages[j].content.length / 4).ceil().clamp(1, 100000);
+          }
+          break;
         }
-        break;
       }
     }
     if (used == 0 && chat.messages.isNotEmpty) {
@@ -821,6 +823,21 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       }
     }
     return ((used / maxTokens) * 100).round().clamp(0, 100);
+  }
+
+  Future<void> _compactChat() async {
+    final res = await ref.read(chatControllerProvider.notifier).compactSession();
+    if (!mounted || res == null) return;
+    final compacted = res['compacted'] == true;
+    final saved = res['saved_tokens'];
+    final msg = compacted
+        ? (saved is num && saved > 0
+            ? 'Compacted · saved ~${saved.round()} tok'
+            : 'Conversation compacted')
+        : (res['message']?.toString() ?? 'Conversation is already compact');
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(msg), duration: const Duration(seconds: 2)),
+    );
   }
 
   Widget _buildComposer(ChatState chat, String agentName, AlbertoColors c) {
@@ -876,11 +893,31 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
               onPressed: () => ref.read(chatControllerProvider.notifier).toggleThinking(),
             ),
             if (chat.messages.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 9, right: 2),
-                child: Text(
-                  '$ctxPct%',
-                  style: AlbertoTypography.mono(fontSize: 10, color: ctxColor),
+              Tooltip(
+                message: chat.messages.length > 4 && !chat.streaming
+                    ? 'Context fill ($ctxPct%) — tap to compact'
+                    : 'Context fill ($ctxPct%)',
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
+                  onTap: chat.messages.length > 4 && !chat.streaming && !chat.compacting
+                      ? _compactChat
+                      : null,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+                    child: chat.compacting
+                        ? SizedBox(
+                            width: 12,
+                            height: 12,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 1.8,
+                              color: c.accentPrimary,
+                            ),
+                          )
+                        : Text(
+                            '$ctxPct%',
+                            style: AlbertoTypography.mono(fontSize: 10, color: ctxColor),
+                          ),
+                  ),
                 ),
               ),
             Expanded(

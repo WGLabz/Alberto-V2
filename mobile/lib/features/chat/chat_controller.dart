@@ -11,6 +11,8 @@ class ChatState {
     this.messages = const [],
     this.streaming = false,
     this.enableThinking = true,
+    this.compacting = false,
+    this.compactedTokensAfter,
     this.error,
   });
 
@@ -19,6 +21,8 @@ class ChatState {
   final List<ChatMessageItem> messages;
   final bool streaming;
   final bool enableThinking;
+  final bool compacting;
+  final int? compactedTokensAfter;
   final String? error;
 
   String? get lastConfirmedMessageId {
@@ -36,6 +40,9 @@ class ChatState {
     List<ChatMessageItem>? messages,
     bool? streaming,
     bool? enableThinking,
+    bool? compacting,
+    int? compactedTokensAfter,
+    bool clearCompactedTokens = false,
     String? error,
     bool clearError = false,
   }) {
@@ -45,6 +52,10 @@ class ChatState {
       messages: messages ?? this.messages,
       streaming: streaming ?? this.streaming,
       enableThinking: enableThinking ?? this.enableThinking,
+      compacting: compacting ?? this.compacting,
+      compactedTokensAfter: clearCompactedTokens
+          ? null
+          : (compactedTokensAfter ?? this.compactedTokensAfter),
       error: clearError ? null : (error ?? this.error),
     );
   }
@@ -68,6 +79,31 @@ class ChatController extends StateNotifier<ChatState> {
 
   void toggleThinking() {
     state = state.copyWith(enableThinking: !state.enableThinking);
+  }
+
+  Future<Map<String, dynamic>?> compactSession() async {
+    final sid = state.sessionId;
+    if (sid == null || sid.isEmpty || state.streaming || state.compacting) {
+      return null;
+    }
+    state = state.copyWith(compacting: true, clearError: true);
+    try {
+      final res = await _api.compactSession(
+        sessionId: sid,
+        agentId: state.agentId,
+      );
+      final after = res['tokens_after'];
+      state = state.copyWith(
+        compacting: false,
+        compactedTokensAfter: (res['compacted'] == true && after is num)
+            ? after.round()
+            : state.compactedTokensAfter,
+      );
+      return res;
+    } catch (err) {
+      state = state.copyWith(compacting: false, error: err.toString());
+      return null;
+    }
   }
 
   Future<void> sendMessage(
@@ -97,6 +133,7 @@ class ChatController extends StateNotifier<ChatState> {
     state = state.copyWith(
       messages: [...state.messages, userMsg, placeholder],
       streaming: true,
+      clearCompactedTokens: true,
       clearError: true,
     );
 
