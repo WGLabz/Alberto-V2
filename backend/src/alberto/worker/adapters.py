@@ -8,7 +8,7 @@ from typing import Any, cast
 from langchain.agents import create_agent
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import BaseMessage, HumanMessage, ToolMessage
+from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import BaseTool
 from langgraph.graph.state import CompiledStateGraph
 
@@ -18,6 +18,10 @@ from alberto.agents.butler.master_graph import (
     build_master_graph,
 )
 from alberto.models.domain.worker import WorkerBootBundle
+from alberto.worker.compaction_ctx import (
+    DEFAULT_KEEP_RECENT,
+    get_session_compaction_summary,
+)
 
 _PRIOR_TOOL_MAX_CHARS = 400
 
@@ -56,24 +60,75 @@ def compact_prior_tool_messages(
     return compacted
 
 
+def trim_messages_with_summary(
+    messages: Sequence[BaseMessage],
+    *,
+    summary: str,
+    keep_recent: int = DEFAULT_KEEP_RECENT,
+) -> list[BaseMessage]:
+    """When a rolling compaction summary is active, drop older prior turns safely.
+
+    Always preserves the entire active turn (from the latest HumanMessage onward, including
+    all in-flight tool calls and ToolMessages) plus up to `keep_recent` prior messages
+    starting on a clean HumanMessage boundary so tool call/result pairs are never orphaned.
+    """
+    if not summary.strip() or len(messages) <= keep_recent:
+        return list(messages)
+
+    last_human_idx = -1
+    for idx, msg in enumerate(messages):
+        if isinstance(msg, HumanMessage):
+            last_human_idx = idx
+    if last_human_idx <= 0:
+        return list(messages)
+
+    prior = list(messages[:last_human_idx])
+    active_turn = list(messages[last_human_idx:])
+    if len(prior) <= keep_recent:
+        return list(messages)
+
+    start = max(0, len(prior) - keep_recent)
+    # Advance to the next HumanMessage boundary so we never start mid-tool-sequence
+    while start < len(prior) and not isinstance(prior[start], HumanMessage):
+        start += 1
+    return prior[start:] + active_turn
+
+
+def _apply_compaction_to_request(request: ModelRequest[Any]) -> ModelRequest[Any]:
+    compacted = compact_prior_tool_messages(request.messages)
+    summary = get_session_compaction_summary()
+    if not summary:
+        return request.override(messages=cast(Any, compacted))
+    trimmed = trim_messages_with_summary(compacted, summary=summary)
+    existing_sys = request.system_message
+    summary_block = f"[Conversation Summary]\n{summary}"
+    if existing_sys is not None:
+        raw_sys = existing_sys.content
+        base_text = raw_sys if isinstance(raw_sys, str) else str(raw_sys)
+        new_sys = SystemMessage(
+            content=f"{base_text}\n\n{summary_block}" if base_text.strip() else summary_block
+        )
+    else:
+        new_sys = SystemMessage(content=summary_block)
+    return request.override(messages=cast(Any, trimmed), system_message=new_sys)
+
+
 class _PriorToolCompactionMiddleware(AgentMiddleware[Any, Any]):
-    """Middleware compacting oversized prior-turn ToolMessages before each LLM call."""
+    """Middleware compacting oversized prior-turn ToolMessages & rolling conversation history."""
 
     def wrap_model_call(
         self,
         request: ModelRequest[Any],
         handler: Callable[[ModelRequest[Any]], ModelResponse[Any]],
     ) -> Any:
-        compacted = compact_prior_tool_messages(request.messages)
-        return handler(request.override(messages=cast(Any, compacted)))
+        return handler(_apply_compaction_to_request(request))
 
     async def awrap_model_call(
         self,
         request: ModelRequest[Any],
         handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
     ) -> Any:
-        compacted = compact_prior_tool_messages(request.messages)
-        return await handler(request.override(messages=cast(Any, compacted)))
+        return await handler(_apply_compaction_to_request(request))
 
 
 def build_specialist_graph(

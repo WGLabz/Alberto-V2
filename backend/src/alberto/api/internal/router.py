@@ -29,7 +29,7 @@ from alberto.agents.bots.memory.ops_db import (
     ensure_entity_type_registered,
     ensure_predicate_registered,
 )
-from alberto.agents.minions import GraphMinionService
+from alberto.agents.minions import CompactionMinionService, GraphMinionService
 from alberto.core.config import Settings
 from alberto.events.bridge import EventBridge, verify_webhook_signature
 from alberto.hub.event_bus import AgentEventBus, TopicPermissionError
@@ -56,6 +56,17 @@ class MasterToolCallRequest(BaseModel):
 
 class GraphMinionInvokeRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=16000)
+
+
+class CompactionMinionTurn(BaseModel):
+    role: str = Field(..., min_length=1, max_length=32)
+    content: str = Field(default="")
+
+
+class CompactionMinionInvokeRequest(BaseModel):
+    turns: list[CompactionMinionTurn] = Field(default_factory=list)
+    existing_summary: str = Field(default="")
+    max_summary_chars: int = Field(default=2400, ge=200, le=8000)
 
 
 class InternalMemorySearchRequest(BaseModel):
@@ -107,6 +118,7 @@ def create_internal_router(
     *,
     settings: Settings | None = None,
     graph_minion: GraphMinionService | None = None,
+    compaction_minion: CompactionMinionService | None = None,
     graph: GraphRepository | None = None,
     markdown: MarkdownManager | None = None,
     vector: VectorRepository | None = None,
@@ -242,6 +254,22 @@ def create_internal_router(
                     "facts_saved": res["facts_saved"],
                 },
             )
+        return res
+
+    @router.post("/minions/compaction/compact")
+    async def invoke_compaction_minion(
+        body: CompactionMinionInvokeRequest,
+        caller: RegisteredWorker = Depends(_require_worker),  # noqa: B008
+    ) -> dict[str, Any]:
+        """Hub-mediated rolling conversation compaction for Master Butler and Specialist Bots."""
+        if compaction_minion is None:
+            raise HTTPException(status_code=503, detail="Compaction Minion service unavailable")
+        res = await compaction_minion.compact_turns(
+            caller_agent_id=caller.agent_id,
+            turns=[{"role": t.role, "content": t.content} for t in body.turns],
+            existing_summary=body.existing_summary,
+            max_summary_chars=body.max_summary_chars,
+        )
         return res
 
     @router.post("/events/publish")

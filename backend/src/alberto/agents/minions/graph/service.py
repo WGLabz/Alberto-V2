@@ -78,6 +78,24 @@ async def seed_builtin_minions(settings: Settings) -> None:
         runtime_type="deep_agent",
         settings=settings,
     )
+    await register_agent(
+        agent_id="compaction-minion",
+        name="Compaction Minion",
+        role="specialist",
+        kind="llm_agent",
+        builtin=True,
+        category="minion",
+        avatar_style="minion",
+        tags=["minion", "no_chat", "compaction", "summary"],
+        capabilities=["conversation_compaction", "context_summary"],
+        summary=(
+            "Non-chat background Minion compressing long chat histories into crisp rolling "
+            "summaries while preserving dates, amounts, IDs, and decisions."
+        ),
+        trust_zone="trusted_local",
+        runtime_type="langgraph_agent",
+        settings=settings,
+    )
 
 
 class GraphMinionService:

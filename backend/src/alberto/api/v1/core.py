@@ -710,6 +710,70 @@ def create_core_v1_router(
             agent_id, f"/internal/sessions/{session_id}/messages", params=params
         )
 
+    @router.post("/sessions/{session_id}/compact")
+    async def compact_session(
+        session_id: str,
+        agent_id: str = "master",
+        keep_recent: int | None = None,
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
+    ) -> dict[str, Any]:
+        """Manually compact older turns of a session via Compaction Minion."""
+        await _require_agent_access(agent_id, session)
+        viewer = session_user(session)
+        reg = hub.get_registered(agent_id)
+        if reg is None:
+            reg = await hub.ensure_awake(agent_id)
+        if reg is None:
+            state = await hub.resolve_agent_state(agent_id)
+            raise _api_error(
+                503,
+                "AGENT_UNAVAILABLE",
+                f"Agent '{agent_id}' is {state} right now.",
+                retryable=(state in ("offline", "sleeping")),
+            )
+        headers = {"Authorization": f"Bearer {reg.worker_bearer_token}"}
+        payload: dict[str, Any] = {"force": True}
+        if keep_recent is not None:
+            payload["keep_recent"] = keep_recent
+        if viewer.role == "child":
+            payload["viewer_user_id"] = viewer.id
+        url = f"{reg.base_url}/internal/sessions/{session_id}/compact"
+        try:
+            if http_client is not None:
+                resp = await http_client.post(url, headers=headers, json=payload)
+            else:
+                async with httpx.AsyncClient(timeout=60.0) as cli:
+                    resp = await cli.post(url, headers=headers, json=payload)
+            resp.raise_for_status()
+            return dict(resp.json())
+        except httpx.TimeoutException as exc:
+            raise _api_error(
+                504,
+                "COMPACTION_TIMEOUT",
+                f"Compaction for '{agent_id}' timed out.",
+                retryable=True,
+            ) from exc
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 403:
+                raise _api_error(
+                    403,
+                    "SESSION_FORBIDDEN",
+                    "Session belongs to another user",
+                ) from exc
+            raise _api_error(
+                503,
+                "COMPACTION_FAILED",
+                f"Agent '{agent_id}' returned error {exc.response.status_code} during compaction",
+                retryable=True,
+            ) from exc
+        except httpx.HTTPError as exc:
+            raise _api_error(
+                503,
+                "AGENT_OFFLINE",
+                f"Agent '{agent_id}' is unreachable right now",
+                retryable=True,
+            ) from exc
+
     # --- LLM Endpoints & Live oMLX /v1/models Discovery ---
     @router.get("/llm-endpoints")
     async def list_llm_endpoints(

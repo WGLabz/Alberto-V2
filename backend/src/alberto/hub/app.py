@@ -29,7 +29,11 @@ from alberto.agents.bots.memory import (
 )
 from alberto.agents.bots.soul import SoulPlannerService, seed_builtin_soul_agent
 from alberto.agents.helpers import JSHelperRunner, seed_builtin_helpers
-from alberto.agents.minions import GraphMinionService, seed_builtin_minions
+from alberto.agents.minions import (
+    CompactionMinionService,
+    GraphMinionService,
+    seed_builtin_minions,
+)
 from alberto.agents.scouts import ScoutService
 from alberto.api.internal.router import create_internal_router
 from alberto.api.v1.audio import create_audio_and_push_router
@@ -228,6 +232,16 @@ def create_hub_app(
         vector=vector,
         on_event=lambda ev_type, data: village_bus.publish(ev_type, data),  # type: ignore[arg-type]
     )
+    compaction_minion = CompactionMinionService(
+        settings=cfg,
+        vault=vault,
+        on_event=lambda ev_type, data: village_bus.publish(ev_type, data),  # type: ignore[arg-type]
+    )
+    minions_map = {
+        "graph-minion": graph_minion,
+        "synthesis-minion": synthesizer,
+        "compaction-minion": compaction_minion,
+    }
 
     soul_director = SoulDirector(
         settings=cfg,
@@ -565,6 +579,7 @@ def create_hub_app(
                     )
                 graph_minion.check_idle_sleep()
                 synthesizer.check_idle_sleep()
+                compaction_minion.check_idle_sleep()
             except Exception as exc:  # noqa: BLE001
                 logger.warning("maintenance_loop_failed", error=str(exc))
 
@@ -734,7 +749,7 @@ def create_hub_app(
             village_bus=village_bus,
             retrieval=retrieval,
             graph_minion=graph_minion,
-            minions={"graph-minion": graph_minion, "synthesis-minion": synthesizer},
+            minions=minions_map,
             event_bus=event_bus,
             on_chat_turn_start=_on_chat_turn_start,
             on_chat_turn_end=_on_chat_turn_end,
@@ -748,7 +763,7 @@ def create_hub_app(
             hub=hub,
             bus=village_bus,
             graph_minion=graph_minion,
-            minions={"graph-minion": graph_minion, "synthesis-minion": synthesizer},
+            minions=minions_map,
             soul_director=soul_director,
         )
     )
@@ -809,6 +824,7 @@ def create_hub_app(
             hub,
             settings=cfg,
             graph_minion=graph_minion,
+            compaction_minion=compaction_minion,
             graph=graph,
             markdown=markdown,
             vector=vector,
@@ -817,7 +833,7 @@ def create_hub_app(
             synthesizer=synthesizer,
             event_bus=event_bus,
             event_bridge=event_bridge,
-            minions={"graph-minion": graph_minion, "synthesis-minion": synthesizer},
+            minions=minions_map,
             reranker=reranker,
             js_runner=js_runner,
         )
@@ -860,6 +876,7 @@ def create_hub_app(
     app.state.launcher = launcher
     app.state.helper_runner = js_runner
     app.state.graph_minion = graph_minion
+    app.state.compaction_minion = compaction_minion
     app.state.scout_service = scout_service
     app.state.memory_synthesizer = synthesizer
     app.state.synthesis_minion = synthesizer

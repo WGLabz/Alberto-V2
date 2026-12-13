@@ -39,6 +39,16 @@ from alberto.core.fs import ensure_secure_dir
 from alberto.core.logging import get_logger
 from alberto.models.domain.worker import WorkerBootBundle
 from alberto.worker.adapters import build_runtime_graph
+from alberto.worker.compaction_ctx import (
+    DEFAULT_COMPACT_RATIO,
+    DEFAULT_KEEP_RECENT,
+    estimate_transcript_tokens,
+    resolve_context_window,
+    session_compaction_summary_context,
+)
+from alberto.worker.compaction_ctx import (
+    deterministic_fallback_summary as _deterministic_fallback_summary,
+)
 from alberto.worker.mcp_manager import MCPClientManager
 from alberto.worker.model_factory import ModelFactory, enable_thinking_context
 from alberto.worker.sessions import SessionStore
@@ -62,6 +72,12 @@ def _strip_injected_memory_context(text: str) -> str:
 class ResumeRequest(BaseModel):
     approved: bool
     tool_args_hash: str | None = None
+
+
+class CompactSessionRequest(BaseModel):
+    force: bool = True
+    keep_recent: int | None = None
+    viewer_user_id: str | None = None
 
 
 def _content_to_text(content: Any, extra: dict[str, Any] | None = None) -> str:
@@ -129,14 +145,148 @@ class ButlerAgentExecutor(AgentExecutor):
         get_graph: Any,
         sessions: SessionStore,
         usage_ledger: UsageLedger,
+        hub_token: str = "",
     ) -> None:
         self._bundle = bundle
         self._get_graph = get_graph
         self._sessions = sessions
         self._usage_ledger = usage_ledger
+        self._hub_token = hub_token
         self._active_tasks: dict[str, asyncio.Task[Any]] = {}
         # Exact per-turn LLM usage (prompt/completion tokens) keyed by session/context id
         self.last_turn_usage: dict[str, dict[str, Any]] = {}
+
+    async def _invoke_compaction_minion(
+        self,
+        turns: list[dict[str, str]],
+        existing_summary: str,
+        *,
+        max_summary_chars: int = 1800,
+    ) -> tuple[str, bool]:
+        """Call Hub-hosted Compaction Minion; fall back deterministically if Hub unavailable."""
+        hub_url = (self._bundle.hub_url or "").rstrip("/")
+        if hub_url and self._hub_token:
+            import httpx
+
+            try:
+                async with httpx.AsyncClient(timeout=45.0) as cli:
+                    resp = await cli.post(
+                        f"{hub_url}/internal/minions/compaction/compact",
+                        json={
+                            "turns": turns,
+                            "existing_summary": existing_summary,
+                            "max_summary_chars": max_summary_chars,
+                        },
+                        headers={"Authorization": f"Bearer {self._hub_token}"},
+                    )
+                    resp.raise_for_status()
+                    data = resp.json()
+                    summary = str(data.get("summary") or "").strip()
+                    if summary:
+                        return summary, bool(data.get("used_fallback", False))
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "worker_compaction_hub_fallback",
+                    agent_id=self._bundle.agent_id,
+                    error=type(exc).__name__,
+                )
+        fallback = _deterministic_fallback_summary(
+            turns, existing_summary, max_chars=max_summary_chars
+        )
+        return fallback, True
+
+    async def compact_session(
+        self,
+        session_id: str,
+        *,
+        force: bool = False,
+        keep_recent: int | None = None,
+    ) -> dict[str, Any]:
+        """Compact older messages of a session into a rolling [Conversation Summary].
+
+        Never deletes or modifies rows in `messages` (UI scrollback stays 100% intact).
+        """
+        msgs = await self._sessions.list_messages(session_id, limit=5000)
+        comp = await self._sessions.get_compaction(session_id)
+        prev_summary = str(comp.get("summary") or "") if comp else ""
+        prev_count = int(comp.get("compacted_message_count") or 0) if comp else 0
+        if prev_count > len(msgs):
+            prev_count = 0
+
+        context_window = resolve_context_window(self._bundle.model_spec.primary.model_name)
+        uncompacted = msgs[prev_count:]
+        uncompacted_turns = [
+            {
+                "role": str(m.get("role") or "user"),
+                "content": _strip_injected_memory_context(str(m.get("content") or "")),
+            }
+            for m in uncompacted
+        ]
+        tokens_before = estimate_transcript_tokens(uncompacted_turns, prev_summary)
+        fill_before = min(100, round((tokens_before / max(context_window, 1)) * 100))
+
+        keep = keep_recent if keep_recent is not None else (4 if force else DEFAULT_KEEP_RECENT)
+        keep = max(0, keep)
+
+        if not force:
+            threshold = int(context_window * DEFAULT_COMPACT_RATIO)
+            if tokens_before < threshold or len(uncompacted_turns) <= keep:
+                return {
+                    "compacted": False,
+                    "session_id": session_id,
+                    "summary": prev_summary,
+                    "compacted_message_count": prev_count,
+                    "tokens_before": tokens_before,
+                    "tokens_after": tokens_before,
+                    "saved_tokens": 0,
+                    "context_window": context_window,
+                    "context_fill_pct": fill_before,
+                    "used_fallback": False,
+                }
+
+        if len(uncompacted_turns) <= keep:
+            return {
+                "compacted": False,
+                "session_id": session_id,
+                "summary": prev_summary,
+                "compacted_message_count": prev_count,
+                "tokens_before": tokens_before,
+                "tokens_after": tokens_before,
+                "saved_tokens": 0,
+                "context_window": context_window,
+                "context_fill_pct": fill_before,
+                "used_fallback": False,
+                "message": "Conversation is already compact.",
+            }
+
+        split_idx = len(uncompacted_turns) - keep if keep > 0 else len(uncompacted_turns)
+        to_fold = uncompacted_turns[:split_idx]
+        kept_tail = uncompacted_turns[split_idx:]
+        new_summary, used_fallback = await self._invoke_compaction_minion(to_fold, prev_summary)
+        new_count = prev_count + len(to_fold)
+        tokens_after = estimate_transcript_tokens(kept_tail, new_summary)
+        saved_tokens = max(0, tokens_before - tokens_after)
+        fill_after = min(100, round((tokens_after / max(context_window, 1)) * 100))
+
+        await self._sessions.upsert_compaction(
+            session_id=session_id,
+            summary=new_summary,
+            compacted_message_count=new_count,
+            tokens_before=tokens_before,
+            tokens_after=tokens_after,
+        )
+        return {
+            "compacted": True,
+            "session_id": session_id,
+            "summary": new_summary,
+            "compacted_message_count": new_count,
+            "tokens_before": tokens_before,
+            "tokens_after": tokens_after,
+            "saved_tokens": saved_tokens,
+            "context_window": context_window,
+            "context_fill_pct": fill_after,
+            "used_fallback": used_fallback,
+        }
 
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
         task_id = context.task_id or "t_unknown"
@@ -189,8 +339,24 @@ class ButlerAgentExecutor(AgentExecutor):
         streamed_chunks: list[str] = []
         self.last_turn_usage.pop(context_id, None)
 
+        active_summary = ""
+        try:
+            await self.compact_session(context_id, force=False)
+            comp_row = await self._sessions.get_compaction(context_id)
+            if comp_row is not None:
+                active_summary = str(comp_row.get("summary") or "")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "worker_auto_compaction_skipped",
+                agent_id=self._bundle.agent_id,
+                error=type(exc).__name__,
+            )
+
         async def _run_graph() -> Any:
-            with enable_thinking_context(turn_enable_thinking):
+            with (
+                enable_thinking_context(turn_enable_thinking),
+                session_compaction_summary_context(active_summary),
+            ):
                 return await _run_graph_inner()
 
         async def _run_graph_inner() -> Any:
@@ -572,6 +738,7 @@ def create_worker_app(
         get_graph=_get_graph,
         sessions=sessions,
         usage_ledger=usage_ledger,
+        hub_token=hub_token,
     )
     app.state.butler_executor = executor
     handler = DefaultRequestHandler(
@@ -624,6 +791,22 @@ def create_worker_app(
     @app.get("/internal/sessions/{session_id}/usage/latest")
     async def latest_turn_usage(session_id: str) -> dict[str, Any]:
         return {"session_id": session_id, "usage": executor.last_turn_usage.get(session_id)}
+
+    @app.post("/internal/sessions/{session_id}/compact")
+    async def compact_session_endpoint(
+        session_id: str,
+        body: CompactSessionRequest | None = None,
+    ) -> dict[str, Any]:
+        req = body or CompactSessionRequest()
+        if req.viewer_user_id is not None:
+            sess = await sessions.get_session(session_id)
+            if sess is not None and str(sess.get("user_id") or "usr_primary") != req.viewer_user_id:
+                raise HTTPException(status_code=403, detail="Session belongs to another user")
+        return await executor.compact_session(
+            session_id,
+            force=req.force,
+            keep_recent=req.keep_recent,
+        )
 
     @app.get("/internal/sessions/{session_id}/messages")
     async def list_messages(

@@ -209,6 +209,69 @@ class SessionStore:
             ) as cur:
                 return [dict(row) for row in await cur.fetchall()]
 
+    async def get_compaction(self, session_id: str) -> dict[str, Any] | None:
+        """Return rolling compaction state for a session, or None if not yet compacted."""
+        async with open_sqlite(self._db_path, secure_file=True) as conn:
+            async with conn.execute(
+                """
+                SELECT session_id, summary, compacted_message_count,
+                       tokens_before, tokens_after, updated_at
+                FROM session_compactions
+                WHERE session_id = ?
+                """,
+                (session_id,),
+            ) as cur:
+                row = await cur.fetchone()
+                return dict(row) if row is not None else None
+
+    async def upsert_compaction(
+        self,
+        *,
+        session_id: str,
+        summary: str,
+        compacted_message_count: int,
+        tokens_before: int = 0,
+        tokens_after: int = 0,
+    ) -> dict[str, Any]:
+        """Persist updated rolling compaction summary without touching raw message history."""
+        async with open_sqlite(self._db_path, secure_file=True) as conn:
+            await conn.execute("BEGIN IMMEDIATE;")
+            try:
+                await conn.execute(
+                    """
+                    INSERT INTO session_compactions(
+                        session_id, summary, compacted_message_count,
+                        tokens_before, tokens_after, updated_at
+                    ) VALUES (?, ?, ?, ?, ?, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                    ON CONFLICT(session_id) DO UPDATE SET
+                        summary = excluded.summary,
+                        compacted_message_count = excluded.compacted_message_count,
+                        tokens_before = excluded.tokens_before,
+                        tokens_after = excluded.tokens_after,
+                        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+                    """,
+                    (
+                        session_id,
+                        summary,
+                        int(compacted_message_count),
+                        int(tokens_before),
+                        int(tokens_after),
+                    ),
+                )
+                await conn.execute("COMMIT;")
+            except Exception:
+                if conn.in_transaction:
+                    await conn.execute("ROLLBACK;")
+                raise
+        res = await self.get_compaction(session_id)
+        return res or {
+            "session_id": session_id,
+            "summary": summary,
+            "compacted_message_count": int(compacted_message_count),
+            "tokens_before": int(tokens_before),
+            "tokens_after": int(tokens_after),
+        }
+
 
 class UsageLedger:
     """Async repository writing and querying per-turn usage rows in a bot's sessions.db."""

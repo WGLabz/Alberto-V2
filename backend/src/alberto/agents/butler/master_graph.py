@@ -24,6 +24,10 @@ from pydantic import BaseModel, Field, ValidationError
 
 from alberto.models.domain.worker import CandidateAgentMeta
 from alberto.models.llm.routing import DelegationSubtask, RoutingPlan
+from alberto.worker.compaction_ctx import (
+    DEFAULT_KEEP_RECENT,
+    get_session_compaction_summary,
+)
 
 DiscoverAgentsFn = Callable[[], Awaitable[list[CandidateAgentMeta]]]
 AskBotFn = Callable[[str, str], Awaitable[str]]
@@ -264,9 +268,11 @@ def build_master_graph(
             clean_user_text = clean_user_text.strip()
 
         roster_text, alias_map = _build_roster_for_llm(state.get("candidates") or [])
+        compacted_summary = get_session_compaction_summary()
+        prior_window = DEFAULT_KEEP_RECENT if compacted_summary else 8
         # Keep recent prior conversation turns (strip injected blocks from earlier turns)
         prior_msgs: list[BaseMessage] = []
-        for m in state["messages"][:-1][-8:]:
+        for m in state["messages"][:-1][-prior_window:]:
             if not isinstance(m, (HumanMessage, AIMessage)):
                 continue
             txt = _ai_text(m)
@@ -283,6 +289,8 @@ def build_master_graph(
             "Available specialists (copy the exact agent_id for the matching specialist):\n"
             f"{roster_text}",
         ]
+        if compacted_summary:
+            sys_parts.append(f"[Conversation Summary]\n{compacted_summary}")
         if turn_context:
             sys_parts.append(turn_context)
 

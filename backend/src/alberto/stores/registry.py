@@ -231,6 +231,7 @@ OOB_AGENT_IDS: frozenset[str] = frozenset(
         "soul-agent",
         "graph-minion",
         "synthesis-minion",
+        "compaction-minion",
     }
 )
 
