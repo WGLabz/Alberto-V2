@@ -37,11 +37,19 @@ _CLOUD_PRICING_PER_1M: dict[str, tuple[float, float]] = {
 
 
 _ENABLE_THINKING_VAR: ContextVar[bool] = ContextVar("alberto_enable_thinking", default=True)
+_ENABLE_SUBAGENT_THINKING_VAR: ContextVar[bool] = ContextVar(
+    "alberto_enable_subagent_thinking", default=False
+)
 
 
 def is_thinking_enabled() -> bool:
     """Return whether extended thinking is enabled for the current async turn."""
     return bool(_ENABLE_THINKING_VAR.get())
+
+
+def is_subagent_thinking_enabled() -> bool:
+    """Return whether extended thinking is enabled for delegated specialist turns."""
+    return bool(_ENABLE_SUBAGENT_THINKING_VAR.get())
 
 
 @contextmanager
@@ -52,6 +60,16 @@ def enable_thinking_context(enabled: bool) -> Iterator[None]:
         yield
     finally:
         _ENABLE_THINKING_VAR.reset(token)
+
+
+@contextmanager
+def subagent_thinking_context(enabled: bool) -> Iterator[None]:
+    """Scope `enable_subagent_thinking` for specialist delegations during a master turn."""
+    token = _ENABLE_SUBAGENT_THINKING_VAR.set(bool(enabled))
+    try:
+        yield
+    finally:
+        _ENABLE_SUBAGENT_THINKING_VAR.reset(token)
 
 
 class _ThinkingAwareChatOpenAI(ChatOpenAI):

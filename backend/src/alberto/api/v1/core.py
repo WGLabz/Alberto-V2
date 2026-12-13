@@ -404,6 +404,7 @@ def create_core_v1_router(
                             "display_name": viewer.display_name,
                             "role": viewer.role,
                             "enable_thinking": bool(body.enable_thinking),
+                            "enable_subagent_thinking": bool(body.enable_subagent_thinking),
                         },
                     }
                 },

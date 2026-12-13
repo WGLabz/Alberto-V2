@@ -15,6 +15,7 @@ class ChatRequest(BaseModel):
     session_id: str | None = None
     attachment_ids: list[str] = Field(default_factory=list)
     enable_thinking: bool = True
+    enable_subagent_thinking: bool = False
 
 
 class LLMEndpointCreate(BaseModel):

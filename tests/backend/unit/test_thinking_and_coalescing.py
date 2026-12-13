@@ -154,3 +154,149 @@ def test_merge_delegation_results_resets_each_turn_and_appends_within_turn() -> 
     assert _merge_delegation_results([r1], [r2]) == [r1, r2]
     # Empty list resets cleanly at start of a new turn (prevents Turn 1 leaking into Turn 2)
     assert _merge_delegation_results([r1, r2], []) == []
+
+
+def test_subagent_thinking_defaults_false_and_scopes_cleanly() -> None:
+    from alberto.models.api.v1 import ChatRequest
+    from alberto.worker.model_factory import (
+        is_subagent_thinking_enabled,
+        subagent_thinking_context,
+    )
+
+    req = ChatRequest(message="Check calendar")
+    assert req.enable_thinking is True
+    assert req.enable_subagent_thinking is False
+    assert is_subagent_thinking_enabled() is False
+
+    with subagent_thinking_context(True):
+        assert is_subagent_thinking_enabled() is True
+    assert is_subagent_thinking_enabled() is False
+
+
+def test_compact_mcp_json_schema_drops_deprecated_and_trims_verbose_descriptions() -> None:
+    from alberto.worker.mcp_manager import _compact_json_schema
+
+    raw = {
+        "type": "object",
+        "required": ["startTime"],
+        "properties": {
+            "startTime": {
+                "type": "string",
+                "description": "Required. ISO-8601 start timestamp for the query range. "
+                + ("Extra verbose prose. " * 20),
+            },
+            "eventTypeFilter": {
+                "type": "array",
+                "description": "Optional. Deprecated: use `eventType` instead.",
+            },
+            "calendarId": {
+                "type": ["string", "null"],
+                "description": "Optional. ID of the calendar containing events. Defaults to primary.",
+            },
+        },
+    }
+    compact = _compact_json_schema(raw)
+    assert compact["required"] == ["startTime"]
+    assert "eventTypeFilter" not in compact["properties"]
+    assert compact["properties"]["calendarId"]["type"] == "string"
+    assert not compact["properties"]["calendarId"]["description"].startswith("Optional.")
+    assert len(compact["properties"]["startTime"]["description"]) <= 220
+    assert "ISO-8601" in compact["properties"]["startTime"]["description"]
+    assert "anyOf" not in str(compact)
+
+
+def test_build_langchain_tools_switches_to_deferred_on_schema_byte_budget() -> None:
+    from alberto.models.domain.mcp import DiscoveredMCPTool
+    from alberto.worker.mcp_manager import MCPClientManager
+
+    mgr = MCPClientManager(servers=[])
+    # Only 4 tools (< 16 count threshold), but huge total schema payload (> byte budget)
+    big_props = {
+        f"field_{i}": {"type": "string", "description": f"Field {i} value in ISO format."}
+        for i in range(40)
+    }
+    for idx in range(4):
+        name = f"heavy_tool_{idx}"
+        mgr._discovered[name] = DiscoveredMCPTool(
+            server_id="srv",
+            tool_name=name,
+            description="Heavy tool",
+            input_schema={"type": "object", "properties": big_props},
+        )
+    tools = mgr.build_langchain_tools(deferred_threshold=16, deferred_schema_bytes=2_000)
+    assert [t.name for t in tools] == ["search_tools", "invoke_tool"]
+
+
+def test_worker_reads_enable_thinking_from_protobuf_struct_without_user_id() -> None:
+    import asyncio
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    from google.protobuf.struct_pb2 import Struct
+
+    from alberto.models.domain.llm import LLMEndpointConfig, ModelRuntimeSpec
+    from alberto.models.domain.worker import WorkerBootBundle
+    from alberto.worker.server import ButlerAgentExecutor
+    from alberto.worker.sessions import SessionStore
+    from alberto.worker.usage import UsageLedger
+
+    observed: dict[str, bool] = {}
+
+    class _FakeGraph:
+        checkpointer = None
+
+        async def ainvoke(self, _inp, config=None):  # type: ignore[no-untyped-def]
+            from alberto.worker.model_factory import (
+                is_subagent_thinking_enabled,
+                is_thinking_enabled,
+            )
+
+            observed["thinking"] = is_thinking_enabled()
+            observed["subagent_thinking"] = is_subagent_thinking_enabled()
+            return {"messages": [SimpleNamespace(content="ok")]}
+
+    class _FakeQueue:
+        async def enqueue_event(self, _ev):  # type: ignore[no-untyped-def]
+            return None
+
+    async def _run() -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "sessions.db"
+            sessions = SessionStore(db)
+            await sessions.initialize()
+            ledger = UsageLedger(db)
+            bundle = WorkerBootBundle(
+                agent_id="cal-bot",
+                agent_name="Calendar Bot",
+                runtime_type="langgraph_agent",
+                model_spec=ModelRuntimeSpec(
+                    primary=LLMEndpointConfig(
+                        endpoint_id="omlx",
+                        provider_type="openai_compatible",
+                        model_name="Qwen3-8B-4bit",
+                        base_url="http://127.0.0.1:8001/v1",
+                    )
+                ),
+                checkpoints_db_path=Path(td) / "checkpoints.db",
+                sessions_db_path=db,
+            )
+            exec_ = ButlerAgentExecutor(
+                bundle=bundle,
+                get_graph=lambda: asyncio.sleep(0, result=_FakeGraph()),
+                sessions=sessions,
+                usage_ledger=ledger,
+            )
+            meta = Struct()
+            meta.update({"enable_thinking": False})
+            ctx = SimpleNamespace(
+                task_id="t1",
+                context_id="c1",
+                message=SimpleNamespace(metadata=meta),
+                get_user_input=lambda: "list events",
+            )
+            await exec_.execute(ctx, _FakeQueue())  # type: ignore[arg-type]
+
+    asyncio.run(_run())
+    assert observed == {"thinking": False, "subagent_thinking": False}

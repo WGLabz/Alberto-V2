@@ -306,6 +306,7 @@ def create_hub_app(
                         caller_role="master",
                         hop_count=0,
                         context_id=f"obs_{sess_id}",
+                        enable_thinking=False,
                     )
                 except httpx.ConnectError:
                     # Stale/crashed worker socket: mark offline so event_bus retry re-wakes cleanly

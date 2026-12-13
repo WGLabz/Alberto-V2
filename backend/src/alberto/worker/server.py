@@ -53,7 +53,8 @@ from alberto.worker.mcp_manager import MCPClientManager
 from alberto.worker.model_factory import (
     ModelFactory,
     enable_thinking_context,
-    is_thinking_enabled,
+    is_subagent_thinking_enabled,
+    subagent_thinking_context,
 )
 from alberto.worker.sessions import SessionStore
 from alberto.worker.usage import AsyncUsageCallback, UsageLedger
@@ -312,13 +313,21 @@ class ButlerAgentExecutor(AgentExecutor):
         raw_meta = getattr(context.message, "metadata", None)
         caller_user_id = "usr_primary"
         turn_enable_thinking = True
-        if isinstance(raw_meta, dict):
-            caller_user_id = str(raw_meta.get("user_id") or "usr_primary")
-            turn_enable_thinking = bool(raw_meta.get("enable_thinking", True))
-        elif raw_meta is not None and "user_id" in raw_meta:
-            caller_user_id = str(raw_meta["user_id"] or "usr_primary")
-            if "enable_thinking" in raw_meta:
-                turn_enable_thinking = bool(raw_meta["enable_thinking"])
+        turn_enable_subagent_thinking = False
+        if raw_meta is not None:
+            if isinstance(raw_meta, dict):
+                caller_user_id = str(raw_meta.get("user_id") or "usr_primary")
+                if "enable_thinking" in raw_meta:
+                    turn_enable_thinking = bool(raw_meta["enable_thinking"])
+                if "enable_subagent_thinking" in raw_meta:
+                    turn_enable_subagent_thinking = bool(raw_meta["enable_subagent_thinking"])
+            else:
+                if "user_id" in raw_meta:
+                    caller_user_id = str(raw_meta["user_id"] or "usr_primary")
+                if "enable_thinking" in raw_meta:
+                    turn_enable_thinking = bool(raw_meta["enable_thinking"])
+                if "enable_subagent_thinking" in raw_meta:
+                    turn_enable_subagent_thinking = bool(raw_meta["enable_subagent_thinking"])
         await self._sessions.ensure_session(
             context_id, title=display_user_text[:60], user_id=caller_user_id
         )
@@ -359,6 +368,7 @@ class ButlerAgentExecutor(AgentExecutor):
         async def _run_graph() -> Any:
             with (
                 enable_thinking_context(turn_enable_thinking),
+                subagent_thinking_context(turn_enable_subagent_thinking),
                 session_compaction_summary_context(active_summary),
             ):
                 return await _run_graph_inner()
@@ -647,7 +657,7 @@ def create_worker_app(
                                         "arguments": {
                                             "agent_id": target_agent_id,
                                             "instruction": instruction,
-                                            "enable_thinking": is_thinking_enabled(),
+                                            "enable_thinking": is_subagent_thinking_enabled(),
                                         },
                                     },
                                     headers=hub_headers,

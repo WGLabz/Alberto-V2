@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import Sequence
 from contextlib import AsyncExitStack
 from typing import Any
@@ -36,6 +37,87 @@ _JSON_TYPE_MAP: dict[str, type[Any]] = {
 
 class ToolPermissionDeniedError(PermissionError):
     """Raised when a caller attempts to invoke a tool not permitted by agent_tool_permissions."""
+
+
+_PREFIX_NOISE_RE = re.compile(r"^(?:Optional|Required)\.\s*", re.IGNORECASE)
+_DEPRECATED_RE = re.compile(r"^(?:Optional\.\s*)?Deprecated\b", re.IGNORECASE)
+_WHITESPACE_RE = re.compile(r"\s+")
+
+
+def _compact_description(desc: str | None, *, max_len: int = 220) -> str:
+    """Trim overly verbose MCP descriptions while keeping format rules and inline enum values."""
+    s = _WHITESPACE_RE.sub(" ", (desc or "").strip())
+    s = _PREFIX_NOISE_RE.sub("", s)
+    if len(s) <= max_len:
+        return s
+    cut = s.rfind(". ", 0, max_len)
+    if cut >= max_len // 2:
+        return s[: cut + 1]
+    space = s.rfind(" ", 0, max_len - 1)
+    if space >= max_len // 2:
+        return s[:space].rstrip(",;:") + "…"
+    return s[: max_len - 1].rstrip() + "…"
+
+
+def _resolve_json_type_name(prop_def: dict[str, Any]) -> str:
+    raw_type = prop_def.get("type")
+    if isinstance(raw_type, str) and raw_type in _JSON_TYPE_MAP:
+        return raw_type
+    if isinstance(raw_type, list):
+        for item in raw_type:
+            if isinstance(item, str) and item != "null" and item in _JSON_TYPE_MAP:
+                return item
+    any_of = prop_def.get("anyOf")
+    if isinstance(any_of, list):
+        for branch in any_of:
+            if isinstance(branch, dict):
+                t = branch.get("type")
+                if isinstance(t, str) and t != "null" and t in _JSON_TYPE_MAP:
+                    return t
+    return "string"
+
+
+def _compact_json_schema(schema: dict[str, Any], *, max_desc_len: int = 220) -> dict[str, Any]:
+    """Build a compact JSON Schema dict without Pydantic anyOf/null/title bloat or deprecated fields."""
+    props = schema.get("properties")
+    if not isinstance(props, dict):
+        return {"type": "object", "properties": {}}
+
+    required = [r for r in (schema.get("required") or []) if r in props]
+    required_set = set(required)
+    out_props: dict[str, Any] = {}
+    for prop_name, prop_def in props.items():
+        if not isinstance(prop_def, dict):
+            out_props[prop_name] = {"type": "string"}
+            continue
+        raw_desc = str(prop_def.get("description") or "")
+        if prop_name not in required_set and _DEPRECATED_RE.match(raw_desc):
+            continue
+        entry: dict[str, Any] = {"type": _resolve_json_type_name(prop_def)}
+        enum_vals = prop_def.get("enum")
+        if isinstance(enum_vals, list) and 0 < len(enum_vals) <= 12:
+            entry["enum"] = enum_vals
+        if entry["type"] == "array" and isinstance(prop_def.get("items"), dict):
+            items_def = prop_def["items"]
+            item_type = items_def.get("type")
+            item_entry: dict[str, Any] = (
+                {"type": item_type}
+                if isinstance(item_type, str) and item_type in _JSON_TYPE_MAP
+                else {"type": "object"}
+            )
+            item_enum = items_def.get("enum")
+            if isinstance(item_enum, list) and 0 < len(item_enum) <= 12:
+                item_entry["enum"] = item_enum
+            entry["items"] = item_entry
+        cd = _compact_description(raw_desc, max_len=max_desc_len)
+        if cd:
+            entry["description"] = cd
+        out_props[prop_name] = entry
+
+    result: dict[str, Any] = {"type": "object", "properties": out_props}
+    if required:
+        result["required"] = required
+    return result
 
 
 def _json_schema_to_pydantic(tool_name: str, schema: dict[str, Any]) -> type[BaseModel]:
@@ -248,12 +330,17 @@ class MCPClientManager:
             )
         return _format_mcp_result(result)
 
-    def build_langchain_tools(self, *, deferred_threshold: int = 16) -> list[BaseTool]:
+    def build_langchain_tools(
+        self,
+        *,
+        deferred_threshold: int = 16,
+        deferred_schema_bytes: int = 16_000,
+    ) -> list[BaseTool]:
         """Return allowlist-filtered, alphabetically sorted LangChain tools with HITL guards.
 
-        When an MCP server exposes more than `deferred_threshold` enabled tools (e.g. Gmail MCP),
-        exposes two compact meta-tools (`search_tools` + `invoke_tool`) backed by the local
-        discovered registry to avoid dumping ~15-20K schema tokens into every LLM turn.
+        Compacts JSON Schemas losslessly (no Pydantic anyOf/null/title bloat) and automatically
+        switches to two compact meta-tools (`search_tools` + `invoke_tool`) whenever an MCP server
+        exceeds `deferred_threshold` tools OR `deferred_schema_bytes` of compacted schema payload.
         """
         allowed: list[tuple[DiscoveredMCPTool, bool]] = []
         for tool_name, meta in self._discovered.items():
@@ -270,9 +357,19 @@ class MCPClientManager:
         if len(allowed) > deferred_threshold:
             return self._build_deferred_tools(allowed)
 
+        compacted: list[tuple[DiscoveredMCPTool, bool, dict[str, Any]]] = [
+            (meta, req_apr, _compact_json_schema(meta.input_schema))
+            for meta, req_apr in allowed
+        ]
+        total_schema_bytes = sum(
+            len(json.dumps(schema, separators=(",", ":"), ensure_ascii=False))
+            for _, _, schema in compacted
+        )
+        if total_schema_bytes > deferred_schema_bytes and len(compacted) > 2:
+            return self._build_deferred_tools(allowed)
+
         tools: list[BaseTool] = []
-        for meta, requires_approval in allowed:
-            args_schema = _json_schema_to_pydantic(meta.tool_name, meta.input_schema)
+        for meta, requires_approval, args_schema in compacted:
             wrapped = self._make_guarded_tool(
                 meta=meta,
                 args_schema=args_schema,
@@ -310,9 +407,9 @@ class MCPClientManager:
                     matches.append(
                         {
                             "tool_name": meta.tool_name,
-                            "description": (meta.description or "")[:240],
+                            "description": _compact_description(meta.description, max_len=160),
                             "requires_approval": req_apr,
-                            "input_schema": meta.input_schema,
+                            "input_schema": _compact_json_schema(meta.input_schema),
                         }
                     )
                 if len(matches) >= 5:
@@ -391,7 +488,7 @@ class MCPClientManager:
         self,
         *,
         meta: DiscoveredMCPTool,
-        args_schema: type[BaseModel],
+        args_schema: type[BaseModel] | dict[str, Any],
         requires_approval: bool,
     ) -> BaseTool:
         tool_name = meta.tool_name
@@ -430,6 +527,6 @@ class MCPClientManager:
         return StructuredTool.from_function(
             coroutine=_guarded_exec,
             name=tool_name,
-            description=meta.description or tool_name,
+            description=_compact_description(meta.description, max_len=160) or tool_name,
             args_schema=args_schema,
         )
