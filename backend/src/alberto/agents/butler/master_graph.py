@@ -22,12 +22,15 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Send
 from pydantic import BaseModel, Field, ValidationError
 
+from alberto.core.logging import get_logger
 from alberto.models.domain.worker import CandidateAgentMeta
 from alberto.models.llm.routing import DelegationSubtask, RoutingPlan
 from alberto.core.compaction_ctx import (
     DEFAULT_KEEP_RECENT,
     get_session_compaction_summary,
 )
+
+logger = get_logger(__name__)
 
 DiscoverAgentsFn = Callable[[], Awaitable[list[CandidateAgentMeta]]]
 AskBotFn = Callable[[str, str], Awaitable[str]]
@@ -78,7 +81,30 @@ _DELEGATE_TOOL_SCHEMA: dict[str, Any] = {
             "Delegate one or more concrete subtasks to online or sleeping specialist bots "
             "present in the available specialists roster."
         ),
-        "parameters": _DelegateToSpecialistsArgs.model_json_schema(),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "subtasks": {
+                    "type": "array",
+                    "description": "Specialist subtasks to run.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "agent_id": {
+                                "type": "string",
+                                "description": "Exact agent_id from the roster.",
+                            },
+                            "instruction": {
+                                "type": "string",
+                                "description": "Self-contained instruction for the specialist.",
+                            },
+                        },
+                        "required": ["agent_id", "instruction"],
+                    },
+                }
+            },
+            "required": ["subtasks"],
+        },
     },
 }
 
@@ -165,28 +191,56 @@ def _coalesce_subtasks(subtasks: list[DelegationSubtask]) -> list[DelegationSubt
     return merged
 
 
+def _parse_subtasks_from_args(raw_args: Any) -> list[DelegationSubtask]:
+    """Tolerantly extract DelegationSubtasks from local-model tool-call args."""
+    if isinstance(raw_args, str):
+        try:
+            raw_args = json.loads(raw_args)
+        except json.JSONDecodeError:
+            return []
+    if not isinstance(raw_args, dict):
+        return []
+
+    raw_items: Any = raw_args.get("subtasks")
+    if isinstance(raw_items, str):
+        try:
+            raw_items = json.loads(raw_items)
+        except json.JSONDecodeError:
+            raw_items = None
+    if isinstance(raw_items, dict):
+        raw_items = [raw_items]
+    elif raw_items is None and ("agent_id" in raw_args or "instruction" in raw_args):
+        raw_items = [raw_args]
+    if not isinstance(raw_items, list):
+        return []
+
+    parsed: list[DelegationSubtask] = []
+    for item in raw_items:
+        if isinstance(item, str):
+            try:
+                item = json.loads(item)
+            except json.JSONDecodeError:
+                continue
+        if isinstance(item, dict) and "agent_id" not in item and "agent" in item:
+            item = {**item, "agent_id": item["agent"]}
+        try:
+            parsed.append(DelegationSubtask.model_validate(item))
+        except ValidationError:  # noqa: S112
+            continue
+    return parsed
+
+
 def _extract_delegation_subtasks(msg: BaseMessage) -> list[DelegationSubtask]:
-    tool_calls = getattr(msg, "tool_calls", None) or []
+    tool_calls = list(getattr(msg, "tool_calls", None) or [])
+    invalid_calls = list(getattr(msg, "invalid_tool_calls", None) or [])
     subtasks: list[DelegationSubtask] = []
-    for tc in tool_calls:
+    for tc in (*tool_calls, *invalid_calls):
         if not isinstance(tc, dict):
             continue
         name = str(tc.get("name") or "")
         if name != "delegate_to_specialists":
             continue
-        raw_args = tc.get("args") or {}
-        if isinstance(raw_args, str):
-            try:
-                raw_args = json.loads(raw_args)
-            except json.JSONDecodeError:
-                continue
-        if not isinstance(raw_args, dict):
-            continue
-        for item in raw_args.get("subtasks") or []:
-            try:
-                subtasks.append(DelegationSubtask.model_validate(item))
-            except ValidationError:  # noqa: S112
-                continue
+        subtasks.extend(_parse_subtasks_from_args(tc.get("args")))
     return _coalesce_subtasks(subtasks)
 
 
@@ -328,7 +382,15 @@ def build_master_graph(
             )
             return {"routing_plan": plan.model_dump()}
 
-        reply_text = _ai_text(ai_msg) or "I can help with that."
+        raw_reply = _ai_text(ai_msg)
+        if not raw_reply:
+            logger.warning(
+                "master_empty_reply_fallback",
+                tool_calls=getattr(ai_msg, "tool_calls", None),
+                invalid_tool_calls=getattr(ai_msg, "invalid_tool_calls", None),
+                additional_keys=list((getattr(ai_msg, "additional_kwargs", None) or {}).keys()),
+            )
+        reply_text = raw_reply or "I can help with that."
         plan = RoutingPlan(
             action="direct_reply",
             direct_response=reply_text,

@@ -300,3 +300,95 @@ def test_worker_reads_enable_thinking_from_protobuf_struct_without_user_id() -> 
 
     asyncio.run(_run())
     assert observed == {"thinking": False, "subagent_thinking": False}
+
+
+def test_duplicate_active_tool_call_guard_breaks_identical_loops_only() -> None:
+    from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+
+    from alberto.worker.adapters import detect_duplicate_active_tool_call
+
+    # Different args in the same turn are allowed (e.g., today then tomorrow)
+    distinct = [
+        HumanMessage(content="Check today and tomorrow"),
+        AIMessage(
+            content="",
+            tool_calls=[{"id": "c1", "name": "list_events", "args": {"startTime": "2026-12-13"}}],
+        ),
+        ToolMessage(content="{}", tool_call_id="c1", name="list_events"),
+        AIMessage(
+            content="",
+            tool_calls=[{"id": "c2", "name": "list_events", "args": {"startTime": "2026-12-14"}}],
+        ),
+        ToolMessage(content="{}", tool_call_id="c2", name="list_events"),
+    ]
+    assert detect_duplicate_active_tool_call(distinct) is None
+
+    # Identical (tool_name, args) repeated in the active turn triggers the loop guard
+    repeated = [
+        HumanMessage(content="Check today"),
+        AIMessage(
+            content="",
+            tool_calls=[{"id": "c1", "name": "list_events", "args": {"calendarId": "primary", "startTime": "2026-12-13"}}],
+        ),
+        ToolMessage(content='{"summary":"user@gmail.com"}', tool_call_id="c1", name="list_events"),
+        AIMessage(
+            content="",
+            tool_calls=[{"id": "c2", "name": "list_events", "args": {"startTime": "2026-12-13", "calendarId": "primary"}}],
+        ),
+        ToolMessage(content='{"summary":"user@gmail.com"}', tool_call_id="c2", name="list_events"),
+    ]
+    assert detect_duplicate_active_tool_call(repeated) == "list_events"
+
+    # Prior-turn calls do not trigger on a fresh user turn
+    fresh_turn = [
+        *repeated,
+        AIMessage(content="No events today."),
+        HumanMessage(content="Check today again"),
+        AIMessage(
+            content="",
+            tool_calls=[{"id": "c3", "name": "list_events", "args": {"calendarId": "primary", "startTime": "2026-12-13"}}],
+        ),
+        ToolMessage(content='{"summary":"user@gmail.com"}', tool_call_id="c3", name="list_events"),
+    ]
+    assert detect_duplicate_active_tool_call(fresh_turn) is None
+
+
+def test_extract_delegation_subtasks_handles_stringified_and_flat_local_model_args() -> None:
+    from langchain_core.messages import AIMessage
+
+    from alberto.agents.butler.master_graph import (
+        _DELEGATE_TOOL_SCHEMA,
+        _extract_delegation_subtasks,
+    )
+
+    # Inline JSON schema must not use $defs / $ref (breaks some local templates like Gemma 4)
+    assert "$defs" not in str(_DELEGATE_TOOL_SCHEMA)
+    assert "$ref" not in str(_DELEGATE_TOOL_SCHEMA)
+
+    # Stringified subtasks JSON
+    m1 = AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "id": "c1",
+                "name": "delegate_to_specialists",
+                "args": {"subtasks": '[{"agent_id": "calendar", "instruction": "Check today"}]'},
+            }
+        ],
+    )
+    out1 = _extract_delegation_subtasks(m1)
+    assert len(out1) == 1 and out1[0].agent_id == "calendar"
+
+    # Flat args without subtasks wrapper
+    m2 = AIMessage(
+        content="",
+        tool_calls=[
+            {
+                "id": "c2",
+                "name": "delegate_to_specialists",
+                "args": {"agent_id": "calendar", "instruction": "Check tomorrow"},
+            }
+        ],
+    )
+    out2 = _extract_delegation_subtasks(m2)
+    assert len(out2) == 1 and out2[0].instruction == "Check tomorrow"

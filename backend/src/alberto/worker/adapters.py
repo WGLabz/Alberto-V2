@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Sequence
+import json
 from typing import Any, cast
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ModelResponse
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import BaseTool
 from langgraph.graph.state import CompiledStateGraph
 
@@ -94,23 +95,70 @@ def trim_messages_with_summary(
     return prior[start:] + active_turn
 
 
+def detect_duplicate_active_tool_call(messages: Sequence[BaseMessage]) -> str | None:
+    """Return the tool name if the active turn already repeated an identical (tool, args) call."""
+    last_human_idx = -1
+    for idx, msg in enumerate(messages):
+        if isinstance(msg, HumanMessage):
+            last_human_idx = idx
+    active = messages[last_human_idx + 1 :] if last_human_idx >= 0 else messages
+    seen: set[tuple[str, str]] = set()
+    for msg in active:
+        if not isinstance(msg, AIMessage):
+            continue
+        for tc in getattr(msg, "tool_calls", None) or []:
+            if not isinstance(tc, dict):
+                continue
+            name = str(tc.get("name") or "").strip()
+            if not name:
+                continue
+            args = tc.get("args") or {}
+            canon_args = json.dumps(args, sort_keys=True, separators=(",", ":"), default=str)
+            key = (name, canon_args)
+            if key in seen:
+                return name
+            seen.add(key)
+    return None
+
+
+def _append_system_block(existing: SystemMessage | None, block: str) -> SystemMessage:
+    if existing is not None:
+        raw_sys = existing.content
+        base_text = raw_sys if isinstance(raw_sys, str) else str(raw_sys)
+        return SystemMessage(
+            content=f"{base_text}\n\n{block}" if base_text.strip() else block
+        )
+    return SystemMessage(content=block)
+
+
 def _apply_compaction_to_request(request: ModelRequest[Any]) -> ModelRequest[Any]:
     compacted = compact_prior_tool_messages(request.messages)
     summary = get_session_compaction_summary()
-    if not summary:
-        return request.override(messages=cast(Any, compacted))
-    trimmed = trim_messages_with_summary(compacted, summary=summary)
-    existing_sys = request.system_message
-    summary_block = f"[Conversation Summary]\n{summary}"
-    if existing_sys is not None:
-        raw_sys = existing_sys.content
-        base_text = raw_sys if isinstance(raw_sys, str) else str(raw_sys)
-        new_sys = SystemMessage(
-            content=f"{base_text}\n\n{summary_block}" if base_text.strip() else summary_block
+    sys_msg = request.system_message
+    final_msgs = compacted
+
+    if summary:
+        final_msgs = trim_messages_with_summary(compacted, summary=summary)
+        sys_msg = _append_system_block(sys_msg, f"[Conversation Summary]\n{summary}")
+
+    repeated_tool = detect_duplicate_active_tool_call(final_msgs)
+    if repeated_tool is not None:
+        loop_note = (
+            "[Loop Guard]\n"
+            f"You already called `{repeated_tool}` with identical arguments and received its full "
+            "result above. Do not retry the tool; answer the user directly from the result "
+            "(if no items/events/records are listed, report that none were found)."
         )
-    else:
-        new_sys = SystemMessage(content=summary_block)
-    return request.override(messages=cast(Any, trimmed), system_message=new_sys)
+        sys_msg = _append_system_block(sys_msg, loop_note)
+        return request.override(
+            messages=cast(Any, final_msgs),
+            system_message=sys_msg,
+            tools=[],
+        )
+
+    if sys_msg is not request.system_message:
+        return request.override(messages=cast(Any, final_msgs), system_message=sys_msg)
+    return request.override(messages=cast(Any, final_msgs))
 
 
 class _PriorToolCompactionMiddleware(AgentMiddleware[Any, Any]):
