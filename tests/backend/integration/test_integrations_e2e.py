@@ -248,6 +248,12 @@ async def test_e2e_openmeteo_provisioning_template_update_and_multi_preset_isola
                 "trusted_local",
             ),
             (
+                "wealthfam",
+                "Family WealthFam",
+                {"WEALTHFAM_MCP_TOKEN": "wfam_mcp_secret_isolation_test"},
+                "trusted_local",
+            ),
+            (
                 "caldav_imap",
                 "Fastmail",
                 {"PASSWORD": "imap_app_password_secret"},
@@ -335,8 +341,30 @@ async def test_deferred_tool_search_and_result_truncation_cap() -> None:
     unknown_raw = await invoke_tool.ainvoke({"tool_name": "nonexistent_tool", "arguments": {}})
     assert "Unknown or disallowed tool" in unknown_raw
 
+    # Verify pretty-printed JSON is compacted before applying the 12,000-char cap
+    pretty_json = json.dumps({"items": [{"k": i, "v": "val"} for i in range(120)]}, indent=4)
+    assert len(pretty_json) > 5000
+    compacted = _format_mcp_result(
+        SimpleNamespace(content=[SimpleNamespace(text=pretty_json)]),
+        max_chars=12_000,
+    )
+    assert len(compacted) < len(pretty_json)
+    assert json.loads(compacted)["items"][-1]["k"] == 119
+
     # Verify 12,000-char MCP output truncation cap
     huge = SimpleNamespace(content=[SimpleNamespace(text="x" * 15_000)])
     formatted = _format_mcp_result(huge, max_chars=12_000)
     assert len(formatted) < 12_200
     assert "truncated" in formatted.lower()
+
+    # Verify downstream MCP errors return structured JSON to the LLM instead of crashing the turn
+    class _BrokenSession:
+        async def call_tool(self, _name: str, arguments: dict[str, object]) -> object:
+            del arguments
+            raise RuntimeError("Server returned an error response")
+
+    mgr._sessions["big_mcp"] = _BrokenSession()  # type: ignore[assignment]
+    err_json = await mgr.call_tool("tool_00", {})
+    err_payload = json.loads(err_json)
+    assert err_payload["tool_name"] == "tool_00"
+    assert "Server returned an error response" in err_payload["error"]
