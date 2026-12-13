@@ -224,7 +224,87 @@ async function runInSandbox() {
   }
 }
 
-onMounted(() => void loadHelpers());
+interface McpToolItem {
+  agent_id: string;
+  agent_name: string;
+  integration_label: string;
+  provider_id: string;
+  tool_id: number;
+  tool_name: string;
+  description: string;
+  permission_class: string;
+  enabled: boolean;
+  requires_approval: boolean;
+  quarantined: boolean;
+}
+
+const shedSection = ref<'helpers' | 'mcp'>('helpers');
+const mcpTools = ref<McpToolItem[]>([]);
+const mcpSearch = ref('');
+const mcpIntegrationFilter = ref('all');
+
+const mcpIntegrations = computed(() => {
+  const seen = new Set<string>();
+  for (const t of mcpTools.value) seen.add(t.integration_label);
+  return ['all', ...Array.from(seen).sort()];
+});
+
+const filteredMcpTools = computed(() => {
+  const q = mcpSearch.value.trim().toLowerCase();
+  return mcpTools.value.filter((t) => {
+    if (mcpIntegrationFilter.value !== 'all' && t.integration_label !== mcpIntegrationFilter.value) {
+      return false;
+    }
+    if (!q) return true;
+    return (
+      t.tool_name.toLowerCase().includes(q) ||
+      t.integration_label.toLowerCase().includes(q) ||
+      t.description.toLowerCase().includes(q)
+    );
+  });
+});
+
+function permTone(cls: string): 'online' | 'approval' | 'danger' | 'neutral' {
+  if (cls === 'destructive') return 'danger';
+  if (cls === 'write') return 'approval';
+  if (cls === 'read') return 'online';
+  return 'neutral';
+}
+
+async function loadMcpTools() {
+  try {
+    const res = await request<{ items: McpToolItem[] }>('/api/v1/tools/mcp');
+    mcpTools.value = res.items ?? [];
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  }
+}
+
+async function toggleMcpTool(
+  tool: McpToolItem,
+  field: 'enabled' | 'requires_approval',
+  value: boolean,
+) {
+  try {
+    const updated = await request<{ enabled: boolean; requires_approval: boolean }>(
+      `/api/v1/tools/mcp/${encodeURIComponent(tool.agent_id)}/${encodeURIComponent(tool.tool_name)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ [field]: value }),
+      },
+    );
+    tool.enabled = updated.enabled;
+    tool.requires_approval = updated.requires_approval;
+    ui.showToast(`Updated ${tool.tool_name}`, 'success');
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  }
+}
+
+onMounted(() => {
+  void loadHelpers();
+  void loadMcpTools();
+});
 </script>
 
 <template>
@@ -241,13 +321,94 @@ onMounted(() => void loadHelpers());
           Deterministic JavaScript helpers executed in a zero-permission Deno sandbox.
         </p>
       </div>
-      <BaseButton variant="primary" size="sm" @click="createOpen = true">
-        <Plus :size="14" />
-        New Helper
-      </BaseButton>
+      <div class="row">
+        <div class="segmented" role="tablist">
+          <button
+            type="button"
+            class="segmented-btn"
+            :class="{ active: shedSection === 'helpers' }"
+            @click="shedSection = 'helpers'"
+          >
+            JS Helpers ({{ helpers.length }})
+          </button>
+          <button
+            type="button"
+            class="segmented-btn"
+            :class="{ active: shedSection === 'mcp' }"
+            @click="shedSection = 'mcp'"
+          >
+            MCP Tools ({{ mcpTools.length }})
+          </button>
+        </div>
+        <BaseButton v-if="shedSection === 'helpers'" variant="primary" size="sm" @click="createOpen = true">
+          <Plus :size="14" />
+          New Helper
+        </BaseButton>
+      </div>
     </div>
 
-    <div class="studio-grid">
+    <!-- MCP / Integration Tools Registry -->
+    <div v-if="shedSection === 'mcp'" class="stack">
+      <div class="row-between" style="gap: 12px; flex-wrap: wrap;">
+        <div class="row" style="gap: 8px; flex: 1; min-width: 240px;">
+          <BaseInput v-model="mcpSearch" placeholder="Search MCP tools..." style="max-width: 280px;" />
+          <select v-model="mcpIntegrationFilter">
+            <option v-for="lbl in mcpIntegrations" :key="lbl" :value="lbl">
+              {{ lbl === 'all' ? 'All Integrations' : lbl }}
+            </option>
+          </select>
+        </div>
+        <span class="muted mono" style="font-size: 12px;">
+          Showing {{ filteredMcpTools.length }} of {{ mcpTools.length }} discovered tools
+        </span>
+      </div>
+
+      <BaseCard v-if="filteredMcpTools.length === 0" padding="lg">
+        <div class="empty-state">
+          <Wrench :size="24" class="muted" />
+          <p class="empty-state-title">No MCP tools discovered yet</p>
+          <p class="muted">Connect an integration in Marketplace to populate its MCP tools here.</p>
+        </div>
+      </BaseCard>
+
+      <BaseCard v-else padding="sm">
+        <div class="mcp-tool-list">
+          <div v-for="t in filteredMcpTools" :key="`${t.agent_id}:${t.tool_name}`" class="mcp-tool-row">
+            <div class="mcp-tool-info">
+              <div class="row" style="gap: 8px; flex-wrap: wrap;">
+                <code class="mono" style="font-weight: 600; font-size: 13px;">{{ t.tool_name }}</code>
+                <BaseBadge :tone="permTone(t.permission_class)">{{ t.permission_class }}</BaseBadge>
+                <BaseBadge tone="neutral">{{ t.integration_label }}</BaseBadge>
+                <BaseBadge v-if="t.quarantined" tone="danger">Quarantined</BaseBadge>
+              </div>
+              <p v-if="t.description" class="muted mcp-tool-desc">
+                {{ t.description.split('\n')[0] }}
+              </p>
+            </div>
+            <div class="row" style="gap: 14px; flex-shrink: 0;">
+              <label class="row" style="gap: 6px; font-size: 12px; cursor: pointer;">
+                <input
+                  type="checkbox"
+                  :checked="t.enabled"
+                  @change="toggleMcpTool(t, 'enabled', ($event.target as HTMLInputElement).checked)"
+                />
+                <span>Enabled</span>
+              </label>
+              <label class="row" style="gap: 6px; font-size: 12px; cursor: pointer;">
+                <input
+                  type="checkbox"
+                  :checked="t.requires_approval"
+                  @change="toggleMcpTool(t, 'requires_approval', ($event.target as HTMLInputElement).checked)"
+                />
+                <span>HITL</span>
+              </label>
+            </div>
+          </div>
+        </div>
+      </BaseCard>
+    </div>
+
+    <div v-else class="studio-grid">
       <!-- Left Rail -->
       <aside class="helper-rail stack">
         <div class="search-box">
@@ -531,5 +692,35 @@ onMounted(() => void loadHelpers());
   .studio-grid {
     grid-template-columns: 1fr;
   }
+}
+.mcp-tool-list {
+  display: flex;
+  flex-direction: column;
+}
+.mcp-tool-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  transition: background var(--transition-fast);
+}
+.mcp-tool-row:last-child {
+  border-bottom: none;
+}
+.mcp-tool-row:hover {
+  background: var(--bg-hover);
+}
+.mcp-tool-info {
+  min-width: 0;
+  flex: 1;
+}
+.mcp-tool-desc {
+  font-size: 12px;
+  margin-top: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>
