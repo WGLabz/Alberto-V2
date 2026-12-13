@@ -35,6 +35,12 @@ import type {
 } from './types';
 import { resolveCityClock } from './engine/CityClock';
 import type { MinimapState, VillageEngine } from './engine/VillageEngine';
+import {
+  getHydroDamSpec,
+  getRiverBridgeCrossings,
+  getRiverProfileSamples,
+  getTributarySamples,
+} from './world/RiverAndTerrain';
 
 const VISIBILITY_STORAGE_KEY = 'alberto_village_3d_visible_v1';
 const DRAMATIC_SEASONS_KEY = 'alberto_village_dramatic_seasons_v1';
@@ -143,8 +149,8 @@ function onDocumentClick(ev: MouseEvent) {
 
 const MINIMAP_MIN_X = -106;
 const MINIMAP_MAX_X = 232;
-const MINIMAP_MIN_Z = -48;
-const MINIMAP_MAX_Z = 62;
+const MINIMAP_MIN_Z = -56;
+const MINIMAP_MAX_Z = 70;
 
 function mapX(x: number): number {
   return ((x - MINIMAP_MIN_X) / (MINIMAP_MAX_X - MINIMAP_MIN_X)) * 160;
@@ -153,6 +159,40 @@ function mapX(x: number): number {
 function mapZ(z: number): number {
   return ((z - MINIMAP_MIN_Z) / (MINIMAP_MAX_Z - MINIMAP_MIN_Z)) * 100;
 }
+
+function pointsToSvgPath(pts: ReadonlyArray<[number, number]>): string {
+  if (pts.length === 0) return '';
+  return pts
+    .map(([x, z], idx) => `${idx === 0 ? 'M' : 'L'} ${mapX(x).toFixed(1)} ${mapZ(z).toFixed(1)}`)
+    .join(' ');
+}
+
+const hydroDamSpec = getHydroDamSpec();
+const minimapRiverPath = pointsToSvgPath(
+  getRiverProfileSamples(120)
+    .filter((_, idx) => idx % 2 === 0)
+    .map((s) => [s.x, s.z] as [number, number]),
+);
+const minimapTribPaths = [...getTributarySamples().entries()].map(([id, list]) => ({
+  id,
+  d: pointsToSvgPath(list.filter((_, idx) => idx % 4 === 0 || idx === list.length - 1).map((s) => [s.x, s.z] as [number, number])),
+}));
+const minimapHydroRoadPath = pointsToSvgPath([
+  [112.0, -4.2],
+  [112.4, -12.0],
+  [112.2, -20.0],
+  [109.5, -26.5],
+  [101.5, -28.8],
+  [94.8, -28.6],
+  [hydroDamSpec.x + 12.2, hydroDamSpec.z + 3.4],
+  [hydroDamSpec.x + 8.8, hydroDamSpec.z + 3.1],
+]);
+const minimapBridges = getRiverBridgeCrossings().map((b) => {
+  const half = b.spanLength * 0.5;
+  return b.axis === 'x'
+    ? { id: b.id, x1: mapX(b.x - half), y1: mapZ(b.z), x2: mapX(b.x + half), y2: mapZ(b.z) }
+    : { id: b.id, x1: mapX(b.x), y1: mapZ(b.z - half), x2: mapX(b.x), y2: mapZ(b.z + half) };
+});
 
 function onMinimapClick(ev: MouseEvent) {
   const el = ev.currentTarget as SVGSVGElement | null;
@@ -296,6 +336,7 @@ function handleHitSelect(hit: RaycastHit) {
     else if (hit.id === 'minion-tech-park') engine?.flyToWorldPoint(-54.0, 31.0);
     else if (hit.id === 'harbor-heights') engine?.flyToWorldPoint(98.0, -9.5);
     else if (hit.id === 'river-farmlands') engine?.focusFarmlands();
+    else if (hit.id === 'cyber-hydro-dam') engine?.flyToWorldPoint(hydroDamSpec.x + 4.0, hydroDamSpec.z + 2.0);
     else if (hit.id === 'tech-coffee-lab') engine?.focusTechCoffeeLab();
     else if (hit.id === 'zen-garden') engine?.focusZenGarden();
     else if (hit.id === 'rooftop-observatory') engine?.focusObservatory();
@@ -966,20 +1007,35 @@ const embedHide = embedHiddenParts().join(' ');
         aria-label="Interactive Cyber City mini-map"
         @click="onMinimapClick"
       >
-        <!-- Winding Cyber River -->
+        <!-- Feeding & Branching Tributary Streams (live spline-derived) -->
         <path
-          :d="`M ${mapX(74)} ${mapZ(-48)} Q ${mapX(82)} ${mapZ(-22)} ${mapX(78)} ${mapZ(0)} T ${mapX(78)} ${mapZ(26.5)} Q ${mapX(76)} ${mapZ(48)} ${mapX(42)} ${mapZ(53)} T ${mapX(-36)} ${mapZ(53)} L ${mapX(-86)} ${mapZ(56)}`"
+          v-for="trib in minimapTribPaths"
+          :key="trib.id"
+          :d="trib.d"
+          fill="none"
+          stroke="#38BDF8"
+          stroke-width="1.9"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          stroke-opacity="0.58"
+        />
+        <!-- Winding Cyber River (live spline-derived) -->
+        <path
+          :d="minimapRiverPath"
           fill="none"
           stroke="#38BDF8"
           stroke-width="3.6"
-          stroke-opacity="0.65"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          stroke-opacity="0.72"
         />
-        <!-- Main roads & bridges -->
+        <!-- Main roads, Hydro Dam curved access road & bridges -->
         <line :x1="mapX(-106)" :y1="mapZ(0)" :x2="mapX(232)" :y2="mapZ(0)" class="mm-road" stroke-width="2.6" />
         <line :x1="mapX(98.0)" :y1="mapZ(-5.0)" :x2="mapX(98.0)" :y2="mapZ(40.0)" class="mm-road" stroke-width="1.4" />
         <line :x1="mapX(-38)" :y1="mapZ(-8.2)" :x2="mapX(64)" :y2="mapZ(-8.2)" class="mm-road" stroke-width="1.6" />
         <line :x1="mapX(-60)" :y1="mapZ(8.6)" :x2="mapX(148)" :y2="mapZ(8.6)" class="mm-road" stroke-width="1.6" />
         <line :x1="mapX(112)" :y1="mapZ(-4.2)" :x2="mapX(158)" :y2="mapZ(-4.2)" class="mm-road" stroke-width="1.3" />
+        <path :d="minimapHydroRoadPath" fill="none" class="mm-road" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" />
         <line :x1="mapX(146)" :y1="mapZ(0)" :x2="mapX(146)" :y2="mapZ(8.6)" class="mm-road" stroke-width="1.3" />
         <line :x1="mapX(-14.2)" :y1="mapZ(-8.2)" :x2="mapX(-14.2)" :y2="mapZ(8.6)" class="mm-road" stroke-width="1.4" />
         <line :x1="mapX(13.2)" :y1="mapZ(-8.2)" :x2="mapX(13.2)" :y2="mapZ(8.6)" class="mm-road" stroke-width="1.4" />
@@ -987,6 +1043,37 @@ const embedHide = embedHiddenParts().join(' ');
         <line :x1="mapX(-20.0)" :y1="mapZ(8.6)" :x2="mapX(-20.0)" :y2="mapZ(26.0)" class="mm-road" stroke-width="1.4" />
         <line :x1="mapX(171.0)" :y1="mapZ(1.6)" :x2="mapX(171.0)" :y2="mapZ(14.0)" class="mm-road" stroke-width="1.4" />
         <line :x1="mapX(155.0)" :y1="mapZ(14.0)" :x2="mapX(187.0)" :y2="mapZ(14.0)" class="mm-road" stroke-width="1.4" />
+        <!-- 4 Arched & Cable-Stayed River Bridges -->
+        <line
+          v-for="br in minimapBridges"
+          :key="br.id"
+          :x1="br.x1"
+          :y1="br.y1"
+          :x2="br.x2"
+          :y2="br.y2"
+          stroke="#E2E8F0"
+          stroke-width="2.1"
+          stroke-linecap="round"
+        />
+        <!-- Cyber Hydroelectric Dam & Powerhouse -->
+        <rect
+          :x="mapX(hydroDamSpec.x - 5.5)"
+          :y="mapZ(hydroDamSpec.z - 2.2)"
+          :width="mapX(hydroDamSpec.x + 12.0) - mapX(hydroDamSpec.x - 5.5)"
+          :height="mapZ(hydroDamSpec.z + 4.8) - mapZ(hydroDamSpec.z - 2.2)"
+          fill="rgba(34, 211, 238, 0.32)"
+          stroke="#22D3EE"
+          stroke-width="0.75"
+          rx="1.2"
+        />
+        <!-- Harbor Heights Satellite Township -->
+        <rect :x="mapX(89.0)" :y="mapZ(-14.3)" :width="mapX(107.0) - mapX(89.0)" :height="mapZ(-4.7) - mapZ(-14.3)" fill="rgba(16, 185, 129, 0.28)" stroke="#10B981" stroke-width="0.6" rx="1.2" />
+        <!-- Riverside Farmlands (SW Wheat Fields, SE Windmill Farmstead & East Irrigated Rice Paddies) -->
+        <rect :x="mapX(-34.0)" :y="mapZ(59.2)" :width="mapX(-10.0) - mapX(-34.0)" :height="mapZ(66.2) - mapZ(59.2)" fill="rgba(132, 204, 22, 0.30)" stroke="#84CC16" stroke-width="0.6" rx="1.2" />
+        <rect :x="mapX(36.0)" :y="mapZ(56.5)" :width="mapX(60.0) - mapX(36.0)" :height="mapZ(67.5) - mapZ(56.5)" fill="rgba(132, 204, 22, 0.32)" stroke="#84CC16" stroke-width="0.65" rx="1.2" />
+        <rect :x="mapX(79.5)" :y="mapZ(42.5)" :width="mapX(91.5) - mapX(79.5)" :height="mapZ(54.5) - mapZ(42.5)" fill="rgba(74, 222, 128, 0.32)" stroke="#4ADE80" stroke-width="0.65" rx="1.2" />
+        <!-- Irrigation Waterwheel & Aqueduct indicator -->
+        <line :x1="mapX(78.6)" :y1="mapZ(43.2)" :x2="mapX(84.2)" :y2="mapZ(44.2)" stroke="#38BDF8" stroke-width="1.1" stroke-linecap="round" />
         <!-- Key districts & landmarks -->
         <rect :x="mapX(21.0)" :y="mapZ(-6.8)" :width="mapX(28.0) - mapX(21.0)" :height="mapZ(-2.0) - mapZ(-6.8)" class="mm-office" rx="1.5" />
         <rect :x="mapX(-63.0)" :y="mapZ(-13.3)" :width="mapX(-45.0) - mapX(-63.0)" :height="mapZ(-3.7) - mapZ(-13.3)" fill="rgba(245, 158, 11, 0.35)" stroke="#F59E0B" stroke-width="0.7" rx="1.5" />
@@ -1014,6 +1101,8 @@ const embedHide = embedHiddenParts().join(' ');
         <text :x="mapX(24.5)" :y="mapZ(-8.5)" font-size="5" fill="#93C5FD" text-anchor="middle" font-family="monospace">HQ</text>
         <text :x="mapX(-54.0)" :y="mapZ(-7.0)" font-size="4.8" fill="#FCD34D" text-anchor="middle" font-family="monospace">HELP</text>
         <text :x="mapX(98.0)" :y="mapZ(28.0)" font-size="4.8" fill="#BAE6FD" text-anchor="middle" font-family="monospace">RIVER</text>
+        <text :x="mapX(hydroDamSpec.x + 3.0)" :y="mapZ(hydroDamSpec.z - 4.0)" font-size="4.4" fill="#67E8F9" text-anchor="middle" font-family="monospace">DAM</text>
+        <text :x="mapX(48.0)" :y="mapZ(63.8)" font-size="4.4" fill="#BEF264" text-anchor="middle" font-family="monospace">FARM</text>
         <!-- Live agent dots (click any dot to follow that agent) -->
         <circle
           v-for="a in minimap.agents"

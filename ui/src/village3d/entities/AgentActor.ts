@@ -20,6 +20,7 @@ import {
   buildRoadRoute,
   clampOutOfSolids,
   isInSolidObstacle,
+  isInWaterObstacle,
 } from '../world/LayoutPlanner';
 import {
   ARTISAN_QUARTER_SPOTS,
@@ -1596,14 +1597,13 @@ export class AgentActor {
             this.pos.set(slide.x, slide.y, slide.z);
             this.stuckSec += dt * 0.65;
           }
-          // Watchdog: if still blocked against a building wall/corner for >1.0s, re-route cleanly around the obstacle!
+          // Watchdog: if still blocked against a building wall/bridge edge for >1.0s, re-route cleanly around the obstacle!
           if (this.stuckSec > 1.0) {
             this.stuckSec = 0;
             const finalGoal = this.waypoints[this.waypoints.length - 1];
-            if (this.waypoints.length > 1) {
-              this.waypoints.shift();
-            } else if (finalGoal) {
-              // Step slightly away from the wall and re-compute a solid-aware route to finalGoal
+            if (finalGoal) {
+              // Step slightly away from the obstacle and re-compute a full water/solid-aware route to finalGoal
+              // (avoids dropping a critical bridge crossing waypoint via shift())
               const nudge = clampOutOfSolids({
                 x: prevX - (dx / dist) * 0.45,
                 y: safe.y,
@@ -1615,8 +1615,10 @@ export class AgentActor {
                 { x: finalGoal.x, y: finalGoal.y, z: finalGoal.z },
                 this.boulevardLaneFor({ x: finalGoal.x, y: finalGoal.y, z: finalGoal.z }),
               );
-              if (rerouted.length > 1) {
+              if (rerouted.length > 0) {
                 this.waypoints = rerouted.map((p) => new THREE.Vector3(p.x, p.y, p.z));
+              } else if (this.waypoints.length > 1) {
+                this.waypoints.shift();
               } else {
                 // Fallback: complete stage arrival or pick a fresh roam spot instead of freezing forever
                 this.waypoints = [];
@@ -1719,9 +1721,9 @@ export class AgentActor {
       saved.mode === 'working_office' ||
       saved.mode === 'office_standby';
     const rawClamped = clampOutOfSolids(saved.pos, { allowOffice: isIndoorMode });
-    // Self-healing hydration: if a previously persisted outdoor position was trapped inside a wall, snap cleanly to porch
+    // Self-healing hydration: if a previously persisted outdoor position was trapped inside a wall or water/bridge edge, snap cleanly to porch
     const safePos =
-      !isIndoorMode && isInSolidObstacle(saved.pos)
+      !isIndoorMode && (isInSolidObstacle(saved.pos) || isInWaterObstacle(saved.pos))
         ? { x: this.slot.porchPos.x, y: 0, z: this.slot.porchPos.z }
         : rawClamped;
     this.pos.set(safePos.x, safePos.y, safePos.z);

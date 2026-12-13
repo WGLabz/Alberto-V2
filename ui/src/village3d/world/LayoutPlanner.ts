@@ -379,7 +379,9 @@ function mergeFootpathAcrossBridge(start: Vec3Tuple, waypoints: Vec3Tuple[]): Ve
       prev.y <= 0.5 &&
       wp.y <= 0.5 &&
       Math.abs(prev.z) > 1.6 &&
+      Math.abs(prev.z) < 2.65 &&
       Math.abs(wp.z) > 1.6 &&
+      Math.abs(wp.z) < 2.65 &&
       Math.abs(prev.z - wp.z) < 0.35
     ) {
       const minX = Math.min(prev.x, wp.x);
