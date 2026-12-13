@@ -171,11 +171,11 @@ async def test_registry_enforces_one_to_one_and_foreign_keys(tmp_path: Path) -> 
 async def test_bot_sessions_db_migration_and_cascade(tmp_path: Path) -> None:
     cfg = Settings(_env_file=None, data_dir=tmp_path / "data", backup_dir=tmp_path / "backups")
     ver = await migrate_bot_sessions_db("tasks-bot", cfg)
-    assert ver == 2
+    assert ver == 3
 
     sessions_db = cfg.bot_sessions_db_path("tasks-bot")
     tables = await _list_tables(sessions_db)
-    assert tables == {"sessions", "messages", "usage_ledger"}
+    assert tables == {"sessions", "messages", "usage_ledger", "session_compactions"}
 
     async with open_sqlite(sessions_db) as conn:
         await conn.execute("INSERT INTO sessions(id, title) VALUES ('sess_1', 'Test')")

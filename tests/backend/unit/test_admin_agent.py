@@ -95,9 +95,9 @@ async def test_internal_admin_inventory_acl_and_payload(tmp_path: Path) -> None:
             )
             assert ok.status_code == 200
             data = ok.json()
-            assert data["summary"]["total_minions"] == 2
+            assert data["summary"]["total_minions"] == 3
             minion_ids = {m["id"] for m in data["minions"]}
-            assert minion_ids == {"graph-minion", "synthesis-minion"}
+            assert minion_ids == {"graph-minion", "synthesis-minion", "compaction-minion"}
             bot_ids = {b["id"] for b in data["bots"]}
             assert ADMIN_AGENT_ID in bot_ids
             assert data["summary"]["total_helpers"] >= 1
@@ -124,8 +124,12 @@ async def test_admin_mcp_tools_and_supervisor_bundle(tmp_path: Path) -> None:
     # Verify minions query
     raw_minions = await server.call_tool("get_system_inventory", {"kind": "minions"})
     parsed_minions = json.loads(raw_minions.content[0].text)
-    assert parsed_minions["count"] == 2
-    assert {m["id"] for m in parsed_minions["minions"]} == {"graph-minion", "synthesis-minion"}
+    assert parsed_minions["count"] == 3
+    assert {m["id"] for m in parsed_minions["minions"]} == {
+        "graph-minion",
+        "synthesis-minion",
+        "compaction-minion",
+    }
 
     # Verify LLM endpoints + memory config tools
     raw_llms = await server.call_tool("list_llm_endpoints", {})
