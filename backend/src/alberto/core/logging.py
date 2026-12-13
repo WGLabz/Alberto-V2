@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import sys
+import threading
 from collections.abc import MutableMapping
 from typing import Any
 
@@ -62,6 +63,27 @@ def redact_secrets_processor(
     return event_dict
 
 
+class _DynamicStderrLogger:
+    """PrintLogger-compatible logger that resolves current sys.stderr at write time."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+
+    def msg(self, message: str) -> None:
+        stream = sys.stderr
+        if stream is None or getattr(stream, "closed", False):
+            return
+        with self._lock:
+            print(message, file=stream, flush=True)
+
+    log = debug = info = warn = warning = msg
+    fatal = failure = err = error = critical = exception = msg
+
+
+def _dynamic_stderr_logger_factory(*_args: Any) -> _DynamicStderrLogger:
+    return _DynamicStderrLogger()
+
+
 def configure_logging(level: str = "INFO", json_logs: bool = False) -> None:
     """Configure stdlib + structlog with secret redaction."""
     numeric_level = getattr(logging, level.upper(), logging.INFO)
@@ -84,7 +106,7 @@ def configure_logging(level: str = "INFO", json_logs: bool = False) -> None:
             renderer,
         ],
         wrapper_class=structlog.make_filtering_bound_logger(numeric_level),
-        logger_factory=structlog.PrintLoggerFactory(file=sys.stderr),
+        logger_factory=_dynamic_stderr_logger_factory,
         cache_logger_on_first_use=False,
     )
 
