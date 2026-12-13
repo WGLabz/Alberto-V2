@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Callable
 from typing import Any, Literal
@@ -37,6 +38,92 @@ from alberto.worker.model_factory import ModelFactory
 logger = get_logger(__name__)
 
 GRAPH_MINION_ID = "graph-minion"
+
+_INTERNAL_SYSTEM_ID_PREFIXES = (
+    "apr_",
+    "msg_",
+    "sess_",
+    "ctx_",
+    "pkt_",
+    "cor_",
+    "fct_",
+    "req_",
+    "tsk_",
+    "evt_",
+)
+
+_GROUNDING_STOPWORDS = frozenset(
+    {
+        "the",
+        "and",
+        "for",
+        "with",
+        "from",
+        "this",
+        "that",
+        "has",
+        "have",
+        "had",
+        "are",
+        "was",
+        "were",
+        "tool",
+        "device",
+        "place",
+        "person",
+        "project",
+        "system",
+        "decision",
+        "owner",
+        "user",
+    }
+)
+
+
+def _is_internal_system_id(entity_id: str) -> bool:
+    """Return True if an entity ID looks like an ephemeral internal ULID (e.g. apr_*, msg_*)."""
+    low = entity_id.strip().lower()
+    return any(
+        low.startswith(prefix) and len(low) >= len(prefix) + 8
+        for prefix in _INTERNAL_SYSTEM_ID_PREFIXES
+    )
+
+
+def _text_mentions_entity(text: str, entity_id: str, canonical_name: str) -> bool:
+    """Check whether input text plausibly references an existing entity by ID or name tokens."""
+    text_low = text.lower()
+    eid_low = entity_id.strip().lower()
+    if eid_low and len(eid_low) >= 3 and re.search(rf"\b{re.escape(eid_low)}\b", text_low):
+        return True
+    name_low = canonical_name.strip().lower()
+    if name_low and len(name_low) >= 3 and name_low in text_low:
+        return True
+    tokens = [
+        tok
+        for tok in re.findall(r"[a-z0-9]+", name_low)
+        if len(tok) >= 3 and tok not in _GROUNDING_STOPWORDS
+    ]
+    return any(re.search(rf"\b{re.escape(tok)}\b", text_low) for tok in tokens)
+
+
+def _is_speaker_entity(
+    entity_id: str,
+    *,
+    user_id: str | None,
+    display_name: str | None,
+) -> bool:
+    if entity_id == "owner":
+        return True
+    if user_id:
+        speaker_eid = normalize_entity_id(
+            "owner",
+            speaker_user_id=user_id,
+            speaker_display_name=display_name,
+        )
+        if entity_id == speaker_eid:
+            return True
+    return False
+
 
 _FALLBACK_SYSTEM_PROMPT = (
     "You are Graph Minion, a specialized non-chat Entity-Relationship extraction engine. "
@@ -259,16 +346,35 @@ class GraphMinionService:
         saved_entities: list[str] = []
         saved_facts: list[str] = []
         try:
-            existing_entities = self._graph.list_entity_index(
+            all_existing_entities = self._graph.list_entity_index(
                 authorized_scope_keys=set(DEFAULT_OWNER_SCOPES) | {target_scope_key},
                 limit=50,
             )
-            if existing_entities:
+            existing_by_id: dict[str, dict[str, str]] = {
+                str(e["id"]): e for e in all_existing_entities
+            }
+            # Only pass speaker + existing entities actually referenced in `text`
+            # so small local LLMs never hallucinate edges onto unrelated graph nodes.
+            relevant_existing = [
+                e
+                for e in all_existing_entities
+                if _is_speaker_entity(
+                    str(e["id"]), user_id=user_id, display_name=display_name
+                )
+                or _text_mentions_entity(text, str(e["id"]), str(e["canonical_name"]))
+            ]
+            if relevant_existing:
                 ent_lines = "\n".join(
                     f"- {e['id']} ({e['entity_type']}): {e['canonical_name']}"
-                    for e in existing_entities
+                    for e in relevant_existing
                 )
-                extraction_input = f"Existing Entities:\n{ent_lines}\n\nInput:\n{text}"
+                extraction_input = (
+                    "Existing Entities:\n"
+                    f"{ent_lines}\n"
+                    "(ID reference ONLY — do NOT emit, modify, or connect any entity above "
+                    "unless explicitly mentioned in Input.)\n\n"
+                    f"Input:\n{text}"
+                )
             else:
                 extraction_input = text
 
@@ -278,13 +384,37 @@ class GraphMinionService:
                 scopes=set(DEFAULT_OWNER_SCOPES) | {target_scope_key},
             )
 
+            def _is_grounded_target(eid: str, canonical_name: str = "") -> bool:
+                if not eid or _is_internal_system_id(eid):
+                    return False
+                if _is_speaker_entity(eid, user_id=user_id, display_name=display_name):
+                    return True
+                existing = existing_by_id.get(eid)
+                if existing is not None:
+                    return _text_mentions_entity(
+                        text, eid, str(existing["canonical_name"])
+                    )
+                if canonical_name and _is_internal_system_id(canonical_name):
+                    return False
+                return True
+
             id_map: dict[str, str] = {}
+            rejected_ids: set[str] = set()
             for ent in batch.entities:
                 eid = normalize_entity_id(
                     ent.id or ent.canonical_name,
                     speaker_user_id=user_id,
                     speaker_display_name=display_name,
                 )
+                if not _is_grounded_target(eid, ent.canonical_name):
+                    rejected_ids.add(ent.id)
+                    rejected_ids.add(eid)
+                    logger.info(
+                        "graph_minion_ungrounded_entity_skipped",
+                        entity_id=eid,
+                        canonical_name=ent.canonical_name,
+                    )
+                    continue
                 id_map[ent.id] = eid
                 id_map[eid] = eid
                 etype = await ensure_entity_type_registered(self._settings, ent.entity_type)
@@ -341,6 +471,8 @@ class GraphMinionService:
                         logger.warning("graph_minion_secret_blocked", subject_id=eid)
 
             for rel in batch.relationships:
+                if rel.source_id in rejected_ids or rel.target_id in rejected_ids:
+                    continue
                 src_id = id_map.get(
                     rel.source_id,
                     normalize_entity_id(
@@ -357,7 +489,21 @@ class GraphMinionService:
                         speaker_display_name=display_name,
                     ),
                 )
-                if not src_id or not dst_id or src_id == dst_id:
+                if (
+                    not src_id
+                    or not dst_id
+                    or src_id == dst_id
+                    or src_id in rejected_ids
+                    or dst_id in rejected_ids
+                    or not _is_grounded_target(src_id)
+                    or not _is_grounded_target(dst_id)
+                ):
+                    logger.info(
+                        "graph_minion_ungrounded_relationship_skipped",
+                        source_id=src_id,
+                        predicate=rel.predicate,
+                        target_id=dst_id,
+                    )
                     continue
                 norm_pred = await ensure_predicate_registered(self._settings, rel.predicate)
                 try:

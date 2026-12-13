@@ -528,7 +528,12 @@ def create_core_v1_router(
                 )
 
                 # Publish turn completion on shared Hub EventBus for reactive subscribers
-                if reply_text and event_bus is not None:
+                # Only completed turns qualify — never pending approvals, failures, or cancellations.
+                if (
+                    reply_text
+                    and final_state == "TASK_STATE_COMPLETED"
+                    and event_bus is not None
+                ):
                     event_bus.publish(
                         "chat.turn_completed",
                         publisher_id="hub",

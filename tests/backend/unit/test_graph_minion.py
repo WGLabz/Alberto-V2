@@ -228,3 +228,176 @@ async def test_internal_memory_proxy_and_graph_minion_handoff(tmp_path: Path) ->
             and r.get("active") is True
             for r in routed
         )
+
+
+@pytest.mark.asyncio
+async def test_graph_minion_filters_existing_context_and_blocks_ungrounded_fanout(
+    tmp_path: Path,
+) -> None:
+    cfg = _make_settings(tmp_path)
+    await migrate_control_databases(cfg)
+    await migrate_memory_ops(cfg)
+    await seed_builtin_minions(cfg)
+
+    vault = CredentialVault.from_settings(cfg)
+    graph = GraphRepository.from_settings(cfg)
+    markdown = MarkdownManager.from_settings(cfg)
+    vector = VectorRepository.from_settings(LocalHashEmbeddingProvider(), cfg)
+    memory_api = MemoryAPI(
+        settings=cfg,
+        graph=graph,
+        markdown=markdown,
+        hmac_secret="test-hmac-secret",
+        vector_delete_fn=vector.delete_by_source_id,
+    )
+
+    try:
+        # Pre-populate unrelated existing entities in the graph
+        await ensure_entity_type_registered(cfg, "Device")
+        await graph.upsert_entity(
+            entity_type="Person", canonical_name="Owner", scope="global", owner_id="system", entity_id="owner"
+        )
+        await graph.upsert_entity(
+            entity_type="Place", canonical_name="Pune", scope="global", owner_id="system", entity_id="loc_001"
+        )
+        await graph.upsert_entity(
+            entity_type="Tool", canonical_name="Ollama", scope="global", owner_id="system", entity_id="tool_001"
+        )
+        await graph.upsert_entity(
+            entity_type="Device", canonical_name="Mac Mini", scope="global", owner_id="system", entity_id="dev_001"
+        )
+
+        seen_inputs: list[str] = []
+
+        def _hallucinating_extractor(_sys: str, text: str) -> GraphExtractionBatch:
+            seen_inputs.append(text)
+            return GraphExtractionBatch(
+                entities=[
+                    ExtractedEntity(id="owner", canonical_name="Owner", entity_type="Person"),
+                    ExtractedEntity(
+                        id="loc_001",
+                        canonical_name="Pune",
+                        entity_type="Place",
+                        attributes=["HasMeetingSchedule"],
+                    ),
+                    ExtractedEntity(
+                        id="tool_001",
+                        canonical_name="Ollama",
+                        entity_type="Tool",
+                        attributes=["HasMeetingSchedule"],
+                    ),
+                    ExtractedEntity(
+                        id="apr_01M9QQ1XRSA9E634HYED28DCHN",
+                        canonical_name="apr_01M9QQ1XRSA9E634HYED28DCHN",
+                        entity_type="Decision",
+                        attributes=["HasApprovalID"],
+                    ),
+                    ExtractedEntity(
+                        id="avinash",
+                        canonical_name="Avinash",
+                        entity_type="Person",
+                    ),
+                ],
+                relationships=[
+                    ExtractedRelationship(
+                        source_id="owner",
+                        predicate="HAS_MEETING_SCHEDULE",
+                        target_id="loc_001",
+                        statement="Owner has meeting schedule for Pune location",
+                    ),
+                    ExtractedRelationship(
+                        source_id="owner",
+                        predicate="HAS_MEETING_SCHEDULE",
+                        target_id="tool_001",
+                        statement="Owner has meeting schedule for Ollama tool",
+                    ),
+                    ExtractedRelationship(
+                        source_id="owner",
+                        predicate="HAS_MEETING_SCHEDULE",
+                        target_id="dev_001",
+                        statement="Owner has meeting schedule for Mac Mini device",
+                    ),
+                    ExtractedRelationship(
+                        source_id="owner",
+                        predicate="HAS_APPROVAL",
+                        target_id="apr_01M9QQ1XRSA9E634HYED28DCHN",
+                        statement="Owner has approval for meeting schedule",
+                    ),
+                    ExtractedRelationship(
+                        source_id="owner",
+                        predicate="MEETING_WITH",
+                        target_id="avinash",
+                        statement="Owner has a meeting with Avinash",
+                    ),
+                ],
+            )
+
+        svc = GraphMinionService(
+            settings=cfg,
+            vault=vault,
+            graph=graph,
+            memory_api=memory_api,
+            vector=vector,
+            extractor_fn=_hallucinating_extractor,
+        )
+        res = await svc.extract_and_persist(
+            caller_agent_id="memory-agent",
+            text="Owner scheduled a meeting with Avinash tomorrow at 4 PM.",
+        )
+        assert res["ok"] is True
+
+        # Unrelated existing entities must not be leaked into Existing Entities context
+        assert len(seen_inputs) == 1
+        assert "owner (Person): Owner" in seen_inputs[0]
+        assert "Pune" not in seen_inputs[0]
+        assert "Ollama" not in seen_inputs[0]
+        assert "Mac Mini" not in seen_inputs[0]
+
+        snap = graph.get_graph_snapshot(authorized_scope_keys={"global:system"})
+        node_ids = {n["id"] for n in snap["nodes"]}
+        assert "avinash" in node_ids
+        assert "apr_01m9qq1xrsa9e634hyed28dchn" not in node_ids
+
+        # All hallucinated fan-out edges & attributes onto unrelated nodes must be blocked
+        predicates = {f["predicate"] for f in snap["facts"]}
+        assert "HAS_MEETING_SCHEDULE" not in predicates
+        assert "HAS_APPROVAL" not in predicates
+        assert not any(
+            f["statement"] == "HasMeetingSchedule" for f in snap["facts"]
+        )
+        assert any(
+            e["source"] == "owner" and e["target"] == "avinash" and e["predicate"] == "MEETING_WITH"
+            for e in snap["edges"]
+        )
+    finally:
+        graph.close()
+        vector.close()
+
+
+@pytest.mark.asyncio
+async def test_observer_skips_approval_required_turns(tmp_path: Path) -> None:
+    cfg = _make_settings(tmp_path)
+    app = create_hub_app(cfg)
+    extracted_calls: list[str] = []
+
+    def _spy_extractor(_sys: str, text: str) -> GraphExtractionBatch:
+        extracted_calls.append(text)
+        return GraphExtractionBatch()
+
+    async with app.router.lifespan_context(app):
+        app.state.graph_minion._extractor_fn = _spy_extractor
+        app.state.event_bus.publish(
+            "chat.turn_completed",
+            publisher_id="hub",
+            payload={
+                "agent_id": "master",
+                "session_id": "sess_approval_test",
+                "user_msg": "Can you block tomorrow 4-5 Pm for meeting with Avinash?",
+                "bot_reply": (
+                    "**Approval Required** — `create_event`\n\n"
+                    "Approval ID: `apr_01M9QQ1XRSA9E634HYED28DCHN`"
+                ),
+            },
+        )
+        await app.state.event_bus.drain()
+        assert extracted_calls == []

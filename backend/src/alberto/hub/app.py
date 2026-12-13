@@ -275,6 +275,10 @@ def create_hub_app(
         cleaned_user = user_msg.strip()
         if src_agent == "memory-agent" or len(cleaned_user) < 8:
             return
+        # Never extract memory from pending HITL approval cards (transient tool_args + apr_* IDs)
+        reply_low = bot_reply.lower()
+        if "approval required" in reply_low or "approval id:" in reply_low:
+            return
         # Defer background memory extraction briefly so back-to-back user turns don't fight oMLX
         if cfg.env != "test":
             await asyncio.sleep(4.0)
@@ -293,10 +297,13 @@ def create_hub_app(
                     "or preference — either stated by the User OR discovered by a specialist "
                     "bot (e.g., user's repositories, projects, accounts, contacts, devices, "
                     "or recurring commitments). "
-                    "Reply NO_MEMORY (and call no tool) ONLY for ephemeral/generic lookups "
-                    "(e.g., connectivity checks, general trivia, or recalling existing memory). "
+                    "Reply NO_MEMORY (and call no tool) for ephemeral/generic lookups, "
+                    "one-off calendar/reminder actions, pending approval prompts, or internal "
+                    "system/approval IDs (e.g., apr_*, connectivity checks, general trivia, or "
+                    "recalling existing memory). "
                     "If new durable personal info is present, call extract_to_graph(text) with "
-                    "the concise facts. Use save_note only for substantial new notes."
+                    "only the concise, grounded facts from this turn. Use save_note only for "
+                    "substantial new notes."
                 )
                 try:
                     await hub.ask_bot(
