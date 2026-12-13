@@ -1,4 +1,4 @@
-import { useAuthStore } from '@/stores/auth';
+import { isTokenExpiringSoon, useAuthStore } from '@/stores/auth';
 
 export class ApiError extends Error {
   constructor(
@@ -29,47 +29,96 @@ export function makeIdempotencyKey(): string {
   return `idem_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
-// Single-flight refresh mutex so concurrent 401s never race refresh-token rotation
+export const PROACTIVE_REFRESH_SKEW_MS = 90_000;
+const CROSS_TAB_REFRESH_LOCK = 'alberto_auth_refresh';
+
+// Single-flight refresh mutex so concurrent 401s in the same tab never race refresh-token rotation
 let refreshInFlight: Promise<boolean> | null = null;
+
+async function withCrossTabLock<T>(lockName: string, fn: () => Promise<T>): Promise<T> {
+  const locks = typeof navigator !== 'undefined' ? navigator.locks : undefined;
+  if (locks && typeof locks.request === 'function') {
+    return locks.request(lockName, fn);
+  }
+  return fn();
+}
 
 export function useApi() {
   const auth = useAuthStore();
 
-  async function tryRefresh(): Promise<boolean> {
-    if (!auth.refreshToken) return false;
+  async function tryRefresh(failedAccessToken?: string): Promise<boolean> {
     if (refreshInFlight) return refreshInFlight;
 
-    refreshInFlight = (async () => {
+    const promise = withCrossTabLock(CROSS_TAB_REFRESH_LOCK, async () => {
       try {
+        // Re-read localStorage in case another tab already rotated tokens while we waited
+        auth.syncFromStorage();
+
+        if (
+          auth.accessToken &&
+          ((failedAccessToken && auth.accessToken !== failedAccessToken) ||
+            (!failedAccessToken && !isTokenExpiringSoon(auth.accessToken, PROACTIVE_REFRESH_SKEW_MS)))
+        ) {
+          return true;
+        }
+
+        const refreshToUse = auth.refreshToken;
+        if (!refreshToUse) return false;
+
         const res = await fetch('/api/v1/auth/refresh', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ refresh_token: auth.refreshToken }),
+          body: JSON.stringify({ refresh_token: refreshToUse }),
         });
         if (!res.ok) {
-          auth.clear();
+          // Only clear session on definitive auth rejection (401/403), never on transient 5xx/429
+          if (res.status === 401 || res.status === 403) {
+            // Re-check storage in case another tab rotated without Web Locks support
+            auth.syncFromStorage();
+            if (auth.refreshToken && auth.refreshToken !== refreshToUse && auth.accessToken) {
+              return true;
+            }
+            auth.clear();
+          }
           return false;
         }
         const data = await res.json();
         auth.setTokens(data);
         return true;
       } catch {
+        // Transient network error — keep existing tokens so user is not logged out
         return false;
-      } finally {
+      }
+    });
+
+    refreshInFlight = promise;
+    try {
+      return await promise;
+    } finally {
+      if (refreshInFlight === promise) {
         refreshInFlight = null;
       }
-    })();
-
-    return refreshInFlight;
+    }
   }
 
   async function authorizedFetch(
     path: string,
     options: RequestInit & { idempotent?: boolean; skipAuth?: boolean } = {},
   ): Promise<Response> {
+    if (!options.skipAuth) {
+      if (
+        auth.accessToken &&
+        auth.refreshToken &&
+        isTokenExpiringSoon(auth.accessToken, PROACTIVE_REFRESH_SKEW_MS)
+      ) {
+        await tryRefresh();
+      }
+    }
+
     const headers = new Headers(options.headers ?? {});
-    if (!options.skipAuth && auth.accessToken) {
-      headers.set('Authorization', `Bearer ${auth.accessToken}`);
+    const usedToken = !options.skipAuth ? auth.accessToken : null;
+    if (usedToken) {
+      headers.set('Authorization', `Bearer ${usedToken}`);
     }
     if (options.idempotent && !headers.has('Idempotency-Key')) {
       headers.set('Idempotency-Key', makeIdempotencyKey());
@@ -79,9 +128,11 @@ export function useApi() {
     }
 
     let res = await fetch(path, { ...options, headers });
-    if (res.status === 401 && !options.skipAuth && (await tryRefresh())) {
-      headers.set('Authorization', `Bearer ${auth.accessToken}`);
-      res = await fetch(path, { ...options, headers });
+    if (res.status === 401 && !options.skipAuth && (await tryRefresh(usedToken ?? undefined))) {
+      if (auth.accessToken) {
+        headers.set('Authorization', `Bearer ${auth.accessToken}`);
+        res = await fetch(path, { ...options, headers });
+      }
     }
     return res;
   }
@@ -115,5 +166,5 @@ export function useApi() {
     return (await res.json()) as T;
   }
 
-  return { request, authorizedFetch };
+  return { request, authorizedFetch, tryRefresh };
 }

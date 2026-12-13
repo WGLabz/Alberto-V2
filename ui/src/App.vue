@@ -1,25 +1,89 @@
 <script setup lang="ts">
-import { onMounted, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { onMounted, onUnmounted, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import AppShell from '@/components/AppShell.vue';
-import { useAuthStore } from '@/stores/auth';
+import { decodeJwtExpMs, isTokenExpiringSoon, useAuthStore } from '@/stores/auth';
 import { useNotificationsStore } from '@/stores/notifications';
+import { PROACTIVE_REFRESH_SKEW_MS, useApi } from '@/composables/useApi';
 import { useVillageWs } from '@/composables/useVillageWs';
 
 const route = useRoute();
+const router = useRouter();
 const auth = useAuthStore();
 const notifications = useNotificationsStore();
+const { tryRefresh } = useApi();
 const ws = useVillageWs();
 
+let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearRefreshTimer() {
+  if (refreshTimer) {
+    clearTimeout(refreshTimer);
+    refreshTimer = null;
+  }
+}
+
+function scheduleProactiveRefresh(token: string | null) {
+  clearRefreshTimer();
+  if (!token || !auth.refreshToken) return;
+  const expMs = decodeJwtExpMs(token);
+  if (expMs === null) return;
+  const delayMs = Math.max(0, expMs - Date.now() - PROACTIVE_REFRESH_SKEW_MS);
+  refreshTimer = setTimeout(() => {
+    refreshTimer = null;
+    if (auth.isAuthenticated && auth.refreshToken) {
+      void tryRefresh();
+    }
+  }, delayMs);
+}
+
+function refreshIfReturningStale() {
+  if (document.visibilityState !== 'visible') return;
+  auth.syncFromStorage();
+  if (
+    auth.isAuthenticated &&
+    auth.refreshToken &&
+    isTokenExpiringSoon(auth.accessToken, PROACTIVE_REFRESH_SKEW_MS)
+  ) {
+    void tryRefresh();
+  }
+}
+
 onMounted(() => {
-  if (auth.isAuthenticated) void ws.connect();
+  if (auth.isAuthenticated) {
+    scheduleProactiveRefresh(auth.accessToken);
+    void ws.connect();
+  }
+  document.addEventListener('visibilitychange', refreshIfReturningStale);
+  window.addEventListener('focus', refreshIfReturningStale);
 });
+
+onUnmounted(() => {
+  clearRefreshTimer();
+  document.removeEventListener('visibilitychange', refreshIfReturningStale);
+  window.removeEventListener('focus', refreshIfReturningStale);
+});
+
+watch(
+  () => auth.accessToken,
+  (token) => {
+    scheduleProactiveRefresh(token);
+  },
+);
 
 watch(
   () => auth.isAuthenticated,
   (loggedIn) => {
-    if (loggedIn) void ws.connect();
-    else ws.disconnect();
+    if (loggedIn) {
+      scheduleProactiveRefresh(auth.accessToken);
+      void ws.connect();
+    } else {
+      clearRefreshTimer();
+      ws.disconnect();
+      if (!route.meta.public && !route.meta.embed) {
+        void router.replace({ name: 'login' });
+      }
+    }
   },
 );
 

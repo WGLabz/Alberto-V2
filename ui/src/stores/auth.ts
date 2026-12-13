@@ -42,26 +42,80 @@ export interface SessionInfo {
 
 const STORAGE_KEY = 'alberto_auth_v1';
 
+interface StoredAuthPayload {
+  accessToken?: string;
+  refreshToken?: string;
+  session?: SessionInfo | null;
+}
+
+/** Decode a JWT's `exp` claim in epoch milliseconds, or null if unavailable/malformed. */
+export function decodeJwtExpMs(token: string | null | undefined): number | null {
+  if (!token) return null;
+  const parts = token.split('.');
+  if (parts.length < 2) return null;
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64.padEnd(base64.length + ((4 - (base64.length % 4)) % 4), '=');
+    const json = atob(padded);
+    const payload = JSON.parse(json) as { exp?: unknown };
+    return typeof payload.exp === 'number' && Number.isFinite(payload.exp)
+      ? payload.exp * 1000
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** True when a JWT has an `exp` claim that is already expired or within `skewMs` of expiring. */
+export function isTokenExpiringSoon(
+  token: string | null | undefined,
+  skewMs = 60_000,
+): boolean {
+  const expMs = decodeJwtExpMs(token);
+  if (expMs === null) return false;
+  return Date.now() >= expMs - skewMs;
+}
+
+function readStoredAuth(): StoredAuthPayload | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as StoredAuthPayload;
+  } catch {
+    return null;
+  }
+}
+
+let storageListenerAttached = false;
+
 export const useAuthStore = defineStore('auth', () => {
   const accessToken = ref<string | null>(null);
   const refreshToken = ref<string | null>(null);
   const session = ref<SessionInfo | null>(null);
 
+  function syncFromStorage() {
+    const parsed = readStoredAuth();
+    accessToken.value = parsed?.accessToken ?? null;
+    refreshToken.value = parsed?.refreshToken ?? null;
+    session.value = parsed?.session ?? null;
+  }
+
   // Hydrate from localStorage
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as {
-        accessToken?: string;
-        refreshToken?: string;
-        session?: SessionInfo;
-      };
-      accessToken.value = parsed.accessToken ?? null;
-      refreshToken.value = parsed.refreshToken ?? null;
-      session.value = parsed.session ?? null;
-    }
-  } catch {
-    // Ignore corrupt localStorage
+  syncFromStorage();
+
+  // Keep tokens synchronized across open browser tabs so refresh-token rotation
+  // in one tab never leaves another tab with a stale/revoked refresh token.
+  if (typeof window !== 'undefined' && !storageListenerAttached) {
+    storageListenerAttached = true;
+    window.addEventListener('storage', (ev: StorageEvent) => {
+      if (ev.key === null || ev.key === STORAGE_KEY) {
+        try {
+          useAuthStore().syncFromStorage();
+        } catch {
+          // Store may not be active during teardown
+        }
+      }
+    });
   }
 
   const isAuthenticated = computed(() => Boolean(accessToken.value));
@@ -116,6 +170,7 @@ export const useAuthStore = defineStore('auth', () => {
     isOwner,
     isChild,
     setTokens,
+    syncFromStorage,
     updateCurrentUser,
     clear,
   };
