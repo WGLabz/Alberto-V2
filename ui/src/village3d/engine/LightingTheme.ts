@@ -455,43 +455,63 @@ export function createNameplateTexture(
   dark: boolean,
 ): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 72;
+  canvas.width = 320;
+  canvas.height = 88;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.clearRect(0, 0, 256, 72);
-    const r = 10;
-    ctx.fillStyle = dark ? 'rgba(13, 19, 31, 0.9)' : 'rgba(255, 255, 255, 0.94)';
-    ctx.strokeStyle = accentHex;
-    ctx.lineWidth = 3;
+    ctx.clearRect(0, 0, 320, 88);
+    const x = 10;
+    const y = 8;
+    const w = 300;
+    const h = 68;
+    const r = 18;
+
+    // Soft subtle drop shadow
+    ctx.save();
+    ctx.shadowColor = dark ? 'rgba(0, 0, 0, 0.45)' : 'rgba(15, 23, 42, 0.18)';
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetY = 3;
+    ctx.fillStyle = dark ? 'rgba(13, 19, 31, 0.92)' : 'rgba(255, 255, 255, 0.96)';
     ctx.beginPath();
-    ctx.moveTo(8 + r, 8);
-    ctx.lineTo(248 - r, 8);
-    ctx.quadraticCurveTo(248, 8, 248, 8 + r);
-    ctx.lineTo(248, 64 - r);
-    ctx.quadraticCurveTo(248, 64, 248 - r, 64);
-    ctx.lineTo(8 + r, 64);
-    ctx.quadraticCurveTo(8, 64, 8, 64 - r);
-    ctx.lineTo(8, 8 + r);
-    ctx.quadraticCurveTo(8, 8, 8 + r, 8);
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r);
+    ctx.quadraticCurveTo(x, y, x + r, y);
     ctx.closePath();
     ctx.fill();
+    ctx.restore();
+
+    // Crisp colored accent border
+    ctx.strokeStyle = accentHex;
+    ctx.lineWidth = 3.5;
     ctx.stroke();
 
+    // Cute glowing status dot
+    ctx.save();
     ctx.fillStyle = accentHex;
+    ctx.shadowColor = accentHex;
+    ctx.shadowBlur = 8;
     ctx.beginPath();
-    ctx.arc(26, 28, 6, 0, Math.PI * 2);
+    ctx.arc(34, 34, 8, 0, Math.PI * 2);
     ctx.fill();
+    ctx.restore();
 
-    ctx.fillStyle = dark ? '#E6EDF3' : '#1F2328';
-    ctx.font = 'bold 20px Inter, system-ui, sans-serif';
+    // Crisp bold name
+    ctx.fillStyle = dark ? '#F8FAFC' : '#0F172A';
+    ctx.font = '700 26px "Plus Jakarta Sans", Inter, system-ui, sans-serif';
     ctx.textBaseline = 'middle';
     const trimmed = label.length > 15 ? `${label.slice(0, 14)}…` : label;
-    ctx.fillText(trimmed, 40, 28, 204);
+    ctx.fillText(trimmed, 52, 33, 244);
 
-    ctx.fillStyle = dark ? '#8B949E' : '#59636E';
-    ctx.font = '600 14px ui-monospace, monospace';
-    ctx.fillText(badgeText.toUpperCase().slice(0, 20), 40, 50, 204);
+    // Compact status subtitle
+    ctx.fillStyle = dark ? '#94A3B8' : '#475569';
+    ctx.font = '600 16px ui-monospace, monospace';
+    ctx.fillText(badgeText.toUpperCase().slice(0, 20), 52, 58, 244);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.minFilter = THREE.LinearFilter;

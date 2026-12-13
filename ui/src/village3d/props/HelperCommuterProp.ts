@@ -6,7 +6,8 @@ import type {
   VillageWorldSnapshot,
 } from '../types';
 
-const ARTISAN_QUARTER_POS = { x: -54.0, z: -3.2 } as const;
+const ARTISAN_QUARTER_POS = { x: -54.0, z: -8.5 } as const;
+const ARTISAN_GATE_POS = { x: -54.0, z: -3.7 } as const;
 const WORKSHOP_DOOR_POS = { x: 5.6, z: 2.6 } as const;
 
 interface HelperCommuter {
@@ -82,11 +83,12 @@ export class HelperCommuterProp implements VillageProp {
       sparkRing.visible = false;
 
       g.add(body, head, visor, sparkRing);
+      // Place helpers cleanly along the Artisan Quarter central promenade (clear of studios & road)
       const col = idx % 6;
       const row = Math.floor(idx / 6);
-      const homeX = ARTISAN_QUARTER_POS.x - 6.0 + col * 2.4;
-      const homeZ = ARTISAN_QUARTER_POS.z - row * 2.2;
-      g.position.set(homeX, 0.06, homeZ);
+      const homeX = ARTISAN_QUARTER_POS.x - 5.5 + col * 2.2;
+      const homeZ = ARTISAN_QUARTER_POS.z + (row % 2 === 0 ? -0.45 : 0.45);
+      g.position.set(homeX, 0.14, homeZ);
       this.group.add(g);
 
       this.commuters.set(h.id, {
@@ -127,34 +129,58 @@ export class HelperCommuterProp implements VillageProp {
     roadZ: number,
     t: number,
   ): { x: number; z: number; yaw: number } {
-    const leg1 = Math.abs(roadZ - startZ);
-    const leg2 = Math.abs(endX - startX);
-    const leg3 = Math.abs(endZ - roadZ);
-    const total = Math.max(0.01, leg1 + leg2 + leg3);
-    const d = Math.max(0, Math.min(1, t)) * total;
-
-    if (d <= leg1) {
-      const f = leg1 > 0.01 ? d / leg1 : 1;
-      const z = startZ + (roadZ - startZ) * f;
-      return { x: startX, z, yaw: roadZ >= startZ ? 0 : Math.PI };
+    // Route via Artisan Quarter front gate (-54, -3.7) so commuters never walk through the perimeter wall
+    const pts: Array<[number, number]> =
+      startX < -40
+        ? [
+            [startX, startZ],
+            [ARTISAN_GATE_POS.x, startZ],
+            [ARTISAN_GATE_POS.x, ARTISAN_GATE_POS.z],
+            [ARTISAN_GATE_POS.x, roadZ],
+            [endX, roadZ],
+            [endX, endZ],
+          ]
+        : [
+            [startX, startZ],
+            [startX, roadZ],
+            [ARTISAN_GATE_POS.x, roadZ],
+            [ARTISAN_GATE_POS.x, ARTISAN_GATE_POS.z],
+            [ARTISAN_GATE_POS.x, endZ],
+            [endX, endZ],
+          ];
+    const segLens: number[] = [];
+    let total = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const l = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+      segLens.push(l);
+      total += l;
     }
-    if (d <= leg1 + leg2) {
-      const f = leg2 > 0.01 ? (d - leg1) / leg2 : 1;
-      const x = startX + (endX - startX) * f;
-      return { x, z: roadZ, yaw: endX >= startX ? Math.PI / 2 : -Math.PI / 2 };
+    let d = Math.max(0, Math.min(1, t)) * Math.max(0.01, total);
+    for (let i = 0; i < segLens.length; i++) {
+      const l = segLens[i];
+      if (d <= l || i === segLens.length - 1) {
+        const f = l > 0.001 ? Math.min(1, d / l) : 1;
+        const dx = pts[i + 1][0] - pts[i][0];
+        const dz = pts[i + 1][1] - pts[i][1];
+        return {
+          x: pts[i][0] + dx * f,
+          z: pts[i][1] + dz * f,
+          yaw: Math.hypot(dx, dz) > 0.001 ? Math.atan2(dx, dz) : 0,
+        };
+      }
+      d -= l;
     }
-    const f = leg3 > 0.01 ? (d - leg1 - leg2) / leg3 : 1;
-    const z = roadZ + (endZ - roadZ) * f;
-    return { x: endX, z, yaw: endZ >= roadZ ? 0 : Math.PI };
+    return { x: endX, z: endZ, yaw: 0 };
   }
 
   update(dt: number, elapsed: number, _snapshot: VillageWorldSnapshot): void {
     for (const c of this.commuters.values()) {
       if (c.state === 'at_home') {
-        // Gentle idle bob at Artisan Quarter
-        c.group.position.x = c.homeX + Math.sin(elapsed * 0.6 + c.phase) * 0.45;
+        // Gentle idle bob on the Artisan Quarter central promenade facing Main Boulevard
+        c.group.position.x = c.homeX + Math.sin(elapsed * 0.6 + c.phase) * 0.35;
         c.group.position.z = c.homeZ;
-        c.group.position.y = 0.06 + Math.abs(Math.sin(elapsed * 2.2 + c.phase)) * 0.05;
+        c.group.position.y = 0.14 + Math.abs(Math.sin(elapsed * 2.2 + c.phase)) * 0.05;
+        c.group.rotation.y = 0;
         c.sparkRing.visible = false;
       } else if (c.state === 'to_workshop') {
         c.progress = Math.min(1, c.progress + dt * 0.42);

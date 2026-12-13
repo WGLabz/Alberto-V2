@@ -113,11 +113,21 @@ export class ZooAndRiverProp implements VillageProp {
   private waterMats: THREE.MeshStandardMaterial[] = [];
   private riverTex: THREE.CanvasTexture | null = null;
   private riverCurve: THREE.CatmullRomCurve3 | null = null;
-  private riverVessels: Array<{ group: THREE.Group; offset: number; speed: number; lateral: number }> = [];
+  private riverVessels: Array<{
+    group: THREE.Group;
+    offset: number;
+    speed: number;
+    lateral: number;
+    tMin: number;
+    tMax: number;
+  }> = [];
   private farmSpinners: Array<{ obj: THREE.Object3D; axis: 'x' | 'z'; speed: number }> = [];
   private farmSheep: Array<{ group: THREE.Group; baseX: number; baseZ: number; phase: number }> = [];
   private glowMats: THREE.MeshStandardMaterial[] = [];
   private textures: THREE.Texture[] = [];
+  private artisanSignMat: THREE.MeshStandardMaterial | null = null;
+  private artisanHit: RaycastHit | null = null;
+  private lastArtisanCountKey = '';
 
   mount(ctx: PropMountContext): void {
     this.buildRiverAndBridges();
@@ -127,6 +137,35 @@ export class ZooAndRiverProp implements VillageProp {
     this.buildRiverFarmlands();
     this.onEnvironment(ctx.phase, ctx.hour);
     ctx.root.add(this.group);
+  }
+
+  onSnapshot(snapshot: VillageWorldSnapshot): void {
+    if (!this.artisanSignMat) return;
+    const helpersCount = snapshot.helpers.length;
+    const mcpCount = snapshot.mcpToolCount ?? 0;
+    const key = `${helpersCount}|${mcpCount}`;
+    if (key === this.lastArtisanCountKey) return;
+    this.lastArtisanCountKey = key;
+
+    const subtitle =
+      mcpCount > 0
+        ? `${helpersCount} HELPERS · ${mcpCount} MCP TOOLS`
+        : `${helpersCount} HELPERS · TOOL SHED`;
+    const nextTex = makeBannerTexture('ARTISAN QUARTER', subtitle, '#0F172A', '#F59E0B');
+    const prevTex = this.artisanSignMat.map;
+    this.artisanSignMat.map = nextTex;
+    this.artisanSignMat.emissiveMap = nextTex;
+    this.artisanSignMat.needsUpdate = true;
+    this.textures.push(nextTex);
+    if (prevTex) {
+      prevTex.dispose();
+    }
+    if (this.artisanHit) {
+      this.artisanHit.subtitle =
+        mcpCount > 0
+          ? `${helpersCount} Helpers · ${mcpCount} MCP Tools · Click to focus`
+          : `${helpersCount} Helpers · Click to focus`;
+    }
   }
 
   private buildRibbonFromCurve(
@@ -281,7 +320,8 @@ export class ZooAndRiverProp implements VillageProp {
     cabin.position.set(0, 0.52, -0.1);
     ferry.add(hull, cabin);
     this.group.add(ferry);
-    this.riverVessels.push({ group: ferry, offset: 0.08, speed: 0.016, lateral: -0.9 });
+    // Patrol open East River segment between South Park Bridge and Riverside Bridge (zero bridge clipping)
+    this.riverVessels.push({ group: ferry, offset: 0.0, speed: 0.09, lateral: -0.7, tMin: 0.36, tMax: 0.56 });
 
     // 2. Classic White Sailboat cruising upstream
     const sailBoat = new THREE.Group();
@@ -303,7 +343,8 @@ export class ZooAndRiverProp implements VillageProp {
     sail.position.set(0, 1.1, 0.2);
     sailBoat.add(boatHull, mast, sail);
     this.group.add(sailBoat);
-    this.riverVessels.push({ group: sailBoat, offset: 0.56, speed: 0.012, lateral: 1.0 });
+    // Patrol open South Valley River segment between Riverside Bridge and Zoo Bridge
+    this.riverVessels.push({ group: sailBoat, offset: 0.35, speed: 0.07, lateral: 0.8, tMin: 0.62, tMax: 0.78 });
 
     // 3. Pair of cute yellow river ducks paddling gently along the curve
     const duckYellow = new THREE.MeshLambertMaterial({ color: 0xfacc15 });
@@ -322,9 +363,11 @@ export class ZooAndRiverProp implements VillageProp {
       this.group.add(duck);
       this.riverVessels.push({
         group: duck,
-        offset: 0.32 + d * 0.035,
-        speed: 0.008,
-        lateral: d === 0 ? -1.4 : -0.75,
+        offset: 0.15 + d * 0.12,
+        speed: 0.06,
+        lateral: d === 0 ? -1.1 : -0.5,
+        tMin: 0.84,
+        tMax: 0.96,
       });
     }
   }
@@ -405,7 +448,7 @@ export class ZooAndRiverProp implements VillageProp {
     const centralWalk = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.09, 17.2), pathMat);
     centralWalk.position.y = 0.03;
     const crossWalk = new THREE.Mesh(new THREE.BoxGeometry(27.5, 0.09, 2.2), pathMat);
-    crossWalk.position.y = 0.03;
+    crossWalk.position.y = 0.034;
     zoo.add(centralWalk, crossWalk);
 
     // Perimeter wooden fence posts & rails
@@ -627,8 +670,8 @@ export class ZooAndRiverProp implements VillageProp {
   }
 
   private buildOuterTownships(): void {
-    // 1. Dedicated Helper Colony — Artisan Quarter (West District, x = -54, z = -8.5, completely clear of Uptown Ave & Monorail)
-    this.buildColonyCluster(-54, -8.5, 'artisan-quarter', 'ARTISAN QUARTER', 'HELPER COLONY', '#F59E0B', 6, 0x92400e, 18, 9.6);
+    // 1. Dedicated Tools & MCP Hub — Artisan Quarter (West District, x = -54, z = -8.5)
+    this.buildArtisanCampus(-54, -8.5);
 
     // 2. Minion Tech Park — Far-West Secondary Minion Colony (x = -54, z = 31)
     this.buildColonyCluster(-54, 31.0, 'minion-tech-park', 'MINION TECH PARK', 'WEST COLONY #2', '#EC4899', 6, 0x3b0764);
@@ -638,6 +681,295 @@ export class ZooAndRiverProp implements VillageProp {
 
     // 4. North-East Satellite Harbor Township (x = 98, z = -9.5)
     this.buildColonyCluster(98, -9.5, 'harbor-heights', 'HARBOR HEIGHTS', 'SATELLITE TOWNSHIP', '#10B981', 6, 0x1e293b, 18, 9.6);
+  }
+
+  private buildArtisanCampus(cx: number, cz: number): void {
+    const padW = 18;
+    const padD = 9.6;
+    const cluster = new THREE.Group();
+    cluster.position.set(cx, 0, cz);
+
+    const hit: RaycastHit = {
+      type: 'district',
+      id: 'artisan-quarter',
+      label: 'ARTISAN QUARTER',
+      subtitle: 'Toolworks · Helpers & MCP Hub · Click to focus',
+    };
+    this.artisanHit = hit;
+
+    // Materials — modern industrial timber, brushed steel, slate concrete, warm amber accents
+    const deckMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.82 });
+    const walkwayMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.72 });
+    const steelMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.55 });
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.65 });
+    const timberMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.72 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.35 });
+    const solarMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.2, metalness: 0.7 });
+    const planterMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.8 });
+    const foliageMat = new THREE.MeshLambertMaterial({ color: 0x15803d });
+    const amberGlowMat = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      emissive: 0xf59e0b,
+      emissiveIntensity: 0.75,
+      roughness: 0.2,
+    });
+    const cyanGlowMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x38bdf8,
+      emissiveIntensity: 0.65,
+      roughness: 0.2,
+    });
+    this.glowMats.push(amberGlowMat, cyanGlowMat);
+
+    // Base architectural plaza deck + perimeter curb
+    const pad = new THREE.Mesh(new THREE.BoxGeometry(padW, 0.12, padD), deckMat);
+    pad.position.y = 0.04;
+    pad.userData.hit = hit;
+    cluster.add(pad);
+
+    // Central paved promenade (east-west) + front entry walkway (north-south)
+    const promenade = new THREE.Mesh(new THREE.BoxGeometry(padW - 1.2, 0.04, 2.2), walkwayMat);
+    promenade.position.y = 0.11;
+    promenade.userData.hit = hit;
+    cluster.add(promenade);
+
+    const entryWalk = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.04, padD * 0.5), walkwayMat);
+    entryWalk.position.set(0, 0.114, padD * 0.25);
+    entryWalk.userData.hit = hit;
+    cluster.add(entryWalk);
+
+    // Connecting access road from front gate (world z = -3.7) flush to Main Boulevard north curb (world z = -1.73)
+    const asphaltMat = new THREE.MeshLambertMaterial({ color: 0x1f2937 });
+    const curbMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.78 });
+    const stripeMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
+    const roadStartZ = padD * 0.5 - 0.05; // local +4.75 (world -3.75)
+    const roadEndZ = 6.8; // world -1.70 (meets Main Boulevard north curb cleanly without overflowing)
+    const roadLen = roadEndZ - roadStartZ;
+    const roadCenterZ = (roadStartZ + roadEndZ) * 0.5;
+    const accessRoad = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.056, roadLen), asphaltMat);
+    accessRoad.position.set(0, 0.028, roadCenterZ);
+    cluster.add(accessRoad);
+
+    // Sidewalk curbs flanking connector road (stopping flush at boulevard north curb face)
+    const curbLen = roadLen - 0.08;
+    for (const cxOff of [-2.1, 2.1]) {
+      const curb = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.095, curbLen), curbMat);
+      curb.position.set(cxOff, 0.048, roadCenterZ - 0.04);
+      cluster.add(curb);
+    }
+
+    // Center dash + pedestrian crosswalk stripes just before Main Boulevard
+    const dash = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.012, 0.55), stripeMat);
+    dash.position.set(0, 0.06, roadStartZ + 0.55);
+    cluster.add(dash);
+    for (const sx of [-1.25, -0.62, 0, 0.62, 1.25]) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.012, 0.48), stripeMat);
+      bar.position.set(sx, 0.06, roadEndZ - 0.42);
+      cluster.add(bar);
+    }
+
+    // Perimeter boundary wall + dark steel architectural fence (with 5.0m front entrance opening)
+    const wallBaseMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.8 });
+    const addBoundarySegment = (x: number, z: number, len: number, alongX: boolean) => {
+      const lowWall = new THREE.Mesh(
+        new THREE.BoxGeometry(alongX ? len : 0.22, 0.42, alongX ? 0.22 : len),
+        wallBaseMat,
+      );
+      lowWall.position.set(x, 0.29, z);
+      const topRail = new THREE.Mesh(
+        new THREE.BoxGeometry(alongX ? len : 0.08, 0.07, alongX ? 0.08 : len),
+        steelMat,
+      );
+      topRail.position.set(x, 0.84, z);
+      const midRail = new THREE.Mesh(
+        new THREE.BoxGeometry(alongX ? len : 0.06, 0.05, alongX ? 0.06 : len),
+        steelMat,
+      );
+      midRail.position.set(x, 0.64, z);
+      cluster.add(lowWall, topRail, midRail);
+
+      const postCount = Math.max(2, Math.round(len / 2.6) + 1);
+      for (let p = 0; p < postCount; p++) {
+        const f = postCount === 1 ? 0 : p / (postCount - 1) - 0.5;
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.78, 0.11), steelMat);
+        post.position.set(
+          alongX ? x + f * len : x,
+          0.49,
+          alongX ? z : z + f * len,
+        );
+        cluster.add(post);
+      }
+    };
+    const halfW = padW * 0.5 - 0.12;
+    const halfD = padD * 0.5 - 0.12;
+    addBoundarySegment(0, -halfD, padW - 0.24, true); // North back boundary
+    addBoundarySegment(-halfW, 0, padD - 0.24, false); // West side boundary
+    addBoundarySegment(halfW, 0, padD - 0.24, false); // East side boundary
+    addBoundarySegment(-5.7, halfD, 6.35, true); // South-West front boundary
+    addBoundarySegment(5.7, halfD, 6.35, true); // South-East front boundary
+
+    // Front Entry Steel Portal & Live Illuminated Billboard (facing Main Boulevard / +Z)
+    const signZ = halfD;
+    const pillarGeo = new THREE.BoxGeometry(0.26, 3.3, 0.26);
+    const pillarBaseGeo = new THREE.BoxGeometry(0.46, 0.48, 0.46);
+    for (const px of [-2.55, 2.55]) {
+      const pBase = new THREE.Mesh(pillarBaseGeo, wallBaseMat);
+      pBase.position.set(px, 0.32, signZ);
+      const pillar = new THREE.Mesh(pillarGeo, steelMat);
+      pillar.position.set(px, 1.75, signZ);
+      pillar.userData.hit = hit;
+      cluster.add(pBase, pillar);
+    }
+    const headerBeam = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.2, 0.3), steelMat);
+    headerBeam.position.set(0, 3.45, signZ);
+    const headerGlow = new THREE.Mesh(new THREE.BoxGeometry(4.8, 0.06, 0.34), amberGlowMat);
+    headerGlow.position.set(0, 3.33, signZ);
+    cluster.add(headerBeam, headerGlow);
+
+    const signTex = makeBannerTexture('ARTISAN QUARTER', 'TOOLWORKS · MCP HUB', '#0F172A', '#F59E0B');
+    this.textures.push(signTex);
+    const signMat = new THREE.MeshStandardMaterial({
+      map: signTex,
+      emissive: new THREE.Color('#F59E0B'),
+      emissiveMap: signTex,
+      emissiveIntensity: 0.6,
+      roughness: 0.3,
+    });
+    this.glowMats.push(signMat);
+    this.artisanSignMat = signMat;
+    const sign = new THREE.Mesh(new THREE.BoxGeometry(4.8, 1.05, 0.18), signMat);
+    sign.position.set(0, 2.78, signZ);
+    sign.userData.hit = hit;
+    cluster.add(sign);
+
+    // Modern Campus Streetlights (6 gooseneck LED lamps along entry road, front boundary & back promenade)
+    const lampGlowMat = new THREE.MeshStandardMaterial({
+      color: 0xfef3c7,
+      emissive: 0xfde68a,
+      emissiveIntensity: 1.0,
+      roughness: 0.15,
+    });
+    this.glowMats.push(lampGlowMat);
+    const addStreetLamp = (lx: number, lz: number, armDirX: number) => {
+      const lamp = new THREE.Group();
+      lamp.position.set(lx, 0.1, lz);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.08, 2.7, 6), steelMat);
+      pole.position.y = 1.35;
+      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.07, 0.07), steelMat);
+      arm.position.set(armDirX * 0.25, 2.68, 0);
+      const head = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.09, 0.18), lampGlowMat);
+      head.position.set(armDirX * 0.42, 2.62, 0);
+      lamp.add(pole, arm, head);
+      cluster.add(lamp);
+    };
+    addStreetLamp(-2.3, roadCenterZ, 1);
+    addStreetLamp(2.3, roadCenterZ, -1);
+    addStreetLamp(-8.2, halfD - 0.35, 1);
+    addStreetLamp(8.2, halfD - 0.35, -1);
+    addStreetLamp(-8.2, -halfD + 0.35, 1);
+    addStreetLamp(8.2, -halfD + 0.35, -1);
+
+    // 5 Modern Sawtooth-Roof Maker Studios (3 along North row, 2 flanking South front entrance so gate stays wide open)
+    const studioSlots: Array<{ hx: number; hz: number; faceSign: number }> = [
+      { hx: -5.2, hz: -2.4, faceSign: 1 },
+      { hx: 0.0, hz: -2.4, faceSign: 1 },
+      { hx: 5.2, hz: -2.4, faceSign: 1 },
+      { hx: -5.2, hz: 2.4, faceSign: -1 },
+      { hx: 5.2, hz: 2.4, faceSign: -1 },
+    ];
+    for (let i = 0; i < studioSlots.length; i++) {
+      const { hx, hz, faceSign } = studioSlots[i];
+
+      const studio = new THREE.Group();
+      studio.position.set(hx, 0.1, hz);
+
+      // Foundation plinth
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(3.7, 0.16, 2.5), steelMat);
+      plinth.position.y = 0.08;
+      plinth.userData.hit = hit;
+      studio.add(plinth);
+
+      // Main architectural concrete shell
+      const body = new THREE.Mesh(new THREE.BoxGeometry(3.4, 1.85, 2.2), wallMat);
+      body.position.y = 1.08;
+      body.userData.hit = hit;
+      studio.add(body);
+
+      // Timber accent cladding strip on side
+      const clad = new THREE.Mesh(new THREE.BoxGeometry(0.85, 1.82, 2.24), timberMat);
+      clad.position.set(-1.15, 1.08, 0);
+      clad.userData.hit = hit;
+      studio.add(clad);
+
+      // Steel corner framing columns
+      const frameColGeo = new THREE.BoxGeometry(0.12, 1.9, 0.12);
+      for (const fx of [-1.68, 1.68]) {
+        for (const fz of [-1.08, 1.08]) {
+          const fc = new THREE.Mesh(frameColGeo, steelMat);
+          fc.position.set(fx, 1.1, fz);
+          studio.add(fc);
+        }
+      }
+
+      // Slanted industrial studio roof + skylight strip
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(3.65, 0.18, 2.55), roofMat);
+      roof.position.set(0, 2.18, 0);
+      roof.rotation.x = faceSign * -0.14;
+      roof.userData.hit = hit;
+      studio.add(roof);
+
+      // Rooftop solar panel array
+      const solar = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.06, 0.9), solarMat);
+      solar.position.set(0.65, 2.34, -faceSign * 0.15);
+      solar.rotation.x = faceSign * -0.14;
+      studio.add(solar);
+
+      // Wide glass studio bay window + steel awning
+      const bayGlass = new THREE.Mesh(
+        new THREE.BoxGeometry(1.9, 0.95, 0.08),
+        i % 2 === 0 ? amberGlowMat : cyanGlowMat,
+      );
+      bayGlass.position.set(0.35, 1.12, faceSign * 1.11);
+      studio.add(bayGlass);
+
+      const awning = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.08, 0.42), steelMat);
+      awning.position.set(0.35, 1.7, faceSign * 1.25);
+      studio.add(awning);
+
+      cluster.add(studio);
+    }
+
+    // Central MCP Relay Pylon in courtyard
+    const pylonBase = new THREE.Mesh(new THREE.CylinderGeometry(0.62, 0.72, 0.24, 8), steelMat);
+    pylonBase.position.set(0, 0.24, 0);
+    const pylonCore = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.24, 1.85, 8), steelMat);
+    pylonCore.position.set(0, 1.2, 0);
+    const pylonRing = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.055, 8, 18), amberGlowMat);
+    pylonRing.rotation.x = Math.PI / 2;
+    pylonRing.position.set(0, 1.75, 0);
+    const pylonOrb = new THREE.Mesh(new THREE.OctahedronGeometry(0.22, 0), cyanGlowMat);
+    pylonOrb.position.set(0, 2.28, 0);
+    cluster.add(pylonBase, pylonCore, pylonRing, pylonOrb);
+
+    // 4 Corner architectural planter boxes + shrubs & warm path bollards
+    for (const sx of [-7.9, 7.9]) {
+      for (const sz of [-3.9, 3.9]) {
+        const planter = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.36, 1.1), planterMat);
+        planter.position.set(sx, 0.26, sz);
+        const shrub = new THREE.Mesh(new THREE.DodecahedronGeometry(0.46, 0), foliageMat);
+        shrub.position.set(sx, 0.68, sz);
+        cluster.add(planter, shrub);
+      }
+    }
+    for (const bx of [-6.8, -2.6, 2.6, 6.8]) {
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.06, 0.55, 6), steelMat);
+      post.position.set(bx, 0.38, 0.92);
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.1, 6), amberGlowMat);
+      cap.position.set(bx, 0.68, 0.92);
+      cluster.add(post, cap);
+    }
+
+    this.group.add(cluster);
   }
 
   private buildColonyCluster(
@@ -670,7 +1002,14 @@ export class ZooAndRiverProp implements VillageProp {
     pad.userData.hit = hit;
     cluster.add(pad);
 
-    // Archway sign
+    // Archway sign supported by two steel portal posts (no floating sign!)
+    const signZ = -(padD * 0.46);
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.5 });
+    for (const px of [-2.3, 2.3]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.2, 0.18), postMat);
+      post.position.set(px, 1.65, signZ);
+      cluster.add(post);
+    }
     const signTex = makeBannerTexture(title, subtitle, '#0F172A', accentHex);
     this.textures.push(signTex);
     const signMat = new THREE.MeshStandardMaterial({
@@ -682,7 +1021,7 @@ export class ZooAndRiverProp implements VillageProp {
     });
     this.glowMats.push(signMat);
     const sign = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.0, 0.16), signMat);
-    sign.position.set(0, 3.0, -(padD * 0.46));
+    sign.position.set(0, 2.85, signZ);
     sign.userData.hit = hit;
     cluster.add(sign);
 
@@ -701,7 +1040,11 @@ export class ZooAndRiverProp implements VillageProp {
     for (let i = 0; i < houseCount; i++) {
       const row = Math.floor(i / cols);
       const col = i % cols;
-      const hx = (col - (cols - 1) / 2) * 4.4;
+      let hx = (col - (cols - 1) / 2) * 4.4;
+      // Leave central East-Bank Ave corridor (x = 98) clear inside Riverside Bot Town
+      if (id === 'riverside-bot-town') {
+        hx += hx < 0 ? -1.1 : 1.1;
+      }
       const hz = row === 0 ? -rowOffset : rowOffset;
       const h = new THREE.Group();
       h.position.set(hx, 0.06, hz);
@@ -784,11 +1127,11 @@ export class ZooAndRiverProp implements VillageProp {
       farms.add(plot);
     };
 
-    // 1. Dirt farm lane connecting Zoo South Bridge (18, 52) to South-East Farmstead (46, 61)
+    // 1. Dirt farm lane connecting Zoo South Bridge (18, 52) to South-East Farmstead (48, 62.5) north of crops/barn
     const bridgeRoad = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.05, 5.5), dirtRoadMat);
-    bridgeRoad.position.set(18, 0.02, 59.5);
-    const eastFarmLane = new THREE.Mesh(new THREE.BoxGeometry(30, 0.05, 2.2), dirtRoadMat);
-    eastFarmLane.position.set(32, 0.02, 60.5);
+    bridgeRoad.position.set(18, 0.025, 57.2);
+    const eastFarmLane = new THREE.Mesh(new THREE.BoxGeometry(31, 0.05, 2.0), dirtRoadMat);
+    eastFarmLane.position.set(32.5, 0.02, 58.0);
     farms.add(bridgeRoad, eastFarmLane);
 
     // 2. South-East Riverbend Farmstead (x = 34..62, z = 56..68): Barn, Silo, Windmill & Wheat/Veg Fields
@@ -894,9 +1237,9 @@ export class ZooAndRiverProp implements VillageProp {
     tractor.add(tBody, tCab);
     farms.add(tractor);
 
-    // Irrigation Waterwheel turning on East River bank (x = 81.4, z = 44.0)
+    // Irrigation Waterwheel turning right on the East River bank (x = 76.1, z = 44.0)
     const wheelHub = new THREE.Group();
-    wheelHub.position.set(81.4, 1.25, 44.0);
+    wheelHub.position.set(76.1, 1.0, 44.0);
     const rim = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.12, 6, 16), fenceMat);
     rim.rotation.y = Math.PI / 2;
     wheelHub.add(rim);
@@ -944,20 +1287,22 @@ export class ZooAndRiverProp implements VillageProp {
     if (this.riverTex) {
       this.riverTex.offset.y = (this.riverTex.offset.y - dt * 0.42) % 1;
     }
-    // Glide boats & ducks smoothly along the curved river spline
+    // Glide boats & ducks smoothly back-and-forth along open river stretches (never clipping bridges)
     if (this.riverCurve) {
       for (const v of this.riverVessels) {
-        const t = ((elapsed * v.speed + v.offset) % 1 + 1) % 1;
+        const wave = 0.5 - 0.5 * Math.cos(elapsed * v.speed * Math.PI * 2 + v.offset * Math.PI * 2);
+        const dir = Math.sin(elapsed * v.speed * Math.PI * 2 + v.offset * Math.PI * 2) >= 0 ? 1 : -1;
+        const t = v.tMin + wave * (v.tMax - v.tMin);
         const pt = this.riverCurve.getPoint(t);
         const tan = this.riverCurve.getTangent(t).normalize();
         const nx = -tan.z;
         const nz = tan.x;
         v.group.position.set(
           pt.x + nx * v.lateral,
-          0.05 + Math.sin(elapsed * 2.5 + v.offset * 12) * 0.03,
+          0.05 + Math.sin(elapsed * 2.5 + v.offset * 12) * 0.025,
           pt.z + nz * v.lateral,
         );
-        v.group.rotation.y = Math.atan2(tan.x, tan.z);
+        v.group.rotation.y = Math.atan2(tan.x * dir, tan.z * dir);
       }
     }
     for (const sp of this.farmSpinners) {
@@ -977,15 +1322,15 @@ export class ZooAndRiverProp implements VillageProp {
         const dz = Math.cos(t * 0.35) * 0.55;
         a.group.position.x = a.baseX + dx;
         a.group.position.z = a.baseZ + dz;
-        a.group.position.y = Math.abs(Math.sin(t * 2.2)) * 0.04;
-        a.group.rotation.y = Math.atan2(Math.cos(t * 0.45) * 0.45, -Math.sin(t * 0.35) * 0.35);
+        a.group.position.y = 0.09 + Math.abs(Math.sin(t * 2.2)) * 0.04;
+        a.group.rotation.y = Math.atan2(Math.cos(t * 0.45) * 0.45 * 0.85, -Math.sin(t * 0.35) * 0.35 * 0.55);
         if (a.neckOrHead) a.neckOrHead.rotation.x = Math.sin(t * 1.1) * 0.28;
       } else if (a.kind === 'elephant') {
         const dx = Math.sin(t * 0.32) * 0.9;
         const dz = Math.cos(t * 0.28) * 0.45;
         a.group.position.x = a.baseX + dx;
         a.group.position.z = a.baseZ + dz;
-        a.group.rotation.y = Math.atan2(Math.cos(t * 0.32) * 0.32, -Math.sin(t * 0.28) * 0.28);
+        a.group.rotation.y = Math.atan2(Math.cos(t * 0.32) * 0.32 * 0.9, -Math.sin(t * 0.28) * 0.28 * 0.45);
         a.group.rotation.z = Math.sin(t * 1.4) * 0.04;
         if (a.neckOrHead) a.neckOrHead.rotation.y = Math.sin(t * 0.9) * 0.32;
       } else if (a.kind === 'panda') {
@@ -993,21 +1338,24 @@ export class ZooAndRiverProp implements VillageProp {
         const dz = Math.cos(t * 0.5) * 0.5;
         a.group.position.x = a.baseX + dx;
         a.group.position.z = a.baseZ + dz;
-        a.group.position.y = Math.abs(Math.sin(t * 3.0)) * 0.07;
-        a.group.rotation.y = Math.atan2(Math.cos(t * 0.6) * 0.6, -Math.sin(t * 0.5) * 0.5);
+        a.group.position.y = 0.06 + Math.abs(Math.sin(t * 3.0)) * 0.06;
+        a.group.rotation.y = Math.atan2(Math.cos(t * 0.6) * 0.6 * 0.7, -Math.sin(t * 0.5) * 0.5 * 0.5);
         if (a.neckOrHead) a.neckOrHead.rotation.z = Math.sin(t * 2.1) * 0.22;
       } else if (a.kind === 'flamingo') {
         a.group.position.x = a.baseX + Math.sin(t * 0.75) * 0.48;
         a.group.position.z = a.baseZ + Math.cos(t * 0.65) * 0.38;
-        a.group.position.y = Math.abs(Math.sin(t * 2.6)) * 0.05;
-        a.group.rotation.y = Math.atan2(Math.cos(t * 0.75), -Math.sin(t * 0.65));
+        a.group.position.y = 0.1 + Math.abs(Math.sin(t * 2.6)) * 0.04;
+        a.group.rotation.y = Math.atan2(Math.cos(t * 0.75) * 0.48, -Math.sin(t * 0.65) * 0.38);
       } else if (a.kind === 'lion') {
-        const dx = Math.sin(t * 0.55) * 0.95;
-        const dz = Math.cos(t * 0.42) * 0.55;
+        const onRock = Math.hypot(a.baseX - 10.5, a.baseZ - 4.6) < 0.5;
+        const rx = onRock ? 0.28 : 0.65;
+        const rz = onRock ? 0.22 : 0.42;
+        const dx = Math.sin(t * 0.55) * rx;
+        const dz = Math.cos(t * 0.42) * rz;
         a.group.position.x = a.baseX + dx;
         a.group.position.z = a.baseZ + dz;
-        a.group.position.y = Math.abs(Math.sin(t * 2.8)) * 0.05;
-        a.group.rotation.y = Math.atan2(Math.cos(t * 0.55) * 0.55, -Math.sin(t * 0.42) * 0.42);
+        a.group.position.y = (onRock ? 1.05 : 0.09) + Math.abs(Math.sin(t * 2.8)) * 0.04;
+        a.group.rotation.y = Math.atan2(Math.cos(t * 0.55) * 0.55 * rx, -Math.sin(t * 0.42) * 0.42 * rz);
         if (a.neckOrHead) a.neckOrHead.rotation.y = Math.sin(t * 0.8) * 0.35;
       }
     }

@@ -377,19 +377,20 @@ export function createCharacterMesh(
     emissiveIntensity: 1.4,
   });
   const hitlBeacon = new THREE.Mesh(hitlGeo, hitlMat);
-  hitlBeacon.position.y = kind === 'master' ? 2.0 : kind === 'minion' ? 1.28 : 1.68;
+  const hitlBaseY = kind === 'master' ? 1.88 : kind === 'minion' ? 1.18 : 1.56;
+  hitlBeacon.position.y = hitlBaseY;
   hitlBeacon.visible = false;
   group.add(hitlBeacon);
   disposables.push(hitlGeo, hitlMat);
 
-  // Floating Nameplate Sprite
+  // Floating Nameplate Sprite (cleanly above HITL beacon and below AgentActor speech bubble)
   let nameplateTex: THREE.CanvasTexture | null = null;
   const spriteMat = new THREE.SpriteMaterial({ transparent: true, depthTest: false });
   const nameplate = new THREE.Sprite(spriteMat);
   const plateHeight =
-    kind === 'master' ? 2.28 : kind === 'minion' ? 1.48 : kind === 'helper' ? 1.05 : 1.9;
+    kind === 'master' ? 2.02 : kind === 'minion' ? 1.38 : kind === 'helper' ? 0.94 : 1.74;
   nameplate.position.set(0, plateHeight, 0);
-  nameplate.scale.set(kind === 'helper' ? 1.35 : 1.95, kind === 'helper' ? 0.38 : 0.55, 1);
+  nameplate.scale.set(kind === 'helper' ? 0.96 : 1.32, kind === 'helper' ? 0.27 : 0.36, 1);
   group.add(nameplate);
   disposables.push(spriteMat);
 
@@ -485,7 +486,7 @@ export function createCharacterMesh(
       }
     } else if (sitting) {
       // Seated cleanly on café or office chair with legs bent forward
-      const seatDrop = kind === 'minion' ? 0.04 : kind === 'master' ? -0.14 : -0.1;
+      const seatDrop = kind === 'minion' ? -0.06 : kind === 'master' ? -0.14 : -0.1;
       body.position.y = seatDrop + Math.sin(elapsed * 2.4) * 0.012;
       body.rotation.z = 0;
       if (leftLeg && rightLeg) {
@@ -547,27 +548,29 @@ export function createCharacterMesh(
 
     if (hitlBeacon.visible) {
       hitlBeacon.rotation.y += dt * 3.0;
-      const baseH = kind === 'master' ? 2.0 : kind === 'minion' ? 1.28 : 1.68;
-      hitlBeacon.position.y = baseH + Math.sin(elapsed * 5.0) * 0.1;
+      hitlBeacon.position.y = hitlBaseY + Math.sin(elapsed * 5.0) * 0.06;
     }
   }
 
-  // Optional Soul Accessory mount + Rain Umbrella rig
+  // Optional Soul Accessory mount + Rain Umbrella rig (aligned to each rig's real head center)
   const soulAccGroup = new THREE.Group();
-  const headY = kind === 'master' ? 1.24 : kind === 'minion' ? 0.72 : 1.12;
+  const headY =
+    kind === 'master' ? 1.35 : kind === 'minion' ? 0.78 : kind === 'helper' ? 0.38 : 1.16;
   soulAccGroup.position.set(0, headY, 0);
   body.add(soulAccGroup);
   let lastAccessory = '';
+  let lastAccentHex = '';
 
   const umbrellaGroup = new THREE.Group();
   const umbStickGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.85, 6);
   const umbStickMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
   const umbStick = new THREE.Mesh(umbStickGeo, umbStickMat);
-  umbStick.position.set(0.24, headY + 0.12, 0.08);
+  const umbX = kind === 'master' ? 0.36 : kind === 'minion' ? 0.24 : 0.32;
+  umbStick.position.set(umbX, headY + 0.12, 0.08);
   const umbCanopyGeo = new THREE.ConeGeometry(0.55, 0.24, 8);
   const umbCanopyMat = new THREE.MeshLambertMaterial({ color: 0x38bdf8 });
   const umbCanopy = new THREE.Mesh(umbCanopyGeo, umbCanopyMat);
-  umbCanopy.position.set(0.24, headY + 0.56, 0.08);
+  umbCanopy.position.set(umbX, headY + 0.56, 0.08);
   umbrellaGroup.add(umbStick, umbCanopy);
   umbrellaGroup.visible = false;
   body.add(umbrellaGroup);
@@ -578,20 +581,28 @@ export function createCharacterMesh(
   }
 
   function setSoulAppearance(accessory?: string, accentHex?: string) {
-    if (accentHex && /^#[0-9a-f]{6}$/i.test(accentHex)) {
-      umbCanopyMat.color.set(accentHex);
+    const validHex = accentHex && /^#[0-9a-f]{6}$/i.test(accentHex) ? accentHex : '';
+    if (validHex) {
+      umbCanopyMat.color.set(validHex);
     }
     const acc = accessory || 'none';
-    if (acc === lastAccessory) return;
+    if (acc === lastAccessory && validHex === lastAccentHex) return;
     lastAccessory = acc;
+    lastAccentHex = validHex;
+    const oldGeos = new Set<THREE.BufferGeometry>();
+    const oldMats = new Set<THREE.Material>();
     while (soulAccGroup.children.length > 0) {
-      const child = soulAccGroup.children.pop()!;
+      const child = soulAccGroup.children.pop()! as THREE.Mesh;
+      if (child.geometry) oldGeos.add(child.geometry);
+      if (child.material && !Array.isArray(child.material)) oldMats.add(child.material);
       soulAccGroup.remove(child);
     }
+    for (const g of oldGeos) g.dispose();
+    for (const m of oldMats) m.dispose();
     if (acc === 'none') return;
     const mat = new THREE.MeshStandardMaterial({
-      color: accentHex && /^#[0-9a-f]{6}$/i.test(accentHex) ? accentHex : 0x38bdf8,
-      emissive: accentHex && /^#[0-9a-f]{6}$/i.test(accentHex) ? accentHex : 0x38bdf8,
+      color: validHex || 0x38bdf8,
+      emissive: validHex || 0x38bdf8,
       emissiveIntensity: 0.45,
       roughness: 0.25,
     });
