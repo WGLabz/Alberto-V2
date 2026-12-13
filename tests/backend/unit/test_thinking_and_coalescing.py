@@ -14,7 +14,7 @@ from alberto.worker.model_factory import (
 )
 
 
-def test_openai_compatible_disables_thinking_by_default_and_honors_context() -> None:
+def test_openai_compatible_enables_thinking_by_default_and_honors_context() -> None:
     cfg = LLMEndpointConfig(
         endpoint_id="omlx-local",
         provider_type="openai_compatible",
@@ -24,19 +24,19 @@ def test_openai_compatible_disables_thinking_by_default_and_honors_context() -> 
     )
     model = ModelFactory.build_chat_model(cfg)
 
-    assert is_thinking_enabled() is False
-    payload_off = model._get_request_payload([{"role": "user", "content": "hi"}])  # type: ignore[attr-defined]
-    assert payload_off["extra_body"]["chat_template_kwargs"]["enable_thinking"] is False
+    assert is_thinking_enabled() is True
+    payload_on = model._get_request_payload([{"role": "user", "content": "hi"}])  # type: ignore[attr-defined]
+    assert payload_on["extra_body"]["chat_template_kwargs"]["enable_thinking"] is True
 
-    with enable_thinking_context(True):
-        assert is_thinking_enabled() is True
-        payload_on = model._get_request_payload([{"role": "user", "content": "hi"}])  # type: ignore[attr-defined]
-        assert payload_on["extra_body"]["chat_template_kwargs"]["enable_thinking"] is True
+    with enable_thinking_context(False):
+        assert is_thinking_enabled() is False
+        payload_off = model._get_request_payload([{"role": "user", "content": "hi"}])  # type: ignore[attr-defined]
+        assert payload_off["extra_body"]["chat_template_kwargs"]["enable_thinking"] is False
 
-    # Context cleanly resets back to False
-    assert is_thinking_enabled() is False
+    # Context cleanly resets back to True
+    assert is_thinking_enabled() is True
     payload_after = model._get_request_payload([{"role": "user", "content": "hi"}])  # type: ignore[attr-defined]
-    assert payload_after["extra_body"]["chat_template_kwargs"]["enable_thinking"] is False
+    assert payload_after["extra_body"]["chat_template_kwargs"]["enable_thinking"] is True
 
 
 def test_cloud_openai_does_not_inject_chat_template_kwargs() -> None:

@@ -133,7 +133,7 @@ export function useChatStream() {
         body: JSON.stringify({
           message: trimmed,
           session_id: sessionId.value,
-          enable_thinking: Boolean(options?.enableThinking),
+          enable_thinking: options?.enableThinking ?? true,
         }),
         signal: abortCtrl.signal,
       });

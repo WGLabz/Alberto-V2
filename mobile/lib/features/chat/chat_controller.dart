@@ -10,7 +10,7 @@ class ChatState {
     this.sessionId,
     this.messages = const [],
     this.streaming = false,
-    this.enableThinking = false,
+    this.enableThinking = true,
     this.error,
   });
 

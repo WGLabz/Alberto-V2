@@ -276,7 +276,7 @@ async function openSession(sessId: string) {
 
 const queuedMessages = ref<Array<{ id: number; text: string }>>([]);
 let nextQueueId = 1;
-const thinkingEnabled = ref(false);
+const thinkingEnabled = ref(true);
 const textareaEl = ref<HTMLTextAreaElement | null>(null);
 const showScrollDown = ref(false);
 

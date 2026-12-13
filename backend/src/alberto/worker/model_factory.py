@@ -36,7 +36,7 @@ _CLOUD_PRICING_PER_1M: dict[str, tuple[float, float]] = {
 }
 
 
-_ENABLE_THINKING_VAR: ContextVar[bool] = ContextVar("alberto_enable_thinking", default=False)
+_ENABLE_THINKING_VAR: ContextVar[bool] = ContextVar("alberto_enable_thinking", default=True)
 
 
 def is_thinking_enabled() -> bool:

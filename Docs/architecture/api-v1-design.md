@@ -76,7 +76,7 @@ sequenceDiagram
 | Method & Path | Purpose | Mobile Notes |
 |---|---|---|
 | `WS /api/v1/ws/village` | Live Village & status event stream (`?ticket=&since_event_id=`) | Replays missed ring-buffer/DB events |
-| `POST /api/v1/chat/{agent_id}` | Send user message (`master` or direct child) with optional `attachment_ids` and `enable_thinking` (default `false`) -> SSE stream | `Idempotency-Key` + SSE detach-safe |
+| `POST /api/v1/chat/{agent_id}` | Send user message (`master` or direct child) with optional `attachment_ids` and `enable_thinking` (default `true`) -> SSE stream | `Idempotency-Key` + SSE detach-safe |
 | `POST /api/v1/tasks/{task_id}/cancel` | Explicitly cancel an in-flight A2A task | Only way a client aborts execution |
 | `GET /api/v1/agents/{agent_id}/sessions` | Cursor-paginated session list (slim summary, `user_id`, optional `?user_id=` filter for adults; children locked to self) | `?cursor=&limit=25&user_id=` |
 | `GET /api/v1/sessions/{session_id}/messages` | Fetch message history or catch-up delta (`?after_id=<msg_id>&limit=50`) | Called on Flutter wake from lock screen |

@@ -157,10 +157,10 @@ class ButlerAgentExecutor(AgentExecutor):
         display_user_text = _strip_injected_memory_context(user_text)
         raw_meta = getattr(context.message, "metadata", None)
         caller_user_id = "usr_primary"
-        turn_enable_thinking = False
+        turn_enable_thinking = True
         if isinstance(raw_meta, dict):
             caller_user_id = str(raw_meta.get("user_id") or "usr_primary")
-            turn_enable_thinking = bool(raw_meta.get("enable_thinking", False))
+            turn_enable_thinking = bool(raw_meta.get("enable_thinking", True))
         elif raw_meta is not None and "user_id" in raw_meta:
             caller_user_id = str(raw_meta["user_id"] or "usr_primary")
             if "enable_thinking" in raw_meta:
