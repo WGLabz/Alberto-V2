@@ -290,8 +290,8 @@ class ProvisioningService:
 
         # Seed rich, workable prompt.md, skills.md (with discovered MCP tools), and soul.md
         tool_bullets = "\n".join(
-            f"- `{t.tool_name}`: {(t.description or 'MCP tool').strip()}"
-            for t in discovered
+            f"- `{t.tool_name}`: {(t.description or 'MCP tool').strip().splitlines()[0][:140]}"
+            for t in discovered[:25]
         ) or "- Use the connected MCP tools to fulfill user requests."
         role_summary = (
             getattr(clamped, "role_description", None)

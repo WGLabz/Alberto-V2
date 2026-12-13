@@ -71,7 +71,9 @@ from alberto.stores.registry import (
     list_agents as repo_list_agents,
 )
 from alberto.stores.registry import (
+    list_all_mcp_tools as repo_list_all_mcp_tools,
     list_integrations as repo_list_integrations,
+    update_mcp_tool_permission as repo_update_mcp_tool_permission,
 )
 from alberto.stores.registry import (
     list_llm_endpoints as repo_list_llm_endpoints,
@@ -1272,5 +1274,36 @@ def create_core_v1_router(
         )
         await mark_event_dlq_replayed(rt_db, dlq_id)
         return {"replayed": True, "dlq_id": dlq_id, "event_id": ev.event_id}
+
+    @router.get("/tools/mcp")
+    async def list_mcp_tools(
+        _session: ClientSessionInfo = Depends(require_user),  # noqa: B008
+    ) -> dict[str, Any]:
+        items = await repo_list_all_mcp_tools(settings=settings)
+        return {"items": items}
+
+    @router.patch("/tools/mcp/{agent_id}/{tool_name}")
+    async def patch_mcp_tool(
+        agent_id: str,
+        tool_name: str,
+        body: dict[str, Any],
+        _session: ClientSessionInfo = Depends(require_adult),  # noqa: B008
+    ) -> dict[str, Any]:
+        enabled = body.get("enabled") if isinstance(body.get("enabled"), bool) else None
+        req_apr = (
+            body.get("requires_approval")
+            if isinstance(body.get("requires_approval"), bool)
+            else None
+        )
+        updated = await repo_update_mcp_tool_permission(
+            agent_id,
+            tool_name,
+            enabled=enabled,
+            requires_approval=req_apr,
+            settings=settings,
+        )
+        if updated is None:
+            raise _api_error(404, "TOOL_NOT_FOUND", f"Tool '{tool_name}' not found for '{agent_id}'")
+        return updated
 
     return router

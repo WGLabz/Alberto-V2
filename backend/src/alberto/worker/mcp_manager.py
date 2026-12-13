@@ -78,10 +78,13 @@ def _resolve_json_type(prop_def: dict[str, Any]) -> type[Any]:
     return Any
 
 
-def _format_mcp_result(call_result: Any) -> str:
+def _format_mcp_result(call_result: Any, *, max_chars: int = 12_000) -> str:
     blocks = getattr(call_result, "content", None) or []
     parts = [getattr(b, "text", str(b)) for b in blocks]
-    return "\n".join(parts)
+    text = "\n".join(parts)
+    if len(text) > max_chars:
+        return f"{text[:max_chars]}\n...[truncated {len(text) - max_chars} chars]"
+    return text
 
 
 class MCPClientManager:
@@ -211,28 +214,134 @@ class MCPClientManager:
         )
         return _format_mcp_result(result)
 
-    def build_langchain_tools(self) -> list[BaseTool]:
-        """Return allowlist-filtered, alphabetically sorted LangChain tools with HITL guards."""
-        tools: list[BaseTool] = []
+    def build_langchain_tools(self, *, deferred_threshold: int = 10) -> list[BaseTool]:
+        """Return allowlist-filtered, alphabetically sorted LangChain tools with HITL guards.
+
+        When an MCP server exposes more than `deferred_threshold` enabled tools (e.g. Gmail MCP),
+        exposes two compact meta-tools (`search_tools` + `invoke_tool`) backed by the local
+        discovered registry to avoid dumping ~15-20K schema tokens into every LLM turn.
+        """
+        allowed: list[tuple[DiscoveredMCPTool, bool]] = []
         for tool_name, meta in self._discovered.items():
             perm: ToolPermission | None = None
             if self._permissions is not None:
                 perm = self._permissions.get(tool_name)
                 if perm is None or not perm.enabled or perm.quarantined:
                     continue
-
             requires_approval = perm.requires_approval if perm is not None else False
-            args_schema = _json_schema_to_pydantic(tool_name, meta.input_schema)
+            allowed.append((meta, requires_approval))
+
+        allowed.sort(key=lambda pair: pair[0].tool_name)
+
+        if len(allowed) > deferred_threshold:
+            return self._build_deferred_tools(allowed)
+
+        tools: list[BaseTool] = []
+        for meta, requires_approval in allowed:
+            args_schema = _json_schema_to_pydantic(meta.tool_name, meta.input_schema)
             wrapped = self._make_guarded_tool(
                 meta=meta,
                 args_schema=args_schema,
                 requires_approval=requires_approval,
             )
             tools.append(wrapped)
-
-        # Already sorted by _discovered iteration order; enforce explicitly for KV-cache stability
-        tools.sort(key=lambda t: t.name)
         return tools
+
+    def _build_deferred_tools(
+        self,
+        allowed: list[tuple[DiscoveredMCPTool, bool]],
+    ) -> list[BaseTool]:
+        by_name = {meta.tool_name: (meta, req_apr) for meta, req_apr in allowed}
+        catalog_names = ", ".join(m.tool_name for m, _ in allowed)
+
+        class _SearchToolsArgs(BaseModel):
+            query: str = Field(
+                default="",
+                description="Keyword or tool name to inspect (e.g. 'message', 'list', 'send').",
+            )
+
+        class _InvokeToolArgs(BaseModel):
+            tool_name: str = Field(..., description="Exact tool name from search_tools.")
+            arguments: dict[str, Any] = Field(
+                default_factory=dict,
+                description="JSON arguments object matching the tool's input_schema.",
+            )
+
+        async def _search_tools(query: str = "") -> str:
+            q = query.strip().lower()
+            matches: list[dict[str, Any]] = []
+            for meta, req_apr in allowed:
+                hay = f"{meta.tool_name} {meta.description}".lower()
+                if not q or any(tok in hay for tok in q.split()):
+                    matches.append(
+                        {
+                            "tool_name": meta.tool_name,
+                            "description": (meta.description or "")[:240],
+                            "requires_approval": req_apr,
+                            "input_schema": meta.input_schema,
+                        }
+                    )
+                if len(matches) >= 5:
+                    break
+            return json.dumps({"matches": matches, "total_tools": len(allowed)}, ensure_ascii=False)
+
+        async def _invoke_tool(tool_name: str, arguments: dict[str, Any] | None = None) -> str:
+            entry = by_name.get(tool_name)
+            if entry is None:
+                return json.dumps(
+                    {
+                        "error": f"Unknown or disallowed tool '{tool_name}'.",
+                        "hint": "Call search_tools first to find a valid tool_name.",
+                    }
+                )
+            _, requires_approval = entry
+            clean_args = {k: v for k, v in (arguments or {}).items() if v is not None}
+            if requires_approval:
+                expected_hash = canonical_args_hash(tool_name, clean_args)
+                decision = interrupt(
+                    {
+                        "type": "approval_required",
+                        "tool_name": tool_name,
+                        "tool_args": clean_args,
+                        "tool_args_hash": expected_hash,
+                    }
+                )
+                if not isinstance(decision, dict) or decision.get("approved") is not True:
+                    return json.dumps(
+                        {
+                            "status": "denied",
+                            "tool_name": tool_name,
+                            "message": "Action rejected by user",
+                        }
+                    )
+                supplied_hash = decision.get("tool_args_hash")
+                if supplied_hash is not None and supplied_hash != expected_hash:
+                    return json.dumps(
+                        {
+                            "status": "denied",
+                            "tool_name": tool_name,
+                            "message": "Approval hash mismatch (TOCTOU)",
+                        }
+                    )
+            return await self.call_tool(tool_name, clean_args)
+
+        return [
+            StructuredTool.from_function(
+                coroutine=_search_tools,
+                name="search_tools",
+                description=(
+                    f"Search the local tool registry for exact tool schemas before calling invoke_tool. "
+                    f"Available tools ({len(allowed)}): {catalog_names}"
+                ),
+                args_schema=_SearchToolsArgs,
+            ),
+            StructuredTool.from_function(
+                coroutine=_invoke_tool,
+                name="invoke_tool",
+                description="Execute a single tool by exact tool_name with its JSON arguments.",
+                args_schema=_InvokeToolArgs,
+            ),
+        ]
 
     def _make_guarded_tool(
         self,

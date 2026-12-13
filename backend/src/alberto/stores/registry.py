@@ -682,3 +682,75 @@ async def delete_helper(helper_id: str, settings: Settings | None = None) -> boo
             if conn.in_transaction:
                 await conn.execute("ROLLBACK;")
             raise
+
+
+async def list_all_mcp_tools(settings: Settings | None = None) -> list[dict[str, Any]]:
+    """Return all discovered MCP/integration tools across active & pending agents."""
+    cfg = settings or get_settings()
+    async with open_sqlite(cfg.control_db_path("registry")) as conn:
+        async with conn.execute(
+            """
+            SELECT
+                p.agent_id,
+                a.name AS agent_name,
+                COALESCE(ii.display_label, a.name) AS integration_label,
+                COALESCE(ii.provider_id, 'mcp') AS provider_id,
+                p.tool_id,
+                p.tool_name,
+                COALESCE(it.description, '') AS description,
+                COALESCE(it.permission_class, 'read') AS permission_class,
+                p.enabled,
+                p.requires_approval,
+                p.quarantined
+            FROM agent_tool_permissions p
+            JOIN agents a ON a.id = p.agent_id
+            LEFT JOIN integration_instances ii ON ii.id = a.integration_instance_id
+            LEFT JOIN integration_tools it ON it.id = p.tool_id
+            WHERE a.lifecycle_status != 'archived'
+            ORDER BY integration_label, p.tool_name
+            """
+        ) as cur:
+            rows = [dict(r) for r in await cur.fetchall()]
+    for r in rows:
+        r["enabled"] = bool(r["enabled"])
+        r["requires_approval"] = bool(r["requires_approval"])
+        r["quarantined"] = bool(r["quarantined"])
+    return rows
+
+
+async def update_mcp_tool_permission(
+    agent_id: str,
+    tool_name: str,
+    *,
+    enabled: bool | None = None,
+    requires_approval: bool | None = None,
+    settings: Settings | None = None,
+) -> dict[str, Any] | None:
+    """Toggle enabled / requires_approval on a discovered MCP tool."""
+    cfg = settings or get_settings()
+    async with open_sqlite(cfg.control_db_path("registry")) as conn:
+        async with conn.execute(
+            "SELECT agent_id, tool_name, enabled, requires_approval, quarantined "
+            "FROM agent_tool_permissions WHERE agent_id = ? AND tool_name = ?",
+            (agent_id, tool_name),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            return None
+        next_enabled = int(enabled) if enabled is not None else int(row["enabled"])
+        next_apr = (
+            int(requires_approval) if requires_approval is not None else int(row["requires_approval"])
+        )
+        await conn.execute(
+            "UPDATE agent_tool_permissions SET enabled = ?, requires_approval = ? "
+            "WHERE agent_id = ? AND tool_name = ?",
+            (next_enabled, next_apr, agent_id, tool_name),
+        )
+        await conn.commit()
+    return {
+        "agent_id": agent_id,
+        "tool_name": tool_name,
+        "enabled": bool(next_enabled),
+        "requires_approval": bool(next_apr),
+        "quarantined": bool(row["quarantined"]),
+    }
