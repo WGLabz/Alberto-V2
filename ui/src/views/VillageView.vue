@@ -61,8 +61,30 @@ function onPointerUp() {
   localStorage.setItem(SPLIT_STORAGE_KEY, String(chatWidthPct.value));
 }
 
+function postMobileBridge(payload: Record<string, unknown>) {
+  const bridge = (window as { AlbertoBridge?: { postMessage(msg: string): void } }).AlbertoBridge;
+  if (bridge && typeof bridge.postMessage === 'function') {
+    bridge.postMessage(JSON.stringify(payload));
+  }
+}
+
+function onSelectAgent(agent: VillageAgent) {
+  postMobileBridge({
+    type: 'select_agent',
+    agent_id: agent.id,
+    name: agent.name,
+    category: agent.category ?? 'bot',
+  });
+}
+
 function focusChatWith(agent: VillageAgent) {
   activeChatAgentId.value = agent.id;
+  postMobileBridge({
+    type: 'chat_agent',
+    agent_id: agent.id,
+    name: agent.name,
+    category: agent.category ?? 'bot',
+  });
 }
 
 async function loadMemoryStats() {
@@ -205,6 +227,7 @@ onUnmounted(() => {
         :post-office-stats="postOfficeStats"
         :pending-agent-ids="livePendingAgentIds"
         :active-packets="ws.activePackets.value"
+        @select="onSelectAgent"
         @chat="focusChatWith"
       />
     </div>
