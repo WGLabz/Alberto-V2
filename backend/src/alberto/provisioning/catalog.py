@@ -281,6 +281,40 @@ BUILTIN_PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
         ),
     ),
     ProviderPreset(
+        provider_id="wealthfam",
+        name="WealthFam (Personal Finance)",
+        description=(
+            "Household net worth, budgets, spending analytics, mutual funds, FDs/RDs, "
+            "EPF/PPF/NPS, loans, and goals via WealthFam MCP."
+        ),
+        icon="wallet",
+        category="finance",
+        trust_zone="trusted_local",
+        auth_method="bearer",
+        optional=True,
+        default_display_label="WealthFam",
+        default_transport="http",
+        default_url="https://mcp.wealthfam.in/mcp",
+        default_headers={"Authorization": "Bearer ${WEALTHFAM_MCP_TOKEN}"},
+        secret_fields=[
+            ProviderFieldSpec(
+                key="WEALTHFAM_MCP_TOKEN",
+                label="WealthFam MCP Token",
+                placeholder="wfam_mcp_...",
+                required=True,
+                secret=True,
+                help_text=(
+                    "Read-only personal MCP token from your WealthFam account "
+                    "(stored encrypted in vault.db)."
+                ),
+            ),
+        ],
+        setup_hint=(
+            "Connects to WealthFam (mcp.wealthfam.in/mcp) with 15 read-only household "
+            "finance tools — net worth, spending, budgets, investments, loans, and goals."
+        ),
+    ),
+    ProviderPreset(
         provider_id="github",
         name="GitHub",
         description="Inspect repositories, issues, pull requests, and CI checks via GitHub MCP.",

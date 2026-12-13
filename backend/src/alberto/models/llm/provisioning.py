@@ -15,6 +15,7 @@ AgentCategory = Literal[
     "memory",
     "homelab",
     "research",
+    "finance",
     "utility",
 ]
 

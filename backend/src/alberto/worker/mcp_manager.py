@@ -79,10 +79,17 @@ def _resolve_json_type(prop_def: dict[str, Any]) -> type[Any]:
     return Any
 
 
-def _format_mcp_result(call_result: Any, *, max_chars: int = 12_000) -> str:
+def _format_mcp_result(call_result: Any, *, max_chars: int = 24_000) -> str:
     blocks = getattr(call_result, "content", None) or []
     parts = [getattr(b, "text", str(b)) for b in blocks]
     text = "\n".join(parts)
+    # Compact pretty-printed JSON before truncating so more real data fits in the token budget
+    stripped = text.strip()
+    if len(stripped) > 256 and stripped[0] in ("{", "["):
+        try:
+            text = json.dumps(json.loads(stripped), separators=(",", ":"), ensure_ascii=False)
+        except Exception:
+            pass
     if len(text) > max_chars:
         return f"{text[:max_chars]}\n...[truncated {len(text) - max_chars} chars]"
     return text
@@ -218,10 +225,27 @@ class MCPClientManager:
             raise KeyError(f"Unknown MCP tool: {tool_name}")
         session = self._sessions[meta.server_id]
         clean_args = {k: v for k, v in args.items() if v is not None}
-        result = await asyncio.wait_for(
-            session.call_tool(tool_name, arguments=clean_args),
-            timeout=self._tool_timeout_sec,
-        )
+        try:
+            result = await asyncio.wait_for(
+                session.call_tool(tool_name, arguments=clean_args),
+                timeout=self._tool_timeout_sec,
+            )
+        except TimeoutError:
+            return json.dumps(
+                {
+                    "error": f"Tool '{tool_name}' timed out after {self._tool_timeout_sec}s.",
+                    "tool_name": tool_name,
+                },
+                ensure_ascii=False,
+            )
+        except Exception as exc:  # noqa: BLE001
+            return json.dumps(
+                {
+                    "error": f"{type(exc).__name__}: {exc}",
+                    "tool_name": tool_name,
+                },
+                ensure_ascii=False,
+            )
         return _format_mcp_result(result)
 
     def build_langchain_tools(self, *, deferred_threshold: int = 10) -> list[BaseTool]:
