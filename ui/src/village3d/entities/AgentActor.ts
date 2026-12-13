@@ -1073,31 +1073,65 @@ export class AgentActor {
     }
   }
 
-  /** Smooth personal-space separation so walking agents step around each other instead of clipping. */
-  applySeparation(peers: Iterable<AgentActor>, dt: number) {
-    if (!this.mesh.group.visible || this.waypoints.length === 0) return;
+  /** Smooth personal-space separation so agents & humans step around each other instead of clipping. */
+  applySeparation(
+    peers: Iterable<AgentActor>,
+    dt: number,
+    extraCrowd?: ReadonlyArray<{ id: string; x: number; y: number; z: number }>,
+  ) {
+    if (
+      !this.mesh.group.visible ||
+      this.isSeated ||
+      this.mode === 'sleeping_inside' ||
+      this.mode === 'at_home_inside'
+    ) {
+      return;
+    }
     // Never push agents laterally while inside the narrow Office glass elevator shaft
     if (Math.abs(this.pos.x - 26.8) < 1.0 && Math.abs(this.pos.z - -2.9) < 1.0) return;
+
+    const minDist = this.ridingVehicleId ? 1.08 : 0.95;
     let pushX = 0;
     let pushZ = 0;
-    for (const peer of peers) {
-      if (peer.id === this.id || !peer.mesh.group.visible) continue;
-      // Only separate peers on the same floor (prevents cross-floor Office repulsion)
-      if (Math.abs(this.pos.y - peer.pos.y) > 1.0) continue;
-      const dx = this.pos.x - peer.pos.x;
-      const dz = this.pos.z - peer.pos.z;
+
+    const accumulate = (ox: number, oy: number, oz: number, seed: number) => {
+      if (Math.abs(this.pos.y - oy) > 1.0) return;
+      const dx = this.pos.x - ox;
+      const dz = this.pos.z - oz;
       const d = Math.hypot(dx, dz);
-      if (d > 0.001 && d < 0.82) {
-        const strength = (0.82 - d) / 0.82;
-        pushX += (dx / d) * strength;
-        pushZ += (dz / d) * strength;
+      if (d < minDist) {
+        if (d < 0.02) {
+          pushX += Math.cos(seed) * 0.8;
+          pushZ += Math.sin(seed) * 0.8;
+        } else {
+          const strength = (minDist - d) / minDist;
+          pushX += (dx / d) * strength;
+          pushZ += (dz / d) * strength;
+        }
+      }
+    };
+
+    let idx = 0;
+    for (const peer of peers) {
+      idx++;
+      if (peer.id === this.id || !peer.mesh.group.visible) continue;
+      accumulate(peer.pos.x, peer.pos.y, peer.pos.z, idx * 1.7);
+    }
+    if (extraCrowd) {
+      for (let i = 0; i < extraCrowd.length; i++) {
+        const c = extraCrowd[i];
+        if (c.id === this.id) continue;
+        accumulate(c.x, c.y, c.z, (i + 1) * 2.3);
       }
     }
+
     if (pushX !== 0 || pushZ !== 0) {
+      const mag = Math.hypot(pushX, pushZ);
+      const scale = mag > 1.6 ? 1.6 / mag : 1;
       const safe = clampOutOfSolids({
-        x: this.pos.x + pushX * dt * 1.4,
+        x: this.pos.x + pushX * scale * dt * 2.2,
         y: this.pos.y,
-        z: this.pos.z + pushZ * dt * 1.4,
+        z: this.pos.z + pushZ * scale * dt * 2.2,
       });
       this.pos.set(safe.x, safe.y, safe.z);
       this.mesh.group.position.copy(this.pos);
@@ -1346,7 +1380,11 @@ export class AgentActor {
         } else {
           this.pos.set(safe.x, safe.y, safe.z);
         }
-        this.mesh.group.rotation.y = Math.atan2(dx, dz);
+        const targetYaw = Math.atan2(dx, dz);
+        let diff = targetYaw - this.mesh.group.rotation.y;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        this.mesh.group.rotation.y += diff * Math.min(1, dt * 11.0);
       }
       this.mesh.group.position.copy(this.pos);
     }

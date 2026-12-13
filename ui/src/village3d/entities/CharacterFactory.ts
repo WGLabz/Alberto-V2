@@ -17,6 +17,7 @@ export interface CharacterMeshRig {
   setRiding(riding: boolean): void;
   setSoulAppearance(accessory?: string, accentHex?: string): void;
   setUmbrella(open: boolean): void;
+  setNameplateOpacity(alpha: number): void;
   animate(
     dt: number,
     elapsed: number,
@@ -91,6 +92,22 @@ export function createCharacterMesh(
   const eyeDarkMat = new THREE.MeshLambertMaterial({ color: 0x111827 });
   disposables.push(skinMat, eyeDarkMat);
 
+  const makePivotLimb = (
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    pivotX: number,
+    pivotY: number,
+    length: number,
+  ): THREE.Group => {
+    const pivot = new THREE.Group();
+    pivot.position.set(pivotX, pivotY, 0);
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.y = -length * 0.5;
+    pivot.add(mesh);
+    body.add(pivot);
+    return pivot;
+  };
+
   if (kind === 'master') {
     // === MASTER: Matured, Dignified Person (Tallest ~1.68u, tailored suit, silver hair & mustache) ===
     const pantsMat = new THREE.MeshLambertMaterial({ color: 0x111827 });
@@ -99,15 +116,10 @@ export function createCharacterMesh(
     const tieMat = new THREE.MeshLambertMaterial({ color: 0xf59e0b });
     const hairMat = new THREE.MeshLambertMaterial({ color: 0xcbd5e1 }); // Distinguished silver-grey
 
-    // Legs
+    // Hip-pivoted legs
     const legGeo = new THREE.BoxGeometry(0.16, 0.52, 0.16);
-    const lLeg = new THREE.Mesh(legGeo, pantsMat);
-    lLeg.position.set(-0.12, 0.26, 0);
-    const rLeg = new THREE.Mesh(legGeo, pantsMat);
-    rLeg.position.set(0.12, 0.26, 0);
-    body.add(lLeg, rLeg);
-    leftLeg = lLeg;
-    rightLeg = rLeg;
+    leftLeg = makePivotLimb(legGeo, pantsMat, -0.12, 0.52, 0.52);
+    rightLeg = makePivotLimb(legGeo, pantsMat, 0.12, 0.52, 0.52);
 
     // Broad tailored suit torso + dress shirt front + gold tie
     const torsoGeo = new THREE.BoxGeometry(0.5, 0.62, 0.3);
@@ -127,15 +139,10 @@ export function createCharacterMesh(
     pin.position.set(0.15, 0.96, 0.16);
     body.add(shirt, tie, pin);
 
-    // Arms
+    // Shoulder-pivoted arms
     const armGeo = new THREE.BoxGeometry(0.14, 0.52, 0.14);
-    const armL = new THREE.Mesh(armGeo, coatMat);
-    armL.position.set(-0.33, 0.84, 0);
-    const armR = new THREE.Mesh(armGeo, coatMat);
-    armR.position.set(0.33, 0.84, 0);
-    body.add(armL, armR);
-    leftArm = armL;
-    rightArm = armR;
+    leftArm = makePivotLimb(armGeo, coatMat, -0.33, 1.1, 0.52);
+    rightArm = makePivotLimb(armGeo, coatMat, 0.33, 1.1, 0.52);
 
     // Head, silver hair, dignified mustache & glasses
     const headGeo = new THREE.BoxGeometry(0.36, 0.38, 0.34);
@@ -187,15 +194,10 @@ export function createCharacterMesh(
     const capMat = new THREE.MeshLambertMaterial({ color: 0xf59e0b });
     const packMat = new THREE.MeshLambertMaterial({ color: 0x38bdf8 });
 
-    // Short kid legs
+    // Hip-pivoted kid legs
     const legGeo = new THREE.BoxGeometry(0.11, 0.24, 0.11);
-    const lLeg = new THREE.Mesh(legGeo, shortsMat);
-    lLeg.position.set(-0.08, 0.12, 0);
-    const rLeg = new THREE.Mesh(legGeo, shortsMat);
-    rLeg.position.set(0.08, 0.12, 0);
-    body.add(lLeg, rLeg);
-    leftLeg = lLeg;
-    rightLeg = rLeg;
+    leftLeg = makePivotLimb(legGeo, shortsMat, -0.08, 0.24, 0.24);
+    rightLeg = makePivotLimb(legGeo, shortsMat, 0.08, 0.24, 0.24);
 
     // Small kid torso + tiny backpack
     const torsoGeo = new THREE.BoxGeometry(0.3, 0.3, 0.22);
@@ -209,15 +211,10 @@ export function createCharacterMesh(
     pack.position.set(0, 0.4, -0.15);
     body.add(pack);
 
-    // Little arms
+    // Shoulder-pivoted little arms
     const armGeo = new THREE.BoxGeometry(0.09, 0.24, 0.09);
-    const armL = new THREE.Mesh(armGeo, hoodieMat);
-    armL.position.set(-0.2, 0.4, 0);
-    const armR = new THREE.Mesh(armGeo, hoodieMat);
-    armR.position.set(0.2, 0.4, 0);
-    body.add(armL, armR);
-    leftArm = armL;
-    rightArm = armR;
+    leftArm = makePivotLimb(armGeo, hoodieMat, -0.2, 0.52, 0.24);
+    rightArm = makePivotLimb(armGeo, hoodieMat, 0.2, 0.52, 0.24);
 
     // Slightly oversized cheerful kid head + baseball cap
     const headGeo = new THREE.BoxGeometry(0.32, 0.3, 0.3);
@@ -281,15 +278,10 @@ export function createCharacterMesh(
     const jacketMat = new THREE.MeshLambertMaterial({ color: jacketColor });
     const hairMat = new THREE.MeshLambertMaterial({ color: hairColor });
 
-    // Adult legs
+    // Hip-pivoted adult legs
     const legGeo = new THREE.BoxGeometry(0.14, 0.42, 0.14);
-    const lLeg = new THREE.Mesh(legGeo, pantsMat);
-    lLeg.position.set(-0.1, 0.21, 0);
-    const rLeg = new THREE.Mesh(legGeo, pantsMat);
-    rLeg.position.set(0.1, 0.21, 0);
-    body.add(lLeg, rLeg);
-    leftLeg = lLeg;
-    rightLeg = rLeg;
+    leftLeg = makePivotLimb(legGeo, pantsMat, -0.1, 0.42, 0.42);
+    rightLeg = makePivotLimb(legGeo, pantsMat, 0.1, 0.42, 0.42);
 
     // Adult jacket torso + glowing chest badge
     const torsoGeo = new THREE.BoxGeometry(0.42, 0.5, 0.26);
@@ -303,15 +295,10 @@ export function createCharacterMesh(
     badge.position.set(0.1, 0.78, 0.14);
     body.add(badge);
 
-    // Arms
+    // Shoulder-pivoted arms
     const armGeo = new THREE.BoxGeometry(0.12, 0.42, 0.12);
-    const armL = new THREE.Mesh(armGeo, jacketMat);
-    armL.position.set(-0.28, 0.68, 0);
-    const armR = new THREE.Mesh(armGeo, jacketMat);
-    armR.position.set(0.28, 0.68, 0);
-    body.add(armL, armR);
-    leftArm = armL;
-    rightArm = armR;
+    leftArm = makePivotLimb(armGeo, jacketMat, -0.28, 0.89, 0.42);
+    rightArm = makePivotLimb(armGeo, jacketMat, 0.28, 0.89, 0.42);
 
     // Head + hair
     const headGeo = new THREE.BoxGeometry(0.34, 0.34, 0.32);
@@ -492,8 +479,8 @@ export function createCharacterMesh(
       if (leftLeg && rightLeg) {
         leftLeg.rotation.x = -1.35;
         rightLeg.rotation.x = -1.35;
-        leftLeg.position.z = 0.14;
-        rightLeg.position.z = 0.14;
+        leftLeg.position.z = 0;
+        rightLeg.position.z = 0;
       }
       if (leftArm && rightArm) {
         if (activity === 'working') {
@@ -648,10 +635,26 @@ export function createCharacterMesh(
     }
   }
 
+  function setNameplateOpacity(alpha: number) {
+    const clamped = Math.max(0, Math.min(1, alpha));
+    spriteMat.opacity = clamped;
+    nameplate.visible = clamped > 0.04;
+  }
+
   function dispose() {
     nameplateTex?.dispose();
     for (const d of disposables) d.dispose();
   }
 
-  return { group, body, setVisualState, setRiding, setSoulAppearance, setUmbrella, animate, dispose };
+  return {
+    group,
+    body,
+    setVisualState,
+    setRiding,
+    setSoulAppearance,
+    setUmbrella,
+    setNameplateOpacity,
+    animate,
+    dispose,
+  };
 }

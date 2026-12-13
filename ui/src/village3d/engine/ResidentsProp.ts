@@ -1170,6 +1170,61 @@ export class ResidentsProp implements VillageProp {
     });
   }
 
+  /** Returns live world positions of all residents for unified human/agent collision avoidance. */
+  getCrowdPositions(): Array<{ id: string; x: number; y: number; z: number }> {
+    const out: Array<{ id: string; x: number; y: number; z: number }> = [];
+    for (const st of this.states.values()) {
+      out.push({ id: `res:${st.summary.id}`, x: st.pos.x, y: st.pos.y, z: st.pos.z });
+    }
+    return out;
+  }
+
+  /** Smooth personal-space separation so human residents step around agents, townspeople, and each other. */
+  applySeparation(
+    crowd: ReadonlyArray<{ id: string; x: number; y: number; z: number }>,
+    dt: number,
+  ): void {
+    const safeDt = Math.min(dt, 0.05);
+    const minDist = 0.95;
+    for (const st of this.states.values()) {
+      // Skip seated residents and residents mid-staircase
+      if (st.waypoints.length === 0 && st.sitAtTarget) continue;
+      if (st.pos.x > FAMILY_APARTMENT_POS.x + 3.1 && st.pos.y > 0.25 && st.pos.y < 2.2) continue;
+
+      const selfId = `res:${st.summary.id}`;
+      let pushX = 0;
+      let pushZ = 0;
+      for (let i = 0; i < crowd.length; i++) {
+        const c = crowd[i];
+        if (c.id === selfId || Math.abs(st.pos.y - c.y) > 1.0) continue;
+        const dx = st.pos.x - c.x;
+        const dz = st.pos.z - c.z;
+        const d = Math.hypot(dx, dz);
+        if (d < minDist) {
+          if (d < 0.02) {
+            pushX += Math.cos(st.phaseOffset + i) * 0.7;
+            pushZ += Math.sin(st.phaseOffset + i) * 0.7;
+          } else {
+            const strength = (minDist - d) / minDist;
+            pushX += (dx / d) * strength;
+            pushZ += (dz / d) * strength;
+          }
+        }
+      }
+      if (pushX !== 0 || pushZ !== 0) {
+        const mag = Math.hypot(pushX, pushZ);
+        const scale = mag > 1.5 ? 1.5 / mag : 1;
+        const raw = {
+          x: st.pos.x + pushX * scale * safeDt * 2.0,
+          y: st.pos.y,
+          z: st.pos.z + pushZ * scale * safeDt * 2.0,
+        };
+        st.pos = this.isInsideApartment(st.pos) ? raw : clampOutOfSolids(raw);
+        st.rig.root.position.set(st.pos.x, st.pos.y, st.pos.z);
+      }
+    }
+  }
+
   /** Exposed for unit tests & inspection. */
   getResidentActivity(userId: string): ResidentActivity | null {
     return this.states.get(userId)?.activity ?? null;

@@ -172,6 +172,7 @@ export class VillageEngine {
   private workshop: WorkshopRig | null = null;
   private vehicleManager = new VehicleManager();
   private communityProp = new CommunityProp();
+  private residentsProp = new ResidentsProp();
   private libraryAndPostProp!: MemoryLibraryAndPostOfficeProp;
   private packetTrails = new PacketTrailSystem();
   private propRegistry = new PropRegistry();
@@ -215,6 +216,7 @@ export class VillageEngine {
   private hoverRingGeo: THREE.RingGeometry;
   private hoverRingMat: THREE.MeshBasicMaterial;
   private hoverRingBaseScale = 1;
+  private lastHoveredHit: RaycastHit | null = null;
   private lastRebalanceTs = 0;
   private contextLost = false;
   private dustGroup = new THREE.Group();
@@ -424,7 +426,7 @@ export class VillageEngine {
     this.propRegistry.register(new WeatherProp());
     this.propRegistry.register(new HelperCommuterProp());
     this.propRegistry.register(new NatureProp());
-    this.propRegistry.register(new ResidentsProp());
+    this.propRegistry.register(this.residentsProp);
     this.libraryAndPostProp = new MemoryLibraryAndPostOfficeProp({
       getMasterPos: () => {
         const master = this.actors.get('master');
@@ -937,7 +939,7 @@ export class VillageEngine {
     if (this.packetTrails.hasActivePackets) return true;
     if (this.snapshot.lastHelperSpark) return true;
     for (const actor of this.actors.values()) {
-      if (actor.isCommuting) return true;
+      if (actor.isCommuting || (actor.mesh.group.visible && actor.isMoving)) return true;
     }
     return false;
   }
@@ -1067,6 +1069,21 @@ export class VillageEngine {
     for (const actor of this.actors.values()) {
       actor.setRaining(isRaining);
       actor.update(dt, this.elapsed);
+      if (actor.mesh.group.visible) {
+        const isPriority =
+          actor.id === this.followingAgentId ||
+          actor.id === this.lastHoveredHit?.id ||
+          this.snapshot.pendingAgentIds.has(actor.id) ||
+          actor.currentMode === 'working_office' ||
+          actor.currentMode === 'commuting_to_office';
+        if (isPriority) {
+          actor.mesh.setNameplateOpacity(1);
+        } else {
+          const camDist = this.camera.position.distanceTo(actor.currentPosition);
+          const alpha = camDist <= 28 ? 1 : camDist >= 48 ? 0 : 1 - (camDist - 28) / 20;
+          actor.mesh.setNameplateOpacity(alpha);
+        }
+      }
       if (actor.isPlayingAtPlayground) anyPlayingAtPlayground = true;
       if (
         this.dustSpawnCooldown <= 0 &&
@@ -1079,13 +1096,26 @@ export class VillageEngine {
       }
     }
     this.updateDustPuffs(dt);
+    // Unified crowd separation: agents, human residents, and ambient townspeople all avoid each other
+    const extraCrowd = [
+      ...this.residentsProp.getCrowdPositions(),
+      ...this.communityProp.getTownspeoplePositions(),
+    ];
     for (const actor of this.actors.values()) {
-      actor.applySeparation(this.actors.values(), dt);
+      actor.applySeparation(this.actors.values(), dt, extraCrowd);
       const home = this.homes.get(actor.id);
       if (home) {
         home.setAwake(!actor.isActuallySleepingInside, this.currentPhase);
       }
     }
+    const fullCrowd = [...extraCrowd];
+    for (const actor of this.actors.values()) {
+      if (!actor.mesh.group.visible) continue;
+      const ap = actor.currentPosition;
+      fullCrowd.push({ id: actor.id, x: ap.x, y: ap.y, z: ap.z });
+    }
+    this.residentsProp.applySeparation(fullCrowd, dt);
+    this.communityProp.applyTownspeopleSeparation(fullCrowd, dt);
     this.communityProp.setPlaygroundOccupied(anyPlayingAtPlayground);
     this.workshop?.update(dt, this.elapsed);
 
@@ -1195,6 +1225,7 @@ export class VillageEngine {
   };
 
   private updateHoverRing(hit: RaycastHit | null) {
+    this.lastHoveredHit = hit;
     if (!hit) {
       this.hoverRing.visible = false;
       return;
@@ -1418,6 +1449,7 @@ export class VillageEngine {
 
   private onPointerLeave = () => {
     this.renderer.domElement.style.cursor = 'grab';
+    this.lastHoveredHit = null;
     this.hoverRing.visible = false;
     this.callbacks.onHover(null, 0, 0);
   };

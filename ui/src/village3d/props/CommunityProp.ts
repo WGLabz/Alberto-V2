@@ -249,6 +249,7 @@ export class CommunityProp implements VillageProp {
     legL: THREE.Mesh;
     legR: THREE.Mesh;
     laneZ: number;
+    sidestepOffset?: number;
     minX: number;
     maxX: number;
     x: number;
@@ -479,7 +480,7 @@ export class CommunityProp implements VillageProp {
     // Illuminated "BISTRO" rooftop sign
     const signTex = createShopSignTexture('BISTRO', '#2B1618', '#F59E0B', '#FEF3C7');
     const signGeo = new THREE.PlaneGeometry(1.85, 0.46);
-    const signMat = new THREE.MeshBasicMaterial({ map: signTex });
+    const signMat = new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide });
     const sign = new THREE.Mesh(signGeo, signMat);
     sign.position.set(0, 2.54, 1.18);
     sign.userData.hit = hit;
@@ -734,7 +735,7 @@ export class CommunityProp implements VillageProp {
       cfg.signTextHex,
     );
     const signGeo = new THREE.PlaneGeometry(1.75, 0.44);
-    const signMat = new THREE.MeshBasicMaterial({ map: signTex });
+    const signMat = new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide });
     const sign = new THREE.Mesh(signGeo, signMat);
     sign.position.set(0, 2.46, 1.08);
     sign.userData.hit = hit;
@@ -1005,7 +1006,7 @@ export class CommunityProp implements VillageProp {
     // Hanging "MARKET" sign + soft warm lantern spill
     const signTex = createShopSignTexture('MARKET', '#102A22', '#10B981', '#ECFDF5');
     const signGeo = new THREE.PlaneGeometry(1.5, 0.38);
-    const signMat = new THREE.MeshBasicMaterial({ map: signTex });
+    const signMat = new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide });
     const sign = new THREE.Mesh(signGeo, signMat);
     sign.position.set(0, 2.28, 0.65);
     sign.userData.hit = hit;
@@ -2501,7 +2502,11 @@ export class CommunityProp implements VillageProp {
           p.pauseSec = 1.5 + Math.random() * 4.0;
         }
         const baseY = p.zPos < -2.2 ? 0.28 : 0.05;
-        p.group.position.set(p.x, baseY + Math.abs(Math.sin(elapsed * 9.5 + p.phase)) * 0.05, p.zPos);
+        p.group.position.set(
+          p.x + (p.sidestepOffset ?? 0),
+          baseY + Math.abs(Math.sin(elapsed * 9.5 + p.phase)) * 0.05,
+          p.zPos,
+        );
         p.group.rotation.y = p.zDir > 0 ? 0 : Math.PI;
       } else {
         p.x += p.dir * p.speed * dt;
@@ -2517,7 +2522,11 @@ export class CommunityProp implements VillageProp {
           // Occasional organic mid-stroll pause to look around or window-shop
           p.pauseSec = 1.0 + Math.random() * 2.5;
         }
-        p.group.position.set(p.x, 0.05 + Math.abs(Math.sin(elapsed * 9.5 + p.phase)) * 0.05, p.laneZ);
+        p.group.position.set(
+          p.x,
+          0.05 + Math.abs(Math.sin(elapsed * 9.5 + p.phase)) * 0.05,
+          p.laneZ + (p.sidestepOffset ?? 0),
+        );
         p.group.rotation.y = p.dir > 0 ? Math.PI / 2 : -Math.PI / 2;
       }
 
@@ -2573,6 +2582,57 @@ export class CommunityProp implements VillageProp {
         if (v.dir > 0 && v.x > v.maxX) v.x = v.minX;
         if (v.dir < 0 && v.x < v.minX) v.x = v.maxX;
         v.group.position.x = v.x;
+      }
+    }
+  }
+
+  /** Returns live positions of ambient townspeople for unified crowd collision avoidance. */
+  getTownspeoplePositions(): Array<{ id: string; x: number; y: number; z: number }> {
+    return this.townspeople.map((p, idx) => ({
+      id: `town:${idx}`,
+      x: p.group.position.x,
+      y: p.group.position.y,
+      z: p.group.position.z,
+    }));
+  }
+
+  /** Smooth lateral sidestep so townspeople step around passing agents, residents, and each other. */
+  applyTownspeopleSeparation(
+    crowd: ReadonlyArray<{ id: string; x: number; y: number; z: number }>,
+    dt: number,
+  ): void {
+    const safeDt = Math.min(dt, 0.05);
+    const minDist = 0.95;
+    for (let i = 0; i < this.townspeople.length; i++) {
+      const p = this.townspeople[i];
+      const selfId = `town:${i}`;
+      const px = p.group.position.x;
+      const py = p.group.position.y;
+      const pz = p.group.position.z;
+      let targetShift = 0;
+      for (let j = 0; j < crowd.length; j++) {
+        const c = crowd[j];
+        if (c.id === selfId || Math.abs(py - c.y) > 1.0) continue;
+        const dx = px - c.x;
+        const dz = pz - c.z;
+        const d = Math.hypot(dx, dz);
+        if (d < minDist) {
+          const strength = (minDist - d) / minDist;
+          if (p.officeVisitor) {
+            targetShift += (dx >= 0 ? 1 : -1) * strength * 0.55;
+          } else {
+            targetShift += (dz >= 0 ? 1 : -1) * strength * 0.65;
+          }
+        }
+      }
+      targetShift = Math.max(-0.65, Math.min(0.65, targetShift));
+      const cur = p.sidestepOffset ?? 0;
+      const next = cur + (targetShift - cur) * Math.min(1, safeDt * 7.5);
+      p.sidestepOffset = Math.abs(next) < 0.005 ? 0 : next;
+      if (p.officeVisitor) {
+        p.group.position.x = p.x + p.sidestepOffset;
+      } else {
+        p.group.position.z = p.laneZ + p.sidestepOffset;
       }
     }
   }
