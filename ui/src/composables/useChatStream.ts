@@ -109,7 +109,7 @@ export function useChatStream() {
     agentId: string,
     text: string,
     onDone?: () => void,
-    options?: { enableThinking?: boolean },
+    options?: { enableThinking?: boolean; enableSubagentThinking?: boolean },
   ) {
     const trimmed = text.trim();
     if (!trimmed || streaming.value) return;
@@ -134,6 +134,7 @@ export function useChatStream() {
           message: trimmed,
           session_id: sessionId.value,
           enable_thinking: options?.enableThinking ?? true,
+          enable_subagent_thinking: options?.enableSubagentThinking ?? false,
         }),
         signal: abortCtrl.signal,
       });

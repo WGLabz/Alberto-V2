@@ -280,7 +280,39 @@ async function openSession(sessId: string) {
 
 const queuedMessages = ref<Array<{ id: number; text: string }>>([]);
 let nextQueueId = 1;
-const thinkingEnabled = ref(true);
+type ThinkingMode = 'fast' | 'butler' | 'deep';
+const thinkingMode = ref<ThinkingMode>('butler');
+
+function cycleThinkingMode() {
+  if (thinkingMode.value === 'fast') thinkingMode.value = 'butler';
+  else if (thinkingMode.value === 'butler') thinkingMode.value = 'deep';
+  else thinkingMode.value = 'fast';
+}
+
+const thinkingMeta = computed(() => {
+  if (thinkingMode.value === 'fast') {
+    return {
+      label: 'Fast',
+      enableThinking: false,
+      enableSubagentThinking: false,
+      title: 'Think: Fast (all off — fastest responses). Click to switch to Butler.',
+    };
+  }
+  if (thinkingMode.value === 'deep') {
+    return {
+      label: 'Deep',
+      enableThinking: true,
+      enableSubagentThinking: true,
+      title: 'Think: Deep (Butler + sub-agents both think — slowest). Click to switch to Fast.',
+    };
+  }
+  return {
+    label: 'Butler',
+    enableThinking: true,
+    enableSubagentThinking: false,
+    title: 'Think: Butler (Butler thinks, sub-agents fast — default). Click to switch to Deep.',
+  };
+});
 const compacting = ref(false);
 const compactedTokensAfter = ref<number | null>(null);
 const textareaEl = ref<HTMLTextAreaElement | null>(null);
@@ -421,7 +453,10 @@ async function sendText(override?: string) {
     () => {
       void loadSessions(activeAgentId.value);
     },
-    { enableThinking: thinkingEnabled.value },
+    {
+      enableThinking: thinkingMeta.value.enableThinking,
+      enableSubagentThinking: thinkingMeta.value.enableSubagentThinking,
+    },
   );
   scrollToBottom();
 }
@@ -876,17 +911,16 @@ onUnmounted(() => {
               <button
                 type="button"
                 class="think-pill"
-                :class="{ active: thinkingEnabled }"
-                :aria-pressed="thinkingEnabled"
-                :title="
-                  thinkingEnabled
-                    ? 'Thinking: ON (deeper reasoning, slower)'
-                    : 'Thinking: OFF (fast mode — click to enable)'
-                "
-                @click="thinkingEnabled = !thinkingEnabled"
+                :class="{
+                  active: thinkingMode !== 'fast',
+                  deep: thinkingMode === 'deep',
+                }"
+                :aria-pressed="thinkingMode !== 'fast'"
+                :title="thinkingMeta.title"
+                @click="cycleThinkingMode"
               >
                 <Brain :size="13" />
-                <span>Think</span>
+                <span>{{ thinkingMeta.label }}</span>
               </button>
             </div>
 
@@ -1378,6 +1412,10 @@ onUnmounted(() => {
   border-color: color-mix(in srgb, var(--accent-primary) 50%, transparent);
   color: var(--accent-primary);
   background: var(--accent-soft);
+}
+.think-pill.deep {
+  border-color: color-mix(in srgb, var(--accent-primary) 75%, transparent);
+  font-weight: 600;
 }
 .ctx-pill {
   height: 26px;
