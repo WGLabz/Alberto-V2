@@ -80,11 +80,26 @@ class DelegationResult(TypedDict):
     response: str
 
 
+def _merge_delegation_results(
+    existing: list[DelegationResult] | None,
+    update: list[DelegationResult] | None,
+) -> list[DelegationResult]:
+    """Reset delegation results on `[]` (start of a new turn), else append fan-out results."""
+    if update is None:
+        return list(existing or [])
+    if len(update) == 0:
+        return []
+    return [*(existing or []), *update]
+
+
+_APPROVAL_ID_RE = re.compile(r"\b(apr_[0-9A-Za-z]+)\b")
+
+
 class MasterGraphState(TypedDict):
     messages: Annotated[list[BaseMessage], operator.add]
     candidates: list[dict[str, Any]]
     routing_plan: dict[str, Any] | None
-    delegation_results: Annotated[list[DelegationResult], operator.add]
+    delegation_results: Annotated[list[DelegationResult], _merge_delegation_results]
 
 
 class _SubtaskState(TypedDict):
@@ -234,7 +249,10 @@ def build_master_graph(
 
     async def discover_candidates(_state: MasterGraphState) -> dict[str, Any]:
         roster = await discover_agents()
-        return {"candidates": [c.model_dump() for c in roster]}
+        return {
+            "candidates": [c.model_dump() for c in roster],
+            "delegation_results": [],
+        }
 
     async def route_and_plan(state: MasterGraphState) -> dict[str, Any]:
         raw_user_text = _latest_user_text(state["messages"])
@@ -389,7 +407,17 @@ def build_master_graph(
                 ),
             ]
         )
-        return {"messages": [AIMessage(content=str(final_msg.content))]}
+        final_text = str(final_msg.content)
+        # Preserve any specialist HITL Approval IDs verbatim so Chat renders inline Approve/Deny
+        apr_ids: list[str] = []
+        for r in results:
+            for m in _APPROVAL_ID_RE.findall(str(r.get("response") or "")):
+                if m not in apr_ids and m not in final_text:
+                    apr_ids.append(m)
+        if apr_ids:
+            suffix = "\n".join(f"Approval ID: `{aid}`" for aid in apr_ids)
+            final_text = f"{final_text.rstrip()}\n\n{suffix}"
+        return {"messages": [AIMessage(content=final_text)]}
 
     builder: Any = StateGraph(MasterGraphState)
     builder.add_node("discover_candidates", discover_candidates)

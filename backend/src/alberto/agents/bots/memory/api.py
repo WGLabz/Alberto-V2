@@ -173,6 +173,7 @@ class MemoryAPI:
         scope: str,
         owner_id: str,
         rel_path: str | None = None,
+        reason: str | None = None,
     ) -> dict[str, Any]:
         """Tombstone-first irreversible deletion across SQLite, Chroma, Markdown & LadybugDB."""
         scope_key = f"{scope}:{owner_id}"
@@ -209,6 +210,9 @@ class MemoryAPI:
             deleted_by=token.caller_agent_id,
             backends_purged=purged,
         )
+        op_meta: dict[str, Any] = {"tombstone_id": tmb_id, "purged": purged}
+        if reason:
+            op_meta["reason"] = reason
         await record_operation(
             self._settings,
             op_type="record_deleted",
@@ -216,7 +220,7 @@ class MemoryAPI:
             scope=scope,
             owner_id=owner_id,
             actor=token.caller_agent_id,
-            metadata={"tombstone_id": tmb_id, "purged": purged},
+            metadata=op_meta,
         )
         return {
             "tombstone_id": tmb_id,

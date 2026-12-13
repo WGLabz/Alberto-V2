@@ -248,7 +248,7 @@ class MCPClientManager:
             )
         return _format_mcp_result(result)
 
-    def build_langchain_tools(self, *, deferred_threshold: int = 10) -> list[BaseTool]:
+    def build_langchain_tools(self, *, deferred_threshold: int = 16) -> list[BaseTool]:
         """Return allowlist-filtered, alphabetically sorted LangChain tools with HITL guards.
 
         When an MCP server exposes more than `deferred_threshold` enabled tools (e.g. Gmail MCP),
@@ -317,7 +317,17 @@ class MCPClientManager:
                     )
                 if len(matches) >= 5:
                     break
-            return json.dumps({"matches": matches, "total_tools": len(allowed)}, ensure_ascii=False)
+            return json.dumps(
+                {
+                    "matches": matches,
+                    "total_tools": len(allowed),
+                    "how_to_call": (
+                        "Call invoke_tool(tool_name='<tool_name>', arguments={...}). "
+                        "Do NOT call the matched tool_name directly."
+                    ),
+                },
+                ensure_ascii=False,
+            )
 
         async def _invoke_tool(tool_name: str, arguments: dict[str, Any] | None = None) -> str:
             entry = by_name.get(tool_name)
