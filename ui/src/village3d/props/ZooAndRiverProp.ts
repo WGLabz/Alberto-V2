@@ -1068,68 +1068,72 @@ export class ZooAndRiverProp implements VillageProp {
     }
 
     // 2. East Boulevard Distribution Feeder (Substation -> Harbor Heights, Family Homes, Streetlights & Scout Town)
+    // Routed cleanly along the open north boulevard sidewalk corridor (z = -2.05, armSpan = 0.62) — 0 building overlaps!
     const eastPoles = [
       subPole,
-      addUtilityPole(120.0, -3.15, 4.05, 1.05, 'z'),
-      addUtilityPole(135.0, -3.15, 4.05, 1.05, 'z'),
-      addUtilityPole(152.0, -3.15, 4.05, 1.05, 'z'),
-      addUtilityPole(167.5, -3.15, 4.05, 1.05, 'z'),
+      addUtilityPole(120.0, -2.05, 4.1, 0.62, 'z'),
+      addUtilityPole(135.0, -2.05, 4.1, 0.62, 'z'),
+      addUtilityPole(152.0, -2.05, 4.1, 0.62, 'z'),
+      addUtilityPole(167.5, -2.05, 4.1, 0.62, 'z'),
     ];
     for (let i = 0; i < eastPoles.length - 1; i++) {
       addCatenaryWire(eastPoles[i].left, eastPoles[i + 1].left, 0.04, 0.02, distCableMat);
       addCatenaryWire(eastPoles[i].right, eastPoles[i + 1].right, 0.04, 0.02, distCableMat);
     }
     // Service drops to Harbor Heights, Family Homes, Scout Town & East Boulevard Streetlamps
-    addCatenaryWire(subPole.left, new THREE.Vector3(104.5, 2.35, -6.2), 0.035, 0.015, distCableMat);
-    addCatenaryWire(eastPoles[1].right, new THREE.Vector3(115.0, 2.45, 2.5), 0.04, 0.015, distCableMat);
+    addCatenaryWire(subPole.left, new THREE.Vector3(105.5, 2.35, -5.2), 0.035, 0.015, distCableMat);
+    addCatenaryWire(eastPoles[1].right, new THREE.Vector3(115.0, 2.45, 2.4), 0.04, 0.015, distCableMat);
     addCatenaryWire(eastPoles[4].right, new THREE.Vector3(168.5, 2.35, 8.8), 0.04, 0.015, distCableMat);
     for (const [poleIdx, lx] of [[0, 106], [1, 126], [2, 144], [4, 166]] as Array<[number, number]>) {
       addCatenaryWire(eastPoles[poleIdx].right, new THREE.Vector3(lx, 2.75, -2.66), 0.03, 0.014, distCableMat);
     }
 
-    // 3. West Boulevard Trunk (Substation -> High East River Crossing -> Downtown, HQ, Streetlights, Homes & Artisan Quarter)
+    // 3. West Boulevard Trunk (Substation -> East-Bank Junction -> High East River Crossing -> Downtown, HQ, Streetlights & Homes)
+    // Strictly aligned to z = -2.05 (between north curb z = -1.73 and building facades maxZ <= -2.40) so wires NEVER clip buildings!
+    const eastBankJunction = addUtilityPole(96.2, -2.05, 4.2, 0.62, 'z');
     const westPoles = [
       subPole,
-      addUtilityPole(87.5, -3.15, 4.9, 1.2, 'z'), // Tall East-bank river crossing pole
-      addUtilityPole(69.5, -3.15, 4.9, 1.2, 'z'), // Tall West-bank river crossing pole (clears bridge high overhead)
-      addUtilityPole(52.0, -3.15, 4.05, 1.05, 'z'),
-      addUtilityPole(35.0, -3.15, 4.05, 1.05, 'z'),
-      addUtilityPole(14.8, -3.15, 4.05, 1.05, 'z'),
-      addUtilityPole(2.0, -3.15, 4.05, 1.05, 'z'),
-      addUtilityPole(-11.5, -3.15, 4.05, 1.05, 'z'),
-      addUtilityPole(-37.2, -3.15, 4.05, 1.05, 'z'),
-      addUtilityPole(-50.5, -3.15, 4.05, 1.05, 'z'),
-      addUtilityPole(-72.0, -3.15, 4.05, 1.05, 'z'),
+      eastBankJunction,
+      addUtilityPole(87.5, -2.05, 4.95, 0.72, 'z'), // Tall East-bank river crossing pole
+      addUtilityPole(69.5, -2.05, 4.95, 0.72, 'z'), // Tall West-bank river crossing pole (clears bridge high overhead)
+      addUtilityPole(52.0, -2.05, 4.1, 0.62, 'z'),
+      addUtilityPole(29.0, -2.05, 4.1, 0.62, 'z'),
+      addUtilityPole(14.8, -2.05, 4.1, 0.62, 'z'),
+      addUtilityPole(2.0, -2.05, 4.1, 0.62, 'z'),
+      addUtilityPole(-11.5, -2.05, 4.1, 0.62, 'z'),
+      addUtilityPole(-37.2, -2.05, 4.1, 0.62, 'z'),
+      addUtilityPole(-50.5, -2.05, 4.1, 0.62, 'z'),
+      addUtilityPole(-72.0, -2.05, 4.1, 0.62, 'z'),
     ];
     for (let i = 0; i < westPoles.length - 1; i++) {
       addCatenaryWire(westPoles[i].left, westPoles[i + 1].left, 0.04, 0.02, distCableMat);
       addCatenaryWire(westPoles[i].right, westPoles[i + 1].right, 0.04, 0.02, distCableMat);
     }
     // Service drops to Downtown HQ, Butler Villa / Homes, Artisan Quarter, Memory Library & Boulevard Streetlamps
-    addCatenaryWire(westPoles[5].left, new THREE.Vector3(24.5, 2.8, -4.6), 0.035, 0.015, distCableMat);   // HQ / Office
-    addCatenaryWire(westPoles[6].left, new THREE.Vector3(0.0, 2.55, -5.2), 0.035, 0.015, distCableMat);   // Butler Villa
-    addCatenaryWire(westPoles[9].left, new THREE.Vector3(-54.0, 2.45, -5.2), 0.035, 0.015, distCableMat); // Artisan Quarter
-    addCatenaryWire(westPoles[10].right, new THREE.Vector3(-76.5, 2.65, 2.8), 0.04, 0.015, distCableMat); // Memory Library
+    addCatenaryWire(westPoles[5].left, new THREE.Vector3(26.8, 2.8, -2.55), 0.03, 0.015, distCableMat);    // Central Office HQ
+    addCatenaryWire(westPoles[7].left, new THREE.Vector3(0.0, 2.55, -5.2), 0.035, 0.015, distCableMat);    // Butler Villa
+    addCatenaryWire(westPoles[10].left, new THREE.Vector3(-52.5, 2.45, -4.2), 0.035, 0.015, distCableMat); // Artisan Quarter
+    addCatenaryWire(westPoles[11].right, new THREE.Vector3(-74.0, 2.65, 2.5), 0.04, 0.015, distCableMat);  // Memory Library
     for (const [poleIdx, lx] of [
-      [1, 89],
-      [2, 66],
-      [3, 48],
-      [4, 38],
-      [5, 22],
-      [6, 8],
-      [7, -8],
-      [8, -44],
-      [10, -64],
+      [2, 89],
+      [3, 66],
+      [4, 48],
+      [5, 38],
+      [6, 22],
+      [7, 8],
+      [8, -8],
+      [9, -44],
+      [11, -64],
     ] as Array<[number, number]>) {
       addCatenaryWire(westPoles[poleIdx].right, new THREE.Vector3(lx, 2.75, -2.66), 0.03, 0.014, distCableMat);
     }
 
-    // 4. South East-Bank Feeder (Substation -> Riverside Bot Town & East Irrigated Farmlands)
+    // 4. South East-Bank Feeder (East-Bank Ave Junction -> Riverside Bot Town & East Irrigated Farmlands)
     const southPoles = [
-      subPole,
-      addUtilityPole(95.8, 12.5, 4.15, 1.05, 'x'),
-      addUtilityPole(95.8, 25.0, 4.15, 1.05, 'x'),
-      addUtilityPole(91.5, 42.0, 4.05, 1.05, 'x'),
+      eastBankJunction,
+      addUtilityPole(96.2, 12.5, 4.15, 0.72, 'x'),
+      addUtilityPole(96.2, 25.0, 4.15, 0.72, 'x'),
+      addUtilityPole(91.5, 42.0, 4.05, 0.72, 'x'),
     ];
     for (let i = 0; i < southPoles.length - 1; i++) {
       addCatenaryWire(southPoles[i].left, southPoles[i + 1].left, 0.04, 0.02, distCableMat);
