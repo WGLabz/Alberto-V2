@@ -149,12 +149,13 @@ describe('3D Agents Village (Linear Boulevard + Real-Time Sky + Eco Mode)', () =
       },
     });
 
-    expect(wrapper.text()).toContain('ALBERTO HQ · CYBER CITY');
+    expect(wrapper.find('.hud-badge').exists()).toBe(true);
+    expect(wrapper.text()).not.toContain('ALBERTO HQ · CYBER CITY');
     expect(wrapper.text()).toContain('1 online');
     expect(wrapper.text()).toContain('1 office');
     expect(wrapper.text()).toContain('1 sleeping');
     expect(wrapper.text()).toContain('3D Village Paused (Eco Mode)');
-    expect(wrapper.text()).toContain('Tool Shed (1)');
+    expect(wrapper.find('.tool-shed-hud').exists()).toBe(false);
 
     const cards = wrapper.findAll('.eco-card');
     expect(cards).toHaveLength(3);

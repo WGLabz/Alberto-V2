@@ -80,6 +80,7 @@ export interface PostOfficeStats {
 export interface VillageWorldSnapshot {
   agents: VillageAgent[];
   helpers: HelperSummary[];
+  mcpToolCount?: number;
   residents?: ResidentSummary[];
   chattingUserId?: string | null;
   memoryStats?: MemoryLibraryStats;

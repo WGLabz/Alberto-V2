@@ -1,7 +1,22 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { Box, CloudRain, Compass, Eye, EyeOff, Pause, Play, RotateCcw, Sparkles, Sun, Volume2, VolumeX, Wrench } from 'lucide-vue-next';
+import {
+  Box,
+  CloudRain,
+  Compass,
+  Eye,
+  EyeOff,
+  Map as MapIcon,
+  Pause,
+  Play,
+  RotateCcw,
+  SlidersHorizontal,
+  Sparkles,
+  Sun,
+  Volume2,
+  VolumeX,
+} from 'lucide-vue-next';
 import { useApi } from '@/composables/useApi';
 import { useUiStore } from '@/stores/ui';
 import { embedHiddenParts } from '@/embed/useEmbedOptions';
@@ -23,6 +38,7 @@ import type { MinimapState, VillageEngine } from './engine/VillageEngine';
 
 const VISIBILITY_STORAGE_KEY = 'alberto_village_3d_visible_v1';
 const DRAMATIC_SEASONS_KEY = 'alberto_village_dramatic_seasons_v1';
+const MINIMAP_STORAGE_KEY = 'alberto_village_minimap_visible_v1';
 const SKY_MODE_CYCLE: SkyMode[] = ['auto', 'day', 'dusk', 'night', 'dawn', 'realtime'];
 const SOUL_MODE_CYCLE: SoulDirectorMode[] = ['live', 'events_only', 'off'];
 const WEATHER_MODE_CYCLE: WeatherMode[] = ['auto', 'clear', 'rain', 'snow'];
@@ -33,6 +49,7 @@ const props = withDefaults(
     pendingAgentIds: Set<string>;
     activePackets?: Record<string, ActivePacket>;
     helpers?: HelperSummary[];
+    mcpToolCount?: number;
     residents?: ResidentSummary[];
     chattingUserId?: string | null;
     memoryStats?: MemoryLibraryStats;
@@ -41,6 +58,7 @@ const props = withDefaults(
   {
     activePackets: () => ({}),
     helpers: () => [],
+    mcpToolCount: 0,
     residents: () => [],
     chattingUserId: null,
     memoryStats: () => ({ docs: 0, facts: 0, entities: 0, vectors: 0 }),
@@ -78,7 +96,47 @@ const followingAgentId = ref<string | null>(null);
 const lastClickedAgentId = ref<string | null>(null);
 const soundEnabled = ref(false);
 const minimap = ref<MinimapState | null>(null);
+const showMinimap = ref<boolean>(localStorage.getItem(MINIMAP_STORAGE_KEY) === 'true');
 const showZonesMenu = ref(false);
+const showSceneMenu = ref(false);
+const wrapEl = ref<HTMLElement | null>(null);
+
+const hasSceneOverrides = computed(
+  () =>
+    paused.value ||
+    skyMode.value !== 'auto' ||
+    weatherMode.value !== 'auto' ||
+    dramaticSeasons.value ||
+    soundEnabled.value ||
+    soulMode.value !== 'live' ||
+    showMinimap.value,
+);
+
+function toggleMinimap() {
+  showMinimap.value = !showMinimap.value;
+  localStorage.setItem(MINIMAP_STORAGE_KEY, String(showMinimap.value));
+}
+
+function toggleZonesMenu() {
+  showZonesMenu.value = !showZonesMenu.value;
+  if (showZonesMenu.value) showSceneMenu.value = false;
+}
+
+function toggleSceneMenu() {
+  showSceneMenu.value = !showSceneMenu.value;
+  if (showSceneMenu.value) showZonesMenu.value = false;
+}
+
+function onDocumentClick(ev: MouseEvent) {
+  const target = ev.target as HTMLElement | null;
+  if (!target) return;
+  if (showZonesMenu.value && !target.closest('.zones-menu-wrap')) {
+    showZonesMenu.value = false;
+  }
+  if (showSceneMenu.value && !target.closest('.scene-menu-wrap')) {
+    showSceneMenu.value = false;
+  }
+}
 
 const MINIMAP_MIN_X = -106;
 const MINIMAP_MAX_X = 232;
@@ -129,6 +187,7 @@ function buildSnapshot(): VillageWorldSnapshot {
   return {
     agents: props.agents,
     helpers: props.helpers,
+    mcpToolCount: props.mcpToolCount,
     residents: props.residents,
     chattingUserId: props.chattingUserId ?? null,
     memoryStats: props.memoryStats,
@@ -406,6 +465,11 @@ function focusArtisanQuarter() {
   engine?.focusArtisanQuarter();
 }
 
+function focusToolShed() {
+  autoTour.value = false;
+  engine?.flyToWorldPoint(5.6, 4.5);
+}
+
 function focusRiversideBots() {
   autoTour.value = false;
   engine?.focusRiversideBots();
@@ -420,6 +484,7 @@ watch(
   [
     () => props.agents,
     () => props.helpers,
+    () => props.mcpToolCount,
     () => props.residents,
     () => props.chattingUserId,
     () => props.memoryStats,
@@ -456,6 +521,7 @@ const statusCounts = computed(() => {
 
 onMounted(() => {
   void fetchSoulDirectorMode();
+  document.addEventListener('click', onDocumentClick);
   hudClockTimer = setInterval(() => {
     cityClock.value = resolveCityClock(skyMode.value, new Date(), {
       dramaticSeasons: dramaticSeasons.value,
@@ -467,6 +533,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  document.removeEventListener('click', onDocumentClick);
   if (hudClockTimer) {
     clearInterval(hudClockTimer);
     hudClockTimer = null;
@@ -479,7 +546,7 @@ const embedHide = embedHiddenParts().join(' ');
 </script>
 
 <template>
-  <div class="village-3d-wrap" :data-hide="embedHide || undefined">
+  <div ref="wrapEl" class="village-3d-wrap" :data-hide="embedHide || undefined">
     <!-- 3D WebGL Canvas (only mounted & rendering when show3D is true) -->
     <div
       v-if="show3D && !webglError"
@@ -546,118 +613,147 @@ const embedHide = embedHiddenParts().join(' ');
     >
       <strong>{{ hoverTooltip.hit.label }}</strong>
       <span v-if="hoverTooltip.hit.subtitle" class="muted mono">{{ hoverTooltip.hit.subtitle }}</span>
-      <span v-if="hoverTooltip.hit.type === 'agent'" class="tip-hint">Click to inspect · Double-click to chat</span>
+      <span v-if="hoverTooltip.hit.type === 'agent'" class="tip-hint">Click to follow · Double-click to chat</span>
     </div>
 
-    <!-- Top-Left HQ HUD Badge -->
+    <!-- Top-Left Compact Clock & Season Badge -->
     <div class="hud-badge mono" aria-hidden="true">
       <span class="hud-radar" :class="{ paused: !show3D || paused }" />
-      <span>ALBERTO HQ · CYBER CITY</span>
-      <span class="muted">·</span>
       <span
+        class="hud-clock"
         :title="`10-min seasonal cycle: ${cityClock.daylightMinutes}m day / ${cityClock.nightMinutes}m night`"
       >
-        {{ cityClock.formattedTime }} · {{ cityClock.season.toUpperCase() }}
+        <strong>{{ cityClock.formattedTime }}</strong>
+        <span class="hud-dot-sep">·</span>
+        <span>{{ cityClock.season.charAt(0).toUpperCase() + cityClock.season.slice(1) }}</span>
       </span>
     </div>
 
-    <!-- Top-Right Telemetry & On-Demand Controls -->
+    <!-- Top-Right Compact Telemetry & Scene Controls -->
     <div class="legend-bar" aria-label="Village telemetry summary">
-      <span class="leg-item"><i class="leg-dot online" /> {{ statusCounts.online }} online</span>
-      <span v-if="statusCounts.working" class="leg-item"><i class="leg-dot working" /> {{ statusCounts.working }} office</span>
-      <span v-if="statusCounts.hitl" class="leg-item"><i class="leg-dot hitl" /> {{ statusCounts.hitl }} HITL</span>
-      <span v-if="statusCounts.sleeping" class="leg-item"><i class="leg-dot offline" /> {{ statusCounts.sleeping }} sleeping</span>
-      <span v-if="statusCounts.offline" class="leg-item"><i class="leg-dot offline" /> {{ statusCounts.offline }} offline</span>
+      <span class="leg-item"><i class="leg-dot online" /><strong>{{ statusCounts.online }}</strong> online</span>
+      <span v-if="statusCounts.working" class="leg-item"><i class="leg-dot working" /><strong>{{ statusCounts.working }}</strong> office</span>
+      <span v-if="statusCounts.hitl" class="leg-item"><i class="leg-dot hitl" /><strong>{{ statusCounts.hitl }}</strong> HITL</span>
+      <span v-if="statusCounts.sleeping" class="leg-item"><i class="leg-dot offline" /><strong>{{ statusCounts.sleeping }}</strong> sleeping</span>
+      <span v-if="statusCounts.offline" class="leg-item"><i class="leg-dot offline" /><strong>{{ statusCounts.offline }}</strong> offline</span>
+
+      <span class="hud-sep" aria-hidden="true" />
+
+      <div v-if="show3D && !webglError" class="scene-menu-wrap">
+        <button
+          type="button"
+          class="hud-btn icon-btn top-icon"
+          :class="{ primary: showSceneMenu, 'has-dot': hasSceneOverrides && !showSceneMenu }"
+          title="Scene & simulation controls (Sky, Weather, Seasons, Soul, Sound, Pause, Radar)"
+          @click.stop="toggleSceneMenu"
+        >
+          <SlidersHorizontal :size="11" />
+        </button>
+
+        <div v-if="showSceneMenu" class="scene-popover" @click.stop>
+          <div class="zones-section-label">Scene &amp; Simulation</div>
+          <div class="scene-row">
+            <span class="scene-label">Sky</span>
+            <button type="button" class="hud-btn" @click="cycleSkyMode">
+              <Sun :size="12" />
+              <span>{{ skyMode === 'auto' ? 'Auto' : skyMode.toUpperCase() }}</span>
+            </button>
+          </div>
+          <div class="scene-row">
+            <span class="scene-label">Weather</span>
+            <button
+              type="button"
+              class="hud-btn"
+              :class="{ primary: weatherMode === 'rain' || weatherMode === 'snow' }"
+              @click="cycleWeatherMode"
+            >
+              <CloudRain :size="12" />
+              <span>{{ weatherMode === 'auto' ? 'Auto' : weatherMode.toUpperCase() }}</span>
+            </button>
+          </div>
+          <div class="scene-row">
+            <span class="scene-label">Seasons</span>
+            <button
+              type="button"
+              class="hud-btn"
+              :class="{ primary: dramaticSeasons }"
+              :title="`${cityClock.daylightMinutes}m day / ${cityClock.nightMinutes}m night`"
+              @click="toggleDramaticSeasons"
+            >
+              <span>{{ dramaticSeasons ? 'Dramatic' : 'Standard' }}</span>
+            </button>
+          </div>
+          <div class="scene-row">
+            <span class="scene-label">Soul Director</span>
+            <button
+              type="button"
+              class="hud-btn"
+              :class="{ primary: soulMode !== 'off' }"
+              @click="cycleSoulMode"
+            >
+              <Sparkles :size="12" />
+              <span>{{ soulMode === 'live' ? 'Live' : soulMode === 'events_only' ? 'Events' : 'Off' }}</span>
+            </button>
+          </div>
+          <div class="scene-row">
+            <span class="scene-label">Ambient Sound</span>
+            <button
+              type="button"
+              class="hud-btn"
+              :class="{ primary: soundEnabled }"
+              @click="toggleSound"
+            >
+              <Volume2 v-if="soundEnabled" :size="12" />
+              <VolumeX v-else :size="12" />
+              <span>{{ soundEnabled ? 'On' : 'Off' }}</span>
+            </button>
+          </div>
+          <div class="scene-row">
+            <span class="scene-label">Animation</span>
+            <button
+              type="button"
+              class="hud-btn"
+              :class="{ primary: paused }"
+              @click="togglePause"
+            >
+              <Play v-if="paused" :size="12" />
+              <Pause v-else :size="12" />
+              <span>{{ paused ? 'Paused' : 'Running' }}</span>
+            </button>
+          </div>
+          <div class="scene-row">
+            <span class="scene-label">Radar Map</span>
+            <button
+              type="button"
+              class="hud-btn"
+              :class="{ primary: showMinimap }"
+              @click="toggleMinimap"
+            >
+              <MapIcon :size="12" />
+              <span>{{ showMinimap ? 'On' : 'Off' }}</span>
+            </button>
+          </div>
+        </div>
+      </div>
 
       <button
         v-if="show3D && !webglError"
         type="button"
-        class="hud-btn"
-        :class="{ primary: soulMode !== 'off' }"
-        :title="`SoulDirector LLM Mode: ${soulMode} (click to cycle Live / Events / Off)`"
-        @click="cycleSoulMode"
-      >
-        <Sparkles :size="12" />
-        <span>{{ soulMode === 'live' ? 'Soul: Live' : soulMode === 'events_only' ? 'Soul: Events' : 'Soul: Off' }}</span>
-      </button>
-
-      <button
-        v-if="show3D && !webglError"
-        type="button"
-        class="hud-btn"
-        :class="{ primary: dramaticSeasons }"
-        :title="`Seasonal daylight curve: ${cityClock.daylightMinutes}m day / ${cityClock.nightMinutes}m night (click to toggle Dramatic Seasons)`"
-        @click="toggleDramaticSeasons"
-      >
-        <span>{{ dramaticSeasons ? 'Seasons+' : 'Seasons' }}</span>
-      </button>
-
-      <button
-        v-if="show3D && !webglError"
-        type="button"
-        class="hud-btn"
-        :class="{ primary: weatherMode === 'rain' || weatherMode === 'snow' }"
-        :title="`Weather: ${weatherMode} (click to cycle Auto / Clear / Rain / Snow)`"
-        @click="cycleWeatherMode"
-      >
-        <CloudRain :size="12" />
-        <span>{{ weatherMode === 'auto' ? 'Weather' : weatherMode.toUpperCase() }}</span>
-      </button>
-
-      <button
-        v-if="show3D && !webglError"
-        type="button"
-        class="hud-btn"
-        :class="{ primary: soundEnabled }"
-        :title="soundEnabled ? 'Mute ambient village soundscape' : 'Enable ambient birds, crickets & clocktower chime'"
-        @click="toggleSound"
-      >
-        <Volume2 v-if="soundEnabled" :size="12" />
-        <VolumeX v-else :size="12" />
-      </button>
-
-      <button
-        v-if="show3D && !webglError"
-        type="button"
-        class="hud-btn"
-        :title="paused ? 'Resume 3D animation' : 'Pause 3D animation'"
-        @click="togglePause"
-      >
-        <Play v-if="paused" :size="12" />
-        <Pause v-else :size="12" />
-      </button>
-
-      <button
-        v-if="show3D && !webglError"
-        type="button"
-        class="hud-btn"
-        title="Cycle sky time-of-day (Auto follows real local clock)"
-        @click="cycleSkyMode"
-      >
-        <Sun :size="12" />
-        <span>{{ skyMode === 'auto' ? 'Auto Sky' : skyMode.toUpperCase() }}</span>
-      </button>
-
-      <button
-        v-if="show3D && !webglError"
-        type="button"
-        class="hud-btn"
+        class="hud-btn icon-btn top-icon"
         title="Reset camera view"
         @click="resetCamera"
       >
-        <RotateCcw :size="12" />
-        <span>Reset</span>
+        <RotateCcw :size="11" />
       </button>
 
       <button
         type="button"
-        class="hud-btn toggle-3d-btn"
+        class="hud-btn icon-btn top-icon toggle-3d-btn"
         :title="show3D ? 'Hide 3D canvas (0% GPU eco mode)' : 'Show 3D Village'"
         @click="toggle3D"
       >
-        <EyeOff v-if="show3D" :size="12" />
-        <Eye v-else :size="12" />
-        <span>{{ show3D ? 'Hide 3D' : 'Show 3D' }}</span>
+        <EyeOff v-if="show3D" :size="11" />
+        <Eye v-else :size="11" />
       </button>
     </div>
 
@@ -693,8 +789,8 @@ const embedHide = embedHiddenParts().join(' ');
           type="button"
           class="hud-btn"
           :class="{ primary: showZonesMenu }"
-          title="Jump to office floors and city districts"
-          @click="showZonesMenu = !showZonesMenu"
+          title="Jump to office floors, city districts, and family residents"
+          @click.stop="toggleZonesMenu"
         >
           Zones ▾
         </button>
@@ -717,9 +813,26 @@ const embedHide = embedHiddenParts().join(' ');
             <button type="button" class="hud-btn" @click="focusZoo">Zoo</button>
             <button type="button" class="hud-btn" @click="focusCentralPark">Park</button>
             <button type="button" class="hud-btn" @click="focusNightMarket">Market</button>
-            <button type="button" class="hud-btn" @click="focusArtisanQuarter">Helpers</button>
+            <button type="button" class="hud-btn" title="Artisan Quarter · Helpers & MCP Hub" @click="focusArtisanQuarter">Toolworks</button>
+            <button type="button" class="hud-btn" title="Tool Shed Workshop" @click="focusToolShed">Tool Shed</button>
             <button type="button" class="hud-btn" @click="focusRiversideBots">Riverside</button>
           </div>
+          <template v-if="residents.length > 0">
+            <div class="zones-section-label">Family</div>
+            <div class="zones-residents" data-testid="cyber-city-residents">
+              <button
+                v-for="r in residents"
+                :key="r.id"
+                type="button"
+                class="hud-btn resident-chip"
+                :title="`${r.display_name} (${r.relationship_label || r.role})`"
+                @click="emit('select-resident', r.id)"
+              >
+                <span class="resident-dot" :style="{ background: r.avatar_color || '#38bdf8' }" />
+                <span>{{ r.display_name }}</span>
+              </button>
+            </div>
+          </template>
         </div>
       </div>
       <button
@@ -750,9 +863,9 @@ const embedHide = embedHiddenParts().join(' ');
       </button>
     </div>
 
-    <!-- Interactive Mini-Map / Compass (click anywhere to teleport camera) -->
+    <!-- Interactive Mini-Map / Compass (toggleable via Radar button) -->
     <div
-      v-if="show3D && !webglError && minimap"
+      v-if="show3D && !webglError && showMinimap && minimap"
       class="minimap-card"
       title="Click anywhere on radar to fly camera there"
     >
@@ -792,12 +905,9 @@ const embedHide = embedHiddenParts().join(' ');
         <line :x1="mapX(-20.0)" :y1="mapZ(8.6)" :x2="mapX(-20.0)" :y2="mapZ(26.0)" class="mm-road" stroke-width="1.4" />
         <line :x1="mapX(171.0)" :y1="mapZ(1.6)" :x2="mapX(171.0)" :y2="mapZ(14.0)" class="mm-road" stroke-width="1.4" />
         <line :x1="mapX(155.0)" :y1="mapZ(14.0)" :x2="mapX(187.0)" :y2="mapZ(14.0)" class="mm-road" stroke-width="1.4" />
-        <line :x1="mapX(171.0)" :y1="mapZ(1.6)" :x2="mapX(171.0)" :y2="mapZ(14.0)" class="mm-road" stroke-width="1.4" />
-        <line :x1="mapX(155.0)" :y1="mapZ(14.0)" :x2="mapX(187.0)" :y2="mapZ(14.0)" class="mm-road" stroke-width="1.4" />
         <!-- Key districts & landmarks -->
         <rect :x="mapX(21.0)" :y="mapZ(-6.8)" :width="mapX(28.0) - mapX(21.0)" :height="mapZ(-2.0) - mapZ(-6.8)" class="mm-office" rx="1.5" />
         <rect :x="mapX(-63.0)" :y="mapZ(-13.3)" :width="mapX(-45.0) - mapX(-63.0)" :height="mapZ(-3.7) - mapZ(-13.3)" fill="rgba(245, 158, 11, 0.35)" stroke="#F59E0B" stroke-width="0.7" rx="1.5" />
-        <rect :x="mapX(154.5)" :y="mapZ(8.5)" :width="mapX(187.5) - mapX(154.5)" :height="mapZ(19.5) - mapZ(8.5)" fill="rgba(20, 184, 166, 0.32)" stroke="#14B8A6" stroke-width="0.8" rx="1.5" />
         <rect :x="mapX(154.5)" :y="mapZ(8.5)" :width="mapX(187.5) - mapX(154.5)" :height="mapZ(19.5) - mapZ(8.5)" fill="rgba(20, 184, 166, 0.32)" stroke="#14B8A6" stroke-width="0.8" rx="1.5" />
         <rect :x="mapX(-34.0)" :y="mapZ(24.0)" :width="mapX(-6.0) - mapX(-34.0)" :height="mapZ(39.0) - mapZ(24.0)" class="mm-minions" rx="1.5" />
         <rect :x="mapX(-64.0)" :y="mapZ(24.75)" :width="mapX(-44.0) - mapX(-64.0)" :height="mapZ(37.25) - mapZ(24.75)" class="mm-minions" rx="1.5" />
@@ -808,7 +918,6 @@ const embedHide = embedHiddenParts().join(' ');
         <rect :x="mapX(-88.0)" :y="mapZ(2.2)" :width="mapX(-68.0) - mapX(-88.0)" :height="mapZ(13.8) - mapZ(2.2)" fill="rgba(168, 85, 247, 0.35)" stroke="#A855F7" stroke-width="0.7" rx="1.5" />
         <rect :x="mapX(-30.2)" :y="mapZ(2.7)" :width="mapX(-24.8) - mapX(-30.2)" :height="mapZ(6.8) - mapZ(2.7)" fill="rgba(56, 189, 248, 0.35)" stroke="#38BDF8" stroke-width="0.7" rx="1" />
         <rect :x="mapX(102.0)" :y="mapZ(1.9)" :width="mapX(128.0) - mapX(102.0)" :height="mapZ(7.4) - mapZ(1.9)" fill="rgba(245, 158, 11, 0.35)" stroke="#F59E0B" stroke-width="0.7" rx="1.5" />
-        <text :x="mapX(171.0)" :y="mapZ(7.2)" font-size="4.4" fill="#99F6E4" text-anchor="middle" font-family="monospace">SCOUT</text>
         <text :x="mapX(171.0)" :y="mapZ(7.2)" font-size="4.4" fill="#99F6E4" text-anchor="middle" font-family="monospace">SCOUT</text>
         <text :x="mapX(-78.0)" :y="mapZ(10.0)" font-size="4.6" fill="#E9D5FF" text-anchor="middle" font-family="monospace">LIB</text>
         <text :x="mapX(115.0)" :y="mapZ(6.2)" font-size="4.6" fill="#FDE68A" text-anchor="middle" font-family="monospace">HOME</text>
@@ -833,26 +942,13 @@ const embedHide = embedHiddenParts().join(' ');
         <circle :cx="mapX(minimap.cameraTarget.x)" :cy="mapZ(minimap.cameraTarget.z)" r="4.5" class="mm-cam" />
       </svg>
     </div>
-
-    <!-- Bottom-Right Tool Shed HUD (sparks on helper.invoked) -->
-    <RouterLink
-      to="/helpers"
-      class="tool-shed-hud mono"
-      :class="{ sparking: Boolean(villageWs.lastHelperSpark.value) }"
-      title="Open Tool Shed (Sandboxed JS Helpers)"
-    >
-      <Wrench :size="13" />
-      <span v-if="villageWs.lastHelperSpark.value">
-        Tool Shed · {{ villageWs.lastHelperSpark.value.helperId }} ({{ villageWs.lastHelperSpark.value.durationMs }}ms)
-      </span>
-      <span v-else>Tool Shed ({{ helpers.length }})</span>
-    </RouterLink>
   </div>
 </template>
 
 <style scoped>
 .village-3d-wrap {
   position: relative;
+  container-type: inline-size;
   width: 100%;
   height: 100%;
   min-height: 460px;
@@ -998,22 +1094,40 @@ const embedHide = embedHiddenParts().join(' ');
 }
 .hud-badge {
   position: absolute;
-  top: var(--space-3);
-  left: var(--space-3);
+  top: 8px;
+  left: 8px;
   z-index: 10;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
+  gap: 5px;
+  height: 22px;
+  padding: 0 7px;
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--bg-surface) 84%, transparent);
-  backdrop-filter: blur(8px);
+  background: color-mix(in srgb, var(--bg-surface) 80%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-sm);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
+  box-shadow: var(--highlight-top), var(--shadow-sm);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  line-height: 1;
   color: var(--text-primary);
+  pointer-events: none;
+}
+.hud-clock {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.hud-clock strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.hud-dot-sep {
+  opacity: 0.45;
 }
 .cam-bar {
   position: absolute;
@@ -1022,17 +1136,18 @@ const embedHide = embedHiddenParts().join(' ');
   z-index: 10;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 4px 6px;
-  border-radius: var(--radius-md);
+  gap: 4px;
+  padding: 3px 5px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
-  background: var(--hud-glass);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  box-shadow: var(--highlight-top), var(--shadow-sm);
+  background: color-mix(in srgb, var(--bg-surface) 78%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  box-shadow: var(--shadow-sm);
 }
 
-.zones-menu-wrap {
+.zones-menu-wrap,
+.scene-menu-wrap {
   position: relative;
 }
 
@@ -1040,7 +1155,7 @@ const embedHide = embedHiddenParts().join(' ');
   position: absolute;
   bottom: calc(100% + 8px);
   left: 0;
-  width: 260px;
+  width: 276px;
   padding: 10px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
@@ -1050,6 +1165,51 @@ const embedHide = embedHiddenParts().join(' ');
   flex-direction: column;
   gap: 8px;
   z-index: 25;
+}
+
+.scene-popover {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  width: 224px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  box-shadow: var(--highlight-top), var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  z-index: 25;
+}
+
+.scene-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.scene-label {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.zones-residents {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.resident-chip {
+  gap: 5px;
+}
+
+.resident-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  flex-shrink: 0;
 }
 
 .zones-section-label {
@@ -1066,6 +1226,11 @@ const embedHide = embedHiddenParts().join(' ');
   gap: 4px;
 }
 
+.zones-grid .hud-btn {
+  justify-content: center;
+  white-space: nowrap;
+}
+
 .zones-floors {
   grid-template-columns: repeat(4, 1fr);
 }
@@ -1073,27 +1238,27 @@ const embedHide = embedHiddenParts().join(' ');
 .city-ticker {
   position: absolute;
   left: var(--space-3);
-  bottom: 54px;
-  z-index: 10;
+  bottom: 46px;
+  z-index: 9;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  max-width: min(520px, calc(100% - 210px));
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: rgba(15, 23, 42, 0.8);
-  border: 1px solid rgba(56, 189, 248, 0.35);
-  color: #e2e8f0;
-  font-size: 11px;
-  backdrop-filter: blur(6px);
+  max-width: min(380px, calc(100% - 160px));
+  padding: 3px 8px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--bg-surface) 72%, transparent);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  backdrop-filter: blur(8px);
   pointer-events: none;
 }
 
 .ticker-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #38bdf8;
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-full);
+  background: var(--accent-primary);
   flex-shrink: 0;
 }
 
@@ -1101,16 +1266,13 @@ const embedHide = embedHiddenParts().join(' ');
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  backdrop-filter: blur(8px);
-  border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-sm);
 }
 .hud-radar {
-  width: 8px;
-  height: 8px;
+  width: 5.5px;
+  height: 5.5px;
   border-radius: var(--radius-full);
   background: var(--status-online);
-  box-shadow: 0 0 10px var(--status-online);
+  box-shadow: 0 0 6px var(--status-online);
 }
 .hud-radar.paused {
   background: var(--status-offline);
@@ -1118,31 +1280,46 @@ const embedHide = embedHiddenParts().join(' ');
 }
 .legend-bar {
   position: absolute;
-  top: var(--space-3);
-  right: var(--space-3);
-  max-width: calc(100% - var(--space-6));
-  z-index: 10;
+  top: 8px;
+  right: 8px;
+  max-width: calc(100% - 16px);
+  z-index: 11;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--space-2);
-  padding: 5px var(--space-3);
-  background: color-mix(in srgb, var(--bg-surface) 84%, transparent);
-  backdrop-filter: blur(8px);
+  gap: 5px;
+  min-height: 22px;
+  padding: 2px 6px;
+  background: color-mix(in srgb, var(--bg-surface) 80%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-sm);
-  font-size: var(--text-xs);
+  box-shadow: var(--highlight-top), var(--shadow-sm);
+  font-size: 9.5px;
+  line-height: 1;
   color: var(--text-secondary);
+}
+.hud-sep {
+  width: 1px;
+  height: 11px;
+  background: var(--border-subtle);
+  flex-shrink: 0;
 }
 .leg-item {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 3px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.leg-item strong {
+  color: var(--text-primary);
+  font-weight: 600;
 }
 .leg-dot {
-  width: 7px;
-  height: 7px;
+  width: 5px;
+  height: 5px;
   border-radius: var(--radius-full);
   display: inline-block;
 }
@@ -1154,15 +1331,45 @@ const embedHide = embedHiddenParts().join(' ');
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 3px 8px;
+  padding: 3px 7px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
-  background: color-mix(in srgb, var(--bg-elevated) 88%, transparent);
+  background: color-mix(in srgb, var(--bg-elevated) 84%, transparent);
   color: var(--text-primary);
   font-size: 11px;
   font-weight: 500;
   cursor: pointer;
   transition: border-color var(--transition-fast), background var(--transition-fast), transform 120ms ease;
+}
+.hud-btn.icon-btn {
+  position: relative;
+  padding: 4px 5px;
+}
+.hud-btn.top-icon {
+  padding: 3px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-secondary);
+}
+.hud-btn.top-icon:hover {
+  border-color: var(--border-subtle);
+  background: color-mix(in srgb, var(--bg-elevated) 90%, transparent);
+  color: var(--text-primary);
+}
+.hud-btn.top-icon.primary {
+  border-color: var(--accent-primary);
+  background: var(--accent-primary);
+  color: var(--bg-canvas);
+}
+.hud-btn.has-dot::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-full);
+  background: var(--accent-primary);
 }
 .hud-btn:hover {
   border-color: var(--accent-primary);
@@ -1185,37 +1392,9 @@ const embedHide = embedHiddenParts().join(' ');
   padding: 3px 5px;
   font-size: 10px;
 }
-.tool-shed-hud {
-  position: absolute;
-  bottom: var(--space-3);
-  right: var(--space-3);
-  z-index: 10;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-subtle);
-  background: color-mix(in srgb, var(--bg-surface) 84%, transparent);
-  backdrop-filter: blur(10px);
-  color: var(--text-secondary);
-  font-size: 11px;
-  text-decoration: none;
-  box-shadow: var(--shadow-sm);
-  transition: border-color var(--transition-fast), box-shadow var(--transition-fast), color var(--transition-fast);
-}
-.tool-shed-hud:hover {
-  border-color: var(--accent-primary);
-  color: var(--text-primary);
-}
-.tool-shed-hud.sparking {
-  border-color: var(--status-working);
-  color: var(--text-primary);
-  box-shadow: 0 0 14px color-mix(in srgb, var(--status-working) 55%, transparent);
-}
 .minimap-card {
   position: absolute;
-  bottom: 48px;
+  bottom: var(--space-3);
   right: var(--space-3);
   z-index: 10;
   width: 168px;
@@ -1288,11 +1467,19 @@ const embedHide = embedHiddenParts().join(' ');
 [data-hide] .toggle-3d-btn,
 [data-hide~='badge'] .hud-badge,
 [data-hide~='legend'] .legend-bar .leg-item,
+[data-hide~='legend'] .legend-bar .hud-sep,
 [data-hide~='controls'] .legend-bar .hud-btn,
+[data-hide~='controls'] .legend-bar .hud-sep,
+[data-hide~='controls'] .legend-bar .scene-menu-wrap,
 [data-hide~='camera'] .cam-bar,
 [data-hide~='minimap'] .minimap-card,
 [data-hide~='toolshed'] .tool-shed-hud {
   display: none !important;
+}
+@container (max-width: 480px) {
+  .hud-badge {
+    display: none;
+  }
 }
 @media (max-width: 540px) {
   .legend-bar {

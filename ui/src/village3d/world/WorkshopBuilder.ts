@@ -16,7 +16,12 @@ import type {
 export interface WorkshopRig {
   group: THREE.Group;
   setEnvironment(phase: TimeOfDayPhase): void;
-  syncHelpers(helpers: HelperSummary[], spark: HelperSpark | null, phase: TimeOfDayPhase): void;
+  syncHelpers(
+    helpers: HelperSummary[],
+    spark: HelperSpark | null,
+    phase: TimeOfDayPhase,
+    mcpToolCount?: number,
+  ): void;
   update(dt: number, elapsed: number): void;
   dispose(): void;
 }
@@ -68,6 +73,7 @@ function drawToolPegboard(
   canvas: HTMLCanvasElement,
   helpers: HelperSummary[],
   activeSparkId: string | null,
+  mcpToolCount = 0,
 ) {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -91,7 +97,13 @@ function drawToolPegboard(
   ctx.font = 'bold 16px ui-monospace, monospace';
   ctx.textAlign = 'left';
   ctx.textBaseline = 'middle';
-  ctx.fillText(`TOOLS RACK (${helpers.length})`, 16, 17);
+  ctx.fillText(
+    mcpToolCount > 0
+      ? `TOOLS RACK · ${helpers.length} JS · ${mcpToolCount} MCP`
+      : `TOOLS RACK (${helpers.length})`,
+    16,
+    17,
+  );
 
   // Up to 8 tool tiles (4 columns x 2 rows)
   const shown =
@@ -358,16 +370,23 @@ export function createToolShedWorkshop(
     spillMat.opacity = p.isDarkSky ? 0.52 : 0.16;
   }
 
-  function syncHelpers(helpers: HelperSummary[], spark: HelperSpark | null, phase: TimeOfDayPhase) {
-    hit.subtitle = `${helpers.length} Sandboxed Helper${helpers.length === 1 ? '' : 's'} · Click to open`;
+  function syncHelpers(
+    helpers: HelperSummary[],
+    spark: HelperSpark | null,
+    phase: TimeOfDayPhase,
+    mcpToolCount = 0,
+  ) {
+    const helperText = `${helpers.length} Helper${helpers.length === 1 ? '' : 's'}`;
+    const mcpText = mcpToolCount > 0 ? ` · ${mcpToolCount} MCP Tool${mcpToolCount === 1 ? '' : 's'}` : '';
+    hit.subtitle = `${helperText}${mcpText} · Click to open`;
     isSparking = Boolean(spark);
     sparkMat.opacity = isSparking ? 0.92 : 0;
     helperBot.group.visible = isSparking;
 
-    const pegKey = `${helpers.map((h) => `${h.id}:${h.name}`).join('|')}#${spark?.helperId ?? ''}`;
+    const pegKey = `${helpers.map((h) => `${h.id}:${h.name}`).join('|')}#${mcpToolCount}#${spark?.helperId ?? ''}`;
     if (pegKey !== lastPegKey) {
       lastPegKey = pegKey;
-      drawToolPegboard(pegCanvas, helpers, spark?.helperId ?? null);
+      drawToolPegboard(pegCanvas, helpers, spark?.helperId ?? null, mcpToolCount);
       pegTex.needsUpdate = true;
     }
 
