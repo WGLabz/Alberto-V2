@@ -105,8 +105,8 @@ def _content_to_text(content: Any, extra: dict[str, Any] | None = None) -> str:
 
 
 def _chunk_text_delta(msg: Any) -> str:
-    """Extract user-visible text delta from a streaming LLM chunk (excludes reasoning)."""
-    if not isinstance(msg, (AIMessageChunk, AIMessage)):
+    """Extract user-visible text delta from a streaming LLM chunk (excludes reasoning & final AIMessage)."""
+    if not isinstance(msg, AIMessageChunk):
         return ""
     content = getattr(msg, "content", None)
     if isinstance(content, str):
