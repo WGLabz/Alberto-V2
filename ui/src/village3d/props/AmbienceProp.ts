@@ -138,8 +138,14 @@ export class AmbienceProp implements VillageProp {
       // Far-West Grand Memory Library & Roastery Campus (outer edge of twin footpaths at z = ±2.66)
       [-84.0, -2.66, 0],
       [-72.0, -2.66, 0],
+      [-62.0, -2.66, 0],            // West outer boulevard (clear of Artisan Quarter connector at x=-54)
+      [-46.0, -2.66, 0],
+      [-37.5, -2.66, 0],
       [-84.0, 2.66, Math.PI],
       [-72.0, 2.66, Math.PI],
+      [-62.0, 2.66, Math.PI],
+      [-46.0, 2.66, Math.PI],
+      [-37.5, 2.66, Math.PI],
       // Downtown & Boulevard (outer edge of twin footpaths at z = ±2.66)
       [-25.0, -2.66, 0],            // Far West Forest Highway lamp
       [-15.6, -2.66, 0],            // Clear of Cinema bike racks & bench
@@ -186,7 +192,20 @@ export class AmbienceProp implements VillageProp {
       [64.0, 33.8, 0],
       [48.0, 37.0, Math.PI],
       [64.0, 37.0, Math.PI],
-      // East Bank: Homevale, Neon Fitness & NE Parkland Drive (z = -4.2)
+      // East Boulevard approach to East River Cable Bridge (clear of Far East Cross St at x=56)
+      [40.0, -2.66, 0],
+      [50.0, -2.66, 0],
+      [62.0, -2.66, 0],
+      [70.2, -2.66, 0],
+      [40.0, 2.66, Math.PI],
+      [50.0, 2.66, Math.PI],
+      [62.0, 2.66, Math.PI],
+      [70.2, 2.66, Math.PI],
+      // East Bank: Bridge east approach, Homevale, Neon Fitness & NE Parkland Drive (z = -4.2)
+      [85.8, -2.66, 0],             // East River Bridge east approach (clear of East-Bank Ave at x=98)
+      [93.0, -2.66, 0],
+      [85.8, 2.66, Math.PI],
+      [93.0, 2.66, Math.PI],
       [104.0, -2.66, 0],
       [120.0, -2.66, 0],
       [137.0, -2.66, 0],
@@ -205,9 +224,15 @@ export class AmbienceProp implements VillageProp {
       [142.0, 7.4, 0],
       [128.0, 9.8, Math.PI],
       [136.0, 9.8, Math.PI],
-      // East Gate: Town Planning Office & Scout Town
+      // East Gate: Town Planning Office, Scout Town & East Pass approach
+      [152.0, -2.66, 0],
       [162.0, -2.66, 0],
       [176.0, -2.66, 0],
+      [190.0, -2.66, 0],
+      [152.0, 2.66, Math.PI],
+      [164.0, 2.66, Math.PI],
+      [178.0, 2.66, Math.PI],
+      [190.0, 2.66, Math.PI],
       [160.0, 12.8, 0],
       [171.0, 12.8, 0],
       [182.0, 12.8, 0],

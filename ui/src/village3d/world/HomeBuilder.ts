@@ -120,7 +120,16 @@ export function createAgentHome(
   const group = new THREE.Group();
   group.name = `home-${slot.id}`;
   group.position.set(slot.homePos.x, slot.homePos.y, slot.homePos.z);
-  group.rotation.y = slot.facingAngle;
+  const idHash = hashString(slot.id);
+  // Subtle organic micro-variation for neighborhood homes (keeps porch alignment intact while breaking ruler symmetry!)
+  const yawJitter = slot.kind === 'master' ? 0 : (((idHash % 9) - 4) / 4) * 0.045;
+  group.rotation.y = slot.facingAngle + yawJitter;
+  if (slot.kind !== 'master' && slot.kind !== 'helper') {
+    const sx = 0.95 + ((idHash >> 3) % 5) * 0.025;
+    const sy = 0.93 + ((idHash >> 6) % 6) * 0.032;
+    const sz = 0.96 + ((idHash >> 9) % 4) * 0.025;
+    group.scale.set(sx, sy, sz);
+  }
 
   const hit: RaycastHit = {
     type: slot.kind === 'helper' ? 'helper' : 'agent',
