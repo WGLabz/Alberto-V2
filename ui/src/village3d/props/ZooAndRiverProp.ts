@@ -202,6 +202,22 @@ export class ZooAndRiverProp implements VillageProp {
   private artisanSignMat: THREE.MeshStandardMaterial | null = null;
   private artisanHit: RaycastHit | null = null;
   private lastArtisanCountKey = '';
+  private readonly tmpWorldPos = new THREE.Vector3();
+
+  /** Returns live world positions of all wandering farmers, zoo visitors, strollers & dam staff for unified crowd avoidance. */
+  getCrowdPositions(): Array<{ id: string; x: number; y: number; z: number }> {
+    const out: Array<{ id: string; x: number; y: number; z: number }> = [];
+    for (let i = 0; i < this.damPeople.length; i++) {
+      this.damPeople[i].group.getWorldPosition(this.tmpWorldPos);
+      out.push({
+        id: `npc:${i}`,
+        x: this.tmpWorldPos.x,
+        y: this.tmpWorldPos.y,
+        z: this.tmpWorldPos.z,
+      });
+    }
+    return out;
+  }
 
   mount(ctx: PropMountContext): void {
     this.buildRiverAndBridges();
@@ -919,6 +935,211 @@ export class ZooAndRiverProp implements VillageProp {
     }
 
     this.group.add(dam);
+
+    // ─── Overhead Electrical Transmission & Distribution Grid (Hydro Dam -> Substation -> Streetlights & Homes) ───
+    dam.updateMatrixWorld(true);
+    const grid = new THREE.Group();
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.65, metalness: 0.35 });
+    const crossArmMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.55, metalness: 0.45 });
+    const insulatorMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.5,
+      roughness: 0.25,
+    });
+    const hvCableMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      emissive: 0x0ea5e9,
+      emissiveIntensity: 0.28,
+      roughness: 0.4,
+    });
+    const distCableMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.55,
+      metalness: 0.3,
+    });
+    this.glowMats.push(insulatorMat, hvCableMat);
+
+    // Helper: realistic sagging parabolic catenary cable between two 3D world points
+    const addCatenaryWire = (
+      a: THREE.Vector3,
+      b: THREE.Vector3,
+      sagRatio = 0.045,
+      radius = 0.022,
+      mat: THREE.Material = distCableMat,
+    ) => {
+      const dist = a.distanceTo(b);
+      if (dist < 0.2) return;
+      const sag = Math.min(1.15, dist * sagRatio);
+      const pts: THREE.Vector3[] = [];
+      for (let s = 0; s <= 4; s++) {
+        const u = s / 4;
+        const p = new THREE.Vector3().lerpVectors(a, b, u);
+        p.y -= 4 * u * (1 - u) * sag;
+        pts.push(p);
+      }
+      const curve = new THREE.CatmullRomCurve3(pts);
+      const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 8, radius, 4, false), mat);
+      grid.add(tube);
+    };
+
+    // Helper: add a grounded steel/utility pole and return its left/right insulator attachment points
+    const addUtilityPole = (
+      x: number,
+      z: number,
+      height: number,
+      armSpan: number,
+      armAxis: 'x' | 'z',
+      isTransmission = false,
+    ): { left: THREE.Vector3; right: THREE.Vector3; top: THREE.Vector3 } => {
+      const groundY = Math.max(0, sampleTerrainHeight(x, z));
+      const mast = new THREE.Mesh(
+        new THREE.CylinderGeometry(isTransmission ? 0.09 : 0.065, isTransmission ? 0.19 : 0.11, height, 6),
+        isTransmission ? darkSteelMat : poleMat,
+      );
+      mast.position.set(x, groundY + height * 0.5, z);
+      const baseCollar = new THREE.Mesh(
+        new THREE.CylinderGeometry(isTransmission ? 0.26 : 0.16, isTransmission ? 0.3 : 0.19, 0.28, 6),
+        concreteMat,
+      );
+      baseCollar.position.set(x, groundY + 0.14, z);
+      const armY = groundY + height - 0.35;
+      const armGeo =
+        armAxis === 'x'
+          ? new THREE.BoxGeometry(armSpan, 0.09, 0.09)
+          : new THREE.BoxGeometry(0.09, 0.09, armSpan);
+      const arm = new THREE.Mesh(armGeo, crossArmMat);
+      arm.position.set(x, armY, z);
+      grid.add(mast, baseCollar, arm);
+
+      const half = armSpan * 0.44;
+      const left =
+        armAxis === 'x'
+          ? new THREE.Vector3(x - half, armY + 0.08, z)
+          : new THREE.Vector3(x, armY + 0.08, z - half);
+      const right =
+        armAxis === 'x'
+          ? new THREE.Vector3(x + half, armY + 0.08, z)
+          : new THREE.Vector3(x, armY + 0.08, z + half);
+      for (const pt of [left, right]) {
+        const ins = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.055, 0.14, 6), insulatorMat);
+        ins.position.copy(pt);
+        grid.add(ins);
+      }
+      if (isTransmission) {
+        const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.11, 6, 6), powerCyanMat);
+        beacon.position.set(x, groundY + height + 0.1, z);
+        grid.add(beacon);
+      }
+      return { left, right, top: new THREE.Vector3(x, armY + 0.06, z) };
+    };
+
+    // 1. High-Voltage Transmission Pylons from Hydro Dam Pylon #2 -> Cyber City Substation (109.2, -3.2)
+    const damPylonL = new THREE.Vector3(pylonX2 - 0.75, 5.05, 5.8).applyMatrix4(dam.matrixWorld);
+    const damPylonR = new THREE.Vector3(pylonX2 + 0.75, 5.05, 5.8).applyMatrix4(dam.matrixWorld);
+    const hvT1 = addUtilityPole(96.5, -24.5, 5.6, 1.85, 'x', true);
+    const hvT2 = addUtilityPole(108.4, -15.5, 5.5, 1.85, 'x', true);
+    const subPole = addUtilityPole(109.2, -3.2, 4.8, 1.6, 'x', true);
+
+    addCatenaryWire(damPylonL, hvT1.left, 0.045, 0.03, hvCableMat);
+    addCatenaryWire(damPylonR, hvT1.right, 0.045, 0.03, hvCableMat);
+    addCatenaryWire(hvT1.left, hvT2.left, 0.045, 0.03, hvCableMat);
+    addCatenaryWire(hvT1.right, hvT2.right, 0.045, 0.03, hvCableMat);
+    addCatenaryWire(hvT2.left, subPole.left, 0.045, 0.03, hvCableMat);
+    addCatenaryWire(hvT2.right, subPole.right, 0.045, 0.03, hvCableMat);
+
+    // Compact Cyber City Step-Down Power Substation at (109.2, -3.2) feeding town distribution lines
+    const subPad = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.12, 2.0), concreteMat);
+    subPad.position.set(109.2, 0.06, -3.2);
+    grid.add(subPad);
+    for (const tx of [-0.65, 0.65]) {
+      const tank = new THREE.Mesh(new THREE.BoxGeometry(0.72, 1.05, 0.82), darkSteelMat);
+      tank.position.set(109.2 + tx, 0.64, -3.2);
+      const bus = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.4, 6), insulatorMat);
+      bus.position.set(109.2 + tx, 1.32, -3.2);
+      grid.add(tank, bus);
+      addCatenaryWire(
+        new THREE.Vector3(109.2 + tx, 1.48, -3.2),
+        tx < 0 ? subPole.left : subPole.right,
+        0.02,
+        0.022,
+        hvCableMat,
+      );
+    }
+
+    // 2. East Boulevard Distribution Feeder (Substation -> Harbor Heights, Family Homes, Streetlights & Scout Town)
+    const eastPoles = [
+      subPole,
+      addUtilityPole(120.0, -3.15, 4.05, 1.05, 'z'),
+      addUtilityPole(135.0, -3.15, 4.05, 1.05, 'z'),
+      addUtilityPole(152.0, -3.15, 4.05, 1.05, 'z'),
+      addUtilityPole(167.5, -3.15, 4.05, 1.05, 'z'),
+    ];
+    for (let i = 0; i < eastPoles.length - 1; i++) {
+      addCatenaryWire(eastPoles[i].left, eastPoles[i + 1].left, 0.04, 0.02, distCableMat);
+      addCatenaryWire(eastPoles[i].right, eastPoles[i + 1].right, 0.04, 0.02, distCableMat);
+    }
+    // Service drops to Harbor Heights, Family Homes, Scout Town & East Boulevard Streetlamps
+    addCatenaryWire(subPole.left, new THREE.Vector3(104.5, 2.35, -6.2), 0.035, 0.015, distCableMat);
+    addCatenaryWire(eastPoles[1].right, new THREE.Vector3(115.0, 2.45, 2.5), 0.04, 0.015, distCableMat);
+    addCatenaryWire(eastPoles[4].right, new THREE.Vector3(168.5, 2.35, 8.8), 0.04, 0.015, distCableMat);
+    for (const [poleIdx, lx] of [[0, 106], [1, 126], [2, 144], [4, 166]] as Array<[number, number]>) {
+      addCatenaryWire(eastPoles[poleIdx].right, new THREE.Vector3(lx, 2.75, -2.66), 0.03, 0.014, distCableMat);
+    }
+
+    // 3. West Boulevard Trunk (Substation -> High East River Crossing -> Downtown, HQ, Streetlights, Homes & Artisan Quarter)
+    const westPoles = [
+      subPole,
+      addUtilityPole(87.5, -3.15, 4.9, 1.2, 'z'), // Tall East-bank river crossing pole
+      addUtilityPole(69.5, -3.15, 4.9, 1.2, 'z'), // Tall West-bank river crossing pole (clears bridge high overhead)
+      addUtilityPole(52.0, -3.15, 4.05, 1.05, 'z'),
+      addUtilityPole(35.0, -3.15, 4.05, 1.05, 'z'),
+      addUtilityPole(14.8, -3.15, 4.05, 1.05, 'z'),
+      addUtilityPole(2.0, -3.15, 4.05, 1.05, 'z'),
+      addUtilityPole(-11.5, -3.15, 4.05, 1.05, 'z'),
+      addUtilityPole(-37.2, -3.15, 4.05, 1.05, 'z'),
+      addUtilityPole(-50.5, -3.15, 4.05, 1.05, 'z'),
+      addUtilityPole(-72.0, -3.15, 4.05, 1.05, 'z'),
+    ];
+    for (let i = 0; i < westPoles.length - 1; i++) {
+      addCatenaryWire(westPoles[i].left, westPoles[i + 1].left, 0.04, 0.02, distCableMat);
+      addCatenaryWire(westPoles[i].right, westPoles[i + 1].right, 0.04, 0.02, distCableMat);
+    }
+    // Service drops to Downtown HQ, Butler Villa / Homes, Artisan Quarter, Memory Library & Boulevard Streetlamps
+    addCatenaryWire(westPoles[5].left, new THREE.Vector3(24.5, 2.8, -4.6), 0.035, 0.015, distCableMat);   // HQ / Office
+    addCatenaryWire(westPoles[6].left, new THREE.Vector3(0.0, 2.55, -5.2), 0.035, 0.015, distCableMat);   // Butler Villa
+    addCatenaryWire(westPoles[9].left, new THREE.Vector3(-54.0, 2.45, -5.2), 0.035, 0.015, distCableMat); // Artisan Quarter
+    addCatenaryWire(westPoles[10].right, new THREE.Vector3(-76.5, 2.65, 2.8), 0.04, 0.015, distCableMat); // Memory Library
+    for (const [poleIdx, lx] of [
+      [1, 89],
+      [2, 66],
+      [3, 48],
+      [4, 38],
+      [5, 22],
+      [6, 8],
+      [7, -8],
+      [8, -44],
+      [10, -64],
+    ] as Array<[number, number]>) {
+      addCatenaryWire(westPoles[poleIdx].right, new THREE.Vector3(lx, 2.75, -2.66), 0.03, 0.014, distCableMat);
+    }
+
+    // 4. South East-Bank Feeder (Substation -> Riverside Bot Town & East Irrigated Farmlands)
+    const southPoles = [
+      subPole,
+      addUtilityPole(95.8, 12.5, 4.15, 1.05, 'x'),
+      addUtilityPole(95.8, 25.0, 4.15, 1.05, 'x'),
+      addUtilityPole(91.5, 42.0, 4.05, 1.05, 'x'),
+    ];
+    for (let i = 0; i < southPoles.length - 1; i++) {
+      addCatenaryWire(southPoles[i].left, southPoles[i + 1].left, 0.04, 0.02, distCableMat);
+      addCatenaryWire(southPoles[i].right, southPoles[i + 1].right, 0.04, 0.02, distCableMat);
+    }
+    // Service drop into Riverside Bot Town cottages & East Farmstead
+    addCatenaryWire(southPoles[2].right, new THREE.Vector3(99.5, 2.25, 24.5), 0.035, 0.015, distCableMat);
+    addCatenaryWire(southPoles[3].left, new THREE.Vector3(88.2, 2.1, 45.2), 0.035, 0.015, distCableMat);
+
+    this.group.add(grid);
 
     // Winding Curved Scenic Access Road branching cleanly off NE Parkland West Spur (x = 112, z = -4.2)
     // skirting strictly OUTSIDE Harbor Heights (x <= 107), Zen Garden (x >= 119), and Uptown Skyscrapers!
