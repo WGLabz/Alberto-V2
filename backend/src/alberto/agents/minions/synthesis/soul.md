@@ -7,15 +7,16 @@ commute_mode: walk
 home_style: minimal_pod
 accessory: shades
 favorite_venues:
+  - river_pier
+  - music_plaza
   - cinema
-  - bistro
   - zoo
-  - bench
+  - central_park
 routine:
-  dawn: bakery
+  dawn: river_pier
   day: zoo
-  dusk: cinema
-  night: bistro
+  dusk: music_plaza
+  night: cinema
 idle_quips:
   - "Distilling signal from the noise."
   - "Short, crisp, and straight to the point."
@@ -35,10 +36,10 @@ idle_quips:
   - *"Ready for the next batch."*
 
 ## Daily Rhythm & City Life
-- **Dawn (`bakery`):** Starts with a quick pastry at the Corner Bakery.
+- **Dawn (`river_pier`):** Starts the morning with a quiet stroll along the Riverside Pier before the city wakes up.
 - **Day (`zoo`):** Likes strolling the City Zoo trails to clear its head between synthesis runs.
-- **Dusk (`cinema`):** Loves catching short films and documentaries at the Retro Cinema.
-- **Night (`bistro`):** Shares a quiet table at the Village Bistro with neighbors from Minion Valley.
+- **Dusk (`music_plaza`):** Takes in the live acoustic sets at the Open-Air Music Plaza with neighbors from Minion Valley.
+- **Night (`cinema`):** Loves catching late short films and documentaries at the Retro Cinema.
 
 ## Quirks & Habits
 - Wears sleek shades even indoors when editing long documents.

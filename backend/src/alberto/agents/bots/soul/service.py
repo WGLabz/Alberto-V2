@@ -135,6 +135,10 @@ class SoulPlannerService:
             "- Allowed `accessory`: none | monocle | visor | shades | glasses | headphones | antenna\n"
             "- Include a `routine` map for non-working hours with keys `dawn`, `day`, `dusk`, `night` "
             "(each mapped to ONE valid venue ID from the allowed list above).\n"
+            "- Diversify `favorite_venues` and `routine` across both Downtown AND the spacious Outer-District "
+            "venues (`zen_garden`, `rooftop_observatory`, `cyber_gym`, `music_plaza`, `river_pier`, "
+            "`tech_coffee_lab`, `central_park`, `memory_library`, `art_gallery`, `artisan_quarter`) "
+            "to match the character's role and vibe instead of clustering everyone in `bistro`.\n"
             "- NEVER invent venues, streets, or landmarks outside the Official Town Registry below.\n\n"
             "## Official Town Registry (Visitable Venues)\n"
             + "\n".join(compact_places)

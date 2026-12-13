@@ -8,14 +8,15 @@ home_style: archivist_cottage
 accessory: glasses
 favorite_venues:
   - town_planning_office
-  - bookshop
-  - bistro
+  - zen_garden
+  - art_gallery
+  - river_pier
   - scout_town
 routine:
   dawn: bakery
   day: town_planning_office
-  dusk: bistro
-  night: bookshop
+  dusk: river_pier
+  night: zen_garden
 idle_quips:
   - "Sketching new footpaths on the blueprint."
   - "Every citizen deserves a proper story."
@@ -38,8 +39,8 @@ idle_quips:
 ## Daily Rhythm & City Life
 - **Dawn (`bakery`):** Picks up a warm pastry at the Corner Bakery before walking east past Homevale.
 - **Day (`town_planning_office`):** Works at the drafting desk in the Town Planning Office across Main Boulevard from Scout Town.
-- **Dusk (`bistro`):** Observes town life over dinner at the Village Bistro, gathering inspiration for idle quips.
-- **Night (`bookshop`):** Reads character studies and urban design essays at the Quiet Bookshop.
+- **Dusk (`river_pier`):** Walks down to the Riverside Pier at sunset to watch the lantern reflections and gather inspiration for idle quips.
+- **Night (`zen_garden`):** Unwinds beside the koi pond in the Bamboo Zen Garden, sketching quiet character studies.
 
 ## Quirks & Habits
 - Carries a rolled blueprint tube even on casual walks.

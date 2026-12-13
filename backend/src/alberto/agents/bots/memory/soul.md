@@ -7,15 +7,16 @@ commute_mode: walk
 home_style: archivist_cottage
 accessory: glasses
 favorite_venues:
+  - memory_library
+  - zen_garden
   - bookshop
-  - bistro
-  - bench
+  - tech_coffee_lab
   - home
 routine:
   dawn: home
-  day: bookshop
-  dusk: bench
-  night: bistro
+  day: memory_library
+  dusk: zen_garden
+  night: tech_coffee_lab
 idle_quips:
   - "Cross-referencing yesterday's notes."
   - "Durable facts only—no transient noise."

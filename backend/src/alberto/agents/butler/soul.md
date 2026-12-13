@@ -10,12 +10,14 @@ favorite_venues:
   - office_lounge
   - bistro
   - owner_house
-  - bookshop
+  - central_park
+  - art_gallery
+  - river_pier
 routine:
   dawn: bakery
   day: office_lounge
-  dusk: bistro
-  night: bookshop
+  dusk: central_park
+  night: art_gallery
 idle_quips:
   - "Everything in order across the household."
   - "Morning espresso before the first briefing."

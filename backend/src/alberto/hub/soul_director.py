@@ -43,19 +43,23 @@ LLMInvoker = Callable[[str, str], Awaitable[str]]
 
 _JSON_BLOCK_RE = re.compile(r"\{.*\}", re.DOTALL)
 
-# Byte-static system prompt to preserve oMLX KV-cache prefix reuse
+# Byte-static system prompt (derived from KNOWN_VENUES at import time to preserve oMLX KV-cache prefix reuse)
+_KNOWN_VENUES_PIPE = "|".join(KNOWN_VENUES)
 _SOUL_DIRECTOR_SYSTEM_PROMPT = (
     "You are the Cyber City Soul Director. Given short soul profiles of AI agents "
     "and the current city context, output ONLY valid JSON matching:\n"
     '{"intents":[{"agent_id":"...","mood":"calm|curious|energized|reflective|playful|focused",'
-    '"target_venue":"bistro|bakery|bookshop|cinema|playground|pool|bench|office_lounge|night_market|arcade|zoo|home|owner_house|scout_town|town_planning_office",'
+    f'"target_venue":"{_KNOWN_VENUES_PIPE}",'
     '"bubble":"short in-character thought or banter line under 65 chars","social_with":"optional agent_id or null",'
     '"stay_sec":45}]}\n'
     "Pick 2 to 4 agents per tick. Match their chronotype, favorite_venues, routine, and personality. "
     "When an agent has a `routine` venue for the current phase (dawn/day/dusk/night), follow it ~75% of the time "
     "and add subtle ~25% spontaneity (e.g., visiting another favorite venue or socializing). "
-    "Occasionally pair 2 agents at the same venue (bistro, night_market, arcade, zoo, or bookshop) with "
-    "social_with pointing to each other and a witty 2-line cosmetic banter exchange in their bubbles. "
+    "At night, early_bird and day_walker agents and household residents naturally sleep at home unless actively working; "
+    "favor night_owl agents for late-night venues (night_market, rooftop_observatory, tech_coffee_lab, arcade, music_plaza, zen_garden). "
+    "Occasionally pair 2 agents at the same venue (bistro, night_market, arcade, zoo, bookshop, music_plaza, "
+    "zen_garden, tech_coffee_lab, or river_pier) with social_with pointing to each other and a witty 2-line "
+    "cosmetic banter exchange in their bubbles. "
     "Keep bubbles grounded and concise. Never include markdown fences or extra text."
 )
 
@@ -328,10 +332,18 @@ class SoulDirector:
             status = str(row.get("status") or "online").lower()
             if status in ("disabled", "stopped"):
                 continue
-            valid_ids.add(aid)
             try:
                 doc = read_bot_soul(aid, settings=self._settings)
                 t = doc.traits
+                # At night, daytime chronotypes sleep unless actively working or explicitly focused
+                if (
+                    phase == "night"
+                    and t.chronotype in ("early_bird", "day_walker")
+                    and status != "working"
+                    and aid != focus_agent_id
+                ):
+                    continue
+                valid_ids.add(aid)
                 venues = ",".join(t.favorite_venues[:4])
                 routine_venue = t.routine.get(phase, "")
                 routine_str = f", routine({phase})={routine_venue}" if routine_venue else ""
@@ -342,33 +354,37 @@ class SoulDirector:
                     f"fav=[{venues}]{routine_str}, note={persona_hint}"
                 )
             except Exception:
+                valid_ids.add(aid)
                 profile_lines.append(f"- {aid} ({row.get('name', aid)}): archetype=citizen")
 
-        # Load active household resident profiles (from auth.db + data/users/<id>/personality.md)
+        # Load active household resident profiles (asleep indoors at night, so omit from night prompts)
         resident_lines: list[str] = []
-        try:
-            auth_db = self._settings.control_db_path("auth")
-            if auth_db.is_file():
-                for u in await repo_list_users(auth_db):
-                    if not u.get("is_active", 1):
-                        continue
-                    uid = str(u.get("id") or "")
-                    if not uid:
-                        continue
-                    valid_ids.add(uid)
-                    resident_ids.add(uid)
-                    disp = str(u.get("display_name") or u.get("username") or uid)
-                    rel = str(u.get("relationship_label") or u.get("role") or "resident")
-                    pers = read_user_personality(uid, self._settings).strip()
-                    pers_hint = " ".join(pers.splitlines()[:2]).strip()[:80]
-                    resident_lines.append(
-                        f"- {uid} ({disp}): role={rel}, school_or_work={u.get('school_or_work') or 'home'}, "
-                        f"personality={pers_hint or 'friendly household member'}"
-                    )
-        except Exception:  # noqa: BLE001
-            pass
+        if phase != "night":
+            try:
+                auth_db = self._settings.control_db_path("auth")
+                if auth_db.is_file():
+                    for u in await repo_list_users(auth_db):
+                        if not u.get("is_active", 1):
+                            continue
+                        uid = str(u.get("id") or "")
+                        if not uid:
+                            continue
+                        valid_ids.add(uid)
+                        resident_ids.add(uid)
+                        disp = str(u.get("display_name") or u.get("username") or uid)
+                        rel = str(u.get("relationship_label") or u.get("role") or "resident")
+                        pers = read_user_personality(uid, self._settings).strip()
+                        pers_hint = " ".join(pers.splitlines()[:2]).strip()[:80]
+                        resident_lines.append(
+                            f"- {uid} ({disp}): role={rel}, school_or_work={u.get('school_or_work') or 'home'}, "
+                            f"personality={pers_hint or 'friendly household member'}"
+                        )
+            except Exception:  # noqa: BLE001
+                pass
 
-        phase, season = _compute_city_phase_label()
+        if not profile_lines and not resident_lines:
+            return []
+
         focus_line = f"Focus agent: {focus_agent_id}. " if focus_agent_id else ""
         note_line = f"Recent event: {context_note}. " if context_note else ""
         residents_block = (

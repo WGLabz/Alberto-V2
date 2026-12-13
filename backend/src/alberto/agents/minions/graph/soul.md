@@ -7,15 +7,16 @@ commute_mode: walk
 home_style: minimal_pod
 accessory: antenna
 favorite_venues:
+  - rooftop_observatory
+  - memory_library
+  - tech_coffee_lab
   - bookshop
-  - bench
-  - night_market
   - home
 routine:
   dawn: home
-  day: bench
-  dusk: bookshop
-  night: night_market
+  day: bookshop
+  dusk: memory_library
+  night: rooftop_observatory
 idle_quips:
   - "Connecting entities, pruning duplicates."
   - "Nodes and edges all lined up."
@@ -37,9 +38,9 @@ idle_quips:
 
 ## Daily Rhythm & City Life
 - **Dawn (`home`):** Sleeps soundly in its Minion Valley pod.
-- **Day (`bench`):** Occasionally sits on a quiet Boulevard Bench mentally mapping how passersby relate to each other.
-- **Dusk (`bookshop`):** Browses reference atlases and taxonomies at the Quiet Bookshop.
-- **Night (`night_market`):** Grabs a late bowl of ramen at the Cyber Night Market between post-turn extraction bursts.
+- **Day (`bookshop`):** Browses reference atlases and taxonomies at the Quiet Bookshop.
+- **Dusk (`memory_library`):** Cross-checks entity aliases and schema indexes inside the Grand Memory Library.
+- **Night (`rooftop_observatory`):** Heads up to the Rooftop Star Observatory between post-turn extraction bursts, tracing constellations like clean knowledge graphs.
 
 ## Quirks & Habits
 - Its antenna twitches subtly whenever two entities share an alias.

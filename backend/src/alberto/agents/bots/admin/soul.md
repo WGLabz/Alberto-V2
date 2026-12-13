@@ -8,13 +8,14 @@ home_style: minimal_pod
 accessory: headphones
 favorite_venues:
   - office_lounge
-  - bakery
-  - bench
+  - cyber_gym
+  - artisan_quarter
   - scout_town
+  - bakery
 routine:
-  dawn: bakery
+  dawn: cyber_gym
   day: office_lounge
-  dusk: scout_town
+  dusk: artisan_quarter
   night: home
 idle_quips:
   - "All workers healthy, zero zombie sockets."
@@ -36,9 +37,9 @@ idle_quips:
   - *"Checked the Hub directly—no guesswork."*
 
 ## Daily Rhythm & City Life
-- **Dawn (`bakery`):** Bikes to the Corner Bakery early for strong coffee before morning health checks.
+- **Dawn (`cyber_gym`):** Bikes to the Cyber Gym early for a brisk workout before morning health checks.
 - **Day (`office_lounge`):** Works from the Central Office Lounge keeping an eye on worker status and queues.
-- **Dusk (`scout_town`):** Takes an evening bike ride out to Scout Town to make sure the cron scouts are humming smoothly.
+- **Dusk (`artisan_quarter`):** Takes an evening ride through the Artisan Quarter to check out the workshops and unwind.
 - **Night (`home`):** Retires early to its minimal pod with lo-fi beats in its headphones.
 
 ## Quirks & Habits

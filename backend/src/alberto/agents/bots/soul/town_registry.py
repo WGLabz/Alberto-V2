@@ -150,13 +150,94 @@ TOWN_PLACES: list[dict[str, Any]] = [
         "description": "Dedicated studio of the Town Planner (soul-agent) across Main Boulevard from Scout Town.",
     },
     {
+        "id": "central_park",
+        "name": "Grand Central Park",
+        "district": "Midtown South",
+        "vibe": "lush & social promenade",
+        "best_chronotypes": ["early_bird", "day_walker"],
+        "visit_allowed": True,
+        "description": "Manicured central gazebo, stone footpaths, and flowerbeds for relaxed strolls and meetups.",
+    },
+    {
+        "id": "art_gallery",
+        "name": "Civic Art Gallery",
+        "district": "Uptown Avenue",
+        "vibe": "creative & contemplative",
+        "best_chronotypes": ["day_walker", "night_owl"],
+        "visit_allowed": True,
+        "description": "Modern civic gallery showcasing cyber-sculptures and quiet exhibits.",
+    },
+    {
+        "id": "artisan_quarter",
+        "name": "Artisan Quarter (Toolworks)",
+        "district": "West District",
+        "vibe": "craftsmanship & tinkering",
+        "best_chronotypes": ["early_bird", "day_walker"],
+        "visit_allowed": True,
+        "description": "Maker studios and MCP relay courtyard where Helper bots build and maintain tools.",
+    },
+    {
+        "id": "rooftop_observatory",
+        "name": "Sky Observatory & Stargazing Deck",
+        "district": "North-East Parkland",
+        "vibe": "stargazing, science & quiet awe",
+        "best_chronotypes": ["night_owl", "day_walker"],
+        "visit_allowed": True,
+        "description": "Domed telescope observatory and holographic star-map deck overlooking the alpine peaks.",
+    },
+    {
+        "id": "cyber_gym",
+        "name": "Neon Fitness & Dojo Studio",
+        "district": "East-Bank Boulevard",
+        "vibe": "energetic, athletic & disciplined",
+        "best_chronotypes": ["early_bird", "day_walker"],
+        "visit_allowed": True,
+        "description": "Glass-fronted neon fitness studio and dojo east of Homevale for morning workouts and focus.",
+    },
+    {
+        "id": "zen_garden",
+        "name": "Botanical Zen Tea & Koi Garden",
+        "district": "North-East Parkland",
+        "vibe": "serene, mindful & meditative",
+        "best_chronotypes": ["early_bird", "day_walker", "night_owl"],
+        "visit_allowed": True,
+        "description": "Peaceful timber tea pagoda with raked sand garden, stone lanterns, and tranquil koi pond.",
+    },
+    {
+        "id": "music_plaza",
+        "name": "Neon Amphitheater & Street Stage",
+        "district": "East-Bank Leisure Lawn",
+        "vibe": "lively, musical & social concerts",
+        "best_chronotypes": ["day_walker", "night_owl"],
+        "visit_allowed": True,
+        "description": "Open-air amphitheater with glowing equalizer stage for evening concerts and friendly banter.",
+    },
+    {
+        "id": "river_pier",
+        "name": "Riverside Boardwalk & Fishing Pier",
+        "district": "East Riverbank",
+        "vibe": "breezy, scenic & peaceful waterfront",
+        "best_chronotypes": ["early_bird", "day_walker", "night_owl"],
+        "visit_allowed": True,
+        "description": "Timber waterfront boardwalk overlooking the winding East River for quiet reflection and fishing.",
+    },
+    {
+        "id": "tech_coffee_lab",
+        "name": "Roastery & Hackerspace Café",
+        "district": "Far-West Campus",
+        "vibe": "caffeinated, tinkerer & collaborative",
+        "best_chronotypes": ["early_bird", "day_walker", "night_owl"],
+        "visit_allowed": True,
+        "description": "Industrial espresso roastery across from the Grand Memory Library for deep work and peer chats.",
+    },
+    {
         "id": "memory_library",
         "name": "Grand Memory Library",
         "district": "West Campus",
         "vibe": "deep archival knowledge",
         "best_chronotypes": ["day_walker", "night_owl"],
-        "visit_allowed": False,
-        "description": "Home of the Knowledge Graph, Markdown archive, and Vector Index.",
+        "visit_allowed": True,
+        "description": "Home of the Knowledge Graph, Markdown archive, and Vector Index with a quiet reading terrace.",
     },
     {
         "id": "post_office",
@@ -177,7 +258,7 @@ def town_registry_path(settings: Settings | None = None) -> Path:
 
 def build_town_registry_payload() -> dict[str, Any]:
     return {
-        "version": 1,
+        "version": 2,
         "managed_by": "code",
         "read_only": True,
         "places": TOWN_PLACES,
@@ -199,14 +280,21 @@ def write_town_registry_json(settings: Settings | None = None) -> Path:
 
 
 def read_town_registry_json(settings: Settings | None = None) -> dict[str, Any]:
-    """Read `data/control/town_registry.json`, auto-generating it if missing."""
+    """Read `data/control/town_registry.json`, auto-refreshing if missing or stale."""
     path = town_registry_path(settings)
+    expected = build_town_registry_payload()
     if not path.exists():
         write_town_registry_json(settings)
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(data, dict) and "places" in data:
+        if (
+            isinstance(data, dict)
+            and data.get("version") == expected["version"]
+            and data.get("visitable_venue_ids") == expected["visitable_venue_ids"]
+        ):
             return data
+        # Auto-refresh stale on-disk registry when new city places are added in code
+        write_town_registry_json(settings)
     except Exception:  # noqa: BLE001
         pass
-    return build_town_registry_payload()
+    return expected

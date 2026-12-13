@@ -7,14 +7,15 @@ commute_mode: scooter
 home_style: neon_loft
 accessory: visor
 favorite_venues:
+  - tech_coffee_lab
+  - music_plaza
   - night_market
   - arcade
   - bistro
-  - pool
 routine:
-  dawn: pool
+  dawn: tech_coffee_lab
   day: bistro
-  dusk: arcade
+  dusk: music_plaza
   night: night_market
 idle_quips:
   - "Scanning the horizon for fresh pages."
