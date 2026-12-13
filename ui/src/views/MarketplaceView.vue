@@ -689,6 +689,30 @@ onMounted(() => void loadAll());
           </ol>
         </div>
 
+        <div v-if="activePreset?.provider_id === 'wealthfam'" class="oauth-guide-box">
+          <div style="font-weight: 600; font-size: var(--text-xs); margin-bottom: 6px">
+            Step-by-step WealthFam MCP setup (Read-only)
+          </div>
+          <ol class="oauth-guide-steps" style="margin-top: 0">
+            <li>
+              Open your
+              <a href="https://wealthfam.in/" target="_blank" rel="noopener noreferrer">
+                WealthFam
+              </a>
+              account and generate a personal MCP token (starts with <code>wfam_mcp_</code>).
+            </li>
+            <li>
+              Keep <strong>MCP Endpoint URL</strong> set to
+              <code>https://mcp.wealthfam.in/mcp</code> (exposes 15 read-only household finance
+              tools with masked account identifiers).
+            </li>
+            <li>
+              Paste your token into <strong>WealthFam MCP Token</strong> below (stored encrypted
+              in <code>vault.db</code>) and click <strong>Connect</strong>.
+            </li>
+          </ol>
+        </div>
+
         <BaseSelect
           v-if="householdUsers.length > 0"
           :model-value="ownerUserId"
