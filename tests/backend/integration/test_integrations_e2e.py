@@ -139,10 +139,11 @@ async def test_e2e_openmeteo_provisioning_template_update_and_multi_preset_isola
         assert "Home Weather" in (bot_dir / "prompt.md").read_text(encoding="utf-8")
         assert check_template_update(bot_dir)["update_available"] is False
 
-        # Simulate stale template hash -> /api/v1/souls flags update -> apply-template clears it
+        # Simulate stale template hash -> /api/v1/souls flags update -> preview shows diff -> apply-template snapshots & clears it
         meta_path = bot_dir / ".template_meta.json"
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
         meta["hashes"]["prompt.md"] = "0000000000000000"
+        meta["hashes"]["soul.md"] = "0000000000000000"
         meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
 
         souls_before = await client.get("/api/v1/souls", headers=headers)
@@ -150,14 +151,87 @@ async def test_e2e_openmeteo_provisioning_template_update_and_multi_preset_isola
         wx_soul = next(s for s in souls_before.json()["items"] if s["id"] == wx_agent_id)
         assert wx_soul["template_update_available"] is True
         assert "prompt.md" in wx_soul["template_updated_files"]
+        assert "soul.md" in wx_soul["template_updated_files"]
+
+        preview_resp = await client.get(
+            f"/api/v1/souls/{wx_agent_id}/template-preview",
+            headers=headers,
+        )
+        assert preview_resp.status_code == 200, preview_resp.text
+        preview_data = preview_resp.json()
+        assert "prompt.md" in preview_data["template"]
+        assert "soul.md" in preview_data["current"]
+        # Preview must not write to disk or clear update_available
+        assert check_template_update(bot_dir)["update_available"] is True
 
         apply_resp = await client.post(
             f"/api/v1/souls/{wx_agent_id}/apply-template",
             headers=headers,
-            json={"files": ["prompt.md"]},
+            json={"files": ["prompt.md", "soul.md"]},
         )
         assert apply_resp.status_code == 200, apply_resp.text
+        assert apply_resp.json()["version"] is not None
         assert check_template_update(bot_dir)["update_available"] is False
+
+        versions_resp = await client.get(
+            f"/api/v1/souls/agent/{wx_agent_id}/versions",
+            headers=headers,
+        )
+        assert versions_resp.status_code == 200
+        assert len(versions_resp.json()["items"]) >= 2
+
+        # Verify PATCH /api/v1/agents/{id} renames agent + syncs integration label & souls
+        rename_resp = await client.patch(
+            f"/api/v1/agents/{wx_agent_id}",
+            headers=headers,
+            json={"name": "Sky Watcher"},
+        )
+        assert rename_resp.status_code == 200, rename_resp.text
+        assert rename_resp.json()["name"] == "Sky Watcher"
+
+        souls_after_rename = await client.get("/api/v1/souls", headers=headers)
+        renamed_soul = next(
+            s for s in souls_after_rename.json()["items"] if s["id"] == wx_agent_id
+        )
+        assert renamed_soul["name"] == "Sky Watcher"
+        assert renamed_soul["is_oob"] is False
+
+        # Built-in OOB agents cannot be renamed (403)
+        for oob_id in (
+            "master",
+            "memory-agent",
+            "browser-agent",
+            "admin-agent",
+            "soul-agent",
+            "graph-minion",
+        ):
+            oob_resp = await client.patch(
+                f"/api/v1/agents/{oob_id}",
+                headers=headers,
+                json={"name": "Custom Name"},
+            )
+            assert oob_resp.status_code == 403
+
+        ints_after_rename = await client.get("/api/v1/integrations", headers=headers)
+        renamed_int = next(
+            i for i in ints_after_rename.json()["items"] if i["agent_id"] == wx_agent_id
+        )
+        assert renamed_int["display_label"] == "Sky Watcher"
+
+        # Blank name -> 422; unknown agent -> 404
+        bad_rename = await client.patch(
+            f"/api/v1/agents/{wx_agent_id}",
+            headers=headers,
+            json={"name": "   "},
+        )
+        assert bad_rename.status_code == 422
+
+        missing_rename = await client.patch(
+            "/api/v1/agents/agt_missing_rename",
+            headers=headers,
+            json={"name": "Ghost"},
+        )
+        assert missing_rename.status_code == 404
 
         # 2. Provision Notion, Home Assistant, and CalDAV/IMAP; check trust zones & vault isolation
         presets_to_test = [
