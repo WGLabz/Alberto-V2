@@ -10,6 +10,7 @@ class ChatState {
     this.sessionId,
     this.messages = const [],
     this.streaming = false,
+    this.enableThinking = false,
     this.error,
   });
 
@@ -17,6 +18,7 @@ class ChatState {
   final String? sessionId;
   final List<ChatMessageItem> messages;
   final bool streaming;
+  final bool enableThinking;
   final String? error;
 
   String? get lastConfirmedMessageId {
@@ -33,6 +35,7 @@ class ChatState {
     String? sessionId,
     List<ChatMessageItem>? messages,
     bool? streaming,
+    bool? enableThinking,
     String? error,
     bool clearError = false,
   }) {
@@ -41,6 +44,7 @@ class ChatState {
       sessionId: sessionId ?? this.sessionId,
       messages: messages ?? this.messages,
       streaming: streaming ?? this.streaming,
+      enableThinking: enableThinking ?? this.enableThinking,
       error: clearError ? null : (error ?? this.error),
     );
   }
@@ -59,7 +63,11 @@ class ChatController extends StateNotifier<ChatState> {
 
   void newChat() {
     if (state.streaming) return;
-    state = ChatState(agentId: state.agentId);
+    state = ChatState(agentId: state.agentId, enableThinking: state.enableThinking);
+  }
+
+  void toggleThinking() {
+    state = state.copyWith(enableThinking: !state.enableThinking);
   }
 
   Future<void> sendMessage(
@@ -137,6 +145,7 @@ class ChatController extends StateNotifier<ChatState> {
         message: trimmed,
         sessionId: state.sessionId,
         attachmentIds: attachmentIds,
+        enableThinking: state.enableThinking,
         idempotencyKey: idemKey,
       )) {
         if (ev['session_id'] != null) {

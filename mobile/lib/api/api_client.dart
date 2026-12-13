@@ -254,6 +254,7 @@ class AlbertoApiClient {
     required String message,
     String? sessionId,
     List<String> attachmentIds = const [],
+    bool enableThinking = false,
     String? idempotencyKey,
   }) async* {
     final resp = await _dio.post<ResponseBody>(
@@ -262,6 +263,7 @@ class AlbertoApiClient {
         'message': message,
         if (sessionId != null) 'session_id': sessionId,
         'attachment_ids': attachmentIds,
+        'enable_thinking': enableThinking,
       },
       options: Options(
         responseType: ResponseType.stream,

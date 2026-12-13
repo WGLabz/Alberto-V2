@@ -802,8 +802,35 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
+  int _contextFillPercent(ChatState chat) {
+    const maxTokens = 32768;
+    var used = 0;
+    for (var i = chat.messages.length - 1; i >= 0; i--) {
+      final m = chat.messages[i];
+      if (m.role == 'assistant' && m.promptTokens != null && m.promptTokens! > 0) {
+        used = m.promptTokens! + (m.tokens ?? 0);
+        for (var j = i + 1; j < chat.messages.length; j++) {
+          used += (chat.messages[j].content.length / 4).ceil().clamp(1, 100000);
+        }
+        break;
+      }
+    }
+    if (used == 0 && chat.messages.isNotEmpty) {
+      for (final m in chat.messages) {
+        used += (m.content.length / 4).ceil().clamp(1, 100000);
+      }
+    }
+    return ((used / maxTokens) * 100).round().clamp(0, 100);
+  }
+
   Widget _buildComposer(ChatState chat, String agentName, AlbertoColors c) {
     final canSend = _hasText && !chat.streaming;
+    final ctxPct = _contextFillPercent(chat);
+    final ctxColor = ctxPct >= 80
+        ? c.statusDanger
+        : ctxPct >= 60
+            ? c.statusApproval
+            : c.textSecondary;
     return Container(
       padding: const EdgeInsets.fromLTRB(
         AlbertoSpacing.s3,
@@ -835,6 +862,27 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   : Icon(Icons.attach_file_rounded, size: 19, color: c.textSecondary),
               onPressed: chat.streaming || _uploading ? null : _pickAndUpload,
             ),
+            IconButton(
+              tooltip: chat.enableThinking
+                  ? 'Thinking: ON (deeper reasoning)'
+                  : 'Thinking: OFF (fast mode)',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 32, minHeight: 34),
+              icon: Icon(
+                Icons.psychology_rounded,
+                size: 19,
+                color: chat.enableThinking ? c.accentPrimary : c.textSecondary,
+              ),
+              onPressed: () => ref.read(chatControllerProvider.notifier).toggleThinking(),
+            ),
+            if (chat.messages.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 9, right: 2),
+                child: Text(
+                  '$ctxPct%',
+                  style: AlbertoTypography.mono(fontSize: 10, color: ctxColor),
+                ),
+              ),
             Expanded(
               child: TextField(
                 controller: _inputCtrl,
