@@ -105,7 +105,12 @@ export function useChatStream() {
     }
   }
 
-  async function send(agentId: string, text: string, onDone?: () => void) {
+  async function send(
+    agentId: string,
+    text: string,
+    onDone?: () => void,
+    options?: { enableThinking?: boolean },
+  ) {
     const trimmed = text.trim();
     if (!trimmed || streaming.value) return;
 
@@ -125,7 +130,11 @@ export function useChatStream() {
       const res = await authorizedFetch(`/api/v1/chat/${encodeURIComponent(agentId)}`, {
         method: 'POST',
         idempotent: true,
-        body: JSON.stringify({ message: trimmed, session_id: sessionId.value }),
+        body: JSON.stringify({
+          message: trimmed,
+          session_id: sessionId.value,
+          enable_thinking: Boolean(options?.enableThinking),
+        }),
         signal: abortCtrl.signal,
       });
 

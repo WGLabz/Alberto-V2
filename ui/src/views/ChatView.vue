@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
 import {
+  ArrowDown,
   Bot,
   Brain,
   Check,
@@ -263,6 +264,7 @@ function startNewChat() {
   chat.resetSession();
   draft.value = '';
   attachments.value = [];
+  void nextTick(() => autoResizeTextarea());
   historyOpen.value = false;
 }
 
@@ -274,6 +276,71 @@ async function openSession(sessId: string) {
 
 const queuedMessages = ref<Array<{ id: number; text: string }>>([]);
 let nextQueueId = 1;
+const thinkingEnabled = ref(false);
+const textareaEl = ref<HTMLTextAreaElement | null>(null);
+const showScrollDown = ref(false);
+
+function autoResizeTextarea() {
+  const el = textareaEl.value;
+  if (!el) return;
+  el.style.height = 'auto';
+  el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+}
+
+function onThreadScroll() {
+  const el = messagesEl.value;
+  if (!el) return;
+  const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+  showScrollDown.value = distFromBottom > 120;
+}
+
+function resolveContextWindow(modelName?: string | null): number {
+  const m = (modelName || '').toLowerCase();
+  if (m.includes('gemini')) return 1_000_000;
+  if (m.includes('claude')) return 200_000;
+  if (m.includes('gpt-4') || m.includes('gpt-5') || m.includes('o3') || m.includes('o4')) {
+    return 128_000;
+  }
+  return 32_768;
+}
+
+function formatCompactTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
+  return String(n);
+}
+
+const contextStats = computed(() => {
+  const maxTokens = resolveContextWindow(activeAgent.value?.model_name);
+  const msgs = chat.messages.value;
+  let usedTokens = 0;
+  let exact = false;
+
+  // Prefer the most recent assistant message's exact prompt + completion token count
+  for (let i = msgs.length - 1; i >= 0; i--) {
+    const m = msgs[i];
+    if (m && m.role === 'assistant' && typeof m.promptTokens === 'number' && m.promptTokens > 0) {
+      usedTokens = m.promptTokens + (m.tokens ?? 0);
+      exact = Boolean(m.tokensExact);
+      // Add rough estimate for any newer messages after that turn
+      for (let j = i + 1; j < msgs.length; j++) {
+        usedTokens += Math.max(1, Math.ceil((msgs[j]?.content.length ?? 0) / 4));
+      }
+      break;
+    }
+  }
+  if (usedTokens === 0 && msgs.length > 0) {
+    for (const m of msgs) {
+      usedTokens += Math.max(1, Math.ceil(m.content.length / 4));
+    }
+  }
+
+  const pct = Math.min(100, Math.round((usedTokens / maxTokens) * 100));
+  const tone: 'ok' | 'warn' | 'high' = pct >= 80 ? 'high' : pct >= 60 ? 'warn' : 'ok';
+  const label = `${pct}%`;
+  const title = `Context fill: ${exact ? '' : '~'}${formatCompactTokens(usedTokens)} / ${formatCompactTokens(maxTokens)} tokens (${pct}%)${pct >= 75 ? ' — consider starting a New chat' : ''}`;
+  return { usedTokens, maxTokens, pct, tone, label, title, exact };
+});
 
 function removeQueued(id: number) {
   queuedMessages.value = queuedMessages.value.filter((q) => q.id !== id);
@@ -290,6 +357,7 @@ async function sendText(override?: string) {
 
   draft.value = '';
   attachments.value = [];
+  void nextTick(() => autoResizeTextarea());
 
   if (chat.streaming.value) {
     queuedMessages.value.push({ id: nextQueueId++, text: fullText });
@@ -298,9 +366,14 @@ async function sendText(override?: string) {
 
   scrollToBottom();
 
-  await chat.send(activeAgentId.value, fullText, () => {
-    void loadSessions(activeAgentId.value);
-  });
+  await chat.send(
+    activeAgentId.value,
+    fullText,
+    () => {
+      void loadSessions(activeAgentId.value);
+    },
+    { enableThinking: thinkingEnabled.value },
+  );
   scrollToBottom();
 }
 
@@ -364,17 +437,17 @@ watch(
   () => ws.events.value[0],
   (ev) => {
     if (ev?.type === 'mesh.message_routed' && chat.streaming.value) {
+      const from = String(ev.data.from ?? '');
       const to = String(ev.data.to ?? '');
       const phase = String(ev.data.phase ?? 'sent');
-      const corr = String(ev.data.correlation_id ?? to);
-      if (to && to !== 'master') {
-        const targetName = agents.value.find((a) => a.id === to)?.name ?? to;
+      const targetId = to && to !== 'master' ? to : from && from !== 'master' ? from : '';
+      if (targetId) {
+        const targetName = agents.value.find((a) => a.id === targetId)?.name ?? targetId;
+        const isDone = phase === 'replied' || phase === 'completed' || phase === 'failed';
         chat.recordStep(
-          `mesh:${corr}`,
-          phase === 'replied' || phase === 'completed'
-            ? `Delegated to ${targetName}`
-            : `Delegating to ${targetName}…`,
-          phase === 'replied' || phase === 'completed' || phase === 'failed' ? 'done' : 'running',
+          `mesh:${targetId}`,
+          isDone ? `Delegated to ${targetName}` : `Delegating to ${targetName}…`,
+          isDone ? 'done' : 'running',
         );
       }
     } else if (ev?.type === 'helper.invoked' && chat.streaming.value) {
@@ -535,7 +608,7 @@ onUnmounted(() => {
       </header>
 
       <!-- Message Thread -->
-      <div ref="messagesEl" class="thread">
+      <div ref="messagesEl" class="thread" @scroll.passive="onThreadScroll">
         <div v-if="chat.loadingHistory.value" class="stack" style="max-width: 680px; margin: 0 auto">
           <div class="skeleton" style="height: 44px; width: 60%" />
           <div class="skeleton" style="height: 64px; width: 78%" />
@@ -572,9 +645,26 @@ onUnmounted(() => {
                 <span
                   v-if="m.role === 'assistant' && m.tokens"
                   class="tok-chip"
-                  :data-tooltip="`${m.ttftSec !== undefined ? `TTFT ${m.ttftSec}s · ` : ''}${m.promptTokens ? `${m.promptTokens} in · ` : ''}${m.tokensExact ? '' : '~'}${m.tokens} out · ${m.tokensPerSec} tok/s`"
                 >
                   {{ m.tokensPerSec }} tok/s
+                  <span class="tok-popover" role="tooltip">
+                    <span v-if="m.ttftSec !== undefined" class="tok-pop-row">
+                      <span class="tok-pop-k">TTFT</span>
+                      <span class="tok-pop-v">{{ m.ttftSec }}s</span>
+                    </span>
+                    <span v-if="m.promptTokens" class="tok-pop-row">
+                      <span class="tok-pop-k">Input</span>
+                      <span class="tok-pop-v">{{ m.promptTokens.toLocaleString() }} tok</span>
+                    </span>
+                    <span class="tok-pop-row">
+                      <span class="tok-pop-k">Output</span>
+                      <span class="tok-pop-v">{{ m.tokensExact ? '' : '~' }}{{ m.tokens.toLocaleString() }} tok</span>
+                    </span>
+                    <span class="tok-pop-row">
+                      <span class="tok-pop-k">Speed</span>
+                      <span class="tok-pop-v">{{ m.tokensPerSec }} tok/s</span>
+                    </span>
+                  </span>
                 </span>
                 <template v-if="m.role === 'assistant' && m.tokens"> · </template>
                 {{ formatTime(m.ts) }}
@@ -661,6 +751,18 @@ onUnmounted(() => {
         </div>
       </div>
 
+      <!-- Floating Jump-to-Bottom Button -->
+      <button
+        v-if="showScrollDown && chat.messages.value.length > 0"
+        type="button"
+        class="scroll-bottom-btn"
+        title="Jump to latest"
+        aria-label="Jump to latest"
+        @click="scrollToBottom()"
+      >
+        <ArrowDown :size="14" />
+      </button>
+
       <!-- Docked Composer -->
       <form class="composer-wrap" @submit.prevent="sendText()">
         <div v-if="queuedMessages.length > 0" class="queue-strip">
@@ -687,44 +789,87 @@ onUnmounted(() => {
         </div>
 
         <div class="composer-box">
-          <label class="icon-action" title="Attach file (max 25 MB)">
-            <input type="file" hidden :disabled="uploading" @change="onFileInput" />
-            <Paperclip :size="16" />
-          </label>
-
           <textarea
+            ref="textareaEl"
             v-model="draft"
             rows="1"
             class="composer-textarea"
             :placeholder="
               chat.streaming.value
-                ? `Queue a follow-up for ${activeAgent?.name ?? activeAgentId}… (Enter to queue)`
-                : `Message ${activeAgent?.name ?? activeAgentId}… (Enter to send, Shift+Enter for newline)`
+                ? `Queue a follow-up for ${activeAgent?.name ?? activeAgentId}…`
+                : `Message ${activeAgent?.name ?? activeAgentId}…`
             "
+            @input="autoResizeTextarea"
             @keydown="onComposerKeydown"
           />
 
-          <BaseButton
-            v-if="chat.streaming.value"
-            type="button"
-            variant="danger"
-            size="sm"
-            aria-label="Stop generation"
-            title="Stop generation"
-            @click="chat.stop()"
-          >
-            <Square :size="13" />
-          </BaseButton>
-          <BaseButton
-            v-else
-            type="submit"
-            variant="primary"
-            size="sm"
-            aria-label="Send message"
-            :disabled="!draft.trim() && attachments.length === 0"
-          >
-            <Send :size="14" />
-          </BaseButton>
+          <div class="composer-toolbar">
+            <div class="composer-tools-left">
+              <label class="icon-action" title="Attach file (max 25 MB)">
+                <input type="file" hidden :disabled="uploading" @change="onFileInput" />
+                <Paperclip :size="15" />
+              </label>
+
+              <button
+                type="button"
+                class="think-pill"
+                :class="{ active: thinkingEnabled }"
+                :aria-pressed="thinkingEnabled"
+                :title="
+                  thinkingEnabled
+                    ? 'Thinking: ON (deeper reasoning, slower)'
+                    : 'Thinking: OFF (fast mode — click to enable)'
+                "
+                @click="thinkingEnabled = !thinkingEnabled"
+              >
+                <Brain :size="13" />
+                <span>Think</span>
+              </button>
+            </div>
+
+            <div class="composer-tools-right">
+              <div
+                class="ctx-pill mono"
+                :class="`ctx-${contextStats.tone}`"
+                :title="contextStats.title"
+              >
+                <svg class="ctx-ring" viewBox="0 0 18 18" width="14" height="14" aria-hidden="true">
+                  <circle class="ctx-ring-bg" cx="9" cy="9" r="7" />
+                  <circle
+                    class="ctx-ring-fg"
+                    cx="9"
+                    cy="9"
+                    r="7"
+                    :stroke-dasharray="43.98"
+                    :stroke-dashoffset="43.98 - (43.98 * contextStats.pct) / 100"
+                  />
+                </svg>
+                <span>{{ contextStats.label }}</span>
+              </div>
+
+              <BaseButton
+                v-if="chat.streaming.value"
+                type="button"
+                variant="danger"
+                size="sm"
+                aria-label="Stop generation"
+                title="Stop generation"
+                @click="chat.stop()"
+              >
+                <Square :size="13" />
+              </BaseButton>
+              <BaseButton
+                v-else
+                type="submit"
+                variant="primary"
+                size="sm"
+                aria-label="Send message"
+                :disabled="!draft.trim() && attachments.length === 0"
+              >
+                <Send :size="14" />
+              </BaseButton>
+            </div>
+          </div>
         </div>
       </form>
     </section>
@@ -941,6 +1086,7 @@ onUnmounted(() => {
 
 /* Main chat column */
 .chat-main {
+  position: relative;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
@@ -1172,15 +1318,117 @@ onUnmounted(() => {
   width: 100%;
   margin: 0 auto;
   display: flex;
-  align-items: flex-end;
-  gap: var(--space-2);
-  padding: 6px 8px;
-  border-radius: var(--radius-md);
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px 7px;
+  border-radius: var(--radius-lg, 12px);
   border: 1px solid var(--border-subtle);
   background: var(--bg-canvas);
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
 }
 .composer-box:focus-within {
   border-color: var(--accent-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent-primary) 16%, transparent);
+}
+.composer-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.composer-tools-left,
+.composer-tools-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.think-pill {
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+.think-pill:hover {
+  border-color: var(--accent-primary);
+  color: var(--text-primary);
+}
+.think-pill.active {
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
+  background: color-mix(in srgb, var(--accent-primary) 12%, var(--bg-elevated));
+}
+.ctx-pill {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  user-select: none;
+}
+.ctx-ring {
+  transform: rotate(-90deg);
+  flex-shrink: 0;
+}
+.ctx-ring-bg {
+  fill: none;
+  stroke: var(--border-subtle);
+  stroke-width: 2.2;
+}
+.ctx-ring-fg {
+  fill: none;
+  stroke: var(--accent-primary);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 240ms ease, stroke 200ms ease;
+}
+.ctx-pill.ctx-warn {
+  color: var(--status-approval);
+  border-color: color-mix(in srgb, var(--status-approval) 40%, var(--border-subtle));
+}
+.ctx-pill.ctx-warn .ctx-ring-fg {
+  stroke: var(--status-approval);
+}
+.ctx-pill.ctx-high {
+  color: var(--status-danger);
+  border-color: color-mix(in srgb, var(--status-danger) 45%, var(--border-subtle));
+}
+.ctx-pill.ctx-high .ctx-ring-fg {
+  stroke: var(--status-danger);
+}
+.scroll-bottom-btn {
+  position: absolute;
+  left: 50%;
+  bottom: 108px;
+  transform: translateX(-50%);
+  width: 32px;
+  height: 32px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+  cursor: pointer;
+  display: inline-grid;
+  place-items: center;
+  z-index: 5;
+}
+.scroll-bottom-btn:hover {
+  border-color: var(--accent-primary);
+  color: var(--accent-primary);
 }
 .icon-action {
   width: 30px;
@@ -1206,7 +1454,7 @@ onUnmounted(() => {
   color: var(--accent-primary);
 }
 .composer-textarea {
-  flex: 1;
+  width: 100%;
   border: none;
   background: transparent;
   resize: none;
@@ -1293,28 +1541,44 @@ onUnmounted(() => {
 .tok-chip:hover {
   color: var(--text-primary);
 }
-.tok-chip::after {
-  content: attr(data-tooltip);
+.tok-popover {
   position: absolute;
-  bottom: calc(100% + 6px);
-  right: 0;
-  white-space: nowrap;
-  padding: 5px 9px;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 148px;
+  padding: 7px 10px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background: var(--bg-surface);
   color: var(--text-primary);
   font-size: 11px;
   box-shadow: var(--highlight-top), var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   opacity: 0;
   pointer-events: none;
-  transform: translateY(2px);
+  transform: translateY(-2px);
   transition: opacity var(--transition-fast), transform var(--transition-fast);
   z-index: var(--z-sticky);
 }
-.tok-chip:hover::after {
+.tok-chip:hover .tok-popover {
   opacity: 1;
   transform: translateY(0);
+}
+.tok-pop-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  white-space: nowrap;
+}
+.tok-pop-k {
+  color: var(--text-secondary);
+}
+.tok-pop-v {
+  color: var(--text-primary);
+  font-weight: 600;
 }
 .inline-approval-bar {
   display: flex;
