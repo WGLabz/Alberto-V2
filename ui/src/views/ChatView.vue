@@ -12,6 +12,7 @@ import {
   Globe,
   History,
   MessageSquarePlus,
+  Minimize2,
   Paperclip,
   Send,
   Square,
@@ -240,6 +241,7 @@ async function selectAgent(agentId: string) {
   agentMenuOpen.value = false;
   if (agentId === activeAgentId.value) return;
   activeAgentId.value = agentId;
+  compactedTokensAfter.value = null;
   chat.resetSession();
   await loadSessions(agentId);
 }
@@ -262,6 +264,7 @@ function onDocKeydown(ev: KeyboardEvent) {
 
 function startNewChat() {
   chat.resetSession();
+  compactedTokensAfter.value = null;
   draft.value = '';
   attachments.value = [];
   void nextTick(() => autoResizeTextarea());
@@ -270,6 +273,7 @@ function startNewChat() {
 
 async function openSession(sessId: string) {
   historyOpen.value = false;
+  compactedTokensAfter.value = null;
   await chat.loadSession(activeAgentId.value, sessId);
   scrollToBottom();
 }
@@ -277,6 +281,8 @@ async function openSession(sessId: string) {
 const queuedMessages = ref<Array<{ id: number; text: string }>>([]);
 let nextQueueId = 1;
 const thinkingEnabled = ref(true);
+const compacting = ref(false);
+const compactedTokensAfter = ref<number | null>(null);
 const textareaEl = ref<HTMLTextAreaElement | null>(null);
 const showScrollDown = ref(false);
 
@@ -316,31 +322,73 @@ const contextStats = computed(() => {
   let usedTokens = 0;
   let exact = false;
 
-  // Prefer the most recent assistant message's exact prompt + completion token count
-  for (let i = msgs.length - 1; i >= 0; i--) {
-    const m = msgs[i];
-    if (m && m.role === 'assistant' && typeof m.promptTokens === 'number' && m.promptTokens > 0) {
-      usedTokens = m.promptTokens + (m.tokens ?? 0);
-      exact = Boolean(m.tokensExact);
-      // Add rough estimate for any newer messages after that turn
-      for (let j = i + 1; j < msgs.length; j++) {
-        usedTokens += Math.max(1, Math.ceil((msgs[j]?.content.length ?? 0) / 4));
+  if (compactedTokensAfter.value !== null) {
+    usedTokens = compactedTokensAfter.value;
+    exact = false;
+  } else {
+    // Prefer the most recent assistant message's exact prompt + completion token count
+    for (let i = msgs.length - 1; i >= 0; i--) {
+      const m = msgs[i];
+      if (m && m.role === 'assistant' && typeof m.promptTokens === 'number' && m.promptTokens > 0) {
+        usedTokens = m.promptTokens + (m.tokens ?? 0);
+        exact = Boolean(m.tokensExact);
+        // Add rough estimate for any newer messages after that turn
+        for (let j = i + 1; j < msgs.length; j++) {
+          usedTokens += Math.max(1, Math.ceil((msgs[j]?.content.length ?? 0) / 4));
+        }
+        break;
       }
-      break;
     }
-  }
-  if (usedTokens === 0 && msgs.length > 0) {
-    for (const m of msgs) {
-      usedTokens += Math.max(1, Math.ceil(m.content.length / 4));
+    if (usedTokens === 0 && msgs.length > 0) {
+      for (const m of msgs) {
+        usedTokens += Math.max(1, Math.ceil(m.content.length / 4));
+      }
     }
   }
 
   const pct = Math.min(100, Math.round((usedTokens / maxTokens) * 100));
   const tone: 'ok' | 'warn' | 'high' = pct >= 80 ? 'high' : pct >= 60 ? 'warn' : 'ok';
-  const label = `${pct}%`;
-  const title = `Context fill: ${exact ? '' : '~'}${formatCompactTokens(usedTokens)} / ${formatCompactTokens(maxTokens)} tokens (${pct}%)${pct >= 75 ? ' — consider starting a New chat' : ''}`;
-  return { usedTokens, maxTokens, pct, tone, label, title, exact };
+  const label = compacting.value ? '…' : `${pct}%`;
+  const canCompact = Boolean(chat.sessionId.value) && msgs.length > 4 && !chat.streaming.value;
+  const title = `Context fill: ${exact ? '' : '~'}${formatCompactTokens(usedTokens)} / ${formatCompactTokens(maxTokens)} tokens (${pct}%)${canCompact ? ' — click to compact older turns' : ''}`;
+  return { usedTokens, maxTokens, pct, tone, label, title, exact, canCompact };
 });
+
+async function compactConversation() {
+  const sid = chat.sessionId.value;
+  if (!sid || compacting.value || chat.streaming.value) return;
+  compacting.value = true;
+  try {
+    const res = await request<{
+      compacted: boolean;
+      tokens_after?: number;
+      saved_tokens?: number;
+      context_fill_pct?: number;
+      message?: string;
+    }>(
+      `/api/v1/sessions/${encodeURIComponent(sid)}/compact?agent_id=${encodeURIComponent(activeAgentId.value)}`,
+      { method: 'POST' },
+    );
+    if (res.compacted) {
+      if (typeof res.tokens_after === 'number') {
+        compactedTokensAfter.value = res.tokens_after;
+      }
+      const saved = res.saved_tokens ?? 0;
+      ui.showToast(
+        saved > 0
+          ? `Compacted conversation · saved ~${formatCompactTokens(saved)} tok`
+          : 'Conversation compacted',
+        'success',
+      );
+    } else {
+      ui.showToast(res.message || 'Conversation is already compact', 'info');
+    }
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    compacting.value = false;
+  }
+}
 
 function removeQueued(id: number) {
   queuedMessages.value = queuedMessages.value.filter((q) => q.id !== id);
@@ -365,6 +413,7 @@ async function sendText(override?: string) {
   }
 
   scrollToBottom();
+  compactedTokensAfter.value = null;
 
   await chat.send(
     activeAgentId.value,
@@ -445,8 +494,10 @@ watch(
         (from !== 'master' && to !== 'master') ||
         to === 'graph-minion' ||
         to === 'synthesis-minion' ||
+        to === 'compaction-minion' ||
         from === 'graph-minion' ||
-        from === 'synthesis-minion';
+        from === 'synthesis-minion' ||
+        from === 'compaction-minion';
       const targetId =
         !isBackgroundObserver && to && to !== 'master'
           ? to
@@ -840,10 +891,14 @@ onUnmounted(() => {
             </div>
 
             <div class="composer-tools-right">
-              <div
+              <button
+                type="button"
                 class="ctx-pill mono"
-                :class="`ctx-${contextStats.tone}`"
+                :class="[`ctx-${contextStats.tone}`, { clickable: contextStats.canCompact }]"
                 :title="contextStats.title"
+                :disabled="!contextStats.canCompact || compacting"
+                aria-label="Compact conversation context"
+                @click="compactConversation"
               >
                 <svg class="ctx-ring" viewBox="0 0 18 18" width="14" height="14" aria-hidden="true">
                   <circle class="ctx-ring-bg" cx="9" cy="9" r="7" />
@@ -857,7 +912,8 @@ onUnmounted(() => {
                   />
                 </svg>
                 <span>{{ contextStats.label }}</span>
-              </div>
+                <Minimize2 v-if="contextStats.canCompact" :size="11" class="ctx-compact-ico" />
+              </button>
 
               <BaseButton
                 v-if="chat.streaming.value"
@@ -1335,6 +1391,19 @@ onUnmounted(() => {
   align-items: center;
   gap: 5px;
   user-select: none;
+  cursor: default;
+  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+.ctx-pill.clickable {
+  cursor: pointer;
+}
+.ctx-pill.clickable:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--bg-elevated-hover);
+  color: var(--text-primary);
+}
+.ctx-compact-ico {
+  opacity: 0.7;
 }
 .ctx-ring {
   transform: rotate(-90deg);
