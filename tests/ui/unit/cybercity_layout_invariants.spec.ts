@@ -36,6 +36,19 @@ import {
 } from '../../../ui/src/village3d/props/SoulVenuesProp';
 import { ARCADE_SPOTS } from '../../../ui/src/village3d/props/CyberCityLandmarksProp';
 import { ZOO_SPOTS } from '../../../ui/src/village3d/props/ZooAndRiverProp';
+import {
+  BRIDGE_UNDERSIDE_Y,
+  TRIBUTARY_SPECS,
+  WATER_SURFACE_Y,
+  computeSafeRiverVesselRanges,
+  createRiverCurve,
+  getHydroDamSpec,
+  getRiverBridgeCrossings,
+  getTributarySamples,
+  riverCrossSectionElevation,
+  sampleRiverProfile,
+  sampleTerrainHeight,
+} from '../../../ui/src/village3d/world/RiverAndTerrain';
 import { PARKING_ZONES } from '../../../ui/src/village3d/entities/VehicleManager';
 import { ALL_VALID_VENUES, AgentActor } from '../../../ui/src/village3d/entities/AgentActor';
 import {
@@ -390,6 +403,127 @@ describe('Cybercity Spatial, Navigation & Lighting Invariants', () => {
         expect(Math.abs(wp.z)).toBeGreaterThanOrEqual(1.7);
       }
       wPrev = wp;
+    }
+  });
+
+  it('covers the full river stretch with boats while guaranteeing 3D clearance from all 4 bridges', () => {
+    const curve = createRiverCurve();
+    const bridges = getRiverBridgeCrossings();
+    const ranges = computeSafeRiverVesselRanges();
+    expect(bridges).toHaveLength(4);
+
+    // Full visible river coverage: low-profile boats span from downstream of Hydro Dam past all 4 bridges to SW valley
+    const dam = getHydroDamSpec();
+    expect(ranges.ferry.tMin).toBeGreaterThan(dam.t + 0.02);
+    expect(ranges.cruiser.tMin).toBeGreaterThan(dam.t + 0.02);
+    expect(ranges.ferry.tMin).toBeLessThan(0.2);
+    expect(ranges.ferry.tMax).toBeGreaterThan(0.85);
+    expect(ranges.cruiser.tMin).toBeLessThan(0.2);
+    expect(ranges.cruiser.tMax).toBeGreaterThan(0.85);
+
+    for (const vessel of Object.values(ranges)) {
+      expect(vessel.tMax).toBeGreaterThan(vessel.tMin);
+      const maxTopY = WATER_SURFACE_Y + vessel.heightAboveWater + 0.05; // includes wave bobbing
+
+      if (vessel.passesUnderBridges) {
+        // Must clear bridge underside vertically AND stay well inside the open central span between piers
+        expect(
+          maxTopY,
+          `Under-bridge vessel ${vessel.id} top (${maxTopY.toFixed(2)}) clips bridge underside (${BRIDGE_UNDERSIDE_Y})`,
+        ).toBeLessThan(BRIDGE_UNDERSIDE_Y - 0.15);
+        expect(Math.abs(vessel.lateral)).toBeLessThan(1.8);
+      } else {
+        // Tall vessels (sailboat) must never overlap any bridge footprint horizontally
+        for (let i = 0; i <= 200; i++) {
+          const t = vessel.tMin + (i / 200) * (vessel.tMax - vessel.tMin);
+          const pt = curve.getPoint(t);
+          const tan = curve.getTangent(t).normalize();
+          const vx = pt.x - tan.z * vessel.lateral;
+          const vz = pt.z + tan.x * vessel.lateral;
+
+          for (const b of bridges) {
+            const halfX = (b.axis === 'x' ? b.spanLength : b.deckWidth) * 0.5 + vessel.halfLength + 1.0;
+            const halfZ = (b.axis === 'x' ? b.deckWidth : b.spanLength) * 0.5 + vessel.halfLength + 1.0;
+            const hitsBridge = Math.abs(vx - b.x) < halfX && Math.abs(vz - b.z) < halfZ;
+            expect(
+              hitsBridge,
+              `Tall vessel ${vessel.id} at t=${t.toFixed(3)} (${vx.toFixed(1)}, ${vz.toFixed(1)}) collides with bridge ${b.id}`,
+            ).toBe(false);
+          }
+        }
+      }
+    }
+  });
+
+  it('sculpts uneven river width, stepped uneven riverbed depth, and undulating terrain with flat city pads', () => {
+    let minWidth = Infinity;
+    let maxWidth = 0;
+    let minBedY = Infinity;
+    let maxBedY = -Infinity;
+    let sawAsymmetry = false;
+
+    for (let i = 20; i <= 180; i++) {
+      const s = sampleRiverProfile(i / 200);
+      const totalWidth = s.leftWaterHalf + s.rightWaterHalf;
+      minWidth = Math.min(minWidth, totalWidth);
+      maxWidth = Math.max(maxWidth, totalWidth);
+      if (Math.abs(s.leftWaterHalf - s.rightWaterHalf) > 0.25) sawAsymmetry = true;
+
+      const centerY = riverCrossSectionElevation(s, 0)!;
+      minBedY = Math.min(minBedY, centerY);
+      maxBedY = Math.max(maxBedY, centerY);
+      expect(centerY).toBeLessThan(WATER_SURFACE_Y - 0.35);
+
+      // Stepped outer bank shelf sits between waterline and ground rim
+      const midBankLat = s.rightWaterHalf + (s.rightBankHalf - s.rightWaterHalf) * 0.5;
+      const shelfY = riverCrossSectionElevation(s, midBankLat)!;
+      expect(shelfY).toBeGreaterThan(WATER_SURFACE_Y);
+      expect(shelfY).toBeLessThan(0.05);
+    }
+
+    expect(maxWidth - minWidth).toBeGreaterThan(2.0);
+    expect(sawAsymmetry).toBe(true);
+    expect(maxBedY - minBedY).toBeGreaterThan(0.45);
+
+    // Flat city pads stay strictly at y = 0 for roads, plazas, buildings & venues
+    const flatPoints: Array<[number, number]> = [
+      [0, 0],
+      [OFFICE_CENTER.x, OFFICE_CENTER.z],
+      [18.0, 16.0], // Central Park
+      [18.0, 33.5], // City Zoo
+      [44.0, 58.0], // Farm lane directly in front of Windmill
+      [44.0, 60.5], // Yard directly in front of Windmill house
+      [171.0, 14.0], // Scout Town
+      [-78.0, 6.0], // Grand Memory Library
+    ];
+    for (const [fx, fz] of flatPoints) {
+      expect(Math.abs(sampleTerrainHeight(fx, fz)), `Expected flat terrain at (${fx}, ${fz})`).toBeLessThan(0.02);
+    }
+
+    // Carved river center dips below water surface
+    expect(sampleTerrainHeight(78.0, 0.0)).toBeLessThan(WATER_SURFACE_Y - 0.4);
+
+    // Surrounding valley foothills & greenbelts have genuine undulating relief
+    expect(sampleTerrainHeight(-95, -52)).toBeGreaterThan(1.5);
+    expect(sampleTerrainHeight(130, 48)).toBeGreaterThan(0.5);
+
+    // Feeding tributary streams exist, widen naturally, and merge directly into the main river centerline
+    const tribs = getTributarySamples();
+    expect(TRIBUTARY_SPECS.length).toBeGreaterThanOrEqual(3);
+    for (const spec of TRIBUTARY_SPECS) {
+      const list = tribs.get(spec.id)!;
+      expect(list.length).toBeGreaterThan(10);
+      expect(list[list.length - 1].waterHalf).toBeGreaterThan(list[0].waterHalf);
+      expect(Math.abs(list[list.length - 1].waterY - WATER_SURFACE_Y)).toBeLessThan(0.01);
+    }
+
+    // Crossing South Park Lane Bridge (z = 8.6) must stay on South Park Lane and never get hijacked to Main Blvd (z = 1.25)
+    const southBridgeRoute = buildRoadRoute({ x: 56, y: 0, z: 8.6 }, { x: 98, y: 0, z: 8.6 }, 8.6);
+    let spPrev = { x: 56, y: 0, z: 8.6 };
+    for (const wp of southBridgeRoute) {
+      expect(segmentHitsWater(spPrev, wp)).toBe(false);
+      expect(Math.abs(wp.z - 8.6)).toBeLessThan(0.5);
+      spPrev = wp;
     }
   });
 });
