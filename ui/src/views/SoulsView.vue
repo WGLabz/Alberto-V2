@@ -38,6 +38,9 @@ interface SoulItem {
   llm_endpoint_id?: string | null;
   model_name?: string | null;
   lifecycle_status?: string;
+  template_provider_id?: string | null;
+  template_update_available?: boolean;
+  template_updated_files?: string[];
   traits?: {
     archetype?: string;
     accent_color?: string;
@@ -308,6 +311,40 @@ async function saveDirectorConfig() {
     ui.showToast((err as Error).message, 'danger');
   } finally {
     directorSaving.value = false;
+  }
+}
+
+const applyingTemplate = ref(false);
+
+async function applyShippedTemplate() {
+  const cur = selectedItem.value;
+  if (!cur || cur.is_person) return;
+  applyingTemplate.value = true;
+  try {
+    const res = await request<{
+      applied_files: string[];
+      prompt_md: string;
+      skills_md: string;
+      content: string;
+      traits?: SoulItem['traits'];
+    }>(`/api/v1/souls/${encodeURIComponent(cur.id)}/apply-template`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    });
+    cur.prompt_md = res.prompt_md;
+    cur.skills_md = res.skills_md;
+    cur.content = res.content;
+    if (res.traits) cur.traits = res.traits;
+    cur.template_update_available = false;
+    cur.template_updated_files = [];
+    draftPrompt.value = res.prompt_md;
+    draftSkills.value = res.skills_md;
+    draftContent.value = res.content;
+    ui.showToast(`Updated ${res.applied_files.join(', ')} from latest template`, 'success');
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    applyingTemplate.value = false;
   }
 }
 
@@ -594,12 +631,39 @@ onMounted(() => void loadSouls());
               :style="{ background: item.traits?.accent_color || '#38BDF8' }"
             />
             <span class="roster-name">{{ item.name }}</span>
+            <span
+              v-if="item.template_update_available"
+              class="update-dot"
+              title="Developer template update available"
+            />
           </button>
         </div>
       </BaseCard>
 
       <!-- CENTER: SOUL / PERSONALITY EDITOR -->
       <BaseCard v-if="selectedItem" class="editor-card stack">
+        <div
+          v-if="selectedItem.template_update_available"
+          class="template-update-banner row-between"
+        >
+          <div style="font-size: 12px;">
+            <strong style="color: var(--status-approval);">Template update available</strong>
+            <span class="muted">
+              — newer shipped defaults for
+              <code class="mono">{{ (selectedItem.template_updated_files || []).join(', ') }}</code>
+              ({{ selectedItem.template_provider_id }}).
+            </span>
+          </div>
+          <BaseButton
+            size="sm"
+            variant="secondary"
+            :loading="applyingTemplate"
+            @click="applyShippedTemplate"
+          >
+            Update from Template
+          </BaseButton>
+        </div>
+
         <div class="row-between">
           <div>
             <div class="row">
@@ -1262,5 +1326,20 @@ onMounted(() => void loadSouls());
 .reg-desc {
   font-size: var(--text-sm);
   color: var(--text-secondary);
+}
+.update-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full);
+  background: var(--status-approval);
+  margin-left: auto;
+  flex-shrink: 0;
+}
+.template-update-banner {
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--status-approval) 35%, transparent);
+  background: color-mix(in srgb, var(--status-approval) 10%, transparent);
+  gap: 10px;
 }
 </style>
