@@ -238,6 +238,46 @@ BUILTIN_PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
         ),
     ),
     ProviderPreset(
+        provider_id="open_meteo",
+        name="Open-Meteo (Weather & Air Quality)",
+        description=(
+            "Free live weather, 14-day forecasts, and air quality via Open-Meteo "
+            "(zero API key required)."
+        ),
+        icon="cloud-sun",
+        category="utility",
+        trust_zone="trusted_local",
+        auth_method="none",
+        optional=True,
+        default_display_label="Weather",
+        default_transport="stdio",
+        default_command=sys.executable,
+        default_args=["-m", "alberto.mcps.openmeteo_mcp"],
+        config_fields=[
+            ProviderFieldSpec(
+                key="DEFAULT_LOCATION",
+                label="Default City or Coordinates",
+                placeholder="San Francisco",
+                required=False,
+                help_text=(
+                    "Used when no city is specified in a weather question "
+                    "(e.g. 'London' or '37.77,-122.42')."
+                ),
+            ),
+            ProviderFieldSpec(
+                key="TEMPERATURE_UNIT",
+                label="Temperature Unit",
+                placeholder="celsius",
+                required=False,
+                help_text="Use 'celsius' (default) or 'fahrenheit'.",
+            ),
+        ],
+        setup_hint=(
+            "Runs a built-in zero-config local MCP server calling Open-Meteo "
+            "— no account or API key needed."
+        ),
+    ),
+    ProviderPreset(
         provider_id="github",
         name="GitHub",
         description="Inspect repositories, issues, pull requests, and CI checks via GitHub MCP.",
