@@ -7,8 +7,10 @@ from typing import Any
 
 import httpx
 from mcp.server.mcpserver import MCPServer
+from mcp.types import ToolAnnotations
 
 mcp = MCPServer("openrouteservice")
+_READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True)
 
 _BASE_URL = "https://api.openrouteservice.org"
 
@@ -42,7 +44,7 @@ async def _geocode_one(client: httpx.AsyncClient, query: str) -> tuple[float, fl
     return float(coords[0]), float(coords[1]), str(label)
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def geocode_place(query: str, limit: int = 3) -> dict[str, Any]:
     """Search for a place or address and return matching coordinates (lon, lat) and labels."""
     async with httpx.AsyncClient(timeout=15.0) as client:
@@ -66,7 +68,7 @@ async def geocode_place(query: str, limit: int = 3) -> dict[str, Any]:
         }
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_route(
     origin: str,
     destination: str,

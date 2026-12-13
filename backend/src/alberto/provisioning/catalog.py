@@ -256,25 +256,28 @@ BUILTIN_PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
         config_fields=[
             ProviderFieldSpec(
                 key="DEFAULT_LOCATION",
-                label="Default City or Coordinates",
-                placeholder="San Francisco",
+                label="Default City or Coordinates (Optional)",
+                placeholder="e.g. Bengaluru or 12.97,77.59",
                 required=False,
                 help_text=(
-                    "Used when no city is specified in a weather question "
-                    "(e.g. 'London' or '37.77,-122.42')."
+                    "Used automatically when you ask about the weather without naming a city "
+                    "(e.g. 'What's the weather today?'). You can still ask about any city in chat."
                 ),
             ),
             ProviderFieldSpec(
                 key="TEMPERATURE_UNIT",
-                label="Temperature Unit",
+                label="Temperature Unit (Optional)",
                 placeholder="celsius",
                 required=False,
-                help_text="Use 'celsius' (default) or 'fahrenheit'.",
+                help_text=(
+                    "Enter 'celsius' (default, °C) or 'fahrenheit' (°F) for all forecasts "
+                    "and current readings."
+                ),
             ),
         ],
         setup_hint=(
-            "Runs a built-in zero-config local MCP server calling Open-Meteo "
-            "— no account or API key needed."
+            "Zero-config built-in Weather & Air Quality bot powered by Open-Meteo "
+            "— completely free, no account or API key needed. Both fields below are optional."
         ),
     ),
     ProviderPreset(

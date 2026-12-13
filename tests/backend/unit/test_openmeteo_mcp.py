@@ -196,6 +196,8 @@ async def test_openmeteo_stdio_mcp_discovers_all_tools(tmp_path: Any) -> None:
         "get_weather_forecast",
         "get_air_quality",
     }
-    # Ensure schemas are valid JSON-serializable objects
+    # Ensure all weather tools are marked read-only (no HITL approval needed) and schemas are valid
     for t in tools:
+        assert t.read_only_hint is True, f"{t.tool_name} must declare readOnlyHint=True"
+        assert t.destructive_hint is False
         assert isinstance(json.loads(json.dumps(t.input_schema)), dict)

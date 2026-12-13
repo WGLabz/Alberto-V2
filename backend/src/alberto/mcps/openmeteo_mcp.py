@@ -7,8 +7,10 @@ from typing import Any
 
 import httpx
 from mcp.server.mcpserver import MCPServer
+from mcp.types import ToolAnnotations
 
 mcp = MCPServer("open_meteo")
+_READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True)
 
 _GEOCODE_URL = "https://geocoding-api.open-meteo.com/v1/search"
 _FORECAST_URL = "https://api.open-meteo.com/v1/forecast"
@@ -113,7 +115,7 @@ async def _resolve_location(
     return float(top["latitude"]), float(top["longitude"]), label, tz
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def geocode_location(query: str, limit: int = 3) -> dict[str, Any]:
     """Search for a city or place name and return matching coordinates, country, and timezone."""
     clean = query.strip()
@@ -147,7 +149,7 @@ async def geocode_location(query: str, limit: int = 3) -> dict[str, Any]:
         }
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_current_weather(location: str = "", unit: str = "") -> dict[str, Any]:
     """Get current weather conditions and today's high/low for a city or 'lat,lon'."""
     temp_unit = _resolve_unit(unit)
@@ -210,7 +212,7 @@ async def get_current_weather(location: str = "", unit: str = "") -> dict[str, A
         }
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_weather_forecast(
     location: str = "",
     days: int = 5,
@@ -279,7 +281,7 @@ async def get_weather_forecast(
         }
 
 
-@mcp.tool()
+@mcp.tool(annotations=_READ_ONLY)
 async def get_air_quality(location: str = "") -> dict[str, Any]:
     """Get current Air Quality Index (US & EU AQI), PM2.5, PM10, and UV index for a location."""
     async with httpx.AsyncClient(timeout=15.0) as client:
