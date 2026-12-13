@@ -76,3 +76,16 @@ async def test_town_registry_and_soul_planner_isolation(tmp_path: Path) -> None:
     )
     assert res["suggested_content"] is not None
     assert "archetype: scout" in res["suggested_content"]
+
+
+def test_known_venues_matches_town_registry_and_soul_director_prompt() -> None:
+    from alberto.agents.bots.soul.town_registry import build_town_registry_payload
+    from alberto.hub.soul_director import _SOUL_DIRECTOR_SYSTEM_PROMPT
+    from alberto.models.soul import KNOWN_VENUES
+
+    payload = build_town_registry_payload()
+    visitable = set(payload["visitable_venue_ids"])
+    assert set(KNOWN_VENUES) == visitable
+    assert len(KNOWN_VENUES) == 25
+    for venue in KNOWN_VENUES:
+        assert venue in _SOUL_DIRECTOR_SYSTEM_PROMPT
