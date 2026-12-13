@@ -187,6 +187,8 @@ export class AgentActor {
   private mode: ActorMode = 'roaming';
   private waypoints: THREE.Vector3[] = [];
   private pos: THREE.Vector3;
+  private stuckSec = 0;
+  private slideSign = 1;
   private isWorking = false;
 
   // Shared physical vehicle state
@@ -1012,7 +1014,7 @@ export class AgentActor {
     if (this.slot.kind === 'minion') {
       const spots: Array<[number, number]> = [
         [this.slot.porchPos.x, this.slot.porchPos.z],
-        [-2.0, 14.5],
+        [-2.0, 11.4],
         [-9.2, 14.5],
         [5.2, 14.5],
         [-2.0, 21.0],
@@ -1369,16 +1371,34 @@ export class AgentActor {
           y: this.pos.y + dy * ratio,
           z: this.pos.z + dz * ratio,
         });
+        const moved = Math.hypot(safe.x - prevX, safe.z - prevZ);
         // If obstacle clamp blocked forward motion, slide tangentially around the edge instead of sticking
-        if (Math.hypot(safe.x - prevX, safe.z - prevZ) < currentSpeed * dt * 0.15 && dist > 0.25) {
+        if (moved < currentSpeed * dt * 0.15 && dist > 0.25) {
           const slide = clampOutOfSolids({
-            x: prevX + (-dz / dist) * currentSpeed * dt,
+            x: prevX + this.slideSign * (-dz / dist) * currentSpeed * dt,
             y: safe.y,
-            z: prevZ + (dx / dist) * currentSpeed * dt,
+            z: prevZ + this.slideSign * (dx / dist) * currentSpeed * dt,
           });
-          this.pos.set(slide.x, slide.y, slide.z);
+          const slid = Math.hypot(slide.x - prevX, slide.z - prevZ);
+          if (slid < currentSpeed * dt * 0.15) {
+            // Flip tangent direction if corner-blocked
+            this.slideSign *= -1;
+            this.stuckSec += dt;
+          } else {
+            this.pos.set(slide.x, slide.y, slide.z);
+            this.stuckSec += dt * 0.65;
+          }
+          // Watchdog: if still blocked against a building wall/corner for >1.6s, advance past the blocked waypoint
+          if (this.stuckSec > 1.6) {
+            this.stuckSec = 0;
+            this.waypoints.shift();
+            if (this.waypoints.length === 0 && this.mode === 'roaming') {
+              this.roamPauseSec = 0.5;
+            }
+          }
         } else {
           this.pos.set(safe.x, safe.y, safe.z);
+          this.stuckSec = Math.max(0, this.stuckSec - dt * 2.0);
         }
         const targetYaw = Math.atan2(dx, dz);
         let diff = targetYaw - this.mesh.group.rotation.y;

@@ -537,7 +537,13 @@ onMounted(() => {
           <label class="editor-label">Test Input (JSON)</label>
           <textarea v-model="testInputJson" class="code-editor mono" rows="6" spellcheck="false" />
           <div class="row">
-            <BaseButton variant="primary" size="sm" :loading="running" @click="runInSandbox">
+            <BaseButton
+              data-testid="run-helper-btn"
+              variant="primary"
+              size="sm"
+              :loading="running"
+              @click="runInSandbox"
+            >
               <Play :size="14" />
               Run in Deno Sandbox
             </BaseButton>
@@ -545,7 +551,7 @@ onMounted(() => {
               {{ lastResult.ok ? 'OK' : 'Error' }} · {{ lastResult.duration_ms }}ms
             </BaseBadge>
           </div>
-          <pre v-if="lastResult" class="output-console mono">{{
+          <pre v-if="lastResult" data-testid="helper-run-output" class="output-console mono">{{
             lastResult.ok
               ? JSON.stringify(lastResult.output, null, 2)
               : lastResult.error || 'Execution failed'

@@ -713,6 +713,81 @@ onMounted(() => void loadAll());
           </ol>
         </div>
 
+        <div v-if="activePreset?.provider_id === 'github'" class="oauth-guide-box">
+          <div style="font-weight: 600; font-size: var(--text-xs); margin-bottom: 6px">
+            Step-by-step GitHub MCP setup
+          </div>
+          <ol class="oauth-guide-steps" style="margin-top: 0">
+            <li>
+              Open
+              <a
+                href="https://github.com/settings/personal-access-tokens/new"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                GitHub → Fine-grained Personal Access Tokens
+              </a>
+              and create a token scoped only to the repositories you want Alberto to inspect.
+            </li>
+            <li>
+              Grant read permissions for <strong>Contents</strong>, <strong>Issues</strong>, and
+              <strong>Pull requests</strong> (write actions always require HITL approval).
+            </li>
+            <li>
+              Paste the token (<code>github_pat_...</code>) below (stored encrypted in
+              <code>vault.db</code>) and click <strong>Connect</strong>.
+            </li>
+          </ol>
+        </div>
+
+        <div v-if="activePreset?.provider_id === 'notion'" class="oauth-guide-box">
+          <div style="font-weight: 600; font-size: var(--text-xs); margin-bottom: 6px">
+            Step-by-step Notion MCP setup
+          </div>
+          <ol class="oauth-guide-steps" style="margin-top: 0">
+            <li>
+              Open
+              <a
+                href="https://www.notion.so/profile/integrations"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Notion → My Integrations
+              </a>
+              and click <strong>+ New integration</strong> (Internal).
+            </li>
+            <li>
+              Copy the <strong>Internal Integration Secret</strong> (<code>ntn_...</code>) and
+              share only the specific Notion pages or databases you want this bot to access via
+              <strong>••• → Connections</strong>.
+            </li>
+            <li>
+              Paste the secret below (encrypted in <code>vault.db</code>) and click
+              <strong>Connect</strong>.
+            </li>
+          </ol>
+        </div>
+
+        <div v-if="activePreset?.provider_id === 'caldav_imap'" class="oauth-guide-box">
+          <div style="font-weight: 600; font-size: var(--text-xs); margin-bottom: 6px">
+            Step-by-step CalDAV / IMAP setup
+          </div>
+          <ol class="oauth-guide-steps" style="margin-top: 0">
+            <li>
+              Generate a dedicated <strong>App Password</strong> from your mail/calendar provider
+              (Fastmail, Nextcloud, Radicale, or Dovecot) — never use your main account password.
+            </li>
+            <li>
+              Enter your TLS <strong>CalDAV URL</strong> and/or <strong>IMAP Host</strong>
+              (e.g. <code>imap.fastmail.com:993</code>) plus your username below.
+            </li>
+            <li>
+              Paste the app password (encrypted in <code>vault.db</code>) and click
+              <strong>Connect</strong>.
+            </li>
+          </ol>
+        </div>
+
         <BaseSelect
           v-if="householdUsers.length > 0"
           :model-value="ownerUserId"
