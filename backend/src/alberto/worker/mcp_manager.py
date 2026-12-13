@@ -12,6 +12,7 @@ import httpx2
 from langchain_core.tools import BaseTool, StructuredTool
 from langgraph.types import interrupt
 from mcp import ClientSession, StdioServerParameters
+from mcp.client.sse import sse_client
 from mcp.client.stdio import stdio_client
 from mcp.client.streamable_http import streamable_http_client
 from pydantic import BaseModel, Field, create_model
@@ -153,15 +154,24 @@ class MCPClientManager:
             read, write = await stack.enter_async_context(stdio_client(params))
         else:
             assert cfg.url is not None  # validated by MCPServerConfig  # noqa: S101
-            http_client = await stack.enter_async_context(
-                httpx2.AsyncClient(
-                    headers=cfg.headers,
-                    timeout=httpx2.Timeout(self._tool_timeout_sec),
+            if cfg.url.rstrip("/").endswith("/sse"):
+                read, write = await stack.enter_async_context(
+                    sse_client(
+                        cfg.url,
+                        headers=cfg.headers or None,
+                        timeout=self._tool_timeout_sec,
+                    )
                 )
-            )
-            read, write = await stack.enter_async_context(
-                streamable_http_client(cfg.url, http_client=http_client)
-            )
+            else:
+                http_client = await stack.enter_async_context(
+                    httpx2.AsyncClient(
+                        headers=cfg.headers,
+                        timeout=httpx2.Timeout(self._tool_timeout_sec),
+                    )
+                )
+                read, write = await stack.enter_async_context(
+                    streamable_http_client(cfg.url, http_client=http_client)
+                )
 
         session = await stack.enter_async_context(ClientSession(read, write))
         await session.initialize()
