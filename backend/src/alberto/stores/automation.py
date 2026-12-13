@@ -58,6 +58,28 @@ async def insert_approval(
             raise
 
 
+async def expire_overdue_approvals(db: Path, *, now_iso: str) -> int:
+    """Transition pending approvals whose expires_at has passed to 'expired'."""
+    async with open_sqlite(db) as conn:
+        await conn.execute("BEGIN IMMEDIATE;")
+        try:
+            cur = await conn.execute(
+                """
+                UPDATE approvals
+                SET status = 'expired',
+                    resolved_at = COALESCE(resolved_at, expires_at, ?)
+                WHERE status = 'pending' AND expires_at <= ?
+                """,
+                (now_iso, now_iso),
+            )
+            await conn.execute("COMMIT;")
+            return cur.rowcount
+        except Exception:
+            if conn.in_transaction:
+                await conn.execute("ROLLBACK;")
+            raise
+
+
 async def list_approvals(db: Path, *, status: str | None = "pending") -> list[dict[str, Any]]:
     async with open_sqlite(db) as conn:
         if status:

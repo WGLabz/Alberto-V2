@@ -1068,8 +1068,13 @@ def create_core_v1_router(
         session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
         viewer = session_user(session)
+        agents = await repo_list_agents(settings=settings)
+        agent_names = {str(a["id"]): str(a.get("name") or a["id"]) for a in agents}
         items = [
-            a
+            {
+                **a,
+                "agent_name": agent_names.get(str(a.get("agent_id") or ""), str(a.get("agent_id") or "")),
+            }
             for a in await approvals_svc.list_approvals(status=status)
             if can_access_record(
                 viewer,

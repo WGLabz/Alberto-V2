@@ -12,6 +12,7 @@ from alberto.core.config import Settings, get_settings
 from alberto.core.ids import new_ulid
 from alberto.models.domain.mcp import canonical_args_hash
 from alberto.stores.automation import (
+    expire_overdue_approvals,
     insert_approval,
     resolve_approval_atomic,
 )
@@ -110,6 +111,8 @@ class ApprovalService:
         return record
 
     async def list_approvals(self, *, status: str | None = "pending") -> list[dict[str, Any]]:
+        now_iso = _iso_utc(datetime.now(UTC))
+        await expire_overdue_approvals(self._db, now_iso=now_iso)
         return await store_list_approvals(self._db, status=status)
 
     async def decide_approval(
