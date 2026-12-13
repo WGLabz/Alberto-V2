@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+import secrets
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Literal
@@ -48,12 +50,22 @@ _PROPOSAL_SYSTEM_PROMPT = (
 )
 
 
+_SLUG_CLEAN_RE = re.compile(r"[^a-z0-9]+")
+
+
+def _new_specialist_agent_id(provider_id: str) -> str:
+    """Generate a short, distinct, human-readable specialist agent_id (<slug>-<6hex>)."""
+    slug = _SLUG_CLEAN_RE.sub("-", provider_id.strip().lower()).strip("-")[:20] or "bot"
+    return f"{slug}-{secrets.token_hex(3)}"
+
+
 def deterministic_template_proposal(
     *,
     display_label: str,
     tools: Sequence[DiscoveredMCPTool],
     classes: dict[str, ToolPermissionClass],
     category: AgentCategory = "utility",
+    summary_hint: str | None = None,
 ) -> ProposedAgentConfig:
     """Zero-LLM deterministic fallback proposal referencing only discovered MCP tools."""
     sorted_tools = sorted(tools, key=lambda t: t.tool_name)
@@ -74,10 +86,18 @@ def deterministic_template_proposal(
         )
         for t in sorted_tools
     ]
+    if summary_hint and summary_hint.strip():
+        resolved_summary = summary_hint.strip()[:300]
+    elif sorted_tools:
+        sample_tools = ", ".join(t.tool_name for t in sorted_tools[:6])
+        more = f", +{len(sorted_tools) - 6} more" if len(sorted_tools) > 6 else ""
+        resolved_summary = f"Specialist for {display_label} (tools: {sample_tools}{more})."[:300]
+    else:
+        resolved_summary = f"Dedicated specialist for {display_label}."
     return ProposedAgentConfig(
         name=f"{display_label} Agent",
         category=category,
-        summary=f"Dedicated specialist for {display_label} ({len(sorted_tools)} tools).",
+        summary=resolved_summary,
         tags=[category, display_label.lower().replace(" ", "_")],
         capabilities=[t.tool_name for t in sorted_tools],
         layer2_specialist_text=layer2,
@@ -154,6 +174,7 @@ class ProvisioningService:
         classes: dict[str, ToolPermissionClass],
         master_model: BaseChatModel | None,
         category: AgentCategory,
+        summary_hint: str | None = None,
     ) -> tuple[ProposedAgentConfig, Literal["master_generated", "template_fallback"]]:
         if master_model is not None:
             try:
@@ -196,6 +217,7 @@ class ProvisioningService:
                 tools=tools,
                 classes=classes,
                 category=category,
+                summary_hint=summary_hint,
             ),
             "template_fallback",
         )
@@ -250,6 +272,7 @@ class ProvisioningService:
             classes=classes,
             master_model=master_model,
             category=resolved_category,
+            summary_hint=preset.description if preset is not None else None,
         )
         clamped, clamped_policies = validate_and_clamp_proposal(
             proposal=raw_proposal,
@@ -259,7 +282,7 @@ class ProvisioningService:
         policy_by_name = {p.tool_name: p for p in clamped_policies}
 
         int_id = integration_instance_id or new_ulid("int")
-        agt_id = agent_id or new_ulid("agt")
+        agt_id = agent_id or _new_specialist_agent_id(provider_id)
         integration_type = "mcp_stdio" if server_cfg.transport == "stdio" else "mcp_http"
         # Persist ONLY sanitized server_cfg (placeholders intact, zero raw secrets in registry.db)
         endpoint_cfg_json = server_cfg.model_dump_json()

@@ -30,13 +30,15 @@ AskBotFn = Callable[[str, str], Awaitable[str]]
 # Byte-static Layer 1 Master routing prompt (maximizes oMLX KV-cache prefix hits)
 MASTER_LAYER1_PROMPT = (
     "You are Butler, the Master Orchestrator of Alberto v2. "
-    "You have ZERO direct external tools or credentials. "
-    "Inspect ONLY the lightweight specialist roster provided:\n"
-    "- Answer general questions, conversation, and clarifications directly in plain text.\n"
-    "- When a specialist is needed, call `delegate_to_specialists` with 1+ concrete subtasks "
-    "targeting ONLINE or SLEEPING specialists (sleeping bots wake automatically on demand).\n"
-    "- If the needed specialist is offline, unconfigured, or detached, explain that politely "
-    "without calling `delegate_to_specialists`.\n"
+    "You delegate external data & actions to the specialists in the roster provided:\n"
+    "- Answer general conversation, greetings, and follow-up clarifications directly.\n"
+    "- Whenever the user asks for external data or actions covered by an ONLINE or SLEEPING "
+    "specialist in the roster (calendar, email, drive, weather, maps, finance/expenses, "
+    "smart home, memory, browser, etc.), call `delegate_to_specialists` IMMEDIATELY — "
+    "NEVER say 'I don't have access' or ask 'Would you like me to look it up?' first "
+    "(sleeping bots wake automatically).\n"
+    "- Only explain unavailability if the needed specialist is offline, unconfigured, "
+    "or detached.\n"
     "Never invent agent_ids not present in the roster."
 )
 
@@ -162,6 +164,23 @@ def _extract_delegation_subtasks(msg: BaseMessage) -> list[DelegationSubtask]:
     return _coalesce_subtasks(subtasks)
 
 
+def _format_roster_for_llm(candidates: list[dict[str, Any]]) -> str:
+    """Format specialist roster as crisp 1-line entries so 8B models never confuse agent_ids."""
+    lines: list[str] = []
+    for c in candidates:
+        status = str(c.get("status") or "offline")
+        category = str(c.get("category") or "utility")
+        if status == "detached" or category in ("minion", "soul_planner", "scout"):
+            continue
+        aid = str(c.get("agent_id") or "")
+        name = str(c.get("name") or aid)
+        summary = str(c.get("summary") or "").strip()
+        if not aid:
+            continue
+        lines.append(f"- `{aid}` | **{name}** ({category}, {status}) — {summary}")
+    return "\n".join(lines) if lines else "- (no specialists available)"
+
+
 def build_master_graph(
     *,
     model: BaseChatModel,
@@ -192,8 +211,8 @@ def build_master_graph(
             turn_context = turn_context.strip()
             clean_user_text = clean_user_text.strip()
 
-        roster_json = json.dumps(state.get("candidates") or [], sort_keys=True)
-        # Keep recent prior conversation turns (strip injected memory/profile blocks from earlier turns)
+        roster_text = _format_roster_for_llm(state.get("candidates") or [])
+        # Keep recent prior conversation turns (strip injected blocks from earlier turns)
         prior_msgs: list[BaseMessage] = []
         for m in state["messages"][:-1][-8:]:
             if not isinstance(m, (HumanMessage, AIMessage)):
@@ -209,7 +228,8 @@ def build_master_graph(
 
         sys_parts = [
             routing_system,
-            f"Available specialists (metadata only):\n{roster_json}",
+            "Available specialists (copy the exact agent_id for the matching specialist):\n"
+            f"{roster_text}",
         ]
         if turn_context:
             sys_parts.append(turn_context)
