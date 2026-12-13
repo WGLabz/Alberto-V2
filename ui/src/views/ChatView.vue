@@ -440,8 +440,20 @@ watch(
       const from = String(ev.data.from ?? '');
       const to = String(ev.data.to ?? '');
       const phase = String(ev.data.phase ?? 'sent');
-      const targetId = to && to !== 'master' ? to : from && from !== 'master' ? from : '';
-      if (targetId) {
+      // Only show foreground Butler <-> Specialist delegations (ignore background memory/graph observers)
+      const isBackgroundObserver =
+        (from !== 'master' && to !== 'master') ||
+        to === 'graph-minion' ||
+        to === 'synthesis-minion' ||
+        from === 'graph-minion' ||
+        from === 'synthesis-minion';
+      const targetId =
+        !isBackgroundObserver && to && to !== 'master'
+          ? to
+          : !isBackgroundObserver && from && from !== 'master'
+            ? from
+            : '';
+      if (targetId && activeAgentId.value === 'master') {
         const targetName = agents.value.find((a) => a.id === targetId)?.name ?? targetId;
         const isDone = phase === 'replied' || phase === 'completed' || phase === 'failed';
         chat.recordStep(
