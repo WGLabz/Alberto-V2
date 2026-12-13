@@ -665,6 +665,30 @@ onMounted(() => void loadAll());
           </ol>
         </div>
 
+        <div v-if="activePreset?.provider_id === 'home_assistant'" class="oauth-guide-box">
+          <div style="font-weight: 600; font-size: var(--text-xs); margin-bottom: 6px">
+            Step-by-step Home Assistant MCP setup
+          </div>
+          <ol class="oauth-guide-steps" style="margin-top: 0">
+            <li>
+              In Home Assistant, go to
+              <strong>Settings → Devices &amp; Services → + Add Integration</strong> and enable
+              <strong>Model Context Protocol Server</strong>.
+            </li>
+            <li>
+              Set <strong>MCP Endpoint URL</strong> to
+              <code>http://&lt;your-ha-ip&gt;:8123/mcp_server/sse</code> (SSE) or
+              <code>http://&lt;your-ha-ip&gt;:8123/api/mcp</code> (Streamable HTTP) — both are
+              supported automatically.
+            </li>
+            <li>
+              In Home Assistant, open <strong>Profile → Security → Long-Lived Access Tokens</strong>,
+              create a token, paste it below (encrypted in <code>vault.db</code>), and click
+              <strong>Connect</strong>.
+            </li>
+          </ol>
+        </div>
+
         <BaseSelect
           v-if="householdUsers.length > 0"
           :model-value="ownerUserId"
