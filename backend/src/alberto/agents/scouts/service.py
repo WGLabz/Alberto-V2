@@ -1,13 +1,13 @@
-"""Hub-hosted ScoutService: periodic non-chat integration scouts.
+"""Hub-hosted ScoutService: autonomous first-class periodic integration scouts.
 
 Flow:
   Cron (DeterministicScheduler) -> ScoutService.run_scout(scout_id)
     1. Wait for chat_idle_event (non-dry-run) so oMLX isn't contested
-    2. Emit Village edge Scout -> Integration Bot
-    3. Query Integration Bot via Hub A2A (hub.ask_bot)
-    4. Diff-check payload hash (skip LLM if diff_only & unchanged)
-    5. Analyze via Scout's configured LLM (agent_runtime_configs) + prompt.md
-    6. Notify Butler (respecting quiet hours) & publish scout.memory_candidate -> memory-agent
+    2. Resolve target bot(s): pinned bot(s) OR Auto-selected from prompt over active roster
+    3. Emit Village edge Scout -> Integration Bot(s) & query via Hub A2A (hub.ask_bot)
+    4. Diff-check combined payload hash (skip LLM if diff_only & unchanged)
+    5. Analyze via Scout's configured LLM (honoring BKL-05 thinking_mode) + anti-spam recent titles
+    6. Publish rich briefing -> briefing-minion (HTML + Attention Hub + Mobile Push) & memory-agent
     7. Record run in scout_runs (capped at 20) & update consecutive_failures (3-strike alert)
 """
 
@@ -26,6 +26,7 @@ from zoneinfo import ZoneInfo
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import SecretStr
 
+from alberto.agents.minions.briefing.service import markdown_to_safe_html
 from alberto.core.bot_files import read_bot_prompt_files
 from alberto.core.config import Settings
 from alberto.core.ids import new_ulid
@@ -34,31 +35,51 @@ from alberto.core.vault import CredentialVault
 from alberto.models.domain.llm import LLMEndpointConfig
 from alberto.stores.automation import (
     get_scout,
+    list_recent_attention_by_source,
     record_scout_run,
     update_scout,
 )
 from alberto.stores.registry import (
     get_agent_runtime_config,
     get_llm_endpoint,
+    list_agents,
     list_llm_endpoints,
 )
-from alberto.worker.model_factory import ModelFactory
+from alberto.worker.model_factory import ModelFactory, enable_thinking_context
 
 logger = get_logger(__name__)
 
 LLMInvoker = Callable[[str, str], Awaitable[str]]
 _JSON_BLOCK_RE = re.compile(r"\{.*\}", re.DOTALL)
 
-_SCOUT_ANALYSIS_SYSTEM_PROMPT = (
-    "You are a non-chat Alberto Scout analyzing fresh data fetched from a user's integration. "
-    "Follow the Scout's instructions carefully and output ONLY valid JSON matching:\n"
-    '{"notify_butler": false, "butler_summary": "", "memory_candidate": null, "summary": ""}\n'
+_SCOUT_PLANNER_SYSTEM_PROMPT = (
+    "You are a fast Scout router choosing which connected specialist bots to query for a "
+    "periodic Scout's mission. Output ONLY valid JSON matching:\n"
+    '{"targets": [{"agent_id": "exact_id", "instruction": "concise query for this bot"}]}\n'
     "Rules:\n"
-    "- notify_butler: true ONLY if something is actionable, urgent, or matches the user's alert criteria.\n"
-    "- butler_summary: concise 1-2 sentence briefing for Master Butler if notify_butler is true.\n"
-    "- memory_candidate: concise durable personal facts/entities/preferences worth remembering long-term "
-    "(e.g., devices in rooms, recurring commitments, active projects), or null if only transient telemetry.\n"
-    "- summary: short 1-line run summary (<= 140 chars).\n"
+    "- Pick 1 to 3 exact agent_ids from the Available Specialists roster that match the mission.\n"
+    "- Never invent agent_ids not in the roster.\n"
+    "- Each instruction must be self-contained and specific to that specialist.\n"
+    "Never include markdown fences or extra text."
+)
+
+_SCOUT_ANALYSIS_SYSTEM_PROMPT = (
+    "You are an autonomous Alberto Scout analyzing fresh data fetched from the user's "
+    "integrations. Follow the Scout's instructions carefully and output ONLY valid JSON matching:\n"
+    '{"publish_attention": false, "title": "", "severity": "info", "summary": "", '
+    '"details_md": "", "memory_candidate": null}\n'
+    "Rules:\n"
+    "- publish_attention: true ONLY if there is an actionable briefing, scheduled digest, "
+    "important update, or alert matching the Scout's instructions (and NOT already covered in "
+    "Recently Published Briefings unless something changed).\n"
+    "- title: short crisp headline (<= 80 chars) when publish_attention is true.\n"
+    "- severity: 'urgent' (immediate action/deadline/critical failure), 'warning' (needs "
+    "attention soon), or 'info' (routine morning/scheduled briefing).\n"
+    "- summary: concise 1-2 sentence mobile push preview (<= 220 chars).\n"
+    "- details_md: rich, well-structured Markdown briefing preserving all exact dates, amounts, "
+    "names, and items for the Attention Hub detail page.\n"
+    "- memory_candidate: concise durable personal facts/entities/preferences worth remembering "
+    "long-term, or null if only transient telemetry.\n"
     "Never include markdown fences or extra text."
 )
 
@@ -79,7 +100,9 @@ def _iso_utc(dt: datetime | None = None) -> str:
     return (dt or datetime.now(UTC)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
-def _in_quiet_hours(quiet_hours_json: str | None, timezone: str = "UTC", now_utc: datetime | None = None) -> bool:
+def _in_quiet_hours(
+    quiet_hours_json: str | None, timezone: str = "UTC", now_utc: datetime | None = None
+) -> bool:
     if not quiet_hours_json:
         return False
     try:
@@ -105,7 +128,27 @@ def _in_quiet_hours(quiet_hours_json: str | None, timezone: str = "UTC", now_utc
         return False
 
 
-def _parse_analysis_json(raw: str) -> dict[str, Any]:
+def _parse_pinned_bot_ids(scout: dict[str, Any]) -> list[str]:
+    """Return pinned specialist bot IDs from target_bot_ids_json + legacy target_integration_bot_id."""
+    out: list[str] = []
+    raw_json = scout.get("target_bot_ids_json")
+    if raw_json:
+        try:
+            arr = json.loads(str(raw_json))
+            if isinstance(arr, list):
+                for item in arr:
+                    s = str(item or "").strip()
+                    if s and s not in out:
+                        out.append(s)
+        except Exception:  # noqa: BLE001
+            pass
+    legacy = str(scout.get("target_integration_bot_id") or "").strip()
+    if legacy and legacy != "auto" and legacy not in out:
+        out.append(legacy)
+    return out
+
+
+def _parse_analysis_json(raw: str, *, fallback_title: str = "Scout Briefing") -> dict[str, Any]:
     text = raw.strip()
     m = _JSON_BLOCK_RE.search(text)
     if m:
@@ -113,28 +156,60 @@ def _parse_analysis_json(raw: str) -> dict[str, Any]:
     try:
         data = json.loads(text)
         if isinstance(data, dict):
+            # Support both new publish_attention schema and legacy notify_butler schema
+            publish = bool(data.get("publish_attention", data.get("notify_butler", False)))
+            sev = str(data.get("severity") or "info").strip().lower()
+            if sev not in ("info", "warning", "urgent"):
+                sev = "info"
+            summary = str(
+                data.get("summary") or data.get("butler_summary") or ""
+            ).strip()[:240]
+            butler_summary = str(data.get("butler_summary") or summary).strip()[:240]
+            details_md = str(
+                data.get("details_md") or butler_summary or summary
+            ).strip()
+            title = str(data.get("title") or fallback_title).strip()[:120]
             return {
-                "notify_butler": bool(data.get("notify_butler", False)),
-                "butler_summary": str(data.get("butler_summary") or "").strip(),
+                "publish_attention": publish,
+                "notify_butler": publish,
+                "title": title,
+                "severity": sev,
+                "butler_summary": butler_summary,
+                "details_md": details_md,
                 "memory_candidate": (
                     str(data.get("memory_candidate")).strip()
                     if data.get("memory_candidate")
                     else None
                 ),
-                "summary": str(data.get("summary") or "").strip()[:180],
+                "summary": summary[:180],
             }
     except Exception:  # noqa: BLE001
         pass
+    fallback = raw.strip()[:180] or "Scout analysis completed."
     return {
+        "publish_attention": False,
         "notify_butler": False,
+        "title": fallback_title,
+        "severity": "info",
         "butler_summary": "",
+        "details_md": "",
         "memory_candidate": None,
-        "summary": raw.strip()[:180] or "Scout analysis completed.",
+        "summary": fallback,
     }
 
 
+def _resolve_thinking_flags(thinking_mode: str | None) -> tuple[bool, bool]:
+    """Map BKL-05 thinking_mode -> (bot_enable_thinking, analysis_enable_thinking)."""
+    mode = (thinking_mode or "fast").strip().lower()
+    if mode == "deep":
+        return True, True
+    if mode == "butler":
+        return False, True
+    return False, False
+
+
 class ScoutService:
-    """Hub-hosted runner for non-chat periodic Scouts."""
+    """Hub-hosted runner for autonomous non-chat periodic Scouts."""
 
     def __init__(
         self,
@@ -145,6 +220,7 @@ class ScoutService:
         village_bus: Any | None = None,
         chat_idle_event: asyncio.Event | None = None,
         llm_invoker: LLMInvoker | None = None,
+        briefing_minion: Any | None = None,
     ) -> None:
         self._cfg = settings
         self._hub = hub
@@ -152,6 +228,7 @@ class ScoutService:
         self._village_bus = village_bus
         self._chat_idle_event = chat_idle_event
         self._llm_invoker = llm_invoker
+        self._briefing_minion = briefing_minion
         self._run_locks: dict[str, asyncio.Lock] = {}
 
     def _lock_for(self, scout_id: str) -> asyncio.Lock:
@@ -161,9 +238,17 @@ class ScoutService:
             self._run_locks[scout_id] = lock
         return lock
 
-    async def _invoke_llm(self, scout_id: str, system_prompt: str, user_prompt: str) -> str:
+    async def _invoke_llm(
+        self,
+        scout_id: str,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        enable_thinking: bool = False,
+    ) -> str:
         if self._llm_invoker is not None:
-            return await self._llm_invoker(system_prompt, user_prompt)
+            with enable_thinking_context(enable_thinking):
+                return await self._llm_invoker(system_prompt, user_prompt)
 
         reg_db = self._cfg.control_db_path("registry")
         rt = await get_agent_runtime_config(reg_db, scout_id)
@@ -200,9 +285,10 @@ class ScoutService:
             model_params={"temperature": 0.2},
         )
         model = ModelFactory.build_chat_model(ep)
-        resp = await model.ainvoke(
-            [SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)]
-        )
+        with enable_thinking_context(enable_thinking):
+            resp = await model.ainvoke(
+                [SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)]
+            )
         return str(getattr(resp, "content", resp) or "")
 
     async def generate_soul_with_butler(
@@ -212,31 +298,17 @@ class ScoutService:
         target_integration_bot_id: str,
         prompt: str = "",
     ) -> str:
-        """Ask Master Butler (or LLM fallback) to draft a unique soul.md for a Scout."""
+        """Draft a unique soul.md for a Scout using Master's configured LLM (thinking OFF)."""
+        target_desc = target_integration_bot_id or "Auto-selected specialist bots"
         instruction = (
             f"Draft a soul.md personality file for a new Alberto Scout named '{name}'.\n"
-            f"Target integration bot: {target_integration_bot_id}\n"
+            f"Target integration bot: {target_desc}\n"
             f"Scout mission prompt: {prompt or 'Periodic monitoring and syncing.'}\n"
             "Return ONLY the raw soul.md content starting with --- frontmatter."
         )
-        try:
-            state = await self._hub.resolve_agent_state("master")
-            if state in ("online", "sleeping") and self._llm_invoker is None:
-                res = await self._hub.ask_bot(
-                    target_agent_id="master",
-                    instruction=f"{_SOUL_GEN_SYSTEM_PROMPT}\n\n{instruction}",
-                    caller_agent_id="master",
-                    caller_role="master",
-                    hop_count=0,
-                    context_id=f"scout_soul_{new_ulid('sl')}",
-                )
-                reply = str(res.get("reply") or "").strip()
-                if "---" in reply:
-                    return reply
-        except Exception as exc:  # noqa: BLE001
-            logger.warning("scout_soul_butler_fallback", error=str(exc))
-
-        raw = await self._invoke_llm("master", _SOUL_GEN_SYSTEM_PROMPT, instruction)
+        raw = await self._invoke_llm(
+            "master", _SOUL_GEN_SYSTEM_PROMPT, instruction, enable_thinking=False
+        )
         cleaned = raw.strip()
         if cleaned.startswith("```"):
             cleaned = re.sub(r"^```[a-zA-Z]*\n?", "", cleaned)
@@ -250,13 +322,97 @@ class ScoutService:
             except Exception:  # noqa: BLE001
                 pass
 
+    async def _list_eligible_specialists(self) -> list[dict[str, Any]]:
+        """List active specialist bots eligible for Scout auto-routing."""
+        rows = await list_agents(self._cfg, include_helpers=False)
+        return [
+            r
+            for r in rows
+            if r.get("lifecycle_status") == "active"
+            and r.get("role") != "master"
+            and r.get("id") not in ("master", "memory-agent", "soul-agent")
+            and r.get("category") not in ("minion", "scout", "soul_planner", "helper")
+        ]
+
+    async def _resolve_target_plan(
+        self,
+        scout: dict[str, Any],
+        *,
+        fetch_prompt: str,
+        prompt_md: str,
+    ) -> list[tuple[str, str]]:
+        """Return list of `(bot_id, instruction)` pairs — pinned or auto-selected from prompt."""
+        pinned = _parse_pinned_bot_ids(scout)
+        if pinned:
+            return [(bid, fetch_prompt) for bid in pinned]
+
+        eligible = await self._list_eligible_specialists()
+        if not eligible:
+            raise RuntimeError("No active specialist bots available for Auto Scout routing.")
+        if len(eligible) == 1:
+            return [(str(eligible[0]["id"]), fetch_prompt)]
+
+        roster_lines = [
+            f"- {r['id']} | {r.get('name', r['id'])} ({r.get('category', 'utility')}) — {r.get('summary', '')}"
+            for r in eligible
+        ]
+        planner_user = (
+            f"Scout Name: {scout['name']}\n"
+            f"Fetch Prompt: {fetch_prompt}\n"
+            f"Analysis Instructions: {prompt_md[:800]}\n\n"
+            "Available Specialists:\n" + "\n".join(roster_lines)
+        )
+        valid_ids = {str(r["id"]) for r in eligible}
+        try:
+            raw = await self._invoke_llm(
+                str(scout["id"]),
+                _SCOUT_PLANNER_SYSTEM_PROMPT,
+                planner_user,
+                enable_thinking=False,
+            )
+            text = raw.strip()
+            m = _JSON_BLOCK_RE.search(text)
+            if m:
+                text = m.group(0)
+            parsed = json.loads(text)
+            targets = parsed.get("targets") if isinstance(parsed, dict) else None
+            plan: list[tuple[str, str]] = []
+            seen: set[str] = set()
+            if isinstance(targets, list):
+                for item in targets[:3]:
+                    if not isinstance(item, dict):
+                        continue
+                    aid = str(item.get("agent_id") or "").strip()
+                    instr = str(item.get("instruction") or fetch_prompt).strip()
+                    if aid in valid_ids and aid not in seen:
+                        seen.add(aid)
+                        plan.append((aid, instr))
+            if plan:
+                return plan
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("scout_auto_route_fallback", scout_id=scout["id"], error=str(exc))
+
+        # Deterministic keyword match fallback if planner LLM didn't return valid JSON
+        haystack = f"{scout['name']} {fetch_prompt} {prompt_md}".lower()
+        scored: list[tuple[int, str]] = []
+        for r in eligible:
+            rid = str(r["id"])
+            tokens = f"{rid} {r.get('name', '')} {r.get('category', '')} {r.get('summary', '')}".lower()
+            score = sum(1 for w in re.findall(r"[a-z]{3,}", haystack) if w in tokens)
+            if score > 0:
+                scored.append((score, rid))
+        scored.sort(reverse=True)
+        if scored:
+            return [(rid, fetch_prompt) for _, rid in scored[:2]]
+        return [(str(eligible[0]["id"]), fetch_prompt)]
+
     async def run_scout(
         self,
         scout_id: str,
         *,
         dry_run: bool = False,
     ) -> dict[str, Any]:
-        """Execute a Scout run (or dry-run test) against its target integration bot."""
+        """Execute a Scout run (or dry-run test) against pinned or auto-selected bot(s)."""
         auto_db = self._cfg.control_db_path("automation")
         scout = await get_scout(auto_db, scout_id)
         if scout is None:
@@ -269,96 +425,85 @@ class ScoutService:
             t0 = time.monotonic()
             started_at = _iso_utc()
             run_id = new_ulid("srn")
-            target_bot = str(scout["target_integration_bot_id"])
             fetch_prompt = str(scout.get("fetch_prompt") or "").strip() or (
                 "Provide a concise current status and inventory summary."
             )
             bot_files = read_bot_prompt_files(scout_id, settings=self._cfg)
             prompt_md = str(bot_files.get("prompt_md") or "")
+            thinking_mode = str(scout.get("thinking_mode") or "fast")
+            bot_think, analysis_think = _resolve_thinking_flags(thinking_mode)
 
-            self._emit_village(
-                "edge.started",
-                {
-                    "from_agent_id": scout_id,
-                    "to_agent_id": target_bot,
-                    "label": f"Scout: {scout['name']}",
-                    "kind": "scout",
-                },
-            )
             try:
-                bot_res = await self._hub.ask_bot(
-                    target_agent_id=target_bot,
-                    instruction=fetch_prompt,
-                    caller_agent_id=scout_id,
-                    caller_role="master",
-                    hop_count=0,
-                    context_id=f"scout_{scout_id}_{run_id}",
+                target_plan = await self._resolve_target_plan(
+                    scout, fetch_prompt=fetch_prompt, prompt_md=prompt_md
                 )
-                fetched_text = str(bot_res.get("reply") or "").strip()
             except Exception as exc:  # noqa: BLE001
                 duration_ms = int((time.monotonic() - t0) * 1000)
-                err_msg = str(exc)[:300]
-                self._emit_village(
-                    "edge.completed",
-                    {"from_agent_id": scout_id, "to_agent_id": target_bot, "status": "error"},
+                return await self._handle_fetch_error(
+                    auto_db=auto_db,
+                    scout=scout,
+                    scout_id=scout_id,
+                    run_id=run_id,
+                    started_at=started_at,
+                    duration_ms=duration_ms,
+                    target_label="auto-router",
+                    err_msg=str(exc)[:300],
+                    dry_run=dry_run,
                 )
-                if not dry_run:
-                    fails = int(scout.get("consecutive_failures") or 0) + 1
-                    await update_scout(
-                        auto_db,
-                        scout_id,
-                        last_run_at=started_at,
-                        last_run_status="error",
-                        last_run_summary=f"Error: {err_msg}",
-                        consecutive_failures=fails,
-                    )
-                    await record_scout_run(
-                        auto_db,
-                        run_id=run_id,
-                        scout_id=scout_id,
-                        started_at=started_at,
-                        duration_ms=duration_ms,
-                        status="error",
-                        diff_changed=False,
-                        butler_notified=(fails == 3),
-                        memory_submitted=False,
-                        summary=f"Failed to query {target_bot}",
-                        error=err_msg,
-                    )
-                    if fails == 3 and self._event_bus is not None:
-                        self._event_bus.publish(
-                            "agent.alert",
-                            publisher_id=scout_id,
-                            payload={
-                                "severity": "warning",
-                                "summary": (
-                                    f"Scout '{scout['name']}' failed 3 times in a row "
-                                    f"querying {target_bot}: {err_msg}"
-                                ),
-                            },
-                        )
-                    self._emit_village(
-                        "scout.status_changed",
-                        {"scout_id": scout_id, "consecutive_failures": fails, "status": "error"},
-                    )
-                return {
-                    "run_id": run_id,
-                    "scout_id": scout_id,
-                    "status": "error",
-                    "dry_run": dry_run,
-                    "duration_ms": duration_ms,
-                    "fetched_preview": "",
-                    "diff_changed": False,
-                    "notify_butler": False,
-                    "butler_summary": "",
-                    "memory_candidate": None,
-                    "summary": f"Failed to query {target_bot}",
-                    "error": err_msg,
-                }
-            finally:
+
+            queried_bots = [bid for bid, _ in target_plan]
+
+            async def _query_one(idx: int, target_bot: str, instruction: str) -> tuple[str, str]:
                 self._emit_village(
-                    "edge.completed",
-                    {"from_agent_id": scout_id, "to_agent_id": target_bot, "status": "ok"},
+                    "edge.started",
+                    {
+                        "from_agent_id": scout_id,
+                        "to_agent_id": target_bot,
+                        "label": f"Scout: {scout['name']}",
+                        "kind": "scout",
+                    },
+                )
+                status = "ok"
+                try:
+                    bot_res = await self._hub.ask_bot(
+                        target_agent_id=target_bot,
+                        instruction=instruction,
+                        caller_agent_id="master",
+                        caller_role="master",
+                        hop_count=0,
+                        context_id=f"scout_{scout_id}_{run_id}_{idx}",
+                        enable_thinking=bot_think,
+                    )
+                    return target_bot, str(bot_res.get("reply") or "").strip()
+                except Exception:
+                    status = "error"
+                    raise
+                finally:
+                    self._emit_village(
+                        "edge.completed",
+                        {"from_agent_id": scout_id, "to_agent_id": target_bot, "status": status},
+                    )
+
+            try:
+                results = await asyncio.gather(
+                    *(_query_one(i, bid, instr) for i, (bid, instr) in enumerate(target_plan))
+                )
+                if len(results) == 1:
+                    fetched_text = results[0][1]
+                else:
+                    fetched_text = "\n\n".join(f"### {bid}\n{txt}" for bid, txt in results)
+            except Exception as exc:  # noqa: BLE001
+                duration_ms = int((time.monotonic() - t0) * 1000)
+                return await self._handle_fetch_error(
+                    auto_db=auto_db,
+                    scout=scout,
+                    scout_id=scout_id,
+                    run_id=run_id,
+                    started_at=started_at,
+                    duration_ms=duration_ms,
+                    target_label=", ".join(queried_bots),
+                    err_msg=str(exc)[:300],
+                    dry_run=dry_run,
                 )
 
             payload_hash = hashlib.sha256(fetched_text.encode("utf-8")).hexdigest()
@@ -393,53 +538,96 @@ class ScoutService:
                     "status": "unchanged",
                     "dry_run": False,
                     "duration_ms": duration_ms,
+                    "queried_bots": queried_bots,
                     "fetched_preview": fetched_text[:600],
                     "diff_changed": False,
                     "notify_butler": False,
+                    "publish_attention": False,
                     "butler_summary": "",
+                    "details_md": "",
+                    "details_html": "",
                     "memory_candidate": None,
                     "summary": "No changes detected since last run.",
                 }
 
+            # Anti-spam dedup: include last 3 published Attention titles/summaries
+            recent_items = await list_recent_attention_by_source(auto_db, scout_id, limit=3)
+            recent_block = ""
+            if recent_items:
+                lines = [
+                    f"- [{r.get('severity', 'info')}] {r.get('title', '')}: {r.get('summary', '')}"
+                    for r in recent_items
+                ]
+                recent_block = (
+                    "\n\n[Recently Published Briefings — Do NOT repeat unchanged items]\n"
+                    + "\n".join(lines)
+                )
+
             user_prompt = (
                 f"Scout Name: {scout['name']}\n"
-                f"Target Integration Bot: {target_bot}\n"
-                f"Scout Instructions:\n{prompt_md}\n\n"
-                f"Fetched Data:\n{fetched_text[:4000]}"
+                f"Queried Bot(s): {', '.join(queried_bots)}\n"
+                f"Scout Instructions:\n{prompt_md}"
+                f"{recent_block}\n\n"
+                f"Fetched Data:\n{fetched_text[:5000]}"
             )
-            raw_analysis = await self._invoke_llm(scout_id, _SCOUT_ANALYSIS_SYSTEM_PROMPT, user_prompt)
-            parsed = _parse_analysis_json(raw_analysis)
+            raw_analysis = await self._invoke_llm(
+                scout_id,
+                _SCOUT_ANALYSIS_SYSTEM_PROMPT,
+                user_prompt,
+                enable_thinking=analysis_think,
+            )
+            parsed = _parse_analysis_json(raw_analysis, fallback_title=str(scout["name"]))
             duration_ms = int((time.monotonic() - t0) * 1000)
 
             in_quiet = _in_quiet_hours(
                 scout.get("quiet_hours_json"),
                 timezone=str(scout.get("timezone") or "UTC"),
             )
-            will_notify_butler = bool(parsed["notify_butler"]) and not in_quiet
+            severity = str(parsed["severity"])
+            will_publish = bool(parsed["publish_attention"])
+            # Quiet Hours = Silent Save to Attention Hub; only suppress push unless urgent
+            suppress_push = in_quiet and severity != "urgent"
             will_submit_memory = bool(parsed["memory_candidate"])
 
+            details_html = ""
+            if dry_run and will_publish:
+                if self._briefing_minion is not None:
+                    details_html, _ = await self._briefing_minion.format_briefing_html(
+                        title=parsed["title"],
+                        summary=parsed["summary"] or parsed["butler_summary"],
+                        details_md=parsed["details_md"],
+                        severity=severity,
+                        source_name=str(scout["name"]),
+                        caller_agent_id=scout_id,
+                    )
+                else:
+                    details_html = markdown_to_safe_html(
+                        parsed["title"],
+                        parsed["summary"] or parsed["butler_summary"],
+                        parsed["details_md"],
+                    )
+
             if not dry_run:
-                if will_notify_butler and self._event_bus is not None:
+                if will_publish and self._event_bus is not None:
                     self._event_bus.publish(
                         "agent.alert",
                         publisher_id=scout_id,
                         payload={
-                            "severity": "info",
+                            "source_type": "scout",
+                            "source_name": str(scout["name"]),
+                            "title": parsed["title"],
+                            "severity": severity,
                             "summary": parsed["butler_summary"] or parsed["summary"],
+                            "details_md": parsed["details_md"],
+                            "owner_user_id": scout.get("owner_user_id") or "usr_primary",
+                            "visibility": str(scout.get("visibility") or "shared"),
+                            "suppress_push": suppress_push,
+                            "metadata": {
+                                "queried_bots": queried_bots,
+                                "run_id": run_id,
+                                "thinking_mode": thinking_mode,
+                            },
                         },
-                    )
-                    self._emit_village(
-                        "edge.started",
-                        {
-                            "from_agent_id": scout_id,
-                            "to_agent_id": "master",
-                            "label": "Scout report",
-                            "kind": "scout",
-                        },
-                    )
-                    self._emit_village(
-                        "edge.completed",
-                        {"from_agent_id": scout_id, "to_agent_id": "master", "status": "ok"},
                     )
 
                 if will_submit_memory and self._event_bus is not None:
@@ -449,7 +637,7 @@ class ScoutService:
                         payload={
                             "scout_id": scout_id,
                             "scout_name": scout["name"],
-                            "target_integration_bot_id": target_bot,
+                            "target_integration_bot_id": ", ".join(queried_bots),
                             "text": parsed["memory_candidate"],
                             "user_id": scout.get("owner_user_id") or "usr_primary",
                         },
@@ -472,7 +660,7 @@ class ScoutService:
                     duration_ms=duration_ms,
                     status="ok",
                     diff_changed=diff_changed,
-                    butler_notified=will_notify_butler,
+                    butler_notified=will_publish,
                     memory_submitted=will_submit_memory,
                     summary=parsed["summary"] or "Scout run completed.",
                 )
@@ -487,11 +675,99 @@ class ScoutService:
                 "status": "dry_run" if dry_run else "ok",
                 "dry_run": dry_run,
                 "duration_ms": duration_ms,
+                "queried_bots": queried_bots,
+                "thinking_mode": thinking_mode,
                 "fetched_preview": fetched_text[:600],
                 "diff_changed": diff_changed,
                 "quiet_hours_active": in_quiet,
-                "notify_butler": will_notify_butler,
+                "suppress_push": suppress_push,
+                "notify_butler": will_publish and not suppress_push,
+                "publish_attention": will_publish,
+                "title": parsed["title"],
+                "severity": severity,
                 "butler_summary": parsed["butler_summary"],
+                "details_md": parsed["details_md"],
+                "details_html": details_html,
                 "memory_candidate": parsed["memory_candidate"],
                 "summary": parsed["summary"] or "Scout run completed.",
             }
+
+    async def _handle_fetch_error(
+        self,
+        *,
+        auto_db: Any,
+        scout: dict[str, Any],
+        scout_id: str,
+        run_id: str,
+        started_at: str,
+        duration_ms: int,
+        target_label: str,
+        err_msg: str,
+        dry_run: bool,
+    ) -> dict[str, Any]:
+        if not dry_run:
+            fails = int(scout.get("consecutive_failures") or 0) + 1
+            await update_scout(
+                auto_db,
+                scout_id,
+                last_run_at=started_at,
+                last_run_status="error",
+                last_run_summary=f"Error: {err_msg}",
+                consecutive_failures=fails,
+            )
+            await record_scout_run(
+                auto_db,
+                run_id=run_id,
+                scout_id=scout_id,
+                started_at=started_at,
+                duration_ms=duration_ms,
+                status="error",
+                diff_changed=False,
+                butler_notified=(fails == 3),
+                memory_submitted=False,
+                summary=f"Failed to query {target_label}",
+                error=err_msg,
+            )
+            if fails == 3 and self._event_bus is not None:
+                self._event_bus.publish(
+                    "agent.alert",
+                    publisher_id=scout_id,
+                    payload={
+                        "source_type": "scout",
+                        "source_name": str(scout["name"]),
+                        "title": f"Scout failed 3x: {scout['name']}",
+                        "severity": "warning",
+                        "summary": (
+                            f"Scout '{scout['name']}' failed 3 times in a row "
+                            f"querying {target_label}: {err_msg}"
+                        ),
+                        "details_md": (
+                            f"Scout **{scout['name']}** failed 3 consecutive runs querying "
+                            f"`{target_label}`.\n\n**Error:** `{err_msg}`"
+                        ),
+                        "owner_user_id": scout.get("owner_user_id") or "usr_primary",
+                        "visibility": str(scout.get("visibility") or "shared"),
+                    },
+                )
+            self._emit_village(
+                "scout.status_changed",
+                {"scout_id": scout_id, "consecutive_failures": fails, "status": "error"},
+            )
+        return {
+            "run_id": run_id,
+            "scout_id": scout_id,
+            "status": "error",
+            "dry_run": dry_run,
+            "duration_ms": duration_ms,
+            "queried_bots": [],
+            "fetched_preview": "",
+            "diff_changed": False,
+            "notify_butler": False,
+            "publish_attention": False,
+            "butler_summary": "",
+            "details_md": "",
+            "details_html": "",
+            "memory_candidate": None,
+            "summary": f"Failed to query {target_label}",
+            "error": err_msg,
+        }

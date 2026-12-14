@@ -183,6 +183,29 @@ async def seed_builtin_minions(settings: Settings) -> None:
         runtime_type="langgraph_agent",
         settings=settings,
     )
+    await register_agent(
+        agent_id="briefing-minion",
+        name="Briefing Minion",
+        role="specialist",
+        kind="llm_agent",
+        builtin=True,
+        category="minion",
+        avatar_style="minion",
+        tags=["minion", "no_chat", "briefing", "html", "attention", "scouts"],
+        capabilities=[
+            "format_briefing_html",
+            "publish_attention_item",
+            "send_push_alert",
+            "analyze_scout_prompt",
+        ],
+        summary=(
+            "Non-chat Hub Minion converting Scout/system findings into sanitized HTML, "
+            "publishing to the Attention Hub, relaying mobile push alerts, and auditing Scout prompts."
+        ),
+        trust_zone="trusted_local",
+        runtime_type="langgraph_agent",
+        settings=settings,
+    )
 
 
 class GraphMinionService:

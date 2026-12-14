@@ -1088,6 +1088,7 @@ def create_core_v1_router(
                 created_by=body.created_by,
                 owner_user_id=viewer.id,
                 visibility=default_personal_visibility(viewer),
+                thinking_mode=body.thinking_mode,
             )
         except ValueError as exc:
             raise _api_error(422, "INVALID_SCHEDULE", str(exc)) from exc
@@ -1111,6 +1112,7 @@ def create_core_v1_router(
             cron_expr=body.cron_expr,
             run_at=body.run_at,
             prompt_or_message=body.prompt_or_message,
+            thinking_mode=body.thinking_mode,
         )
         if updated is None:
             raise _api_error(404, "SCHEDULE_NOT_FOUND", f"Schedule '{schedule_id}' not found")

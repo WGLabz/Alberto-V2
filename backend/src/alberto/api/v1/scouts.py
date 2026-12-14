@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
@@ -21,7 +21,8 @@ from alberto.core.bot_files import (
 )
 from alberto.core.config import Settings
 from alberto.events.scheduler import DeterministicScheduler
-from alberto.hub.auth import AuthService
+from alberto.hub.auth import AuthService, ClientSessionInfo
+from alberto.hub.visibility import session_user
 from alberto.stores.automation import (
     delete_scout as repo_delete_scout,
     get_scout as repo_get_scout,
@@ -34,6 +35,7 @@ from alberto.stores.automation import (
 from alberto.stores.registry import (
     delete_agent as repo_delete_agent,
     get_agent_runtime_config,
+    list_agents as repo_list_agents,
     patch_agent_runtime,
     register_agent as repo_register_agent,
     update_agent_metadata,
@@ -59,13 +61,14 @@ class ScoutCreateRequest(BaseModel):
     name: str = Field(..., min_length=2, max_length=64)
     cron_expr: str = Field(..., min_length=5, max_length=64)
     timezone: str = Field(default="Asia/Kolkata", max_length=64)
-    target_integration_bot_id: str = Field(..., min_length=1, max_length=64)
+    target_integration_bot_id: str = Field(default="", max_length=64)
+    target_bot_ids: list[str] = Field(default_factory=list)
     fetch_prompt: str = Field(
         default="Provide a concise current status and inventory summary.",
         max_length=2000,
     )
     analysis_prompt: str = Field(
-        default="Analyze the fetched data. Alert Butler only if action is needed. Extract durable personal facts for Memory.",
+        default="Analyze the fetched data. Publish an Attention Hub briefing if actionable. Extract durable personal facts for Memory.",
         max_length=8000,
     )
     soul_md: str | None = Field(default=None, max_length=8000)
@@ -74,13 +77,15 @@ class ScoutCreateRequest(BaseModel):
     diff_only: bool = True
     quiet_hours: QuietHoursConfig | None = None
     enabled: bool = True
+    thinking_mode: Literal["fast", "butler", "deep"] = "fast"
 
 
 class ScoutUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=2, max_length=64)
     cron_expr: str | None = Field(default=None, min_length=5, max_length=64)
     timezone: str | None = Field(default=None, max_length=64)
-    target_integration_bot_id: str | None = Field(default=None, min_length=1, max_length=64)
+    target_integration_bot_id: str | None = Field(default=None, max_length=64)
+    target_bot_ids: list[str] | None = None
     fetch_prompt: str | None = Field(default=None, max_length=2000)
     analysis_prompt: str | None = Field(default=None, max_length=8000)
     llm_endpoint_id: str | None = Field(default=None, max_length=64)
@@ -88,6 +93,16 @@ class ScoutUpdateRequest(BaseModel):
     diff_only: bool | None = None
     quiet_hours: QuietHoursConfig | None = None
     enabled: bool | None = None
+    thinking_mode: Literal["fast", "butler", "deep"] | None = None
+
+
+class ScoutAnalyzePromptRequest(BaseModel):
+    name: str = Field(default="", max_length=64)
+    fetch_prompt: str = Field(default="", max_length=2000)
+    analysis_prompt: str = Field(default="", max_length=8000)
+    cron_expr: str = Field(default="0 8 * * *", max_length=64)
+    thinking_mode: Literal["fast", "butler", "deep"] = "fast"
+    target_bot_ids: list[str] = Field(default_factory=list)
 
 
 class ScoutSoulUpdateRequest(BaseModel):
@@ -122,10 +137,24 @@ async def _hydrate_scout(
             quiet_hours = json.loads(str(row["quiet_hours_json"]))
         except Exception:  # noqa: BLE001
             quiet_hours = None
+    target_bot_ids: list[str] = []
+    if row.get("target_bot_ids_json"):
+        try:
+            arr = json.loads(str(row["target_bot_ids_json"]))
+            if isinstance(arr, list):
+                target_bot_ids = [str(x).strip() for x in arr if str(x).strip()]
+        except Exception:  # noqa: BLE001
+            target_bot_ids = []
+    legacy_bot = str(row.get("target_integration_bot_id") or "").strip()
+    if legacy_bot and legacy_bot != "auto" and legacy_bot not in target_bot_ids:
+        target_bot_ids.append(legacy_bot)
     return {
         **row,
         "diff_only": bool(row.get("diff_only", 1)),
         "enabled": bool(row.get("enabled", 1)),
+        "thinking_mode": str(row.get("thinking_mode") or "fast"),
+        "target_bot_ids": target_bot_ids,
+        "routing_mode": "pinned" if target_bot_ids else "auto",
         "quiet_hours": quiet_hours,
         "analysis_prompt": prompt_md,
         "soul_md": soul_md,
@@ -142,6 +171,7 @@ def create_scouts_v1_router(
     scheduler: DeterministicScheduler,
     scout_service: ScoutService,
     village_bus: VillageEventBus | None = None,
+    briefing_minion: Any | None = None,
 ) -> APIRouter:
     """Create /api/v1/scouts router for Scout CRUD, Soul generation, Testing, and Runs."""
     router = APIRouter(prefix="/api/v1", tags=["scouts"])
@@ -161,6 +191,33 @@ def create_scouts_v1_router(
         rows = await repo_list_scouts(auto_db)
         items = [await _hydrate_scout(r, settings=settings) for r in rows]
         return {"items": items}
+
+    @router.post("/scouts/analyze-prompt")
+    async def analyze_scout_prompt_endpoint(
+        body: ScoutAnalyzePromptRequest,
+        _owner: dict[str, Any] = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        """Use briefing-minion to audit & rectify a draft Scout prompt against active bots."""
+        if briefing_minion is None:
+            raise _api_error(503, "BRIEFING_MINION_UNAVAILABLE", "Briefing Minion is unavailable.")
+        all_agents = await repo_list_agents(settings, include_helpers=False)
+        eligible = [
+            a
+            for a in all_agents
+            if a.get("lifecycle_status") == "active"
+            and a.get("role") != "master"
+            and a.get("id") not in ("master", "memory-agent", "soul-agent")
+            and a.get("category") not in ("minion", "scout", "soul_planner", "helper")
+        ]
+        return await briefing_minion.analyze_scout_prompt(
+            name=body.name.strip(),
+            fetch_prompt=body.fetch_prompt.strip(),
+            analysis_prompt=body.analysis_prompt.strip(),
+            cron_expr=body.cron_expr.strip(),
+            thinking_mode=body.thinking_mode,
+            pinned_bot_ids=[b.strip() for b in body.target_bot_ids if b.strip()],
+            available_bots=eligible,
+        )
 
     @router.post("/scouts/generate-soul")
     async def generate_scout_soul_endpoint(
@@ -189,10 +246,11 @@ def create_scouts_v1_router(
 
     @router.post("/auth/me/generate-personality")
     async def generate_user_personality_endpoint(
-        user: dict[str, Any] = Depends(require_user),  # noqa: B008
+        user: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
-        display_name = str(user.get("display_name") or user.get("username") or "Resident")
-        role = str(user.get("role") or "adult")
+        viewer = session_user(user)
+        display_name = str(viewer.display_name or viewer.username or "Resident")
+        role = str(viewer.role or "adult")
         content = await scout_service.generate_soul_with_butler(
             name=display_name,
             target_integration_bot_id=f"household_{role}",
@@ -221,6 +279,13 @@ def create_scouts_v1_router(
         if await repo_get_scout(auto_db, scout_id) is not None:
             raise _api_error(409, "SCOUT_ID_TAKEN", f"Scout ID '{scout_id}' already exists.")
 
+        pinned_ids = [b.strip() for b in body.target_bot_ids if b.strip()]
+        legacy_target = body.target_integration_bot_id.strip()
+        if legacy_target and legacy_target != "auto" and legacy_target not in pinned_ids:
+            pinned_ids.append(legacy_target)
+        primary_target = pinned_ids[0] if pinned_ids else ""
+        target_label = ", ".join(pinned_ids) if pinned_ids else "Auto (from prompt)"
+
         try:
             job = await scheduler.create_job(
                 title=f"Scout: {clean_name}",
@@ -231,7 +296,8 @@ def create_scouts_v1_router(
                 target_agent_id=scout_id,
                 prompt_or_message=body.fetch_prompt.strip(),
                 created_by="owner",
-                owner_user_id=str(owner.get("id") or "usr_primary"),
+                owner_user_id=session_user(owner).id,
+                thinking_mode=body.thinking_mode,
             )
         except Exception as exc:  # noqa: BLE001
             raise _api_error(400, "INVALID_CRON", f"Invalid cron expression: {exc}") from exc
@@ -246,7 +312,7 @@ def create_scouts_v1_router(
             role="specialist",
             kind="llm_agent",
             category="scout",
-            summary=f"Periodic Scout for {body.target_integration_bot_id}",
+            summary=f"Periodic Scout ({target_label})",
             avatar_style="scout",
             trust_zone="trusted_local",
             llm_endpoint_id=body.llm_endpoint_id,
@@ -259,13 +325,13 @@ def create_scouts_v1_router(
         ensure_bot_prompt_files(
             scout_id,
             name=clean_name,
-            summary=f"Periodic Scout monitoring {body.target_integration_bot_id}.",
+            summary=f"Periodic Scout monitoring {target_label}.",
             settings=settings,
         )
         write_bot_prompt_files(
             scout_id,
             prompt_md=body.analysis_prompt,
-            skills_md=f"# {clean_name} Skills\n\n- Target integration: `{body.target_integration_bot_id}`\n",
+            skills_md=f"# {clean_name} Skills\n\n- Target integration: `{target_label}`\n",
             soul_md=body.soul_md if (body.soul_md and body.soul_md.strip()) else None,
             settings=settings,
         )
@@ -276,12 +342,14 @@ def create_scouts_v1_router(
             scout_id=scout_id,
             name=clean_name,
             schedule_job_id=str(job["id"]),
-            target_integration_bot_id=body.target_integration_bot_id.strip(),
+            target_integration_bot_id=primary_target,
+            target_bot_ids_json=json.dumps(pinned_ids),
             fetch_prompt=body.fetch_prompt.strip(),
             diff_only=body.diff_only,
             quiet_hours_json=quiet_json,
             enabled=body.enabled,
-            owner_user_id=str(owner.get("id") or "usr_primary"),
+            owner_user_id=session_user(owner).id,
+            thinking_mode=body.thinking_mode,
         )
         full = await repo_get_scout(auto_db, str(row["id"]))
         _notify_roster_changed()
@@ -327,6 +395,8 @@ def create_scouts_v1_router(
             patch_kwargs["prompt_or_message"] = body.fetch_prompt.strip()
         if body.enabled is not None:
             patch_kwargs["status"] = "active" if body.enabled else "paused"
+        if body.thinking_mode is not None:
+            patch_kwargs["thinking_mode"] = body.thinking_mode
         if patch_kwargs:
             try:
                 await scheduler.patch_job(job_id, **patch_kwargs)
@@ -348,17 +418,27 @@ def create_scouts_v1_router(
                 settings=settings,
             )
 
-        target_bot = (
-            body.target_integration_bot_id.strip()
-            if body.target_integration_bot_id is not None
-            else str(existing["target_integration_bot_id"])
-        )
+        new_target_bot: str | None = None
+        new_target_ids_json: str | None = None
+        if body.target_bot_ids is not None:
+            cleaned_ids = [b.strip() for b in body.target_bot_ids if b.strip()]
+            new_target_ids_json = json.dumps(cleaned_ids)
+            new_target_bot = cleaned_ids[0] if cleaned_ids else ""
+            target_label = ", ".join(cleaned_ids) if cleaned_ids else "Auto (from prompt)"
+        elif body.target_integration_bot_id is not None:
+            val = body.target_integration_bot_id.strip()
+            new_target_bot = "" if val == "auto" else val
+            new_target_ids_json = json.dumps([new_target_bot] if new_target_bot else [])
+            target_label = new_target_bot or "Auto (from prompt)"
+        else:
+            target_label = str(existing.get("target_integration_bot_id") or "") or "Auto (from prompt)"
+
         enabled_val = body.enabled if body.enabled is not None else bool(existing.get("enabled", 1))
         await update_agent_metadata(
             reg_db,
             scout_id,
             name=clean_name,
-            summary=f"Periodic Scout for {target_bot}",
+            summary=f"Periodic Scout ({target_label})",
             lifecycle_status="active" if enabled_val else "disabled",
         )
 
@@ -367,13 +447,13 @@ def create_scouts_v1_router(
             auto_db,
             scout_id,
             name=clean_name if body.name is not None else None,
-            target_integration_bot_id=body.target_integration_bot_id.strip()
-            if body.target_integration_bot_id is not None
-            else None,
+            target_integration_bot_id=new_target_bot,
+            target_bot_ids_json=new_target_ids_json,
             fetch_prompt=body.fetch_prompt.strip() if body.fetch_prompt is not None else None,
             diff_only=body.diff_only,
             quiet_hours_json=quiet_json,
             enabled=body.enabled,
+            thinking_mode=body.thinking_mode,
         )
         _notify_roster_changed()
         assert updated is not None

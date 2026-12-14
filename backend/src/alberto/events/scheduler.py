@@ -66,6 +66,7 @@ class DeterministicScheduler:
         created_by: str = "master",
         owner_user_id: str | None = None,
         visibility: str = "shared",
+        thinking_mode: str = "fast",
     ) -> dict[str, Any]:
         job_id = new_ulid("sch")
         if schedule_kind == "cron":
@@ -90,6 +91,7 @@ class DeterministicScheduler:
             next_run_at=next_run,
             owner_user_id=owner_user_id,
             visibility=visibility,
+            thinking_mode=thinking_mode,
         )
 
     async def list_jobs(
@@ -106,6 +108,7 @@ class DeterministicScheduler:
         cron_expr: str | None = None,
         run_at: str | None = None,
         prompt_or_message: str | None = None,
+        thinking_mode: str | None = None,
     ) -> dict[str, Any] | None:
         return await patch_scheduled_job(
             self._db,
@@ -115,6 +118,7 @@ class DeterministicScheduler:
             cron_expr=cron_expr,
             run_at=run_at,
             prompt_or_message=prompt_or_message,
+            thinking_mode=thinking_mode,
         )
 
     async def delete_job(self, schedule_id: str) -> bool:

@@ -30,6 +30,7 @@ OOB_AGENT_DIRS: dict[str, Path] = {
     "graph-minion": _AGENTS_ROOT / "minions" / "graph",
     "synthesis-minion": _AGENTS_ROOT / "minions" / "synthesis",
     "compaction-minion": _AGENTS_ROOT / "minions" / "compaction",
+    "briefing-minion": _AGENTS_ROOT / "minions" / "briefing",
 }
 
 

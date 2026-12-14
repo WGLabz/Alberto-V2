@@ -113,12 +113,25 @@ class InternalEventDispatchRequest(BaseModel):
     payload: dict[str, Any] = Field(default_factory=dict)
 
 
+class BriefingMinionPublishRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=180)
+    summary: str = Field(..., min_length=1, max_length=500)
+    details_md: str = ""
+    severity: str = "info"
+    source_type: str = "agent"
+    source_name: str = ""
+    owner_user_id: str | None = None
+    visibility: str = "shared"
+    suppress_push: bool = False
+
+
 def create_internal_router(
     hub: MeshHub,
     *,
     settings: Settings | None = None,
     graph_minion: GraphMinionService | None = None,
     compaction_minion: CompactionMinionService | None = None,
+    briefing_minion: Any | None = None,
     graph: GraphRepository | None = None,
     markdown: MarkdownManager | None = None,
     vector: VectorRepository | None = None,
@@ -273,6 +286,28 @@ def create_internal_router(
             max_summary_chars=body.max_summary_chars,
         )
         return res
+
+    @router.post("/minions/briefing/publish")
+    async def invoke_briefing_minion(
+        body: BriefingMinionPublishRequest,
+        caller: RegisteredWorker = Depends(_require_worker),  # noqa: B008
+    ) -> dict[str, Any]:
+        """Hub-mediated HTML briefing formatter & Attention Hub publisher."""
+        if briefing_minion is None:
+            raise HTTPException(status_code=503, detail="Briefing Minion service unavailable")
+        return await briefing_minion.format_and_publish(
+            source_type=body.source_type,
+            source_id=caller.agent_id,
+            source_name=body.source_name or caller.agent_id,
+            title=body.title,
+            summary=body.summary,
+            details_md=body.details_md,
+            severity=body.severity,
+            owner_user_id=body.owner_user_id,
+            visibility=body.visibility,
+            suppress_push=body.suppress_push,
+            caller_agent_id=caller.agent_id,
+        )
 
     @router.post("/events/publish")
     async def internal_publish_event(
