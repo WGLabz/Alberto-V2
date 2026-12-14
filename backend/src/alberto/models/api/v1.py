@@ -51,6 +51,7 @@ class ScheduleCreateRequest(BaseModel):
     target_agent_id: str | None = None
     prompt_or_message: str = Field(..., min_length=1)
     created_by: Literal["owner", "master"] = "owner"
+    thinking_mode: Literal["fast", "butler", "deep"] = "fast"
 
 
 class SchedulePatchRequest(BaseModel):
@@ -59,6 +60,7 @@ class SchedulePatchRequest(BaseModel):
     cron_expr: str | None = None
     run_at: str | None = None
     prompt_or_message: str | None = None
+    thinking_mode: Literal["fast", "butler", "deep"] | None = None
 
 
 class HelperCreateRequest(BaseModel):

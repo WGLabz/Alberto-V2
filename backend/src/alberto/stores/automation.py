@@ -237,7 +237,9 @@ async def insert_scheduled_job(
     next_run_at: str | None,
     owner_user_id: str | None = None,
     visibility: str = "shared",
+    thinking_mode: str = "fast",
 ) -> dict[str, Any]:
+    eff_mode = thinking_mode if thinking_mode in ("fast", "butler", "deep") else "fast"
     async with open_sqlite(db) as conn:
         await conn.execute("BEGIN IMMEDIATE;")
         try:
@@ -246,8 +248,8 @@ async def insert_scheduled_job(
                 INSERT INTO scheduled_jobs(
                     id, title, schedule_kind, run_at, cron_expr, timezone,
                     action_mode, target_agent_id, prompt_or_message,
-                    created_by, status, next_run_at, owner_user_id, visibility
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)
+                    created_by, status, next_run_at, owner_user_id, visibility, thinking_mode
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?)
                 """,
                 (
                     job_id,
@@ -263,6 +265,7 @@ async def insert_scheduled_job(
                     next_run_at,
                     owner_user_id,
                     visibility,
+                    eff_mode,
                 ),
             )
             await conn.execute("COMMIT;")
@@ -308,6 +311,7 @@ async def patch_scheduled_job(
     cron_expr: str | None = None,
     run_at: str | None = None,
     prompt_or_message: str | None = None,
+    thinking_mode: str | None = None,
 ) -> dict[str, Any] | None:
     async with open_sqlite(db) as conn:
         await conn.execute("BEGIN IMMEDIATE;")
@@ -319,10 +323,16 @@ async def patch_scheduled_job(
             if existing is None:
                 await conn.execute("ROLLBACK;")
                 return None
+            eff_mode = (
+                thinking_mode
+                if thinking_mode in ("fast", "butler", "deep")
+                else existing["thinking_mode"]
+            )
             await conn.execute(
                 """
                 UPDATE scheduled_jobs
                 SET title = ?, status = ?, cron_expr = ?, run_at = ?, prompt_or_message = ?,
+                    thinking_mode = ?,
                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                 WHERE id = ?
                 """,
@@ -336,6 +346,7 @@ async def patch_scheduled_job(
                         if prompt_or_message is not None
                         else existing["prompt_or_message"]
                     ),
+                    eff_mode,
                     schedule_id,
                 ),
             )
@@ -422,14 +433,17 @@ async def insert_scout(
     scout_id: str,
     name: str,
     schedule_job_id: str,
-    target_integration_bot_id: str,
+    target_integration_bot_id: str = "",
+    target_bot_ids_json: str = "[]",
     fetch_prompt: str = "",
     diff_only: bool = True,
     quiet_hours_json: str | None = None,
     enabled: bool = True,
     owner_user_id: str | None = None,
     visibility: str = "shared",
+    thinking_mode: str = "fast",
 ) -> dict[str, Any]:
+    eff_mode = thinking_mode if thinking_mode in ("fast", "butler", "deep") else "fast"
     async with open_sqlite(db) as conn:
         await conn.execute("BEGIN IMMEDIATE;")
         try:
@@ -437,21 +451,23 @@ async def insert_scout(
                 """
                 INSERT INTO scouts(
                     id, name, schedule_job_id, target_integration_bot_id,
-                    fetch_prompt, diff_only, quiet_hours_json, enabled,
-                    owner_user_id, visibility
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    target_bot_ids_json, fetch_prompt, diff_only, quiet_hours_json,
+                    enabled, owner_user_id, visibility, thinking_mode
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     scout_id,
                     name,
                     schedule_job_id,
                     target_integration_bot_id,
+                    target_bot_ids_json,
                     fetch_prompt,
                     1 if diff_only else 0,
                     quiet_hours_json,
                     1 if enabled else 0,
                     owner_user_id,
                     visibility,
+                    eff_mode,
                 ),
             )
             await conn.execute("COMMIT;")
@@ -508,11 +524,13 @@ async def update_scout(
     *,
     name: str | None = None,
     target_integration_bot_id: str | None = None,
+    target_bot_ids_json: str | None = None,
     fetch_prompt: str | None = None,
     diff_only: bool | None = None,
     quiet_hours_json: str | None = None,
     clear_quiet_hours: bool = False,
     enabled: bool | None = None,
+    thinking_mode: str | None = None,
     last_payload_hash: str | None = None,
     last_run_at: str | None = None,
     last_run_status: str | None = None,
@@ -527,6 +545,9 @@ async def update_scout(
     if target_integration_bot_id is not None:
         sets.append("target_integration_bot_id = ?")
         params.append(target_integration_bot_id)
+    if target_bot_ids_json is not None:
+        sets.append("target_bot_ids_json = ?")
+        params.append(target_bot_ids_json)
     if fetch_prompt is not None:
         sets.append("fetch_prompt = ?")
         params.append(fetch_prompt)
@@ -541,6 +562,9 @@ async def update_scout(
     if enabled is not None:
         sets.append("enabled = ?")
         params.append(1 if enabled else 0)
+    if thinking_mode is not None and thinking_mode in ("fast", "butler", "deep"):
+        sets.append("thinking_mode = ?")
+        params.append(thinking_mode)
     if last_payload_hash is not None:
         sets.append("last_payload_hash = ?")
         params.append(last_payload_hash)
@@ -668,3 +692,218 @@ async def list_scout_runs(db: Path, scout_id: str, *, limit: int = 20) -> list[d
             (scout_id, limit),
         ) as cur:
             return [dict(r) for r in await cur.fetchall()]
+
+
+# --- Attention Hub ---
+
+
+async def insert_attention_item(
+    db: Path,
+    *,
+    item_id: str,
+    source_type: str,
+    source_id: str,
+    source_name: str,
+    title: str,
+    summary: str,
+    details_md: str = "",
+    details_html: str = "",
+    severity: str = "info",
+    owner_user_id: str | None = None,
+    visibility: str = "shared",
+    metadata_json: str = "{}",
+) -> dict[str, Any]:
+    eff_src = source_type if source_type in ("scout", "schedule", "agent", "system") else "agent"
+    eff_sev = severity if severity in ("info", "warning", "urgent") else "info"
+    eff_vis = visibility if visibility in ("shared", "adults", "owner_only") else "shared"
+    async with open_sqlite(db) as conn:
+        await conn.execute("BEGIN IMMEDIATE;")
+        try:
+            await conn.execute(
+                """
+                INSERT INTO attention_items(
+                    id, source_type, source_id, source_name, title, summary,
+                    details_md, details_html, severity, status, pinned,
+                    owner_user_id, visibility, metadata_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'unread', 0, ?, ?, ?)
+                """,
+                (
+                    item_id,
+                    eff_src,
+                    source_id,
+                    source_name,
+                    title,
+                    summary,
+                    details_md,
+                    details_html,
+                    eff_sev,
+                    owner_user_id,
+                    eff_vis,
+                    metadata_json,
+                ),
+            )
+            await conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                await conn.execute("ROLLBACK;")
+            raise
+        async with conn.execute("SELECT * FROM attention_items WHERE id = ?", (item_id,)) as cur:
+            row = await cur.fetchone()
+            assert row is not None
+            return dict(row)
+
+
+async def list_attention_items(
+    db: Path,
+    *,
+    status: str | None = None,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    async with open_sqlite(db) as conn:
+        if status in ("unread", "read", "archived"):
+            async with conn.execute(
+                """
+                SELECT * FROM attention_items
+                WHERE status = ?
+                ORDER BY pinned DESC, created_at DESC
+                LIMIT ?
+                """,
+                (status, limit),
+            ) as cur:
+                return [dict(r) for r in await cur.fetchall()]
+        async with conn.execute(
+            """
+            SELECT * FROM attention_items
+            WHERE status != 'archived'
+            ORDER BY pinned DESC, created_at DESC
+            LIMIT ?
+            """,
+            (limit,),
+        ) as cur:
+            return [dict(r) for r in await cur.fetchall()]
+
+
+async def list_recent_attention_by_source(
+    db: Path,
+    source_id: str,
+    *,
+    limit: int = 3,
+) -> list[dict[str, Any]]:
+    async with open_sqlite(db) as conn:
+        async with conn.execute(
+            """
+            SELECT id, title, summary, severity, created_at
+            FROM attention_items
+            WHERE source_id = ?
+            ORDER BY created_at DESC
+            LIMIT ?
+            """,
+            (source_id, limit),
+        ) as cur:
+            return [dict(r) for r in await cur.fetchall()]
+
+
+async def get_attention_item(db: Path, item_id: str) -> dict[str, Any] | None:
+    async with open_sqlite(db) as conn:
+        async with conn.execute("SELECT * FROM attention_items WHERE id = ?", (item_id,)) as cur:
+            row = await cur.fetchone()
+            return dict(row) if row is not None else None
+
+
+async def count_unread_attention(db: Path) -> int:
+    async with open_sqlite(db) as conn:
+        async with conn.execute(
+            "SELECT COUNT(*) AS cnt FROM attention_items WHERE status = 'unread'"
+        ) as cur:
+            row = await cur.fetchone()
+            return int(row["cnt"]) if row is not None else 0
+
+
+async def update_attention_item(
+    db: Path,
+    item_id: str,
+    *,
+    status: str | None = None,
+    pinned: bool | None = None,
+) -> dict[str, Any] | None:
+    sets: list[str] = []
+    params: list[Any] = []
+    if status in ("unread", "read", "archived"):
+        sets.append("status = ?")
+        params.append(status)
+        if status == "read":
+            sets.append("read_at = COALESCE(read_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))")
+    if pinned is not None:
+        sets.append("pinned = ?")
+        params.append(1 if pinned else 0)
+    if not sets:
+        return await get_attention_item(db, item_id)
+    params.append(item_id)
+    async with open_sqlite(db) as conn:
+        await conn.execute("BEGIN IMMEDIATE;")
+        try:
+            await conn.execute(
+                f"UPDATE attention_items SET {', '.join(sets)} WHERE id = ?",  # noqa: S608
+                tuple(params),
+            )
+            await conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                await conn.execute("ROLLBACK;")
+            raise
+    return await get_attention_item(db, item_id)
+
+
+async def mark_all_attention_read(db: Path) -> int:
+    async with open_sqlite(db) as conn:
+        await conn.execute("BEGIN IMMEDIATE;")
+        try:
+            cur = await conn.execute(
+                """
+                UPDATE attention_items
+                SET status = 'read',
+                    read_at = COALESCE(read_at, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+                WHERE status = 'unread'
+                """
+            )
+            await conn.execute("COMMIT;")
+            return cur.rowcount
+        except Exception:
+            if conn.in_transaction:
+                await conn.execute("ROLLBACK;")
+            raise
+
+
+async def delete_attention_item(db: Path, item_id: str) -> bool:
+    async with open_sqlite(db) as conn:
+        await conn.execute("BEGIN IMMEDIATE;")
+        try:
+            cur = await conn.execute("DELETE FROM attention_items WHERE id = ?", (item_id,))
+            await conn.execute("COMMIT;")
+            return cur.rowcount > 0
+        except Exception:
+            if conn.in_transaction:
+                await conn.execute("ROLLBACK;")
+            raise
+
+
+async def prune_old_attention_items(db: Path, *, days: int = 30) -> int:
+    """Prune unpinned read/archived attention items older than `days` days."""
+    async with open_sqlite(db) as conn:
+        await conn.execute("BEGIN IMMEDIATE;")
+        try:
+            cur = await conn.execute(
+                """
+                DELETE FROM attention_items
+                WHERE pinned = 0
+                  AND status IN ('read', 'archived')
+                  AND created_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', ?)
+                """,
+                (f"-{max(1, int(days))} days",),
+            )
+            await conn.execute("COMMIT;")
+            return cur.rowcount
+        except Exception:
+            if conn.in_transaction:
+                await conn.execute("ROLLBACK;")
+            raise

@@ -318,6 +318,7 @@ class BriefingMinionService:
                     model_name=model_name,
                     base_url=base_url,
                     api_key=api_key,
+                    read_timeout_sec=600.0,
                     model_params={"temperature": 0.1},
                 )
         except Exception as exc:  # noqa: BLE001
@@ -332,6 +333,7 @@ class BriefingMinionService:
             model_name=self._settings.default_llm_model,
             base_url=self._settings.default_llm_base_url,
             api_key=self._settings.default_llm_api_key,
+            read_timeout_sec=600.0,
             model_params={"temperature": 0.1},
         )
 

@@ -323,6 +323,7 @@ class MeshHub:
         hop_count: int = 0,
         context_id: str | None = None,
         enable_thinking: bool | None = None,
+        timeout_sec: float | None = None,
     ) -> dict[str, Any]:
         """Delegate a task over A2A 1.4.0 enforcing strict star topology (max_hops=1)."""
         if caller_role != "master" or caller_agent_id != "master":
@@ -440,7 +441,11 @@ class MeshHub:
                     f"{reg.base_url}/", json=payload, headers=headers
                 )
             else:
-                timeout = self._settings.default_task_timeout_sec
+                timeout = (
+                    float(timeout_sec)
+                    if timeout_sec is not None
+                    else float(self._settings.default_task_timeout_sec)
+                )
                 async with httpx.AsyncClient(timeout=timeout) as cli:
                     resp = await cli.post(f"{reg.base_url}/", json=payload, headers=headers)
         except httpx.TimeoutException:

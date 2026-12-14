@@ -19,6 +19,7 @@ import json
 import re
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import asynccontextmanager, nullcontext
 from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -282,6 +283,7 @@ class ScoutService:
             model_name=model_name or str(ep_row.get("default_model") or self._cfg.default_llm_model),
             base_url=str(ep_row["base_url"]) if ep_row.get("base_url") else None,
             api_key=api_key,
+            read_timeout_sec=600.0,
             model_params={"temperature": 0.2},
         )
         model = ModelFactory.build_chat_model(ep)
@@ -418,7 +420,8 @@ class ScoutService:
         if scout is None:
             raise ValueError(f"Scout not found: {scout_id}")
 
-        async with self._lock_for(scout_id):
+        lock_cm: Any = nullcontext() if dry_run else self._lock_for(scout_id)
+        async with lock_cm:
             if not dry_run and self._chat_idle_event is not None:
                 await self._chat_idle_event.wait()
 
@@ -473,6 +476,7 @@ class ScoutService:
                         hop_count=0,
                         context_id=f"scout_{scout_id}_{run_id}_{idx}",
                         enable_thinking=bot_think,
+                        timeout_sec=600.0,
                     )
                     return target_bot, str(bot_res.get("reply") or "").strip()
                 except Exception:
@@ -485,9 +489,11 @@ class ScoutService:
                     )
 
             try:
-                results = await asyncio.gather(
-                    *(_query_one(i, bid, instr) for i, (bid, instr) in enumerate(target_plan))
-                )
+                # Query bots sequentially so single-GPU local oMLX doesn't thrash KV cache
+                results = [
+                    await _query_one(i, bid, instr)
+                    for i, (bid, instr) in enumerate(target_plan)
+                ]
                 if len(results) == 1:
                     fetched_text = results[0][1]
                 else:

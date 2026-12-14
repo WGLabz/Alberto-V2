@@ -46,7 +46,6 @@ async def register_agent(
     """Idempotently register an agent and its v1 runtime config in registry.db."""
     cfg = settings or get_settings()
     ep_id = llm_endpoint_id or cfg.default_llm_endpoint_id
-    model = model_name or cfg.default_llm_model
 
     async with open_sqlite(cfg.control_db_path("registry")) as conn:
         await conn.execute("BEGIN IMMEDIATE;")
@@ -75,18 +74,40 @@ async def register_agent(
                     1 if allow_host_fs else 0,
                 ),
             )
-            async with conn.execute(
-                "SELECT 1 FROM llm_endpoints WHERE id = ?",
-                (ep_id,),
-            ) as cur:
-                has_ep = await cur.fetchone() is not None
+            ep_row = None
+            if llm_endpoint_id:
+                async with conn.execute(
+                    "SELECT id, default_model FROM llm_endpoints WHERE id = ?",
+                    (ep_id,),
+                ) as cur:
+                    ep_row = await cur.fetchone()
+            else:
+                async with conn.execute(
+                    "SELECT id, default_model FROM llm_endpoints "
+                    "WHERE enabled = 1 "
+                    "ORDER BY is_default_specialist DESC, is_default_master DESC LIMIT 1"
+                ) as cur:
+                    ep_row = await cur.fetchone()
+                if ep_row is None:
+                    async with conn.execute(
+                        "SELECT id, default_model FROM llm_endpoints WHERE id = ?",
+                        (ep_id,),
+                    ) as cur:
+                        ep_row = await cur.fetchone()
+
+            resolved_ep_id = str(ep_row["id"]) if ep_row is not None else None
+            resolved_model = (
+                model_name
+                or (str(ep_row["default_model"]) if ep_row is not None and ep_row["default_model"] else None)
+                or cfg.default_llm_model
+            )
             await conn.execute(
                 """
                 INSERT OR IGNORE INTO agent_runtime_configs(
                     agent_id, version, runtime_type, llm_endpoint_id, model_name
                 ) VALUES (?, 1, ?, ?, ?)
                 """,
-                (agent_id, runtime_type, ep_id if has_ep else None, model),
+                (agent_id, runtime_type, resolved_ep_id, resolved_model),
             )
             await conn.execute("COMMIT;")
         except Exception:
@@ -232,6 +253,7 @@ OOB_AGENT_IDS: frozenset[str] = frozenset(
         "graph-minion",
         "synthesis-minion",
         "compaction-minion",
+        "briefing-minion",
     }
 )
 

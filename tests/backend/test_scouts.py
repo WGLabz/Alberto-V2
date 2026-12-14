@@ -152,3 +152,233 @@ async def test_scout_lifecycle_and_service(tmp_path: Path) -> None:
     deleted_job = await delete_scout(auto_db, "scout_home-sentry")
     assert deleted_job == str(job["id"])
     assert await get_scout(auto_db, "scout_home-sentry") is None
+
+
+@pytest.mark.asyncio
+async def test_scout_uses_master_caller_and_honors_bkl05_thinking_modes(tmp_path: Path) -> None:
+    """Verify Scout passes caller_agent_id='master' (no StarTopologyViolationError) & BKL-05 modes."""
+    from alberto.worker.model_factory import is_thinking_enabled
+
+    cfg = Settings(
+        env="test",
+        data_dir=tmp_path / "data",
+        default_llm_endpoint_id="ep_test",
+        default_llm_model="test-model",
+    )
+    await migrate_control_databases(cfg)
+    auto_db = cfg.control_db_path("automation")
+    scheduler = DeterministicScheduler(auto_db)
+    await register_agent(
+        agent_id="gmail-bot",
+        name="Gmail Bot",
+        role="specialist",
+        category="email",
+        settings=cfg,
+    )
+
+    observed_llm_thinking: list[bool] = []
+
+    async def _llm(_sys: str, _usr: str) -> str:
+        observed_llm_thinking.append(is_thinking_enabled())
+        return json.dumps(
+            {
+                "publish_attention": True,
+                "title": "Critical Email",
+                "severity": "urgent",
+                "summary": "Bill due today.",
+                "details_md": "### Action Required\n- Pay bill today.",
+                "memory_candidate": None,
+            }
+        )
+
+    hub = _FakeHub(reply="Unread: LIC premium due")
+    svc = ScoutService(cfg, hub=hub, llm_invoker=_llm)
+
+    for mode, exp_bot, exp_analysis in [
+        ("fast", False, False),
+        ("butler", False, True),
+        ("deep", True, True),
+    ]:
+        sid = f"scout_mail_{mode}"
+        job = await scheduler.create_job(
+            title=f"Scout: {mode}",
+            schedule_kind="cron",
+            cron_expr="0 8 * * *",
+            timezone="UTC",
+            action_mode="dispatch_agent",
+            target_agent_id=sid,
+            prompt_or_message="Check urgent emails",
+            thinking_mode=mode,
+        )
+        await insert_scout(
+            auto_db,
+            scout_id=sid,
+            name=f"Mail {mode}",
+            schedule_job_id=str(job["id"]),
+            target_integration_bot_id="gmail-bot",
+            fetch_prompt="Check urgent emails",
+            thinking_mode=mode,
+        )
+        hub.calls.clear()
+        observed_llm_thinking.clear()
+        res = await svc.run_scout(sid, dry_run=True)
+        assert res["status"] == "dry_run"
+        assert res["details_html"] and "<h4>Action Required</h4>" in res["details_html"]
+        assert len(hub.calls) == 1
+        assert hub.calls[0]["caller_agent_id"] == "master"
+        assert hub.calls[0]["enable_thinking"] is exp_bot
+        assert hub.calls[0]["timeout_sec"] == 600.0
+        assert observed_llm_thinking == [exp_analysis]
+
+
+@pytest.mark.asyncio
+async def test_scout_auto_routing_multi_bot_and_briefing_minion_sanitizer(tmp_path: Path) -> None:
+    """Verify Auto multi-bot selection, briefing-minion XSS sanitizer, Attention Hub persistence & prompt analysis."""
+    from alberto.agents.minions.briefing import BriefingMinionService, sanitize_briefing_html
+    from alberto.core.vault import CredentialVault
+    from alberto.stores.automation import count_unread_attention, list_attention_items
+
+    # 1. Strict HTML sanitizer strips scripts, iframes, on* handlers, and javascript: URLs
+    dirty = (
+        '<section class="briefing-section">'
+        '<h3>Morning</h3><script>alert(1)</script>'
+        '<iframe src="https://evil.test"></iframe>'
+        '<p onclick="steal()">Safe <strong>text</strong></p>'
+        '<a href="javascript:alert(2)">bad</a>'
+        '<a href="https://example.com">good</a>'
+        "</section>"
+    )
+    clean = sanitize_briefing_html(dirty)
+    assert "<script" not in clean and "alert(1)" not in clean
+    assert "<iframe" not in clean
+    assert "onclick" not in clean
+    assert "javascript:" not in clean
+    assert 'href="https://example.com"' in clean
+    assert "<strong>text</strong>" in clean
+
+    # 2. BriefingMinion format_and_publish persists to attention_items & relays push
+    cfg = Settings(env="test", data_dir=tmp_path / "data")
+    await migrate_control_databases(cfg)
+    auto_db = cfg.control_db_path("automation")
+    vault = CredentialVault.from_settings(cfg)
+    pushed: list[dict[str, Any]] = []
+
+    class _FakePush:
+        enabled = True
+
+        async def send(self, **kw: Any) -> dict[str, Any]:
+            pushed.append(kw)
+            return {"delivered": True}
+
+    async def _fake_minion_llm(sys_p: str, usr_p: str) -> str:
+        if "auditing a user's Scout configuration" in sys_p:
+            return json.dumps(
+                {
+                    "status": "good",
+                    "matched_bots": ["gmail-bot", "weather-bot"],
+                    "missing_capabilities": [],
+                    "warnings": [],
+                    "suggested_fetch_prompt": "Fetch urgent emails and today's weather.",
+                    "suggested_analysis_prompt": "Publish a concise morning briefing.",
+                    "recommended_thinking_mode": "fast",
+                }
+            )
+        return '<section class="briefing-section"><h3>Briefing</h3><p>All clear.</p></section>'
+
+    minion = BriefingMinionService(
+        settings=cfg, vault=vault, push_service=_FakePush(), llm_fn=_fake_minion_llm
+    )
+    pub = await minion.format_and_publish(
+        source_type="scout",
+        source_id="scout_morning",
+        source_name="Morning Briefing",
+        title="Morning Briefing",
+        summary="2 meetings and sunny weather.",
+        details_md="## Schedule\n- 10am Standup",
+        severity="info",
+    )
+    assert pub["item"]["id"].startswith("att_")
+    assert "<h3>Briefing</h3>" in pub["item"]["details_html"]
+    assert await count_unread_attention(auto_db) == 1
+    assert len(await list_attention_items(auto_db, status="unread")) == 1
+    assert len(pushed) == 1 and pushed[0]["data"]["attention_id"] == pub["item"]["id"]
+
+    # 3. Auto-routing selects multiple bots from prompt
+    await register_agent(
+        agent_id="gmail-bot",
+        name="Gmail Bot",
+        role="specialist",
+        category="email",
+        summary="Reads emails",
+        settings=cfg,
+    )
+    await register_agent(
+        agent_id="weather-bot",
+        name="Weather Bot",
+        role="specialist",
+        category="weather",
+        summary="Forecasts weather",
+        settings=cfg,
+    )
+    analysis = await minion.analyze_scout_prompt(
+        name="Morning",
+        fetch_prompt="Check emails and weather",
+        analysis_prompt="Brief me every morning",
+        cron_expr="30 7 * * *",
+        thinking_mode="fast",
+        pinned_bot_ids=[],
+        available_bots=[
+            {"id": "gmail-bot", "name": "Gmail Bot", "category": "email", "summary": "Reads emails"},
+            {"id": "weather-bot", "name": "Weather Bot", "category": "weather", "summary": "Forecasts weather"},
+        ],
+    )
+    assert analysis["status"] == "good"
+    assert set(analysis["matched_bots"]) == {"gmail-bot", "weather-bot"}
+
+    scheduler = DeterministicScheduler(auto_db)
+    job = await scheduler.create_job(
+        title="Scout: Morning Auto",
+        schedule_kind="cron",
+        cron_expr="30 7 * * *",
+        timezone="UTC",
+        action_mode="dispatch_agent",
+        target_agent_id="scout_morning-auto",
+        prompt_or_message="Check emails and weather",
+    )
+    await insert_scout(
+        auto_db,
+        scout_id="scout_morning-auto",
+        name="Morning Auto",
+        schedule_job_id=str(job["id"]),
+        target_integration_bot_id="",
+        target_bot_ids_json="[]",
+        fetch_prompt="Check emails and weather",
+    )
+
+    async def _auto_llm(sys_p: str, _usr: str) -> str:
+        if "fast Scout router" in sys_p:
+            return json.dumps(
+                {
+                    "targets": [
+                        {"agent_id": "gmail-bot", "instruction": "Check urgent emails"},
+                        {"agent_id": "weather-bot", "instruction": "Get today's forecast"},
+                    ]
+                }
+            )
+        return json.dumps(
+            {
+                "publish_attention": True,
+                "title": "Morning Digest",
+                "severity": "info",
+                "summary": "Sunny 28C and 1 urgent email.",
+                "details_md": "### Weather\nSunny 28C",
+                "memory_candidate": None,
+            }
+        )
+
+    hub = _FakeHub(reply="Mock data")
+    svc = ScoutService(cfg, hub=hub, briefing_minion=minion, llm_invoker=_auto_llm)
+    res = await svc.run_scout("scout_morning-auto", dry_run=True)
+    assert res["status"] == "dry_run"
+    assert set(res["queried_bots"]) == {"gmail-bot", "weather-bot"}
+    assert "<h3>Briefing</h3>" in res["details_html"]

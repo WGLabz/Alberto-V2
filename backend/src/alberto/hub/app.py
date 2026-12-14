@@ -30,12 +30,14 @@ from alberto.agents.bots.memory import (
 from alberto.agents.bots.soul import SoulPlannerService, seed_builtin_soul_agent
 from alberto.agents.helpers import JSHelperRunner, seed_builtin_helpers
 from alberto.agents.minions import (
+    BriefingMinionService,
     CompactionMinionService,
     GraphMinionService,
     seed_builtin_minions,
 )
 from alberto.agents.scouts import ScoutService
 from alberto.api.internal.router import create_internal_router
+from alberto.api.v1.attention import create_attention_v1_router
 from alberto.api.v1.audio import create_audio_and_push_router
 from alberto.api.v1.auth import create_auth_router, create_users_router
 from alberto.api.v1.core import create_core_v1_router
@@ -232,15 +234,23 @@ def create_hub_app(
         vector=vector,
         on_event=lambda ev_type, data: village_bus.publish(ev_type, data),  # type: ignore[arg-type]
     )
+    push_service = PushNotificationService(cfg, http_client=http_client)
     compaction_minion = CompactionMinionService(
         settings=cfg,
         vault=vault,
+        on_event=lambda ev_type, data: village_bus.publish(ev_type, data),  # type: ignore[arg-type]
+    )
+    briefing_minion = BriefingMinionService(
+        settings=cfg,
+        vault=vault,
+        push_service=push_service,
         on_event=lambda ev_type, data: village_bus.publish(ev_type, data),  # type: ignore[arg-type]
     )
     minions_map = {
         "graph-minion": graph_minion,
         "synthesis-minion": synthesizer,
         "compaction-minion": compaction_minion,
+        "briefing-minion": briefing_minion,
     }
 
     soul_director = SoulDirector(
@@ -373,29 +383,51 @@ def create_hub_app(
             },
         )
 
-    push_service = PushNotificationService(cfg, http_client=http_client)
-
     async def _project_agent_alert(ev: AgentEvent) -> None:
         severity = str(ev.payload.get("severity") or "info")
         summary = str(ev.payload.get("summary") or "")
+        title = str(ev.payload.get("title") or f"Alberto Alert ({ev.publisher_id})")
+        details_md = str(ev.payload.get("details_md") or summary)
+        source_type = str(
+            ev.payload.get("source_type")
+            or ("scout" if ev.publisher_id.startswith("scout_") else "agent")
+        )
+        source_name = str(ev.payload.get("source_name") or ev.publisher_id)
+        owner_user_id = ev.payload.get("owner_user_id")
+        visibility = str(ev.payload.get("visibility") or "shared")
+        suppress_push = bool(ev.payload.get("suppress_push", False))
+        metadata = (
+            ev.payload.get("metadata") if isinstance(ev.payload.get("metadata"), dict) else {}
+        )
+
         village_bus.publish(
             "agent.alert",
             {
                 "agent_id": ev.publisher_id,
                 "correlation_id": ev.correlation_id,
                 "severity": severity,
+                "title": title,
                 "summary": summary,
             },
         )
-        if push_service.enabled and summary:
-            prio = "urgent" if severity in ("critical", "error") else "default"
-            await push_service.send(
-                title=f"Alberto Alert ({ev.publisher_id})",
-                body=summary,
-                priority=prio,
-                tags=[severity],
-                data={"agent_id": ev.publisher_id, "severity": severity},
-            )
+        if summary or details_md:
+            try:
+                await briefing_minion.format_and_publish(
+                    source_type=source_type,
+                    source_id=ev.publisher_id,
+                    source_name=source_name,
+                    title=title,
+                    summary=summary or title,
+                    details_md=details_md,
+                    severity=severity,
+                    owner_user_id=str(owner_user_id) if owner_user_id else None,
+                    visibility=visibility,
+                    metadata=metadata,
+                    suppress_push=suppress_push,
+                    caller_agent_id=ev.publisher_id,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("briefing_minion_publish_failed", error=str(exc))
 
     async def _on_chat_turn_completed_soul(ev: AgentEvent) -> None:
         src_agent = str(ev.payload.get("agent_id") or "master")
@@ -455,6 +487,7 @@ def create_hub_app(
         event_bus=event_bus,
         village_bus=village_bus,
         chat_idle_event=chat_idle_event,
+        briefing_minion=briefing_minion,
     )
 
     async def _on_scout_memory_candidate(ev: AgentEvent) -> None:
@@ -487,6 +520,7 @@ def create_hub_app(
                     caller_role="master",
                     hop_count=0,
                     context_id=f"scout_mem_{scout_id}",
+                    enable_thinking=False,
                 )
             else:
                 event_bus.publish(
@@ -513,7 +547,7 @@ def create_hub_app(
         "agent.alert",
         subscriber_id="village-projector",
         handler=_project_agent_alert,
-        timeout_sec=5.0,
+        timeout_sec=60.0,
         max_retries=0,
     )
 
@@ -560,12 +594,14 @@ def create_hub_app(
             await scout_service.run_scout(target, dry_run=False)
             return
         if target and target != "master":
+            sched_mode = str(job.get("thinking_mode") or "fast").lower()
             await hub.ask_bot(
                 target_agent_id=target,
                 instruction=msg,
                 caller_agent_id="master",
                 caller_role="master",
                 hop_count=0,
+                enable_thinking=(sched_mode == "deep"),
             )
         else:
             event_bus.publish(
@@ -802,6 +838,13 @@ def create_hub_app(
             scheduler=scheduler,
             scout_service=scout_service,
             village_bus=village_bus,
+            briefing_minion=briefing_minion,
+        )
+    )
+    app.include_router(
+        create_attention_v1_router(
+            settings=cfg,
+            auth=auth,
         )
     )
     app.include_router(
@@ -833,6 +876,7 @@ def create_hub_app(
             settings=cfg,
             graph_minion=graph_minion,
             compaction_minion=compaction_minion,
+            briefing_minion=briefing_minion,
             graph=graph,
             markdown=markdown,
             vector=vector,
