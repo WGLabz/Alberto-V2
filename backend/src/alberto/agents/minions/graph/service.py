@@ -33,7 +33,7 @@ from alberto.core.vault import CredentialVault
 from alberto.models.domain.llm import LLMEndpointConfig, LLMProviderType
 from alberto.models.llm.extraction import GraphExtractionBatch
 from alberto.stores.registry import fetch_agent_boot_records, register_agent
-from alberto.worker.model_factory import ModelFactory
+from alberto.worker.model_factory import ModelFactory, enable_thinking_context
 
 logger = get_logger(__name__)
 
@@ -300,12 +300,14 @@ class GraphMinionService:
         cfg = await self._resolve_llm_config()
         model = ModelFactory.build_chat_model(cfg)
         structured = model.with_structured_output(GraphExtractionBatch, method="json_schema")
-        raw = await structured.ainvoke(
-            [
-                SystemMessage(content=system_prompt),
-                HumanMessage(content=text),
-            ]
-        )
+        # Always run background E-R extraction with thinking OFF so it doesn't stall local oMLX
+        with enable_thinking_context(False):
+            raw = await structured.ainvoke(
+                [
+                    SystemMessage(content=system_prompt),
+                    HumanMessage(content=text),
+                ]
+            )
         return (
             raw
             if isinstance(raw, GraphExtractionBatch)

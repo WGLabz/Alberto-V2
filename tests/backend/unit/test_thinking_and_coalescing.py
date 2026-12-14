@@ -392,3 +392,149 @@ def test_extract_delegation_subtasks_handles_stringified_and_flat_local_model_ar
     )
     out2 = _extract_delegation_subtasks(m2)
     assert len(out2) == 1 and out2[0].instruction == "Check tomorrow"
+
+
+def test_content_to_text_never_leaks_reasoning_content() -> None:
+    from alberto.worker.server import _content_to_text
+
+    assert _content_to_text("", {"reasoning_content": "secret internal thought"}) == ""
+    assert _content_to_text("Final answer", {"reasoning_content": "thought"}) == "Final answer"
+
+
+def test_worker_resume_preserves_paused_turn_thinking_mode() -> None:
+    import asyncio
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+    from types import SimpleNamespace
+
+    import httpx
+    from langchain_core.messages import AIMessage
+
+    from alberto.models.domain.llm import LLMEndpointConfig, ModelRuntimeSpec
+    from alberto.models.domain.worker import WorkerBootBundle
+    from alberto.worker.model_factory import is_subagent_thinking_enabled, is_thinking_enabled
+    from alberto.worker.server import create_worker_app
+
+    observed: list[tuple[bool, bool]] = []
+
+    class _PausedGraph:
+        checkpointer = object()
+
+        async def aget_state(self, _cfg: dict[str, object]) -> object:
+            return SimpleNamespace(next=("tools",))
+
+        async def ainvoke(self, _inp: object, config: object = None) -> dict[str, object]:
+            _ = config
+            observed.append((is_thinking_enabled(), is_subagent_thinking_enabled()))
+            return {"messages": [AIMessage(content="resumed ok")]}
+
+    async def _run() -> None:
+        with TemporaryDirectory() as td:
+            p = Path(td)
+            spec = ModelRuntimeSpec(
+                primary=LLMEndpointConfig(
+                    endpoint_id="ep1",
+                    name="local",
+                    provider_type="openai_compatible",
+                    base_url="http://127.0.0.1:9/v1",
+                    model_name="gemma-4",
+                )
+            )
+            bundle = WorkerBootBundle(
+                agent_id="calendar-bot",
+                agent_name="Calendar Bot",
+                role="specialist",
+                runtime_type="langgraph_agent",
+                model_spec=spec,
+                checkpoints_db_path=p / "c.db",
+                sessions_db_path=p / "s.db",
+                worker_host="127.0.0.1",
+                worker_port=9998,
+            )
+            app = create_worker_app(bundle, bearer_token="tok", graph_override=_PausedGraph())
+            async with app.router.lifespan_context(app):
+                transport = httpx.ASGITransport(app=app)
+                async with httpx.AsyncClient(transport=transport, base_url="http://test") as cli:
+                    headers = {"Authorization": "Bearer tok"}
+                    await app.state.butler_executor._sessions.ensure_session("th_cold", title="t")
+                    await app.state.butler_executor._sessions.ensure_session("th_deep", title="t")
+                    # Case 1: No recorded turn on specialist -> defaults to fast (False, False)
+                    r1 = await cli.post(
+                        "/internal/resume/th_cold",
+                        json={"approved": True},
+                        headers=headers,
+                    )
+                    assert r1.status_code == 200
+
+                    # Case 2: Recorded Deep turn (True, False) -> preserved on resume
+                    app.state.butler_executor.last_turn_thinking["th_deep"] = (True, False)
+                    r2 = await cli.post(
+                        "/internal/resume/th_deep",
+                        json={"approved": True},
+                        headers=headers,
+                    )
+                    assert r2.status_code == 200
+
+                    # Case 3: Explicit override in ResumeRequest wins
+                    r3 = await cli.post(
+                        "/internal/resume/th_deep",
+                        json={"approved": True, "enable_thinking": False},
+                        headers=headers,
+                    )
+                    assert r3.status_code == 200
+
+    asyncio.run(_run())
+    assert observed == [(False, False), (True, False), (False, False)]
+
+
+def test_graph_minion_runs_llm_extraction_with_thinking_disabled(tmp_path) -> None:
+    import asyncio
+    from unittest.mock import AsyncMock, patch
+
+    from alberto.agents.minions.graph.service import GraphMinionService
+    from alberto.core.config import Settings
+    from alberto.core.vault import CredentialVault
+    from alberto.models.domain.llm import LLMEndpointConfig
+    from alberto.models.llm.extraction import GraphExtractionBatch
+    from alberto.worker.model_factory import is_thinking_enabled
+
+    observed: list[bool] = []
+
+    class _FakeStructured:
+        async def ainvoke(self, _msgs: object) -> GraphExtractionBatch:
+            observed.append(is_thinking_enabled())
+            return GraphExtractionBatch(entities=[], facts=[])
+
+    class _FakeModel:
+        def with_structured_output(self, *_args: object, **_kwargs: object) -> _FakeStructured:
+            return _FakeStructured()
+
+    settings = Settings(data_dir=tmp_path)
+    vault = CredentialVault.from_settings(settings)
+    svc = GraphMinionService(
+        settings=settings,
+        vault=vault,
+        graph=None,  # type: ignore[arg-type]
+        memory_api=None,  # type: ignore[arg-type]
+        vector=None,  # type: ignore[arg-type]
+    )
+    fake_cfg = LLMEndpointConfig(
+        endpoint_id="ep1",
+        name="local",
+        provider_type="openai_compatible",
+        base_url="http://127.0.0.1:9/v1",
+        model_name="gemma-4",
+    )
+
+    async def _run() -> None:
+        with (
+            patch.object(svc, "_resolve_llm_config", AsyncMock(return_value=fake_cfg)),
+            patch(
+                "alberto.agents.minions.graph.service.ModelFactory.build_chat_model",
+                return_value=_FakeModel(),
+            ),
+        ):
+            await svc._run_llm_extraction("User: I live in Bengaluru.")
+
+    asyncio.run(_run())
+    assert observed == [False]

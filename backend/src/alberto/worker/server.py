@@ -77,6 +77,8 @@ def _strip_injected_memory_context(text: str) -> str:
 class ResumeRequest(BaseModel):
     approved: bool
     tool_args_hash: str | None = None
+    enable_thinking: bool | None = None
+    enable_subagent_thinking: bool | None = None
 
 
 class CompactSessionRequest(BaseModel):
@@ -86,6 +88,7 @@ class CompactSessionRequest(BaseModel):
 
 
 def _content_to_text(content: Any, extra: dict[str, Any] | None = None) -> str:
+    _ = extra  # Never surface raw reasoning_content as user-visible reply text
     if isinstance(content, str) and content.strip():
         return content.strip()
     if isinstance(content, list):
@@ -97,10 +100,6 @@ def _content_to_text(content: Any, extra: dict[str, Any] | None = None) -> str:
                 parts.append(str(item["text"]).strip())
         if parts:
             return "\n".join(parts)
-    if isinstance(extra, dict):
-        reasoning = extra.get("reasoning_content")
-        if isinstance(reasoning, str) and reasoning.strip():
-            return reasoning.strip()
     return ""
 
 
@@ -160,6 +159,8 @@ class ButlerAgentExecutor(AgentExecutor):
         self._active_tasks: dict[str, asyncio.Task[Any]] = {}
         # Exact per-turn LLM usage (prompt/completion tokens) keyed by session/context id
         self.last_turn_usage: dict[str, dict[str, Any]] = {}
+        # Last turn's thinking flags keyed by context_id so HITL resume preserves them
+        self.last_turn_thinking: dict[str, tuple[bool, bool]] = {}
 
     async def _invoke_compaction_minion(
         self,
@@ -328,6 +329,10 @@ class ButlerAgentExecutor(AgentExecutor):
                     turn_enable_thinking = bool(raw_meta["enable_thinking"])
                 if "enable_subagent_thinking" in raw_meta:
                     turn_enable_subagent_thinking = bool(raw_meta["enable_subagent_thinking"])
+        self.last_turn_thinking[context_id] = (
+            turn_enable_thinking,
+            turn_enable_subagent_thinking,
+        )
         await self._sessions.ensure_session(
             context_id, title=display_user_text[:60], user_id=caller_user_id
         )
@@ -793,7 +798,21 @@ def create_worker_app(
         decision: dict[str, Any] = {"approved": body.approved}
         if body.tool_args_hash is not None:
             decision["tool_args_hash"] = body.tool_args_hash
-        resumed = await graph.ainvoke(Command(resume=decision), config=cfg)
+        default_think = bundle.runtime_type == "master_graph"
+        saved_think, saved_sub_think = executor.last_turn_thinking.get(
+            thread_id, (default_think, False)
+        )
+        resume_think = saved_think if body.enable_thinking is None else bool(body.enable_thinking)
+        resume_sub_think = (
+            saved_sub_think
+            if body.enable_subagent_thinking is None
+            else bool(body.enable_subagent_thinking)
+        )
+        with (
+            enable_thinking_context(resume_think),
+            subagent_thinking_context(resume_sub_think),
+        ):
+            resumed = await graph.ainvoke(Command(resume=decision), config=cfg)
         reply = _extract_reply_text(resumed)
         await sessions.append_message(session_id=thread_id, role="assistant", content=reply)
         await sessions.set_session_status(thread_id, "completed")
