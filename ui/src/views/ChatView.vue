@@ -281,21 +281,31 @@ async function openSession(sessId: string) {
 const queuedMessages = ref<Array<{ id: number; text: string }>>([]);
 let nextQueueId = 1;
 type ThinkingMode = 'fast' | 'butler' | 'deep';
-const thinkingMode = ref<ThinkingMode>('butler');
+const THINKING_MODE_KEY = 'alberto_thinking_mode';
+const savedThinkingMode = localStorage.getItem(THINKING_MODE_KEY);
+const thinkingMode = ref<ThinkingMode>(
+  savedThinkingMode === 'fast' || savedThinkingMode === 'butler' || savedThinkingMode === 'deep'
+    ? savedThinkingMode
+    : 'butler',
+);
 
 function cycleThinkingMode() {
   if (thinkingMode.value === 'fast') thinkingMode.value = 'butler';
   else if (thinkingMode.value === 'butler') thinkingMode.value = 'deep';
   else thinkingMode.value = 'fast';
+  localStorage.setItem(THINKING_MODE_KEY, thinkingMode.value);
 }
 
 const thinkingMeta = computed(() => {
+  const isDirectBot = activeAgentId.value !== 'master';
   if (thinkingMode.value === 'fast') {
     return {
       label: 'Fast',
       enableThinking: false,
       enableSubagentThinking: false,
-      title: 'Think: Fast (all off — fastest responses). Click to switch to Butler.',
+      title: isDirectBot
+        ? 'Think: Fast (thinking off for this bot — fastest). Click to switch to Butler.'
+        : 'Think: Fast (all off — fastest responses). Click to switch to Butler.',
     };
   }
   if (thinkingMode.value === 'deep') {
@@ -303,14 +313,18 @@ const thinkingMeta = computed(() => {
       label: 'Deep',
       enableThinking: true,
       enableSubagentThinking: true,
-      title: 'Think: Deep (Butler + sub-agents both think — slowest). Click to switch to Fast.',
+      title: isDirectBot
+        ? 'Think: Deep (thinking on for this bot). Click to switch to Fast.'
+        : 'Think: Deep (Butler + sub-agents both think — slowest). Click to switch to Fast.',
     };
   }
   return {
     label: 'Butler',
     enableThinking: true,
     enableSubagentThinking: false,
-    title: 'Think: Butler (Butler thinks, sub-agents fast — default). Click to switch to Deep.',
+    title: isDirectBot
+      ? 'Think: Butler (thinking on for direct bot chat; sub-agents fast when routed via Butler). Click to switch to Deep.'
+      : 'Think: Butler (Butler thinks, sub-agents fast — default). Click to switch to Deep.',
   };
 });
 const compacting = ref(false);
