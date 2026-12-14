@@ -115,6 +115,7 @@ class AppSessionState {
     this.baseUrl = 'http://192.168.1.50:8000',
     this.agents = const [],
     this.pendingApprovals = const [],
+    this.unreadAttentionCount = 0,
     this.latestEventId = 0,
     this.currentUser,
     this.error,
@@ -126,6 +127,7 @@ class AppSessionState {
   final String baseUrl;
   final List<AgentSummary> agents;
   final List<ApprovalItem> pendingApprovals;
+  final int unreadAttentionCount;
   final int latestEventId;
   final UserInfo? currentUser;
   final String? error;
@@ -137,6 +139,7 @@ class AppSessionState {
     String? baseUrl,
     List<AgentSummary>? agents,
     List<ApprovalItem>? pendingApprovals,
+    int? unreadAttentionCount,
     int? latestEventId,
     UserInfo? currentUser,
     String? error,
@@ -150,6 +153,7 @@ class AppSessionState {
       baseUrl: baseUrl ?? this.baseUrl,
       agents: agents ?? this.agents,
       pendingApprovals: pendingApprovals ?? this.pendingApprovals,
+      unreadAttentionCount: unreadAttentionCount ?? this.unreadAttentionCount,
       latestEventId: latestEventId ?? this.latestEventId,
       currentUser: clearUser ? null : (currentUser ?? this.currentUser),
       error: clearError ? null : (error ?? this.error),
@@ -170,6 +174,7 @@ class SessionController extends StateNotifier<AppSessionState> {
       authenticated: false,
       agents: const [],
       pendingApprovals: const [],
+      unreadAttentionCount: 0,
       latestEventId: 0,
       clearUser: true,
       error: 'Session expired — please sign in again.',
@@ -199,6 +204,17 @@ class SessionController extends StateNotifier<AppSessionState> {
       }
     } else if (type == 'approval.created' || type == 'approval.resolved') {
       unawaited(syncBootstrap());
+    } else if (type == 'attention.created') {
+      final cnt = payload['unread_count'];
+      final next = cnt is num ? cnt.toInt() : state.unreadAttentionCount + 1;
+      state = state.copyWith(unreadAttentionCount: next < 0 ? 0 : next);
+    }
+  }
+
+  void setUnreadAttentionCount(int count) {
+    final safe = count < 0 ? 0 : count;
+    if (state.unreadAttentionCount != safe) {
+      state = state.copyWith(unreadAttentionCount: safe);
     }
   }
 
@@ -287,9 +303,15 @@ class SessionController extends StateNotifier<AppSessionState> {
       } catch (_) {
         // Fallback to bootstrap specialist list if /agents is unavailable.
       }
+      int unreadAttention = state.unreadAttentionCount;
+      try {
+        final att = await _api.listAttention(status: 'unread', limit: 1);
+        unreadAttention = att.unreadCount;
+      } catch (_) {}
       state = state.copyWith(
         agents: agents,
         pendingApprovals: snap.pendingApprovals,
+        unreadAttentionCount: unreadAttention,
         latestEventId: snap.latestEventId,
         currentUser: snap.user,
         clearError: true,
@@ -307,6 +329,7 @@ class SessionController extends StateNotifier<AppSessionState> {
       authenticated: false,
       agents: const [],
       pendingApprovals: const [],
+      unreadAttentionCount: 0,
       latestEventId: 0,
       clearError: true,
     );

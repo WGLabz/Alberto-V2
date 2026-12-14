@@ -19,10 +19,11 @@ class AppShell extends ConsumerWidget {
     final isChild = session.currentUser?.isChild == true;
     final c = context.albertoColors;
     final pendingCount = session.pendingApprovals.length;
+    final attentionUnread = session.unreadAttentionCount;
 
     final routes = isChild
-        ? const ['/village', '/memory', '/settings']
-        : const ['/village', '/memory', '/approvals', '/settings'];
+        ? const ['/village', '/attention', '/memory', '/settings']
+        : const ['/village', '/attention', '/memory', '/approvals', '/settings'];
     var selectedIdx = 0;
     for (var i = 0; i < routes.length; i++) {
       if (location.startsWith(routes[i])) {
@@ -53,6 +54,23 @@ class AppShell extends ConsumerWidget {
               icon: Icon(Icons.location_city_outlined),
               selectedIcon: Icon(Icons.location_city),
               label: 'Village',
+            ),
+            NavigationDestination(
+              icon: Badge(
+                isLabelVisible: attentionUnread > 0,
+                backgroundColor: c.accentPrimary,
+                textColor: Colors.white,
+                label: Text('$attentionUnread'),
+                child: const Icon(Icons.notifications_outlined),
+              ),
+              selectedIcon: Badge(
+                isLabelVisible: attentionUnread > 0,
+                backgroundColor: c.accentPrimary,
+                textColor: Colors.white,
+                label: Text('$attentionUnread'),
+                child: const Icon(Icons.notifications),
+              ),
+              label: 'Attention',
             ),
             const NavigationDestination(
               icon: Icon(Icons.auto_stories_outlined),

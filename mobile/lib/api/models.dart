@@ -492,3 +492,70 @@ class BootstrapSnapshot {
     );
   }
 }
+
+class AttentionItem {
+  const AttentionItem({
+    required this.id,
+    required this.sourceType,
+    required this.sourceId,
+    required this.sourceName,
+    required this.title,
+    required this.summary,
+    this.detailsMd = '',
+    this.detailsHtml = '',
+    this.severity = 'info',
+    this.status = 'unread',
+    this.pinned = false,
+    this.queriedBots = const [],
+    this.createdAt = '',
+    this.readAt,
+  });
+
+  final String id;
+  final String sourceType;
+  final String sourceId;
+  final String sourceName;
+  final String title;
+  final String summary;
+  final String detailsMd;
+  final String detailsHtml;
+  final String severity;
+  final String status;
+  final bool pinned;
+  final List<String> queriedBots;
+  final String createdAt;
+  final String? readAt;
+
+  bool get isUnread => status == 'unread';
+
+  factory AttentionItem.fromJson(Map<String, dynamic> json) {
+    final meta = json['metadata'] is Map ? json['metadata'] as Map : const {};
+    final rawBots = meta['queried_bots'] is List ? meta['queried_bots'] as List : const [];
+    return AttentionItem(
+      id: (json['id'] ?? '').toString(),
+      sourceType: (json['source_type'] ?? 'agent').toString(),
+      sourceId: (json['source_id'] ?? '').toString(),
+      sourceName: (json['source_name'] ?? json['source_id'] ?? '').toString(),
+      title: (json['title'] ?? '').toString(),
+      summary: (json['summary'] ?? '').toString(),
+      detailsMd: (json['details_md'] ?? '').toString(),
+      detailsHtml: (json['details_html'] ?? '').toString(),
+      severity: (json['severity'] ?? 'info').toString(),
+      status: (json['status'] ?? 'unread').toString(),
+      pinned: json['pinned'] == true || json['pinned'] == 1,
+      queriedBots: rawBots.map((e) => e.toString()).toList(),
+      createdAt: (json['created_at'] ?? '').toString(),
+      readAt: json['read_at']?.toString(),
+    );
+  }
+}
+
+class AttentionListResponse {
+  const AttentionListResponse({
+    required this.items,
+    required this.unreadCount,
+  });
+
+  final List<AttentionItem> items;
+  final int unreadCount;
+}

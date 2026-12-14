@@ -1,0 +1,498 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:webview_flutter/webview_flutter.dart';
+
+import '../../api/models.dart';
+import '../../shared/providers/session_provider.dart';
+import '../../shared/theme.dart';
+import '../chat/chat_controller.dart';
+
+final attentionUnreadCountProvider = StateProvider<int>((ref) => 0);
+
+/// Full-page Attention Hub screen displaying Scout briefings & system alerts.
+class AttentionScreen extends ConsumerStatefulWidget {
+  const AttentionScreen({super.key});
+
+  @override
+  ConsumerState<AttentionScreen> createState() => _AttentionScreenState();
+}
+
+class _AttentionScreenState extends ConsumerState<AttentionScreen> {
+  String _tab = 'unread'; // unread | all | archived
+  bool _loading = true;
+  String? _error;
+  List<AttentionItem> _items = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_load());
+  }
+
+  Future<void> _load() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final res = await ref.read(apiClientProvider).listAttention(status: _tab, limit: 80);
+      if (!mounted) return;
+      ref.read(attentionUnreadCountProvider.notifier).state = res.unreadCount;
+      ref.read(sessionProvider.notifier).setUnreadAttentionCount(res.unreadCount);
+      setState(() {
+        _items = res.items;
+        _loading = false;
+      });
+    } catch (err) {
+      if (!mounted) return;
+      setState(() {
+        _error = err.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _markAllRead() async {
+    try {
+      await ref.read(apiClientProvider).markAllAttentionRead();
+      ref.read(attentionUnreadCountProvider.notifier).state = 0;
+      ref.read(sessionProvider.notifier).setUnreadAttentionCount(0);
+      await _load();
+    } catch (err) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$err')));
+    }
+  }
+
+  Future<void> _openDetail(AttentionItem item) async {
+    if (item.isUnread) {
+      try {
+        await ref.read(apiClientProvider).markAttentionRead(item.id);
+        final cur = ref.read(attentionUnreadCountProvider);
+        final next = (cur - 1).clamp(0, 9999);
+        ref.read(attentionUnreadCountProvider.notifier).state = next;
+        ref.read(sessionProvider.notifier).setUnreadAttentionCount(next);
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => AttentionDetailScreen(item: item),
+      ),
+    );
+    if (mounted) {
+      unawaited(_load());
+    }
+  }
+
+  Color _severityColor(AlbertoColors c, String severity) {
+    return switch (severity) {
+      'urgent' => c.statusDanger,
+      'warning' => c.statusApproval,
+      _ => c.accentPrimary,
+    };
+  }
+
+  String _shortTime(String iso) {
+    if (iso.length < 16) return iso;
+    return '${iso.substring(5, 10)} ${iso.substring(11, 16)}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.albertoColors;
+    final unread = ref.watch(attentionUnreadCountProvider);
+
+    return Scaffold(
+      backgroundColor: c.bgCanvas,
+      body: Column(
+        children: [
+          Container(
+            height: 48,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: BoxDecoration(
+              color: c.bgSurface,
+              border: Border(bottom: BorderSide(color: c.borderSubtle)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.notifications_active_outlined, size: 18, color: c.accentPrimary),
+                const SizedBox(width: 8),
+                Text(
+                  'Attention Hub',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: c.textPrimary,
+                  ),
+                ),
+                const Spacer(),
+                if (unread > 0)
+                  TextButton.icon(
+                    onPressed: _markAllRead,
+                    icon: const Icon(Icons.done_all_rounded, size: 15),
+                    label: const Text('Read all', style: TextStyle(fontSize: 12)),
+                  ),
+                IconButton(
+                  tooltip: 'Refresh',
+                  icon: Icon(Icons.refresh_rounded, size: 18, color: c.textSecondary),
+                  onPressed: _load,
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+            child: SegmentedButton<String>(
+              segments: [
+                ButtonSegment(
+                  value: 'unread',
+                  label: Text(unread > 0 ? 'Unread ($unread)' : 'Unread'),
+                ),
+                const ButtonSegment(value: 'all', label: Text('All')),
+                const ButtonSegment(value: 'archived', label: Text('Archived')),
+              ],
+              selected: {_tab},
+              onSelectionChanged: (sel) {
+                setState(() => _tab = sel.first);
+                unawaited(_load());
+              },
+            ),
+          ),
+          Expanded(
+            child: _loading && _items.isEmpty
+                ? const Center(child: CircularProgressIndicator())
+                : _error != null && _items.isEmpty
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(24),
+                          child: Text(_error!, style: TextStyle(color: c.statusDanger)),
+                        ),
+                      )
+                    : _items.isEmpty
+                        ? Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.notifications_none_rounded,
+                                  size: 36,
+                                  color: c.textSecondary,
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  _tab == 'unread' ? 'All caught up' : 'No briefings yet',
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w600,
+                                    color: c.textPrimary,
+                                  ),
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  'Scout briefings & alerts will appear here.',
+                                  style: TextStyle(fontSize: 12, color: c.textSecondary),
+                                ),
+                              ],
+                            ),
+                          )
+                        : RefreshIndicator(
+                            onRefresh: _load,
+                            child: ListView.separated(
+                              padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
+                              itemCount: _items.length,
+                              separatorBuilder: (_, __) => const SizedBox(height: 8),
+                              itemBuilder: (_, idx) {
+                                final item = _items[idx];
+                                final sevColor = _severityColor(c, item.severity);
+                                return InkWell(
+                                  borderRadius: BorderRadius.circular(10),
+                                  onTap: () => _openDetail(item),
+                                  child: Container(
+                                    padding: const EdgeInsets.all(12),
+                                    decoration: BoxDecoration(
+                                      color: c.bgSurface,
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(
+                                        color: item.isUnread
+                                            ? sevColor.withValues(alpha: 0.55)
+                                            : c.borderSubtle,
+                                      ),
+                                    ),
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(
+                                                horizontal: 6,
+                                                vertical: 2,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: sevColor.withValues(alpha: 0.14),
+                                                borderRadius: BorderRadius.circular(4),
+                                              ),
+                                              child: Text(
+                                                item.severity.toUpperCase(),
+                                                style: TextStyle(
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: sevColor,
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 6),
+                                            Expanded(
+                                              child: Text(
+                                                item.sourceName,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  color: c.textSecondary,
+                                                ),
+                                              ),
+                                            ),
+                                            if (item.pinned)
+                                              Padding(
+                                                padding: const EdgeInsets.only(right: 6),
+                                                child: Icon(
+                                                  Icons.push_pin_rounded,
+                                                  size: 13,
+                                                  color: c.accentPrimary,
+                                                ),
+                                              ),
+                                            Text(
+                                              _shortTime(item.createdAt),
+                                              style: TextStyle(
+                                                fontSize: 10,
+                                                color: c.textSecondary,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 6),
+                                        Text(
+                                          item.title,
+                                          style: TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w600,
+                                            color: c.textPrimary,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Text(
+                                          item.summary,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: c.textSecondary,
+                                            height: 1.35,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Full-page Briefing Detail screen rendering sanitized `details_html` from briefing-minion.
+class AttentionDetailScreen extends ConsumerStatefulWidget {
+  const AttentionDetailScreen({super.key, required this.item});
+
+  final AttentionItem item;
+
+  @override
+  ConsumerState<AttentionDetailScreen> createState() => _AttentionDetailScreenState();
+}
+
+class _AttentionDetailScreenState extends ConsumerState<AttentionDetailScreen> {
+  late bool _pinned = widget.item.pinned;
+  WebViewController? _webCtrl;
+  bool _webReady = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_webCtrl == null && widget.item.detailsHtml.trim().isNotEmpty) {
+      _initWebView();
+    }
+  }
+
+  void _initWebView() {
+    try {
+      final isDark = Theme.of(context).brightness == Brightness.dark;
+      final bg = isDark ? '#0B0F17' : '#FFFFFF';
+      final fg = isDark ? '#E8ECF4' : '#111827';
+      final muted = isDark ? '#9AA4B2' : '#4B5563';
+      final surface = isDark ? '#141B29' : '#F3F4F6';
+      final border = isDark ? 'rgba(255,255,255,0.12)' : 'rgba(17,24,39,0.12)';
+      final accent = isDark ? '#60A5FA' : '#2563EB';
+      final doc = '''
+<!doctype html>
+<html>
+<head>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+  body { margin: 0; padding: 14px 16px; background: $bg; color: $fg; font-family: -apple-system, BlinkMacSystemFont, sans-serif; font-size: 14px; line-height: 1.55; }
+  h2, h3, h4 { margin: 14px 0 6px; font-weight: 600; color: $fg; }
+  h3 { font-size: 15px; }
+  p { margin: 0 0 10px; }
+  ul, ol { margin: 4px 0 10px; padding-left: 20px; }
+  li { margin-bottom: 5px; }
+  table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 12px; }
+  th, td { padding: 6px 8px; border: 1px solid $border; text-align: left; }
+  th { background: $surface; font-weight: 600; }
+  code { background: $surface; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+  .briefing-callout { padding: 10px 12px; border-left: 3px solid $accent; background: $surface; border-radius: 6px; margin: 10px 0; }
+  .badge { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 600; background: $surface; color: $muted; }
+  .badge-urgent { background: rgba(239,68,68,0.18); color: #EF4444; }
+  .badge-warning { background: rgba(245,158,11,0.18); color: #F59E0B; }
+  .badge-info { background: rgba(59,130,246,0.18); color: $accent; }
+  a { color: $accent; }
+</style>
+</head>
+<body>${widget.item.detailsHtml}</body>
+</html>
+''';
+      final ctrl = WebViewController()
+        ..setJavaScriptMode(JavaScriptMode.disabled)
+        ..setBackgroundColor(Colors.transparent)
+        ..loadHtmlString(doc);
+      _webCtrl = ctrl;
+      _webReady = true;
+    } catch (_) {
+      _webReady = false;
+    }
+  }
+
+  Future<void> _togglePin() async {
+    try {
+      final updated = await ref
+          .read(apiClientProvider)
+          .pinAttention(widget.item.id, pinned: !_pinned);
+      if (mounted) setState(() => _pinned = updated.pinned);
+    } catch (_) {}
+  }
+
+  Future<void> _archive() async {
+    try {
+      await ref.read(apiClientProvider).archiveAttention(widget.item.id);
+      if (mounted) Navigator.of(context).pop();
+    } catch (_) {}
+  }
+
+  Future<void> _delete() async {
+    try {
+      await ref.read(apiClientProvider).deleteAttention(widget.item.id);
+      if (mounted) Navigator.of(context).pop();
+    } catch (_) {}
+  }
+
+  void _followUp() {
+    final seed =
+        'Regarding my "${widget.item.title}" briefing from ${widget.item.sourceName}: ${widget.item.summary}';
+    ref.read(chatControllerProvider.notifier).selectAgent('master');
+    Navigator.of(context).pop();
+    context.push('/chat');
+    unawaited(ref.read(chatControllerProvider.notifier).sendMessage(seed));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = context.albertoColors;
+    final item = widget.item;
+
+    return Scaffold(
+      backgroundColor: c.bgCanvas,
+      appBar: AppBar(
+        backgroundColor: c.bgSurface,
+        elevation: 0,
+        title: Text(
+          item.sourceName,
+          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.textPrimary),
+        ),
+        actions: [
+          IconButton(
+            tooltip: _pinned ? 'Unpin' : 'Pin',
+            icon: Icon(
+              _pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+              size: 19,
+              color: _pinned ? c.accentPrimary : c.textSecondary,
+            ),
+            onPressed: _togglePin,
+          ),
+          IconButton(
+            tooltip: 'Archive',
+            icon: Icon(Icons.archive_outlined, size: 19, color: c.textSecondary),
+            onPressed: _archive,
+          ),
+          IconButton(
+            tooltip: 'Delete',
+            icon: Icon(Icons.delete_outline_rounded, size: 19, color: c.textSecondary),
+            onPressed: _delete,
+          ),
+        ],
+      ),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+            decoration: BoxDecoration(
+              color: c.bgSurface,
+              border: Border(bottom: BorderSide(color: c.borderSubtle)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  item.title,
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    color: c.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  item.summary,
+                  style: TextStyle(fontSize: 13, color: c.textSecondary, height: 1.4),
+                ),
+                const SizedBox(height: 10),
+                FilledButton.icon(
+                  onPressed: _followUp,
+                  icon: const Icon(Icons.chat_bubble_outline_rounded, size: 15),
+                  label: const Text('Follow up with Butler'),
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: _webReady && _webCtrl != null
+                ? WebViewWidget(controller: _webCtrl!)
+                : SingleChildScrollView(
+                    padding: const EdgeInsets.all(16),
+                    child: MarkdownBody(
+                      data: item.detailsMd.isNotEmpty ? item.detailsMd : item.summary,
+                    ),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}

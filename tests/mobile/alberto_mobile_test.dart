@@ -501,5 +501,58 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(hydrated.state.thinkingMode, ThinkingMode.deep);
     });
+
+    test('AttentionItem parses details_html, severity, pinned, and queried_bots', () async {
+      final storage = InMemoryAuthStorage();
+      await storage.saveSession(
+        baseUrl: 'http://127.0.0.1:8000',
+        accessToken: 'acc_1',
+        refreshToken: 'ref_1',
+        sessionId: 'cli_1',
+      );
+      final dio = Dio(BaseOptions(baseUrl: 'http://127.0.0.1:8000'));
+      dio.httpClientAdapter = _RecordingAdapter((opts) {
+        return ResponseBody.fromString(
+          jsonEncode({
+            'unread_count': 1,
+            'items': [
+              {
+                'id': 'att_01',
+                'source_type': 'scout',
+                'source_id': 'scout_morning',
+                'source_name': 'Morning Briefing',
+                'title': 'Critical Emails & Weather',
+                'summary': 'LIC premium due Dec 28; sunny 28C.',
+                'details_md': '### Weather\nSunny 28C',
+                'details_html': '<section><h3>Weather</h3><p>Sunny 28C</p></section>',
+                'severity': 'urgent',
+                'status': 'unread',
+                'pinned': true,
+                'metadata': {
+                  'queried_bots': ['gmail-bot', 'weather-bot'],
+                },
+                'created_at': '2026-12-14T07:30:00.000Z',
+              },
+            ],
+          }),
+          200,
+          headers: {
+            Headers.contentTypeHeader: [Headers.jsonContentType],
+          },
+        );
+      });
+
+      final api = AlbertoApiClient(storage: storage, dio: dio);
+      final res = await api.listAttention(status: 'unread');
+      expect(res.unreadCount, 1);
+      expect(res.items.length, 1);
+      final item = res.items.first;
+      expect(item.id, 'att_01');
+      expect(item.isUnread, isTrue);
+      expect(item.pinned, isTrue);
+      expect(item.severity, 'urgent');
+      expect(item.detailsHtml, contains('<h3>Weather</h3>'));
+      expect(item.queriedBots, ['gmail-bot', 'weather-bot']);
+    });
   });
 }

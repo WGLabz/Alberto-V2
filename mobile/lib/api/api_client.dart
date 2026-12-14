@@ -668,4 +668,51 @@ class AlbertoApiClient {
       },
     );
   }
+
+  // --- Attention Hub (/api/v1/attention) ---
+
+  Future<AttentionListResponse> listAttention({
+    String status = 'unread',
+    int limit = 50,
+  }) async {
+    final resp = await _dio.get<Map<String, dynamic>>(
+      '/api/v1/attention',
+      queryParameters: {'status': status, 'limit': limit},
+    );
+    final data = resp.data ?? const {};
+    final raw = data['items'] as List<dynamic>? ?? const [];
+    return AttentionListResponse(
+      items: raw
+          .whereType<Map<String, dynamic>>()
+          .map(AttentionItem.fromJson)
+          .toList(),
+      unreadCount: (data['unread_count'] as num?)?.toInt() ?? 0,
+    );
+  }
+
+  Future<AttentionItem> markAttentionRead(String itemId) async {
+    final resp = await _dio.post<Map<String, dynamic>>('/api/v1/attention/$itemId/read');
+    return AttentionItem.fromJson(resp.data ?? const {});
+  }
+
+  Future<void> markAllAttentionRead() async {
+    await _dio.post<Map<String, dynamic>>('/api/v1/attention/read-all');
+  }
+
+  Future<AttentionItem> archiveAttention(String itemId) async {
+    final resp = await _dio.post<Map<String, dynamic>>('/api/v1/attention/$itemId/archive');
+    return AttentionItem.fromJson(resp.data ?? const {});
+  }
+
+  Future<AttentionItem> pinAttention(String itemId, {required bool pinned}) async {
+    final resp = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/attention/$itemId/pin',
+      data: {'pinned': pinned},
+    );
+    return AttentionItem.fromJson(resp.data ?? const {});
+  }
+
+  Future<void> deleteAttention(String itemId) async {
+    await _dio.delete<void>('/api/v1/attention/$itemId');
+  }
 }

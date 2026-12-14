@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'features/approvals/approvals_screen.dart';
+import 'features/attention/attention_screen.dart';
 import 'features/auth/login_screen.dart';
 import 'features/auth/qr_pair_screen.dart';
 import 'features/chat/chat_screen.dart';
@@ -43,6 +44,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         ),
         routes: [
           GoRoute(path: '/village', builder: (_, __) => const VillageScreen()),
+          GoRoute(path: '/attention', builder: (_, __) => const AttentionScreen()),
           GoRoute(path: '/memory', builder: (_, __) => const MemoryScreen()),
           GoRoute(path: '/approvals', builder: (_, __) => const ApprovalsScreen()),
           GoRoute(path: '/settings', builder: (_, __) => const SettingsScreen()),
