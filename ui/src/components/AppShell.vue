@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 import {
   Activity,
   AlertCircle,
+  Bell,
   Brain,
   CheckCircle2,
   CheckSquare,
@@ -46,6 +47,7 @@ const cmdOpen = ref(false);
 
 const allNavItems = [
   { name: 'village', path: '/', label: 'HQ & Village', icon: Map, hideForChild: false },
+  { name: 'attention', path: '/attention', label: 'Attention Hub', icon: Bell, hideForChild: false },
   { name: 'approvals', path: '/approvals', label: 'Approvals', icon: CheckSquare, hideForChild: true },
   { name: 'schedules', path: '/schedules', label: 'Schedules', icon: Clock, hideForChild: false },
   { name: 'agents', path: '/agents', label: 'Agents', icon: Sparkles, hideForChild: true },
@@ -175,6 +177,13 @@ async function handleLogout() {
           :class="{ compact: !ui.sidebarExpanded }"
         >
           {{ pendingApprovalCount }}
+        </span>
+        <span
+          v-if="item.name === 'attention' && ui.unreadAttentionCount > 0"
+          class="nav-badge"
+          :class="{ compact: !ui.sidebarExpanded }"
+        >
+          {{ ui.unreadAttentionCount }}
         </span>
       </RouterLink>
 

@@ -40,6 +40,12 @@ const router = createRouter({
       meta: { title: 'Approvals' },
     },
     {
+      path: '/attention',
+      name: 'attention',
+      component: () => import('@/views/AttentionView.vue'),
+      meta: { title: 'Attention Hub' },
+    },
+    {
       path: '/schedules',
       name: 'schedules',
       component: () => import('@/views/SchedulesView.vue'),

@@ -43,6 +43,9 @@ interface ScoutRow {
   name: string;
   schedule_job_id: string;
   target_integration_bot_id: string;
+  target_bot_ids?: string[];
+  routing_mode?: 'auto' | 'pinned';
+  thinking_mode?: 'fast' | 'butler' | 'deep';
   fetch_prompt: string;
   analysis_prompt: string;
   soul_md: string;
@@ -58,6 +61,17 @@ interface ScoutRow {
   quiet_hours?: QuietHours | null;
   llm_endpoint_id?: string | null;
   model_name?: string | null;
+}
+
+interface ScoutPromptAnalysis {
+  status: 'good' | 'needs_changes';
+  matched_bots: string[];
+  missing_capabilities: string[];
+  warnings: string[];
+  suggested_fetch_prompt: string;
+  suggested_analysis_prompt: string;
+  recommended_thinking_mode: 'fast' | 'butler' | 'deep';
+  used_fallback?: boolean;
 }
 
 interface ScoutRunRow {
@@ -78,11 +92,19 @@ interface ScoutTestResult {
   status: string;
   dry_run: boolean;
   duration_ms: number;
+  queried_bots?: string[];
+  thinking_mode?: string;
   fetched_preview: string;
   diff_changed: boolean;
   quiet_hours_active?: boolean;
+  suppress_push?: boolean;
   notify_butler: boolean;
+  publish_attention?: boolean;
+  title?: string;
+  severity?: string;
   butler_summary: string;
+  details_md?: string;
+  details_html?: string;
   memory_candidate?: string | null;
   summary: string;
   error?: string;
@@ -126,13 +148,36 @@ const llmEndpoints = ref<EndpointOption[]>([]);
 const scoutModalOpen = ref(false);
 const editingScoutId = ref<string | null>(null);
 const savingScout = ref(false);
+const scoutStep = ref<1 | 2 | 3>(1);
+
+const scoutWizardSteps = [
+  { step: 1 as const, label: '1. Basics & Schedule' },
+  { step: 2 as const, label: '2. Prompts & Minion Audit' },
+  { step: 3 as const, label: '3. Runtime & Quiet Hours' },
+];
+
+function goToScoutStep(target: 1 | 2 | 3) {
+  if (target > 1) {
+    if (!sName.value.trim() || !sCron.value.trim()) {
+      ui.showToast('Enter a unique Scout name and cron schedule first', 'danger');
+      return;
+    }
+    if (sRoutingMode.value === 'pinned' && sPinnedBotIds.value.length === 0) {
+      ui.showToast('Select at least one bot or switch routing to Auto (from prompt)', 'danger');
+      return;
+    }
+  }
+  scoutStep.value = target;
+}
 
 const sName = ref('');
 const sCron = ref('0 2 * * *');
-const sTargetBot = ref('');
+const sRoutingMode = ref<'auto' | 'pinned'>('auto');
+const sPinnedBotIds = ref<string[]>([]);
+const sThinkingMode = ref<'fast' | 'butler' | 'deep'>('fast');
 const sFetchPrompt = ref('Provide a concise current status and inventory summary.');
 const sAnalysisPrompt = ref(
-  'Analyze the fetched data. Alert Butler only if action is needed. Extract durable personal facts (devices, rooms, preferences, projects) for Memory.',
+  'Analyze the fetched data. Publish an Attention Hub briefing if actionable. Extract durable personal facts (devices, rooms, preferences, projects) for Memory.',
 );
 const sSoulMd = ref('');
 const sDiffOnly = ref(true);
@@ -142,6 +187,133 @@ const sQuietStart = ref('22:00');
 const sQuietEnd = ref('07:00');
 const sEndpointId = ref('');
 const sModelName = ref('');
+
+const analyzingPrompt = ref(false);
+const promptAnalysis = ref<ScoutPromptAnalysis | null>(null);
+
+const scoutPresets = [
+  {
+    label: 'Morning Briefing',
+    name: 'Morning Briefing',
+    cron: '30 7 * * *',
+    thinking: 'fast' as const,
+    diffOnly: false,
+    fetch:
+      'Gather today’s calendar schedule, local weather forecast, and any urgent unread emails.',
+    analysis:
+      'Create a concise Morning Briefing with sections for Schedule, Weather, and Urgent Emails. Always publish with severity info (or urgent if there is a critical deadline today).',
+  },
+  {
+    label: 'Critical Emails',
+    name: 'Critical Emails',
+    cron: '0 */2 * * *',
+    thinking: 'fast' as const,
+    diffOnly: true,
+    fetch: 'List important unread emails from the last 12 hours (bills, banking, travel, security, deadlines).',
+    analysis:
+      'Ignore promos and newsletters. Publish an Attention Hub briefing ONLY if there is a bill, payment due, subscription change, security alert, or direct urgent message. Set severity urgent for same-day deadlines.',
+  },
+  {
+    label: 'Morning Calendar',
+    name: 'Morning Calendar',
+    cron: '0 8 * * *',
+    thinking: 'fast' as const,
+    diffOnly: false,
+    fetch: 'List all calendar events scheduled for today with times and locations.',
+    analysis:
+      'Publish a crisp agenda briefing for today if there is at least 1 event. Highlight any back-to-back conflicts as warning.',
+  },
+  {
+    label: 'Morning Weather',
+    name: 'Morning Weather',
+    cron: '15 7 * * *',
+    thinking: 'fast' as const,
+    diffOnly: false,
+    fetch: 'Get today’s weather forecast including high/low temperature, rain probability, and advisories.',
+    analysis:
+      'Publish a short weather briefing with clothing/umbrella advice. Mark warning if heavy rain or extreme heat is expected.',
+  },
+  {
+    label: 'Smart Home Watch',
+    name: 'Smart Home Watch',
+    cron: '0 2 * * *',
+    thinking: 'fast' as const,
+    diffOnly: true,
+    fetch: 'Summarize current smart home sensor, door, and climate states.',
+    analysis:
+      'Alert only on anomalies (unlocked doors, offline sensors, abnormal temperature). Extract stable room/device inventory to Memory.',
+  },
+];
+
+function applyScoutPreset(p: (typeof scoutPresets)[number]) {
+  sName.value = p.name;
+  sCron.value = p.cron;
+  sRoutingMode.value = 'auto';
+  sPinnedBotIds.value = [];
+  sThinkingMode.value = p.thinking;
+  sDiffOnly.value = p.diffOnly;
+  sFetchPrompt.value = p.fetch;
+  sAnalysisPrompt.value = p.analysis;
+  promptAnalysis.value = null;
+}
+
+function togglePinnedBot(botId: string) {
+  if (sPinnedBotIds.value.includes(botId)) {
+    sPinnedBotIds.value = sPinnedBotIds.value.filter((id) => id !== botId);
+  } else {
+    sPinnedBotIds.value = [...sPinnedBotIds.value, botId];
+  }
+}
+
+function thinkingModeLabel(mode?: string): string {
+  if (mode === 'deep') return 'Deep (Bot + Analysis)';
+  if (mode === 'butler') return 'Analysis only';
+  return 'Fast (All off)';
+}
+
+function scoutRoutingLabel(sc: ScoutRow): string {
+  const ids = sc.target_bot_ids && sc.target_bot_ids.length > 0
+    ? sc.target_bot_ids
+    : (sc.target_integration_bot_id ? [sc.target_integration_bot_id] : []);
+  if (ids.length === 0) return 'Auto (from prompt)';
+  return ids.join(', ');
+}
+
+async function analyzeDraftPrompt() {
+  analyzingPrompt.value = true;
+  promptAnalysis.value = null;
+  try {
+    promptAnalysis.value = await request<ScoutPromptAnalysis>('/api/v1/scouts/analyze-prompt', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: sName.value.trim(),
+        fetch_prompt: sFetchPrompt.value.trim(),
+        analysis_prompt: sAnalysisPrompt.value.trim(),
+        cron_expr: sCron.value.trim(),
+        thinking_mode: sThinkingMode.value,
+        target_bot_ids: sRoutingMode.value === 'pinned' ? sPinnedBotIds.value : [],
+      }),
+    });
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    analyzingPrompt.value = false;
+  }
+}
+
+function applyPromptSuggestions() {
+  if (!promptAnalysis.value) return;
+  if (promptAnalysis.value.suggested_fetch_prompt) {
+    sFetchPrompt.value = promptAnalysis.value.suggested_fetch_prompt;
+  }
+  if (promptAnalysis.value.suggested_analysis_prompt) {
+    sAnalysisPrompt.value = promptAnalysis.value.suggested_analysis_prompt;
+  }
+  if (promptAnalysis.value.recommended_thinking_mode) {
+    sThinkingMode.value = promptAnalysis.value.recommended_thinking_mode;
+  }
+  ui.showToast('Applied Briefing Minion suggestions', 'success');
+}
 
 const deleteScoutTarget = ref<ScoutRow | null>(null);
 
@@ -177,7 +349,11 @@ async function loadOptions() {
       request<{ items: EndpointOption[] }>('/api/v1/llm-endpoints'),
     ]);
     integrationBots.value = (agentsRes.items ?? []).filter(
-      (a) => a.role !== 'master' && a.category !== 'minion' && a.category !== 'scout',
+      (a) =>
+        a.role !== 'master' &&
+        a.category !== 'minion' &&
+        a.category !== 'scout' &&
+        a.category !== 'soul_planner',
     );
     llmEndpoints.value = (epsRes.items ?? []).filter((e) => e.enabled);
   } catch {
@@ -211,12 +387,15 @@ async function loadSchedules() {
 
 function openCreateScout() {
   editingScoutId.value = null;
+  scoutStep.value = 1;
   sName.value = '';
-  sCron.value = '0 2 * * *';
-  sTargetBot.value = integrationBots.value[0]?.id ?? '';
+  sCron.value = '0 8 * * *';
+  sRoutingMode.value = 'auto';
+  sPinnedBotIds.value = [];
+  sThinkingMode.value = 'fast';
   sFetchPrompt.value = 'Provide a concise current status and inventory summary.';
   sAnalysisPrompt.value =
-    'Analyze the fetched data. Alert Butler only if action is needed. Extract durable personal facts (devices, rooms, preferences, projects) for Memory.';
+    'Analyze the fetched data. Publish an Attention Hub briefing if actionable. Extract durable personal facts (devices, rooms, preferences, projects) for Memory.';
   sSoulMd.value = '';
   sDiffOnly.value = true;
   sEnabled.value = true;
@@ -225,14 +404,24 @@ function openCreateScout() {
   sQuietEnd.value = '07:00';
   sEndpointId.value = '';
   sModelName.value = '';
+  promptAnalysis.value = null;
   scoutModalOpen.value = true;
 }
 
 function openEditScout(scout: ScoutRow) {
   editingScoutId.value = scout.id;
+  scoutStep.value = 1;
   sName.value = scout.name;
-  sCron.value = scout.cron_expr || '0 2 * * *';
-  sTargetBot.value = scout.target_integration_bot_id;
+  sCron.value = scout.cron_expr || '0 8 * * *';
+  const pinned =
+    scout.target_bot_ids && scout.target_bot_ids.length > 0
+      ? [...scout.target_bot_ids]
+      : scout.target_integration_bot_id
+        ? [scout.target_integration_bot_id]
+        : [];
+  sRoutingMode.value = pinned.length > 0 ? 'pinned' : 'auto';
+  sPinnedBotIds.value = pinned;
+  sThinkingMode.value = scout.thinking_mode || 'fast';
   sFetchPrompt.value = scout.fetch_prompt || '';
   sAnalysisPrompt.value = scout.analysis_prompt || '';
   sSoulMd.value = scout.soul_md || '';
@@ -243,21 +432,29 @@ function openEditScout(scout: ScoutRow) {
   sQuietEnd.value = scout.quiet_hours?.end || '07:00';
   sEndpointId.value = scout.llm_endpoint_id || '';
   sModelName.value = scout.model_name || '';
+  promptAnalysis.value = null;
   scoutModalOpen.value = true;
 }
 
 async function saveScout() {
-  if (!sName.value.trim() || !sTargetBot.value.trim() || !sCron.value.trim()) {
-    ui.showToast('Unique name, cron expression, and target integration bot are required', 'danger');
+  if (!sName.value.trim() || !sCron.value.trim()) {
+    ui.showToast('Unique name and cron expression are required', 'danger');
+    return;
+  }
+  if (sRoutingMode.value === 'pinned' && sPinnedBotIds.value.length === 0) {
+    ui.showToast('Select at least one bot or switch routing to Auto (from prompt)', 'danger');
     return;
   }
   savingScout.value = true;
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const pinnedIds = sRoutingMode.value === 'pinned' ? [...sPinnedBotIds.value] : [];
   const payload = {
     name: sName.value.trim(),
     cron_expr: sCron.value.trim(),
     timezone: tz,
-    target_integration_bot_id: sTargetBot.value.trim(),
+    target_integration_bot_id: pinnedIds[0] ?? '',
+    target_bot_ids: pinnedIds,
+    thinking_mode: sThinkingMode.value,
     fetch_prompt: sFetchPrompt.value.trim(),
     analysis_prompt: sAnalysisPrompt.value.trim(),
     llm_endpoint_id: sEndpointId.value || null,
@@ -507,7 +704,8 @@ onMounted(() => void loadAll());
             <div class="sched-meta">
               <code class="mono">{{ sc.cron_expr }}</code>
               <span>·</span>
-              <span>Target: <code>{{ sc.target_integration_bot_id }}</code></span>
+              <span>Bots: <code>{{ scoutRoutingLabel(sc) }}</code></span>
+              <span>· {{ thinkingModeLabel(sc.thinking_mode) }}</span>
               <span v-if="sc.diff_only">· diff-only</span>
             </div>
 
@@ -586,119 +784,239 @@ onMounted(() => void loadAll());
       </div>
     </template>
 
-    <!-- CREATE / EDIT SCOUT MODAL -->
+    <!-- CREATE / EDIT SCOUT MODAL (3-Step Wizard) -->
     <BaseModal
       :open="scoutModalOpen"
       :title="editingScoutId ? 'Edit Scout' : 'Create Scout'"
+      size="lg"
       @close="scoutModalOpen = false"
     >
+      <div class="wizard-stepper" role="tablist">
+        <button
+          v-for="st in scoutWizardSteps"
+          :key="st.step"
+          type="button"
+          class="wizard-step"
+          :class="{ active: scoutStep === st.step, done: scoutStep > st.step }"
+          @click="goToScoutStep(st.step)"
+        >
+          {{ st.label }}
+        </button>
+      </div>
+
       <form class="stack scout-form" @submit.prevent="saveScout">
-        <BaseInput
-          v-model="sName"
-          label="Unique Scout Name"
-          placeholder="e.g., Home Sentry, Repo Watcher"
-          required
-        />
-
-        <div class="field">
-          <label class="field-label">Target Integration Bot</label>
-          <select v-model="sTargetBot" class="field-input">
-            <option value="" disabled>Select an integration bot…</option>
-            <option v-for="b in integrationBots" :key="b.id" :value="b.id">
-              {{ b.name }} ({{ b.id }})
-            </option>
-          </select>
-        </div>
-
-        <div class="field">
-          <div class="row-between">
-            <label class="field-label">Cron Schedule</label>
-            <div class="row preset-row">
+        <!-- STEP 1: BASICS, ROUTING & SCHEDULE -->
+        <template v-if="scoutStep === 1">
+          <div v-if="!editingScoutId" class="field">
+            <label class="field-label">Quick Presets</label>
+            <div class="row preset-row" style="flex-wrap: wrap">
               <button
-                v-for="p in cronPresets"
-                :key="p.expr"
+                v-for="pr in scoutPresets"
+                :key="pr.label"
                 type="button"
                 class="preset-chip"
-                @click="sCron = p.expr"
+                @click="applyScoutPreset(pr)"
               >
-                {{ p.label }}
+                {{ pr.label }}
               </button>
             </div>
           </div>
-          <input v-model="sCron" class="field-input mono" placeholder="0 2 * * *" required />
-        </div>
 
-        <div class="field">
-          <label class="field-label">Fetch Prompt (sent to Integration Bot)</label>
-          <textarea v-model="sFetchPrompt" rows="2" class="field-input" />
-        </div>
+          <BaseInput
+            v-model="sName"
+            label="Unique Scout Name"
+            placeholder="e.g., Morning Briefing, Critical Emails"
+            required
+          />
 
-        <div class="field">
-          <label class="field-label">Analysis Prompt (prompt.md)</label>
-          <textarea v-model="sAnalysisPrompt" rows="3" class="field-input" />
-        </div>
-
-        <div class="field">
-          <div class="row-between">
-            <label class="field-label">Personality (soul.md)</label>
-            <BaseButton
-              v-if="editingScoutId"
-              type="button"
-              size="sm"
-              @click="$router.push(`/souls?id=${encodeURIComponent(editingScoutId)}`)"
-            >
-              <Sparkles :size="13" />
-              Edit Soul in Souls →
-            </BaseButton>
-          </div>
-          <p class="empty-sub" style="text-align: left">
-            Personalities are managed in the dedicated <strong>Souls</strong> page with your Town Planner.
-          </p>
-        </div>
-
-        <div class="two-col">
           <div class="field">
-            <label class="field-label">LLM Endpoint (optional)</label>
-            <select v-model="sEndpointId" class="field-input">
-              <option value="">Default Specialist Endpoint</option>
-              <option v-for="ep in llmEndpoints" :key="ep.id" :value="ep.id">
-                {{ ep.display_name }}
-              </option>
+            <div class="row-between">
+              <label class="field-label">Bot Routing</label>
+              <div class="row preset-row">
+                <button
+                  type="button"
+                  class="preset-chip"
+                  :class="{ active: sRoutingMode === 'auto' }"
+                  @click="sRoutingMode = 'auto'"
+                >
+                  Auto (from prompt)
+                </button>
+                <button
+                  type="button"
+                  class="preset-chip"
+                  :class="{ active: sRoutingMode === 'pinned' }"
+                  @click="sRoutingMode = 'pinned'"
+                >
+                  Pinned Bots
+                </button>
+              </div>
+            </div>
+            <p v-if="sRoutingMode === 'auto'" class="empty-sub" style="text-align: left">
+              Scout automatically chooses 1–3 matching specialist bots from your prompt on each run.
+            </p>
+            <div v-else class="bot-chip-grid">
+              <label v-for="b in integrationBots" :key="b.id" class="check-label bot-chip">
+                <input
+                  type="checkbox"
+                  :checked="sPinnedBotIds.includes(b.id)"
+                  @change="togglePinnedBot(b.id)"
+                />
+                <span>{{ b.name }}</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="field">
+            <div class="row-between">
+              <label class="field-label">Cron Schedule</label>
+              <div class="row preset-row">
+                <button
+                  v-for="p in cronPresets"
+                  :key="p.expr"
+                  type="button"
+                  class="preset-chip"
+                  @click="sCron = p.expr"
+                >
+                  {{ p.label }}
+                </button>
+              </div>
+            </div>
+            <input v-model="sCron" class="field-input mono" placeholder="0 8 * * *" required />
+          </div>
+        </template>
+
+        <!-- STEP 2: PROMPTS & BRIEFING MINION AUDIT -->
+        <template v-else-if="scoutStep === 2">
+          <div class="field">
+            <label class="field-label">Fetch Prompt (what data to gather from matching bot(s))</label>
+            <textarea v-model="sFetchPrompt" rows="3" class="field-input" />
+          </div>
+
+          <div class="field">
+            <div class="row-between">
+              <label class="field-label">Analysis Prompt (prompt.md — alert criteria &amp; briefing structure)</label>
+              <BaseButton
+                type="button"
+                size="sm"
+                variant="secondary"
+                :loading="analyzingPrompt"
+                @click="analyzeDraftPrompt"
+              >
+                <Sparkles :size="13" />
+                Analyze &amp; Refine Prompt
+              </BaseButton>
+            </div>
+            <textarea v-model="sAnalysisPrompt" rows="4" class="field-input" />
+          </div>
+
+          <div v-if="promptAnalysis" class="test-block" :class="{ err: promptAnalysis.status !== 'good' }">
+            <div class="row-between" style="margin-bottom: 6px">
+              <BaseBadge :tone="promptAnalysis.status === 'good' ? 'online' : 'approval'">
+                {{ promptAnalysis.status === 'good' ? 'Prompt looks good' : 'Suggestions available' }}
+              </BaseBadge>
+              <BaseButton
+                type="button"
+                size="sm"
+                variant="primary"
+                @click="applyPromptSuggestions"
+              >
+                Apply Suggestions
+              </BaseButton>
+            </div>
+            <div v-if="promptAnalysis.matched_bots.length > 0" class="id-label">
+              Matched bots: <code>{{ promptAnalysis.matched_bots.join(', ') }}</code>
+            </div>
+            <div v-if="promptAnalysis.missing_capabilities.length > 0" class="err-text id-label">
+              Missing integrations: {{ promptAnalysis.missing_capabilities.join('; ') }}
+            </div>
+            <ul v-if="promptAnalysis.warnings.length > 0" style="margin: 6px 0 0 16px; font-size: 12px">
+              <li v-for="(w, idx) in promptAnalysis.warnings" :key="idx">{{ w }}</li>
+            </ul>
+          </div>
+        </template>
+
+        <!-- STEP 3: THINKING MODE, MODEL & QUIET HOURS -->
+        <template v-else>
+          <div class="field">
+            <label class="field-label">Thinking Mode (BKL-05)</label>
+            <select v-model="sThinkingMode" class="field-input">
+              <option value="fast">Fast (All off — default, lowest oMLX load)</option>
+              <option value="butler">Analysis only (Bots fast, Scout analysis thinks)</option>
+              <option value="deep">Deep (Bot + Analysis both think)</option>
             </select>
           </div>
-          <BaseInput
-            v-model="sModelName"
-            label="Model Override (optional)"
-            placeholder="e.g., qwen3-8b"
-          />
-        </div>
 
-        <div class="toggle-row">
-          <label class="check-label">
-            <input v-model="sDiffOnly" type="checkbox" />
-            Diff-only (skip LLM when unchanged)
-          </label>
-          <label class="check-label">
-            <input v-model="sEnabled" type="checkbox" />
-            Enabled
-          </label>
-        </div>
-
-        <div class="toggle-row">
-          <label class="check-label">
-            <input v-model="sQuietEnabled" type="checkbox" />
-            Quiet Hours (suppress non-urgent alerts)
-          </label>
-          <div v-if="sQuietEnabled" class="row">
-            <input v-model="sQuietStart" type="time" class="field-input time-in" />
-            <span>to</span>
-            <input v-model="sQuietEnd" type="time" class="field-input time-in" />
+          <div class="two-col">
+            <div class="field">
+              <label class="field-label">LLM Endpoint (optional)</label>
+              <select v-model="sEndpointId" class="field-input">
+                <option value="">Default Specialist Endpoint</option>
+                <option v-for="ep in llmEndpoints" :key="ep.id" :value="ep.id">
+                  {{ ep.display_name }}
+                </option>
+              </select>
+            </div>
+            <BaseInput
+              v-model="sModelName"
+              label="Model Override (optional)"
+              placeholder="e.g., gemma-4-12B-it-MLX-4bit"
+            />
           </div>
-        </div>
+
+          <div class="toggle-row">
+            <label class="check-label">
+              <input v-model="sDiffOnly" type="checkbox" />
+              Diff-only (skip LLM when unchanged)
+            </label>
+            <label class="check-label">
+              <input v-model="sEnabled" type="checkbox" />
+              Enabled
+            </label>
+          </div>
+
+          <div class="toggle-row">
+            <label class="check-label">
+              <input v-model="sQuietEnabled" type="checkbox" />
+              Quiet Hours (save silently to Attention Hub; mute push unless urgent)
+            </label>
+            <div v-if="sQuietEnabled" class="row">
+              <input v-model="sQuietStart" type="time" class="field-input time-in" />
+              <span>to</span>
+              <input v-model="sQuietEnd" type="time" class="field-input time-in" />
+            </div>
+          </div>
+
+          <div class="field">
+            <div class="row-between">
+              <label class="field-label">Personality (soul.md)</label>
+              <BaseButton
+                v-if="editingScoutId"
+                type="button"
+                size="sm"
+                @click="$router.push(`/souls?id=${encodeURIComponent(editingScoutId)}`)"
+              >
+                <Sparkles :size="13" />
+                Edit Soul in Souls →
+              </BaseButton>
+            </div>
+            <p class="empty-sub" style="text-align: left">
+              Personalities are managed in the dedicated <strong>Agents &amp; Souls</strong> page with your Town Planner.
+            </p>
+          </div>
+        </template>
       </form>
       <template #footer>
-        <BaseButton @click="scoutModalOpen = false">Cancel</BaseButton>
-        <BaseButton variant="primary" :loading="savingScout" @click="saveScout">
+        <BaseButton v-if="scoutStep === 1" @click="scoutModalOpen = false">Cancel</BaseButton>
+        <BaseButton v-else @click="scoutStep = (scoutStep - 1) as 1 | 2">Back</BaseButton>
+
+        <BaseButton
+          v-if="scoutStep < 3"
+          variant="primary"
+          @click="goToScoutStep((scoutStep + 1) as 2 | 3)"
+        >
+          Next →
+        </BaseButton>
+        <BaseButton v-else variant="primary" :loading="savingScout" @click="saveScout">
           {{ editingScoutId ? 'Save Changes' : 'Create Scout' }}
         </BaseButton>
       </template>
@@ -708,6 +1026,7 @@ onMounted(() => void loadAll());
     <BaseModal
       :open="testModalOpen"
       :title="testingScout ? `Test Scout: ${testingScout.name}` : 'Test Scout'"
+      size="lg"
       @close="testModalOpen = false"
     >
       <div v-if="testRunning" class="empty-state">
@@ -730,11 +1049,19 @@ onMounted(() => void loadAll());
           <div class="field-label">Summary</div>
           <div>{{ testResult.summary }}</div>
         </div>
+        <div v-if="testResult.queried_bots && testResult.queried_bots.length > 0" class="test-block">
+          <div class="field-label">Queried Bot(s)</div>
+          <code>{{ testResult.queried_bots.join(', ') }}</code>
+        </div>
         <div class="test-block">
           <div class="field-label">
-            Butler Alert ({{ testResult.notify_butler ? 'Would Notify' : 'No Alert' }})
+            Attention Hub Briefing ({{ testResult.publish_attention ? `${testResult.severity || 'info'}` : 'Would Not Publish' }})
           </div>
           <div>{{ testResult.butler_summary || '—' }}</div>
+        </div>
+        <div v-if="testResult.details_html" class="test-block">
+          <div class="field-label">Rendered HTML Preview (briefing-minion)</div>
+          <div class="briefing-preview-html" v-html="testResult.details_html" />
         </div>
         <div class="test-block">
           <div class="field-label">Memory Candidate (for memory-agent)</div>
@@ -1002,6 +1329,70 @@ select.field-input {
 
 .err-text {
   color: var(--status-danger);
+}
+
+.wizard-stepper {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-bottom: 14px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.wizard-step {
+  padding: 7px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  cursor: pointer;
+  text-align: center;
+  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.wizard-step.active {
+  background: var(--accent-soft);
+  color: var(--accent-primary);
+  border-color: color-mix(in srgb, var(--accent-primary) 55%, transparent);
+  font-weight: 600;
+}
+
+.wizard-step.done {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.preset-chip.active {
+  background: var(--accent-soft);
+  color: var(--accent-primary);
+  border-color: color-mix(in srgb, var(--accent-primary) 50%, transparent);
+}
+
+.bot-chip-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bot-chip {
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+}
+
+.briefing-preview-html {
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
 }
 
 .spin {

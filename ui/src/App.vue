@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router';
 import AppShell from '@/components/AppShell.vue';
 import { decodeJwtExpMs, isTokenExpiringSoon, useAuthStore } from '@/stores/auth';
 import { useNotificationsStore } from '@/stores/notifications';
+import { useUiStore } from '@/stores/ui';
 import { PROACTIVE_REFRESH_SKEW_MS, useApi } from '@/composables/useApi';
 import { useVillageWs } from '@/composables/useVillageWs';
 
@@ -11,8 +12,19 @@ const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 const notifications = useNotificationsStore();
-const { tryRefresh } = useApi();
+const ui = useUiStore();
+const { request, tryRefresh } = useApi();
 const ws = useVillageWs();
+
+async function hydrateAttentionCount() {
+  if (!auth.isAuthenticated) return;
+  try {
+    const res = await request<{ unread_count: number }>('/api/v1/attention?status=unread&limit=1');
+    ui.setUnreadAttentionCount(res.unread_count ?? 0);
+  } catch {
+    // Non-fatal
+  }
+}
 
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -53,6 +65,7 @@ onMounted(() => {
   if (auth.isAuthenticated) {
     scheduleProactiveRefresh(auth.accessToken);
     void ws.connect();
+    void hydrateAttentionCount();
   }
   document.addEventListener('visibilitychange', refreshIfReturningStale);
   window.addEventListener('focus', refreshIfReturningStale);
@@ -77,6 +90,7 @@ watch(
     if (loggedIn) {
       scheduleProactiveRefresh(auth.accessToken);
       void ws.connect();
+      void hydrateAttentionCount();
     } else {
       clearRefreshTimer();
       ws.disconnect();
@@ -104,14 +118,28 @@ watch(
       if (ws.pendingApprovals.value.length === 0) {
         notifications.markApprovalsRead();
       }
+    } else if (ev.type === 'attention.created') {
+      if (typeof ev.data.unread_count === 'number') {
+        ui.setUnreadAttentionCount(ev.data.unread_count);
+      } else {
+        ui.setUnreadAttentionCount(ui.unreadAttentionCount + 1);
+      }
+      notifications.push({
+        id: `att-${ev.data.id ?? ev.event_id}`,
+        kind: 'alert',
+        title: String(ev.data.title ?? 'New Briefing'),
+        body: String(ev.data.summary ?? 'Open Attention Hub to view details.'),
+        createdAt: ev.ts,
+        route: '/attention',
+      });
     } else if (ev.type === 'agent.alert' || ev.type.endsWith('.failed')) {
       notifications.push({
         id: `ev-${ev.event_id}`,
         kind: 'alert',
         title: String(ev.data.title ?? ev.type),
-        body: String(ev.data.message ?? ev.data.error ?? 'An agent alert occurred.'),
+        body: String(ev.data.summary ?? ev.data.message ?? ev.data.error ?? 'An agent alert occurred.'),
         createdAt: ev.ts,
-        route: '/observability',
+        route: '/attention',
       });
     } else if (ev.type === 'schedule.triggered' || ev.type === 'memory.graph_updated') {
       notifications.push({

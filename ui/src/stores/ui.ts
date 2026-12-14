@@ -14,6 +14,7 @@ export const useUiStore = defineStore('ui', () => {
   const savedTheme = localStorage.getItem(THEME_KEY);
   const theme = ref<'dark' | 'light'>(savedTheme === 'light' ? 'light' : 'dark');
   const sidebarExpanded = ref<boolean>(localStorage.getItem(SIDEBAR_KEY) === 'true');
+  const unreadAttentionCount = ref<number>(0);
   const toasts = ref<ToastItem[]>([]);
   let nextToastId = 1;
 
@@ -52,18 +53,24 @@ export const useUiStore = defineStore('ui', () => {
     }, 4000);
   }
 
+  function setUnreadAttentionCount(n: number) {
+    unreadAttentionCount.value = Math.max(0, Math.floor(n));
+  }
+
   // Initialize DOM attribute immediately
   document.documentElement.setAttribute('data-theme', theme.value);
 
   return {
     theme,
     sidebarExpanded,
+    unreadAttentionCount,
     toasts,
     toastMessage,
     toastTone,
     applyTheme,
     toggleTheme,
     toggleSidebar,
+    setUnreadAttentionCount,
     showToast,
     dismissToast,
   };

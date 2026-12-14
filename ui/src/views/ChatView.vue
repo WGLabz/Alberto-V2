@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 import {
   ArrowDown,
   Bot,
@@ -33,6 +33,7 @@ const props = defineProps<{
 }>();
 
 const route = useRoute();
+const router = useRouter();
 const { request } = useApi();
 const auth = useAuthStore();
 const ui = useUiStore();
@@ -544,9 +545,11 @@ watch(
         to === 'graph-minion' ||
         to === 'synthesis-minion' ||
         to === 'compaction-minion' ||
+        to === 'briefing-minion' ||
         from === 'graph-minion' ||
         from === 'synthesis-minion' ||
-        from === 'compaction-minion';
+        from === 'compaction-minion' ||
+        from === 'briefing-minion';
       const targetId =
         !isBackgroundObserver && to && to !== 'master'
           ? to
@@ -573,9 +576,28 @@ watch(
   },
 );
 
+function applyQueryPrompt(raw: unknown) {
+  const qPrompt = typeof raw === 'string' ? raw.trim() : '';
+  if (!qPrompt) return;
+  draft.value = qPrompt;
+  void nextTick(() => {
+    autoResizeTextarea();
+    textareaEl.value?.focus();
+  });
+  const nextQuery = { ...route.query };
+  delete nextQuery.prompt;
+  void router.replace({ query: nextQuery });
+}
+
+watch(
+  () => route.query.prompt,
+  (val) => applyQueryPrompt(val),
+);
+
 onMounted(async () => {
   window.addEventListener('mousedown', onDocClick);
   window.addEventListener('keydown', onDocKeydown);
+  applyQueryPrompt(route.query.prompt);
   await Promise.all([loadAgents(), loadResidents()]);
   await loadSessions(activeAgentId.value);
 });

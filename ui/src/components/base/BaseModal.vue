@@ -8,8 +8,9 @@ const props = withDefaults(
     open: boolean;
     title: string;
     destructive?: boolean;
+    size?: 'md' | 'lg' | 'xl';
   }>(),
-  { destructive: false },
+  { destructive: false, size: 'md' },
 );
 
 const emit = defineEmits<{ (e: 'close'): void }>();
@@ -85,7 +86,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown));
         :aria-labelledby="titleId"
         @click.self="emit('close')"
       >
-        <div ref="boxEl" class="modal-box" :class="{ destructive }" tabindex="-1">
+        <div ref="boxEl" class="modal-box" :class="[`size-${size}`, { destructive }]" tabindex="-1">
           <header class="modal-head">
             <h3 :id="titleId" class="modal-title">{{ title }}</h3>
             <BaseButton variant="ghost" size="sm" aria-label="Close" @click="emit('close')">
@@ -123,6 +124,12 @@ onUnmounted(() => window.removeEventListener('keydown', onKeydown));
   box-shadow: var(--shadow-md);
   overflow: hidden;
   outline: none;
+}
+.modal-box.size-lg {
+  width: min(740px, 100%);
+}
+.modal-box.size-xl {
+  width: min(880px, 100%);
 }
 .modal-box.destructive {
   border-color: var(--status-danger);
