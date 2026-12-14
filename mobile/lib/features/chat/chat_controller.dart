@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../api/api_client.dart';
+import '../../api/auth_storage.dart';
 import '../../api/models.dart';
 import '../../shared/providers/session_provider.dart';
 
@@ -72,15 +75,37 @@ class ChatState {
 
 /// Disconnect-safe SSE chat controller with lock-screen `?after_id=` catch-up (P6-03).
 class ChatController extends StateNotifier<ChatState> {
-  ChatController(this._api) : super(const ChatState());
+  ChatController(this._api, [this._storage]) : super(const ChatState()) {
+    if (_storage != null) {
+      unawaited(_hydrateThinkingMode());
+    }
+  }
 
   final AlbertoApiClient _api;
+  final AuthCredentialStorage? _storage;
   int _turnGen = 0;
+  bool _thinkingModeUserSet = false;
+
+  Future<void> _hydrateThinkingMode() async {
+    try {
+      final raw = await _storage?.readThinkingMode();
+      if (_thinkingModeUserSet || !mounted || raw == null) return;
+      final parsed = switch (raw) {
+        'fast' => ThinkingMode.fast,
+        'butler' => ThinkingMode.butler,
+        'deep' => ThinkingMode.deep,
+        _ => null,
+      };
+      if (parsed != null && parsed != state.thinkingMode) {
+        state = state.copyWith(thinkingMode: parsed);
+      }
+    } catch (_) {}
+  }
 
   void selectAgent(String agentId) {
     if (state.agentId == agentId) return;
     _turnGen++;
-    state = ChatState(agentId: agentId);
+    state = ChatState(agentId: agentId, thinkingMode: state.thinkingMode);
   }
 
   /// Cancels any active streaming turn locally (used by hands-free voice barge-in/cancel).
@@ -102,12 +127,16 @@ class ChatController extends StateNotifier<ChatState> {
   }
 
   void cycleThinkingMode() {
+    _thinkingModeUserSet = true;
     final next = switch (state.thinkingMode) {
       ThinkingMode.fast => ThinkingMode.butler,
       ThinkingMode.butler => ThinkingMode.deep,
       ThinkingMode.deep => ThinkingMode.fast,
     };
     state = state.copyWith(thinkingMode: next);
+    if (_storage != null) {
+      unawaited(_storage.saveThinkingMode(next.name));
+    }
   }
 
   void toggleThinking() => cycleThinkingMode();
@@ -413,5 +442,8 @@ class ChatController extends StateNotifier<ChatState> {
 }
 
 final chatControllerProvider = StateNotifierProvider<ChatController, ChatState>(
-  (ref) => ChatController(ref.watch(apiClientProvider)),
+  (ref) => ChatController(
+    ref.watch(apiClientProvider),
+    ref.watch(authStorageProvider),
+  ),
 );

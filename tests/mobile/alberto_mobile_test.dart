@@ -479,5 +479,27 @@ void main() {
       );
       expect(spoken.last, contains('You have 2 meetings today'));
     });
+
+    test('ChatController preserves thinkingMode across selectAgent and persists locally', () async {
+      final storage = InMemoryAuthStorage();
+      final dio = Dio(BaseOptions(baseUrl: 'http://127.0.0.1:8000'));
+      final api = AlbertoApiClient(storage: storage, dio: dio);
+
+      final ctrl = ChatController(api, storage);
+      expect(ctrl.state.thinkingMode, ThinkingMode.butler);
+
+      ctrl.cycleThinkingMode(); // butler -> deep
+      expect(ctrl.state.thinkingMode, ThinkingMode.deep);
+      expect(await storage.readThinkingMode(), 'deep');
+
+      ctrl.selectAgent('memory-agent');
+      expect(ctrl.state.agentId, 'memory-agent');
+      expect(ctrl.state.thinkingMode, ThinkingMode.deep);
+
+      // Re-instantiating hydrates persisted mode from storage
+      final hydrated = ChatController(api, storage);
+      await Future<void>.delayed(Duration.zero);
+      expect(hydrated.state.thinkingMode, ThinkingMode.deep);
+    });
   });
 }

@@ -1488,11 +1488,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     child: Row(
                       children: [
                         Icon(
-                          Icons.psychology_rounded,
+                          switch (chat.thinkingMode) {
+                            ThinkingMode.fast => Icons.bolt_rounded,
+                            ThinkingMode.butler => Icons.psychology_outlined,
+                            ThinkingMode.deep => Icons.psychology_rounded,
+                          },
                           size: 17,
-                          color: chat.thinkingMode == ThinkingMode.fast
-                              ? c.textSecondary
-                              : c.accentPrimary,
+                          color: switch (chat.thinkingMode) {
+                            ThinkingMode.fast => c.statusOnline,
+                            ThinkingMode.butler => c.statusApproval,
+                            ThinkingMode.deep => c.accentPrimary,
+                          },
                         ),
                         const SizedBox(width: 10),
                         Text(
