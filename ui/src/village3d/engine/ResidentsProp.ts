@@ -1041,7 +1041,7 @@ export class ResidentsProp implements VillageProp {
     const safeDt = Math.min(Math.max(dt, 0.001), 0.1);
     const chattingUid = snapshot.chattingUserId ?? null;
     const allStates = Array.from(this.states.values());
-    let activePcDesks = new Set<number>();
+    const activePcDesks = new Set<number>();
 
     // Homevale Greeting: when Master Butler (or any agent) visits owner_house, send a resident to greet them!
     if (snapshot.soulIntents && allStates.length > 0) {
