@@ -164,13 +164,22 @@ const inspectorFacts = computed(() => {
   );
 });
 
+const entityScopedFacts = computed(() => {
+  if (!selectedEntityId.value) return facts.value;
+  return facts.value.filter(
+    (f) => f.subject_id === selectedEntityId.value || f.object_id === selectedEntityId.value,
+  );
+});
+
+const entityActiveFactCount = computed(
+  () => entityScopedFacts.value.filter((f) => f.active_at_as_of).length,
+);
+const entityHistoricalFactCount = computed(
+  () => entityScopedFacts.value.filter((f) => !f.active_at_as_of).length,
+);
+
 const ledgerFacts = computed(() => {
-  let list = facts.value;
-  if (selectedEntityId.value) {
-    list = list.filter(
-      (f) => f.subject_id === selectedEntityId.value || f.object_id === selectedEntityId.value,
-    );
-  }
+  const list = entityScopedFacts.value;
   if (factFilter.value === 'active') return list.filter((f) => f.active_at_as_of);
   if (factFilter.value === 'historical') return list.filter((f) => !f.active_at_as_of);
   return list;
@@ -768,12 +777,18 @@ onUnmounted(() => {
               :class="{ active: factFilter === f }"
               @click="factFilter = f"
             >
-              {{ f }}
+              {{ f }} ({{
+                f === 'all'
+                  ? entityScopedFacts.length
+                  : f === 'active'
+                    ? entityActiveFactCount
+                    : entityHistoricalFactCount
+              }})
             </button>
           </div>
           <span v-if="selectedEntity" class="mono muted">
-            Filtered: {{ selectedEntity.label }}
-            <button type="button" class="link-btn" @click="selectedEntityId = null">Clear</button>
+            Showing {{ ledgerFacts.length }} of {{ facts.length }} ({{ selectedEntity.label }})
+            <button type="button" class="link-btn" @click="selectedEntityId = null">Show all</button>
           </span>
         </div>
 
@@ -1344,6 +1359,7 @@ onUnmounted(() => {
 }
 .fact-row,
 .search-hit {
+  flex-shrink: 0;
   padding: var(--space-2);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
