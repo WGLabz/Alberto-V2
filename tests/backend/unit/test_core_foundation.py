@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
+
 from alberto.core import (
     REDACTED,
     Settings,
@@ -18,7 +20,6 @@ from alberto.core import (
     verify_secure_mode,
 )
 from alberto.core.logging import clear_registered_secrets, get_logger, redact_secrets_processor
-from pydantic import ValidationError
 
 
 def test_settings_loads_alberto_env_and_ignores_vite(

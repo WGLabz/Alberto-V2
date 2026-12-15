@@ -152,9 +152,7 @@ async def test_runner_executes_and_handles_timeout_and_output_cap(
         return huge_proc
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", _fake_exec_huge)
-    capped_runner = JSHelperRunner(
-        deno_bin="fake-deno", limits=SandboxLimits(max_output_bytes=512)
-    )
+    capped_runner = JSHelperRunner(deno_bin="fake-deno", limits=SandboxLimits(max_output_bytes=512))
     res_cap = await capped_runner.execute(helper_id="big", code_source="function run(){}")
     assert res_cap.ok is False
     assert "exceeded" in (res_cap.error or "")
@@ -185,7 +183,9 @@ async def test_registry_helper_crud_and_agent_isolation(tmp_path: Path) -> None:
         helper_id="slugify",
         name="Slugify",
         summary="Convert text to slug",
-        code_source="function run(i) { return String(i.text || '').toLowerCase().replace(/\\s+/g, '-'); }",
+        code_source=(
+            "function run(i) { return String(i.text || '').toLowerCase().replace(/\\s+/g, '-'); }"
+        ),
         settings=cfg,
     )
     assert created["id"] == "slugify"
@@ -285,7 +285,7 @@ async def test_helpers_mcp_server_tools(tmp_path: Path) -> None:
     await migrate_control_databases(cfg)
     await seed_builtin_helpers(cfg)
 
-    mcp_path = Path(__file__).resolve().parents[3] / "backend" / "mcps" / "helpers-mcp" / "server.py"
+    mcp_path = Path(__file__).parents[3] / "backend" / "mcps" / "helpers-mcp" / "server.py"
     spec = importlib.util.spec_from_file_location("helpers_mcp_server", mcp_path)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)

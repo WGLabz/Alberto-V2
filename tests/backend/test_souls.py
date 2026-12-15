@@ -1,4 +1,4 @@
-"""Tests for decoupled Town Planner (soul-agent), read-only town_registry.json, and A2A isolation."""
+"""Tests for decoupled Town Planner (soul-agent), town_registry.json & A2A isolation."""
 
 from __future__ import annotations
 

@@ -255,16 +255,32 @@ async def test_graph_minion_filters_existing_context_and_blocks_ungrounded_fanou
         # Pre-populate unrelated existing entities in the graph
         await ensure_entity_type_registered(cfg, "Device")
         await graph.upsert_entity(
-            entity_type="Person", canonical_name="Owner", scope="global", owner_id="system", entity_id="owner"
+            entity_type="Person",
+            canonical_name="Owner",
+            scope="global",
+            owner_id="system",
+            entity_id="owner",
         )
         await graph.upsert_entity(
-            entity_type="Place", canonical_name="Pune", scope="global", owner_id="system", entity_id="loc_001"
+            entity_type="Place",
+            canonical_name="Pune",
+            scope="global",
+            owner_id="system",
+            entity_id="loc_001",
         )
         await graph.upsert_entity(
-            entity_type="Tool", canonical_name="Ollama", scope="global", owner_id="system", entity_id="tool_001"
+            entity_type="Tool",
+            canonical_name="Ollama",
+            scope="global",
+            owner_id="system",
+            entity_id="tool_001",
         )
         await graph.upsert_entity(
-            entity_type="Device", canonical_name="Mac Mini", scope="global", owner_id="system", entity_id="dev_001"
+            entity_type="Device",
+            canonical_name="Mac Mini",
+            scope="global",
+            owner_id="system",
+            entity_id="dev_001",
         )
 
         seen_inputs: list[str] = []
@@ -362,9 +378,7 @@ async def test_graph_minion_filters_existing_context_and_blocks_ungrounded_fanou
         predicates = {f["predicate"] for f in snap["facts"]}
         assert "HAS_MEETING_SCHEDULE" not in predicates
         assert "HAS_APPROVAL" not in predicates
-        assert not any(
-            f["statement"] == "HasMeetingSchedule" for f in snap["facts"]
-        )
+        assert not any(f["statement"] == "HasMeetingSchedule" for f in snap["facts"])
         assert any(
             e["source"] == "owner" and e["target"] == "avinash" and e["predicate"] == "MEETING_WITH"
             for e in snap["edges"]

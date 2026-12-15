@@ -191,7 +191,9 @@ def test_compact_mcp_json_schema_drops_deprecated_and_trims_verbose_descriptions
             },
             "calendarId": {
                 "type": ["string", "null"],
-                "description": "Optional. ID of the calendar containing events. Defaults to primary.",
+                "description": (
+                    "Optional. ID of the calendar containing events. Defaults to primary."
+                ),
             },
         },
     }
@@ -328,12 +330,24 @@ def test_duplicate_active_tool_call_guard_breaks_identical_loops_only() -> None:
         HumanMessage(content="Check today"),
         AIMessage(
             content="",
-            tool_calls=[{"id": "c1", "name": "list_events", "args": {"calendarId": "primary", "startTime": "2026-12-13"}}],
+            tool_calls=[
+                {
+                    "id": "c1",
+                    "name": "list_events",
+                    "args": {"calendarId": "primary", "startTime": "2026-12-13"},
+                }
+            ],
         ),
         ToolMessage(content='{"summary":"user@gmail.com"}', tool_call_id="c1", name="list_events"),
         AIMessage(
             content="",
-            tool_calls=[{"id": "c2", "name": "list_events", "args": {"startTime": "2026-12-13", "calendarId": "primary"}}],
+            tool_calls=[
+                {
+                    "id": "c2",
+                    "name": "list_events",
+                    "args": {"startTime": "2026-12-13", "calendarId": "primary"},
+                }
+            ],
         ),
         ToolMessage(content='{"summary":"user@gmail.com"}', tool_call_id="c2", name="list_events"),
     ]
@@ -346,7 +360,13 @@ def test_duplicate_active_tool_call_guard_breaks_identical_loops_only() -> None:
         HumanMessage(content="Check today again"),
         AIMessage(
             content="",
-            tool_calls=[{"id": "c3", "name": "list_events", "args": {"calendarId": "primary", "startTime": "2026-12-13"}}],
+            tool_calls=[
+                {
+                    "id": "c3",
+                    "name": "list_events",
+                    "args": {"calendarId": "primary", "startTime": "2026-12-13"},
+                }
+            ],
         ),
         ToolMessage(content='{"summary":"user@gmail.com"}', tool_call_id="c3", name="list_events"),
     ]

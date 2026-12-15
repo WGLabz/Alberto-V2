@@ -155,7 +155,7 @@ async def test_multi_user_roles_qr_isolation_and_revocation(tmp_path: Path) -> N
             assert "user:usr_primary" in adult_tok.authorized_scope_keys
             assert f"user:{mia_id}" in adult_tok.authorized_scope_keys
 
-            # Per-person Graph entity normalization (Sam & Mia get distinct person nodes, not 'owner')
+            # Per-person Graph entity normalization (Sam & Mia get distinct nodes, not 'owner')
             sam_eid = normalize_entity_id("me", speaker_user_id=sam_id, speaker_display_name="Sam")
             mia_eid = normalize_entity_id("I", speaker_user_id=mia_id, speaker_display_name="Mia")
             owner_eid = normalize_entity_id("me", speaker_user_id="usr_primary")
@@ -170,7 +170,11 @@ async def test_multi_user_roles_qr_isolation_and_revocation(tmp_path: Path) -> N
             owner_prof = await cli.patch(
                 "/api/v1/auth/me/profile",
                 headers=owner_hdrs,
-                json={"relationship_label": "Father", "email": "owner@home.local", "avatar_style": "male"},
+                json={
+                    "relationship_label": "Father",
+                    "email": "owner@home.local",
+                    "avatar_style": "male",
+                },
             )
             assert owner_prof.status_code == 200
             assert owner_prof.json()["relationship_label"] == "Father"
@@ -198,7 +202,7 @@ async def test_multi_user_roles_qr_isolation_and_revocation(tmp_path: Path) -> N
                 )
             ).status_code == 403
 
-            # Owner adds parent_of relationship -> mirrored to LadybugDB + visible in /bootstrap residents
+            # Owner adds parent_of relation -> mirrored to LadybugDB + /bootstrap residents
             rel_res = await cli.post(
                 "/api/v1/users/usr_primary/relationships",
                 headers=owner_hdrs,
@@ -267,8 +271,12 @@ async def test_multi_user_roles_qr_isolation_and_revocation(tmp_path: Path) -> N
             )
             assert sam_file.status_code == 200
             sam_file_id = sam_file.json()["file_id"]
-            assert (await cli.get(f"/api/v1/files/{sam_file_id}", headers=owner_hdrs)).status_code == 200
-            assert (await cli.get(f"/api/v1/files/{sam_file_id}", headers=mia_hdrs)).status_code == 403
+            assert (
+                await cli.get(f"/api/v1/files/{sam_file_id}", headers=owner_hdrs)
+            ).status_code == 200
+            assert (
+                await cli.get(f"/api/v1/files/{sam_file_id}", headers=mia_hdrs)
+            ).status_code == 403
 
             sam_sched = await cli.post(
                 "/api/v1/schedules",
@@ -302,7 +310,7 @@ async def test_multi_user_roles_qr_isolation_and_revocation(tmp_path: Path) -> N
 
 
 async def test_multi_user_hardening_gaps(tmp_path: Path) -> None:
-    """Verify entity ACL, password change/reset revocation, rate limit, QR hint, vector rebuild & backup."""
+    """Verify entity ACL, password revocation, rate limit, QR hint, vector rebuild & backup."""
     from alberto.core.backup import create_encrypted_backup, restore_encrypted_backup
 
     cfg = Settings(
@@ -374,9 +382,15 @@ async def test_multi_user_hardening_gaps(tmp_path: Path) -> None:
                 headers=owner_hdrs,
                 json={"related_user_id": sam_id, "relation_type": "spouse_of"},
             )
-            assert (await cli.get("/api/v1/memory/entities/owner", headers=owner_hdrs)).status_code == 200
-            assert (await cli.get("/api/v1/memory/entities/owner", headers=sam_hdrs)).status_code == 200
-            assert (await cli.get("/api/v1/memory/entities/owner", headers=mia_hdrs)).status_code == 404
+            assert (
+                await cli.get("/api/v1/memory/entities/owner", headers=owner_hdrs)
+            ).status_code == 200
+            assert (
+                await cli.get("/api/v1/memory/entities/owner", headers=sam_hdrs)
+            ).status_code == 200
+            assert (
+                await cli.get("/api/v1/memory/entities/owner", headers=mia_hdrs)
+            ).status_code == 404
 
             # 2. Vector rebuild includes non-primary user facts (user:<sam_id>)
             sam_fact = await cli.post(
@@ -544,7 +558,9 @@ async def test_multi_user_hardening_gaps(tmp_path: Path) -> None:
                     )
                 return httpx.Response(200, json={"ok": True, "result": {}})
 
-            async with httpx.AsyncClient(transport=httpx.MockTransport(_mock_tg_handler)) as mock_cli:
+            async with httpx.AsyncClient(
+                transport=httpx.MockTransport(_mock_tg_handler)
+            ) as mock_cli:
                 runner = TelegramPollingRunner(
                     bot_token="123456:TEST_TOKEN",
                     adapter=tg,

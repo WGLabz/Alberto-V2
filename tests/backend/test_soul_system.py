@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 
-from alberto.hub import create_hub_app, seed_default_control_records
 from alberto.api.v1.village_ws import VillageEventBus
 from alberto.core.bot_files import (
     OOB_AGENT_DIRS,
@@ -20,6 +19,7 @@ from alberto.core.bot_files import (
 )
 from alberto.core.config import Settings
 from alberto.core.db import migrate_control_databases
+from alberto.hub import create_hub_app, seed_default_control_records
 from alberto.hub.soul_director import SoulDirector
 from alberto.models.soul import (
     SoulDirectorConfig,
@@ -96,7 +96,7 @@ def test_user_bot_soul_read_write_and_traversal_block(tmp_path: Path) -> None:
     assert isinstance(initial["soul"], dict)
 
     updated_soul = (
-        "---\narchetype: night-hacker\naccent_color: \"#EC4899\"\n"
+        '---\narchetype: night-hacker\naccent_color: "#EC4899"\n'
         "chronotype: night_owl\nfavorite_venues: [night_market, cinema]\n---\n"
         "# Custom Soul\nSharp and nocturnal.\n"
     )
@@ -237,10 +237,11 @@ def test_bot_journal_read_append_cap_and_traversal_block(tmp_path: Path) -> None
 @pytest.mark.asyncio
 async def test_journal_endpoint_and_memory_graph_forward(tmp_path: Path) -> None:
     import httpx
-    from alberto.hub.event_bus import AgentEvent
 
     settings = _make_settings(tmp_path)
-    append_bot_journal_entry("master", "[14:00 · curious · zoo] Watching giraffes.", settings=settings)
+    append_bot_journal_entry(
+        "master", "[14:00 · curious · zoo] Watching giraffes.", settings=settings
+    )
 
     app = create_hub_app(settings=settings)
     async with app.router.lifespan_context(app):
@@ -283,8 +284,10 @@ async def test_journal_endpoint_and_memory_graph_forward(tmp_path: Path) -> None
 @pytest.mark.asyncio
 async def test_usage_callback_accumulates_turn_totals(tmp_path: Path) -> None:
     from uuid import uuid4
+
     from langchain_core.messages import AIMessage
     from langchain_core.outputs import ChatGeneration, LLMResult
+
     from alberto.core.db import open_sqlite
 
     db_path = tmp_path / "sessions.db"

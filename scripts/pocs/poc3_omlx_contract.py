@@ -90,7 +90,15 @@ async def run_poc3() -> OmlxPocResult:
     discovered = [m["id"] for m in models_payload.get("data", []) if "id" in m]
     if not discovered:
         raise RuntimeError(f"No models returned from {base_url}/models")
-    model = configured_model if configured_model in discovered else discovered[0]
+    _non_chat_tokens = ("embed", "bge-", "rerank", "whisper", "kokoro", "tts", "stt")
+    chat_candidates = [
+        m for m in discovered if not any(tok in m.lower() for tok in _non_chat_tokens)
+    ]
+    model = (
+        configured_model
+        if configured_model in discovered
+        else (chat_candidates[0] if chat_candidates else discovered[0])
+    )
 
     llm = ChatOpenAI(
         model=model,

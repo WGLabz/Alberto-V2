@@ -139,7 +139,8 @@ async def test_e2e_openmeteo_provisioning_template_update_and_multi_preset_isola
         assert "Home Weather" in (bot_dir / "prompt.md").read_text(encoding="utf-8")
         assert check_template_update(bot_dir)["update_available"] is False
 
-        # Simulate stale template hash -> /api/v1/souls flags update -> preview shows diff -> apply-template snapshots & clears it
+        # Simulate stale template hash -> /api/v1/souls flags update -> preview shows diff
+        # -> apply-template snapshots & clears it
         meta_path = bot_dir / ".template_meta.json"
         meta = json.loads(meta_path.read_text(encoding="utf-8"))
         meta["hashes"]["prompt.md"] = "0000000000000000"
@@ -190,9 +191,7 @@ async def test_e2e_openmeteo_provisioning_template_update_and_multi_preset_isola
         assert rename_resp.json()["name"] == "Sky Watcher"
 
         souls_after_rename = await client.get("/api/v1/souls", headers=headers)
-        renamed_soul = next(
-            s for s in souls_after_rename.json()["items"] if s["id"] == wx_agent_id
-        )
+        renamed_soul = next(s for s in souls_after_rename.json()["items"] if s["id"] == wx_agent_id)
         assert renamed_soul["name"] == "Sky Watcher"
         assert renamed_soul["is_oob"] is False
 

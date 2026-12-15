@@ -220,7 +220,7 @@ async def test_memory_mcp_remember_fact_creates_typed_entities_and_edge(tmp_path
     cfg = _make_settings(tmp_path)
     await migrate_memory_ops(cfg)
 
-    mcp_path = Path(__file__).resolve().parents[3] / "backend" / "mcps" / "memory-mcp" / "server.py"
+    mcp_path = Path(__file__).parents[3] / "backend" / "mcps" / "memory-mcp" / "server.py"
     spec = importlib.util.spec_from_file_location("memory_mcp_server_test", mcp_path)
     assert spec is not None and spec.loader is not None
     mod = importlib.util.module_from_spec(spec)

@@ -1,4 +1,4 @@
-"""Tests for Scouts schema, store CRUD, ScoutService (diff-only, 3-strike, dry-run), and Soul venue."""
+"""Tests for Scouts schema, store CRUD, ScoutService (diff-only/3-strike/dry-run) & Soul venue."""
 
 from __future__ import annotations
 
@@ -26,7 +26,9 @@ from alberto.stores.registry import register_agent
 
 
 class _FakeHub:
-    def __init__(self, reply: str = "Living Room: Nest Thermostat, Bedroom: AC", fail: bool = False) -> None:
+    def __init__(
+        self, reply: str = "Living Room: Nest Thermostat, Bedroom: AC", fail: bool = False
+    ) -> None:
         self.reply = reply
         self.fail = fail
         self.calls: list[dict[str, Any]] = []
@@ -156,7 +158,7 @@ async def test_scout_lifecycle_and_service(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_scout_uses_master_caller_and_honors_bkl05_thinking_modes(tmp_path: Path) -> None:
-    """Verify Scout passes caller_agent_id='master' (no StarTopologyViolationError) & BKL-05 modes."""
+    """Verify Scout passes caller_agent_id='master' (no star violation) & BKL-05 modes."""
     from alberto.worker.model_factory import is_thinking_enabled
 
     cfg = Settings(
@@ -233,7 +235,7 @@ async def test_scout_uses_master_caller_and_honors_bkl05_thinking_modes(tmp_path
 
 @pytest.mark.asyncio
 async def test_scout_auto_routing_multi_bot_and_briefing_minion_sanitizer(tmp_path: Path) -> None:
-    """Verify Auto multi-bot selection, briefing-minion XSS sanitizer, Attention Hub persistence & prompt analysis."""
+    """Verify Auto multi-bot, briefing-minion XSS sanitizer, Attention Hub & prompt analysis."""
     from alberto.agents.minions.briefing import BriefingMinionService, sanitize_briefing_html
     from alberto.core.vault import CredentialVault
     from alberto.stores.automation import count_unread_attention, list_attention_items
@@ -241,7 +243,7 @@ async def test_scout_auto_routing_multi_bot_and_briefing_minion_sanitizer(tmp_pa
     # 1. Strict HTML sanitizer strips scripts, iframes, on* handlers, and javascript: URLs
     dirty = (
         '<section class="briefing-section">'
-        '<h3>Morning</h3><script>alert(1)</script>'
+        "<h3>Morning</h3><script>alert(1)</script>"
         '<iframe src="https://evil.test"></iframe>'
         '<p onclick="steal()">Safe <strong>text</strong></p>'
         '<a href="javascript:alert(2)">bad</a>'
@@ -328,8 +330,18 @@ async def test_scout_auto_routing_multi_bot_and_briefing_minion_sanitizer(tmp_pa
         thinking_mode="fast",
         pinned_bot_ids=[],
         available_bots=[
-            {"id": "gmail-bot", "name": "Gmail Bot", "category": "email", "summary": "Reads emails"},
-            {"id": "weather-bot", "name": "Weather Bot", "category": "weather", "summary": "Forecasts weather"},
+            {
+                "id": "gmail-bot",
+                "name": "Gmail Bot",
+                "category": "email",
+                "summary": "Reads emails",
+            },
+            {
+                "id": "weather-bot",
+                "name": "Weather Bot",
+                "category": "weather",
+                "summary": "Forecasts weather",
+            },
         ],
     )
     assert analysis["status"] == "good"
