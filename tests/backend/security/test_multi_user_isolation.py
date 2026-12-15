@@ -211,13 +211,31 @@ async def test_multi_user_roles_qr_isolation_and_revocation(tmp_path: Path) -> N
             assert rel_res.status_code == 201
             owner_ent = await cli.get("/api/v1/memory/entities/owner", headers=owner_hdrs)
             assert owner_ent.status_code == 200
+            owner_preds = {f["predicate"] for f in owner_ent.json()["facts"]}
+            assert {"HAS_FAMILY_ROLE", "HAS_EMAIL", "PARENT_OF"}.issubset(owner_preds)
 
-            # Telegram user mapping resolves to Sam
+            # Default /api/v1/memory/graph returns all household scopes for owner
+            # (including inverse CHILD_OF on Mia), while child Mia sees only her own scope
+            owner_graph = (await cli.get("/api/v1/memory/graph", headers=owner_hdrs)).json()
+            owner_graph_preds = {f["predicate"] for f in owner_graph["facts"]}
+            assert {"PARENT_OF", "CHILD_OF", "HAS_FAMILY_ROLE"}.issubset(owner_graph_preds)
+            mia_graph = (await cli.get("/api/v1/memory/graph", headers=mia_hdrs)).json()
+            assert all(f["subject_id"] == mia_eid for f in mia_graph["facts"])
+            assert any(f["predicate"] == "CHILD_OF" for f in mia_graph["facts"])
+
+            # Updating another user's profile mirrors attributes to Graph
             await cli.patch(
                 f"/api/v1/users/{sam_id}",
                 headers=owner_hdrs,
-                json={"telegram_user_id": "tg_998877"},
+                json={
+                    "telegram_user_id": "tg_998877",
+                    "school_or_work": "Acme Lab",
+                    "dob": "1992-03-15",
+                },
             )
+            sam_resp = await cli.get(f"/api/v1/memory/entities/{sam_eid}", headers=owner_hdrs)
+            sam_preds = {f["predicate"] for f in sam_resp.json()["facts"]}
+            assert {"WORKS_OR_STUDIES_AT", "HAS_BIRTHDAY"}.issubset(sam_preds)
             tg_user = await app.state.auth.resolve_telegram_user("tg_998877")
             assert tg_user is not None and tg_user.id == sam_id
 

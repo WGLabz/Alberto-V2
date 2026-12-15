@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request
 
 from alberto.core.ids import new_ulid
+from alberto.core.logging import get_logger
 from alberto.hub.auth import AuthError, AuthService
 from alberto.models.api.auth import (
     AuthTokenResponse,
@@ -27,6 +28,245 @@ from alberto.models.api.auth import (
     UserUpdateRequest,
     WsTicketResponse,
 )
+
+logger = get_logger(__name__)
+
+_RELATION_PHRASES: dict[str, tuple[str, str | None]] = {
+    "parent_of": ("is the parent of", "child_of"),
+    "child_of": ("is the child of", "parent_of"),
+    "spouse_of": ("is the spouse of", "spouse_of"),
+    "partner_of": ("is the partner of", "partner_of"),
+    "sibling_of": ("is the sibling of", "sibling_of"),
+    "guardian_of": ("is the guardian of", "ward_of"),
+    "ward_of": ("is the ward of", "guardian_of"),
+}
+
+
+async def sync_user_profile_to_graph(
+    auth: AuthService,
+    memory_api: Any,
+    graph: Any,
+    user: UserInfo,
+) -> None:
+    """Idempotently mirror a household user's Person entity and profile attributes into Graph."""
+    if memory_api is None or graph is None:
+        return
+    try:
+        from alberto.agents.bots.memory.ops_db import ensure_predicate_registered
+        from alberto.agents.bots.memory.scopes import normalize_entity_id, scope_token_for_user
+
+        eid = normalize_entity_id(
+            "me", speaker_user_id=user.id, speaker_display_name=user.display_name
+        )
+        await graph.upsert_entity(
+            entity_type="Person",
+            canonical_name=user.display_name,
+            scope="user",
+            owner_id=user.id,
+            entity_id=eid,
+        )
+        tok = scope_token_for_user(
+            user.id, role="owner", caller_agent_id="master", all_user_ids=[user.id]
+        )
+        attr_specs: list[tuple[str, str, str]] = [
+            (
+                "HAS_HOUSEHOLD_ROLE",
+                user.role.strip(),
+                f"{user.display_name} has household role: {user.role.strip()}.",
+            ),
+            (
+                "HAS_FAMILY_ROLE",
+                user.relationship_label.strip(),
+                f"{user.display_name} is the {user.relationship_label.strip()} in the household.",
+            ),
+            (
+                "HAS_BIRTHDAY",
+                user.dob.strip(),
+                f"{user.display_name}'s date of birth is {user.dob.strip()}.",
+            ),
+            (
+                "HAS_EMAIL",
+                user.email.strip(),
+                f"{user.display_name}'s email address is {user.email.strip()}.",
+            ),
+            (
+                "WORKS_OR_STUDIES_AT",
+                user.school_or_work.strip(),
+                f"{user.display_name}'s school or workplace is {user.school_or_work.strip()}.",
+            ),
+            (
+                "PROFILE_NOTE",
+                user.notes.strip(),
+                f"{user.display_name}: {user.notes.strip()}",
+            ),
+        ]
+        for raw_pred, val, stmt in attr_specs:
+            norm_pred = await ensure_predicate_registered(
+                auth._settings, raw_pred, cardinality_mode="single_active"
+            )
+            if val:
+                await memory_api.update_memory_fact(
+                    tok,
+                    subject_id=eid,
+                    predicate=norm_pred,
+                    statement=stmt,
+                    value_json=val,
+                    scope="user",
+                    owner_id=user.id,
+                    source_tier=1,
+                    confidence=1.0,
+                )
+            else:
+                graph.retract_matching_facts(
+                    subject_id=eid,
+                    predicate=norm_pred,
+                    scope="user",
+                    owner_id=user.id,
+                )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("user_profile_graph_sync_failed", user_id=user.id, error=str(exc))
+
+
+async def sync_user_relationship_to_graph(
+    auth: AuthService,
+    memory_api: Any,
+    graph: Any,
+    u1: UserInfo,
+    u2: UserInfo,
+    relation_type: str,
+) -> None:
+    """Mirror a household relationship (and its inverse when known) into the Knowledge Graph."""
+    if memory_api is None or graph is None:
+        return
+    try:
+        from alberto.agents.bots.memory.ops_db import ensure_predicate_registered
+        from alberto.agents.bots.memory.scopes import normalize_entity_id, scope_token_for_user
+
+        eid1 = normalize_entity_id(
+            "me", speaker_user_id=u1.id, speaker_display_name=u1.display_name
+        )
+        eid2 = normalize_entity_id(
+            "me", speaker_user_id=u2.id, speaker_display_name=u2.display_name
+        )
+        await graph.upsert_entity(
+            entity_type="Person",
+            canonical_name=u1.display_name,
+            scope="user",
+            owner_id=u1.id,
+            entity_id=eid1,
+        )
+        await graph.upsert_entity(
+            entity_type="Person",
+            canonical_name=u2.display_name,
+            scope="user",
+            owner_id=u2.id,
+            entity_id=eid2,
+        )
+        rel_key = relation_type.strip().lower()
+        phrase, inverse_rel = _RELATION_PHRASES.get(
+            rel_key, (f"is {rel_key.replace('_', ' ')}", None)
+        )
+        norm_pred = await ensure_predicate_registered(auth._settings, rel_key.upper())
+        tok = scope_token_for_user(
+            u1.id, role="owner", caller_agent_id="master", all_user_ids=[u1.id, u2.id]
+        )
+        await memory_api.update_memory_fact(
+            tok,
+            subject_id=eid1,
+            object_id=eid2,
+            predicate=norm_pred,
+            statement=f"{u1.display_name} {phrase} {u2.display_name}.",
+            scope="user",
+            owner_id=u1.id,
+            source_tier=1,
+            confidence=1.0,
+        )
+        if inverse_rel:
+            inv_phrase, _ = _RELATION_PHRASES.get(
+                inverse_rel, (f"is {inverse_rel.replace('_', ' ')}", None)
+            )
+            inv_pred = await ensure_predicate_registered(auth._settings, inverse_rel.upper())
+            await memory_api.update_memory_fact(
+                tok,
+                subject_id=eid2,
+                object_id=eid1,
+                predicate=inv_pred,
+                statement=f"{u2.display_name} {inv_phrase} {u1.display_name}.",
+                scope="user",
+                owner_id=u2.id,
+                source_tier=1,
+                confidence=1.0,
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "user_relationship_graph_sync_failed",
+            user_id=u1.id,
+            related_user_id=u2.id,
+            error=str(exc),
+        )
+
+
+async def retract_user_relationship_from_graph(
+    auth: AuthService,
+    graph: Any,
+    u1: UserInfo,
+    u2: UserInfo,
+    relation_type: str,
+) -> None:
+    """Retract mirrored Graph facts when a household relationship is removed."""
+    if graph is None:
+        return
+    try:
+        from alberto.agents.bots.memory.ops_db import ensure_predicate_registered
+        from alberto.agents.bots.memory.scopes import normalize_entity_id
+
+        eid1 = normalize_entity_id(
+            "me", speaker_user_id=u1.id, speaker_display_name=u1.display_name
+        )
+        eid2 = normalize_entity_id(
+            "me", speaker_user_id=u2.id, speaker_display_name=u2.display_name
+        )
+        rel_key = relation_type.strip().lower()
+        _, inverse_rel = _RELATION_PHRASES.get(rel_key, ("", None))
+        norm_pred = await ensure_predicate_registered(auth._settings, rel_key.upper())
+        graph.retract_matching_facts(
+            subject_id=eid1,
+            predicate=norm_pred,
+            scope="user",
+            owner_id=u1.id,
+            object_id=eid2,
+        )
+        if inverse_rel:
+            inv_pred = await ensure_predicate_registered(auth._settings, inverse_rel.upper())
+            graph.retract_matching_facts(
+                subject_id=eid2,
+                predicate=inv_pred,
+                scope="user",
+                owner_id=u2.id,
+                object_id=eid1,
+            )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("user_relationship_graph_retract_failed", error=str(exc))
+
+
+async def sync_all_users_to_graph(auth: AuthService, memory_api: Any, graph: Any) -> None:
+    """Idempotently backfill all active household users and relationships into Graph on startup."""
+    if memory_api is None or graph is None:
+        return
+    try:
+        users = await auth.list_users()
+        users_by_id = {u.id: u for u in users if u.is_active}
+        for u in users_by_id.values():
+            await sync_user_profile_to_graph(auth, memory_api, graph, u)
+        for u in users_by_id.values():
+            for rel in u.relationships:
+                other = users_by_id.get(rel.related_user_id)
+                if other is not None:
+                    await sync_user_relationship_to_graph(
+                        auth, memory_api, graph, u, other, rel.relation_type
+                    )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("startup_users_graph_sync_failed", error=str(exc))
 
 
 def _auth_http_error(exc: AuthError, status_code: int | None = None) -> HTTPException:
@@ -92,7 +332,12 @@ def make_require_owner(auth: AuthService) -> Callable[..., Awaitable[ClientSessi
     return _make_role_guard(auth, allowed_roles=frozenset({"owner"}))
 
 
-def create_auth_router(auth: AuthService) -> APIRouter:
+def create_auth_router(
+    auth: AuthService,
+    *,
+    memory_api: Any = None,
+    graph: Any = None,
+) -> APIRouter:
     """Create /api/v1/auth router (login, refresh, QR pairing, sessions, ws-ticket, me)."""
     router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
     require_user = make_require_user(auth)
@@ -149,6 +394,7 @@ def create_auth_router(auth: AuthService) -> APIRouter:
             raise _auth_http_error(exc) from exc
         if updated is None:
             raise _auth_http_error(AuthError("USER_NOT_FOUND", "User not found"), status_code=404)
+        await sync_user_profile_to_graph(auth, memory_api, graph, updated)
         return updated
 
     @router.post("/me/password")
@@ -290,7 +536,7 @@ def create_users_router(
         _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
     ) -> UserInfo:
         try:
-            return await auth.create_user(
+            created = await auth.create_user(
                 username=body.username,
                 display_name=body.display_name,
                 password=body.password,
@@ -306,6 +552,8 @@ def create_users_router(
             )
         except AuthError as exc:
             raise _auth_http_error(exc) from exc
+        await sync_user_profile_to_graph(auth, memory_api, graph, created)
+        return created
 
     @router.patch("/{user_id}", response_model=UserInfo)
     async def update_household_user(
@@ -336,6 +584,7 @@ def create_users_router(
                 AuthError("USER_NOT_FOUND", f"User '{user_id}' not found"),
                 status_code=404,
             )
+        await sync_user_profile_to_graph(auth, memory_api, graph, updated)
         return updated
 
     @router.get("/{user_id}/personality")
@@ -395,51 +644,11 @@ def create_users_router(
             raise _auth_http_error(exc) from exc
 
         if memory_api is not None and graph is not None:
-            from alberto.agents.bots.memory.ops_db import ensure_predicate_registered
-            from alberto.agents.bots.memory.scopes import (
-                normalize_entity_id,
-                scope_token_for_user,
-            )
-
             u1 = await auth.get_user(user_id)
             u2 = await auth.get_user(body.related_user_id)
             if u1 is not None and u2 is not None:
-                eid1 = normalize_entity_id(
-                    "me", speaker_user_id=u1.id, speaker_display_name=u1.display_name
-                )
-                eid2 = normalize_entity_id(
-                    "me", speaker_user_id=u2.id, speaker_display_name=u2.display_name
-                )
-                await graph.upsert_entity(
-                    entity_type="Person",
-                    canonical_name=u1.display_name,
-                    scope="user",
-                    owner_id=u1.id,
-                    entity_id=eid1,
-                )
-                await graph.upsert_entity(
-                    entity_type="Person",
-                    canonical_name=u2.display_name,
-                    scope="user",
-                    owner_id=u2.id,
-                    entity_id=eid2,
-                )
-                norm_pred = await ensure_predicate_registered(
-                    auth._settings, body.relation_type.strip().upper()
-                )
-                tok = scope_token_for_user(
-                    u1.id, role="owner", caller_agent_id="master", all_user_ids=[u1.id, u2.id]
-                )
-                await memory_api.update_memory_fact(
-                    tok,
-                    subject_id=eid1,
-                    object_id=eid2,
-                    predicate=norm_pred,
-                    statement=f"{u1.display_name} is {body.relation_type} {u2.display_name}.",
-                    scope="user",
-                    owner_id=u1.id,
-                    source_tier=1,
-                    confidence=1.0,
+                await sync_user_relationship_to_graph(
+                    auth, memory_api, graph, u1, u2, body.relation_type
                 )
         return rel.model_dump()
 
@@ -455,11 +664,21 @@ def create_users_router(
                 AuthError("FORBIDDEN", "Not permitted to edit relationships", status_code=403),
                 status_code=403,
             )
+        u1 = await auth.get_user(user_id)
+        rel_match = (
+            next((r for r in u1.relationships if r.id == rel_id), None) if u1 is not None else None
+        )
         deleted = await auth.remove_relationship(user_id=user_id, rel_id=rel_id)
         if not deleted:
             raise _auth_http_error(
                 AuthError("RELATIONSHIP_NOT_FOUND", "Relationship not found"), status_code=404
             )
+        if graph is not None and u1 is not None and rel_match is not None:
+            u2 = await auth.get_user(rel_match.related_user_id)
+            if u2 is not None:
+                await retract_user_relationship_from_graph(
+                    auth, graph, u1, u2, rel_match.relation_type
+                )
         return {"deleted": True, "id": rel_id}
 
     @router.delete("/{user_id}")

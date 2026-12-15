@@ -112,14 +112,14 @@ def create_memory_v1_router(
     @router.get("/search")
     async def search_memory(
         q: str,
-        scope: str = "global:system",
+        scope: str | None = None,
         intent: QueryIntent | None = None,
         include_historical: bool = False,
         max_tokens: int = 1800,
         rerank: bool | None = None,
         session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
-        scopes = [s.strip() for s in scope.split(",") if s.strip()]
+        scopes = [s.strip() for s in (scope or "").split(",") if s.strip()]
         token = await _user_token(session, scopes or None)
         return await retrieval.retrieve(
             token,
@@ -178,11 +178,11 @@ def create_memory_v1_router(
     async def get_knowledge_graph(
         as_of: str | None = None,
         entity_id: str | None = None,
-        scope: str = "global:system,user:usr_primary",
+        scope: str | None = None,
         include_historical: bool = True,
         session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
-        req_scopes = [s.strip() for s in scope.split(",") if s.strip()]
+        req_scopes = [s.strip() for s in (scope or "").split(",") if s.strip()]
         token = await _user_token(session, req_scopes or None)
         return graph.get_graph_snapshot(
             authorized_scope_keys=set(token.authorized_scope_keys),
@@ -318,18 +318,24 @@ def create_memory_v1_router(
     async def delete_record(
         target_id: str,
         target_kind: Literal["fact", "entity", "document"] = "fact",
-        scope: str = "global",
-        owner_id: str = "system",
+        scope: str | None = None,
+        owner_id: str | None = None,
         rel_path: str | None = None,
         session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
-        token = await _user_token(session, [f"{scope}:{owner_id}"])
+        eff_scope = scope or "global"
+        eff_owner = owner_id or "system"
+        if scope is None and owner_id is None and target_kind == "fact":
+            found_scope = graph.get_fact_scope(target_id)
+            if found_scope is not None:
+                eff_scope, eff_owner = found_scope
+        token = await _user_token(session, [f"{eff_scope}:{eff_owner}"])
         return await memory_api.delete_memory(
             token,
             target_id=target_id,
             target_kind=target_kind,
-            scope=scope,
-            owner_id=owner_id,
+            scope=eff_scope,
+            owner_id=eff_owner,
             rel_path=rel_path,
         )
 

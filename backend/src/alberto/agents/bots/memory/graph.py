@@ -523,6 +523,43 @@ class GraphRepository:
         self.recompute_entity_summary(str(row["subject_id"]))
         return True
 
+    def get_fact_scope(self, fact_id: str) -> tuple[str, str] | None:
+        """Return (scope, owner_id) for a fact ID, or None if not found."""
+        row = self._conn.execute(
+            "SELECT scope, owner_id FROM Fact WHERE id = ?", (fact_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        return str(row["scope"] or "global"), str(row["owner_id"] or "system")
+
+    def retract_matching_facts(
+        self,
+        *,
+        subject_id: str,
+        predicate: str,
+        scope: str,
+        owner_id: str,
+        object_id: str | None = None,
+    ) -> int:
+        """Retract active facts matching (subject_id, predicate, scope, owner_id[, object_id])."""
+        if object_id is not None:
+            rows = self._conn.execute(
+                "SELECT id FROM Fact WHERE subject_id = ? AND predicate = ? "
+                "AND scope = ? AND owner_id = ? AND object_id = ? AND status = 'active'",
+                (subject_id, predicate, scope, owner_id, object_id),
+            ).fetchall()
+        else:
+            rows = self._conn.execute(
+                "SELECT id FROM Fact WHERE subject_id = ? AND predicate = ? "
+                "AND scope = ? AND owner_id = ? AND status = 'active'",
+                (subject_id, predicate, scope, owner_id),
+            ).fetchall()
+        count = 0
+        for r in rows:
+            if self.retract_fact(str(r["id"])):
+                count += 1
+        return count
+
     def recompute_entity_summary(self, entity_id: str) -> str:
         """Deterministically regenerate Entity.summary strictly from remaining active facts."""
         rows = self._conn.execute(
@@ -736,7 +773,7 @@ class GraphRepository:
         entity_id: str | None = None,
         include_historical: bool = True,
         limit_entities: int = 80,
-        limit_facts: int = 200,
+        limit_facts: int = 500,
     ) -> dict[str, Any]:
         """Return interactive knowledge graph nodes, edges, facts, and bi-temporal timeline."""
         ent_rows = self._conn.execute(

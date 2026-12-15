@@ -41,7 +41,11 @@ from alberto.agents.scouts import ScoutService
 from alberto.api.internal.router import create_internal_router
 from alberto.api.v1.attention import create_attention_v1_router
 from alberto.api.v1.audio import create_audio_and_push_router
-from alberto.api.v1.auth import create_auth_router, create_users_router
+from alberto.api.v1.auth import (
+    create_auth_router,
+    create_users_router,
+    sync_all_users_to_graph,
+)
 from alberto.api.v1.core import create_core_v1_router
 from alberto.api.v1.helpers import create_helpers_v1_router
 from alberto.api.v1.idempotency import IdempotencyMiddleware
@@ -647,6 +651,7 @@ def create_hub_app(
         await seed_builtin_soul_agent(cfg)
         event_bus.start()
         if cfg.env != "test":
+            await sync_all_users_to_graph(auth, memory_api, graph)
             soul_director.start()
         telegram_runner: TelegramPollingRunner | None = None
         tg_token = cfg.telegram_bot_token.get_secret_value().strip()
@@ -789,7 +794,7 @@ def create_hub_app(
     )
     app.add_middleware(IdempotencyMiddleware)
 
-    app.include_router(create_auth_router(auth))
+    app.include_router(create_auth_router(auth, memory_api=memory_api, graph=graph))
     app.include_router(create_users_router(auth, memory_api=memory_api, graph=graph))
     app.include_router(
         create_core_v1_router(
