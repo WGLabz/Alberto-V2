@@ -30,6 +30,7 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen> {
   List<MemoryDocumentSummary> _docs = const [];
   List<Map<String, dynamic>> _nodes = const [];
   List<Map<String, dynamic>> _edges = const [];
+  List<Map<String, dynamic>> _facts = const [];
   Map<String, dynamic>? _searchResult;
   String? _searchError;
 
@@ -50,14 +51,17 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen> {
     List<MemoryDocumentSummary> docs = _docs;
     List<Map<String, dynamic>> nodes = _nodes;
     List<Map<String, dynamic>> edges = _edges;
+    List<Map<String, dynamic>> facts = _facts;
 
     await Future.wait([
       api.listMemoryDocuments().then((v) => docs = v).catchError((_) => docs),
       api.fetchMemoryGraph(includeHistorical: false).then((g) {
         final rawNodes = (g['nodes'] as List<dynamic>? ?? const []);
-        final rawEdges = (g['edges'] as List<dynamic>? ?? g['facts'] as List<dynamic>? ?? const []);
+        final rawEdges = (g['edges'] as List<dynamic>? ?? const []);
+        final rawFacts = (g['facts'] as List<dynamic>? ?? const []);
         nodes = rawNodes.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
         edges = rawEdges.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        facts = rawFacts.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
       }).catchError((_) {}),
     ]);
 
@@ -66,6 +70,7 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen> {
         _docs = docs;
         _nodes = nodes;
         _edges = edges;
+        _facts = facts;
         _loading = false;
       });
     }
@@ -542,7 +547,9 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen> {
                         value: 1,
                         label: 'Facts',
                         icon: Icons.fact_check_outlined,
-                        count: _edges.isNotEmpty ? _edges.length : _nodes.length,
+                        count: _facts.isNotEmpty
+                            ? _facts.length
+                            : (_edges.isNotEmpty ? _edges.length : _nodes.length),
                       ),
                       const SegmentOption(
                         value: 2,
@@ -835,12 +842,12 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen> {
   }
 
   Widget _buildFactsList(AlbertoColors c) {
-    if (_loading && _nodes.isEmpty && _edges.isEmpty) {
+    if (_loading && _facts.isEmpty && _nodes.isEmpty && _edges.isEmpty) {
       return const Center(
         child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2)),
       );
     }
-    if (_edges.isEmpty && _nodes.isEmpty) {
+    if (_facts.isEmpty && _edges.isEmpty && _nodes.isEmpty) {
       return _buildEmptyState(
         icon: Icons.hub_outlined,
         title: 'No structured facts yet',
@@ -854,14 +861,15 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen> {
         (n['id'] ?? '').toString(): (n['name'] ?? n['label'] ?? n['id'] ?? '').toString(),
     };
 
-    if (_edges.isNotEmpty) {
+    final rows = _facts.isNotEmpty ? _facts : _edges;
+    if (rows.isNotEmpty) {
       return ListView.separated(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.all(AlbertoSpacing.s3),
-        itemCount: _edges.length,
+        itemCount: rows.length,
         separatorBuilder: (_, __) => const SizedBox(height: AlbertoSpacing.s2),
         itemBuilder: (_, idx) {
-          final e = _edges[idx];
+          final e = rows[idx];
           final subj = nodeNames[(e['subject_id'] ?? e['source'] ?? '').toString()] ??
               (e['subject_id'] ?? e['source'] ?? '').toString();
           final pred = (e['predicate'] ?? e['label'] ?? '').toString();
