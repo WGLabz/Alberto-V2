@@ -14,14 +14,14 @@ from alberto.agents.bots.soul.versioning import (
     read_soul_version,
     snapshot_soul_version,
 )
-from alberto.api.v1.auth import make_require_owner, make_require_user
-from alberto.api.v1.errors import api_error as _api_error
-from alberto.api.v1.village_ws import VillageEventBus
 from alberto.agents.templates.loader import (
     apply_template_update,
     check_template_update,
     render_provider_templates,
 )
+from alberto.api.v1.auth import make_require_owner, make_require_user
+from alberto.api.v1.errors import api_error as _api_error
+from alberto.api.v1.village_ws import VillageEventBus
 from alberto.core.bot_files import (
     read_bot_prompt_files,
     resolve_bot_files_dir,
@@ -30,10 +30,15 @@ from alberto.core.bot_files import (
 from alberto.core.config import Settings
 from alberto.core.user_files import read_user_personality, write_user_personality
 from alberto.hub.auth import AuthService
-from alberto.stores.auth import get_user_by_id, list_users as repo_list_users
+from alberto.stores.auth import get_user_by_id
+from alberto.stores.auth import list_users as repo_list_users
 from alberto.stores.registry import (
     is_oob_agent,
+)
+from alberto.stores.registry import (
     list_agents as repo_list_agents,
+)
+from alberto.stores.registry import (
     list_integrations as repo_list_integrations,
 )
 
@@ -82,7 +87,7 @@ def create_souls_v1_router(
     async def list_all_souls_endpoint(
         _owner: dict[str, Any] = Depends(require_owner),  # noqa: B008
     ) -> dict[str, Any]:
-        """List every character (Master, Bots, Minions, Scouts, Town Planner) and Person with their soul/personality."""
+        """List every character (Master, Bots, Minions, Scouts, Town Planner) & Person."""
         agents = await repo_list_agents(settings=settings)
         integrations = await repo_list_integrations(settings=settings)
         provider_by_agent = {
@@ -202,7 +207,9 @@ def create_souls_v1_router(
             updated = write_bot_prompt_files(target_id, soul_md=content, settings=settings)
             ver = snapshot_soul_version("agent", target_id, content, settings=settings)
             if village_bus is not None:
-                village_bus.publish("agent.soul_updated", {"source": "souls", "agent_id": target_id})
+                village_bus.publish(
+                    "agent.soul_updated", {"source": "souls", "agent_id": target_id}
+                )
             return {
                 "id": target_id,
                 "content": str(updated.get("soul_md") or ""),
@@ -248,7 +255,7 @@ def create_souls_v1_router(
         agent_id: str,
         _owner: dict[str, Any] = Depends(require_owner),  # noqa: B008
     ) -> dict[str, Any]:
-        """Preview the latest shipped developer template vs current files without writing to disk."""
+        """Preview latest shipped developer template vs current files without writing."""
         agents = await repo_list_agents(settings=settings)
         agent = next((a for a in agents if str(a["id"]) == agent_id), None)
         if agent is None:
@@ -285,7 +292,7 @@ def create_souls_v1_router(
         body: dict[str, Any] | None = None,
         _owner: dict[str, Any] = Depends(require_owner),  # noqa: B008
     ) -> dict[str, Any]:
-        """Apply the latest shipped developer template (or user-reviewed edits) to a provisioned bot."""
+        """Apply latest shipped developer template (or user-reviewed edits) to a bot."""
         agents = await repo_list_agents(settings=settings)
         agent = next((a for a in agents if str(a["id"]) == agent_id), None)
         if agent is None:
@@ -321,7 +328,9 @@ def create_souls_v1_router(
         if "soul.md" in res.get("applied_files", []):
             new_soul = str(refreshed.get("soul_md") or "")
             existing_versions = list_soul_versions("agent", agent_id, settings=settings)
-            if old_soul and (not existing_versions or existing_versions[0].get("content") != old_soul):
+            if old_soul and (
+                not existing_versions or existing_versions[0].get("content") != old_soul
+            ):
                 snapshot_soul_version("agent", agent_id, old_soul, settings=settings)
             version = snapshot_soul_version("agent", agent_id, new_soul, settings=settings)
             if village_bus is not None:

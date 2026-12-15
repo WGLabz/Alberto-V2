@@ -89,7 +89,7 @@ def ensure_bot_prompt_files(
 
 
 def _resolve_runtime_bot_dir(settings: Settings, agent_id: str) -> Path:
-    """Resolve runtime-only data/bots/<agent_id>/ directory (for journal.md, never inside source)."""
+    """Resolve runtime-only data/bots/<agent_id>/ dir (for journal.md, never inside src)."""
     if not _SAFE_ID_RE.match(agent_id):
         raise ValueError(f"Invalid agent_id for bot files: {agent_id!r}")
     root = (settings.data_dir / "bots").resolve()
@@ -109,7 +109,11 @@ def read_bot_journal(
     jpath = rdir / "journal.md"
     if not jpath.exists():
         return []
-    lines = [ln.strip() for ln in jpath.read_text(encoding="utf-8").splitlines() if ln.strip().startswith("- ")]
+    lines = [
+        ln.strip()
+        for ln in jpath.read_text(encoding="utf-8").splitlines()
+        if ln.strip().startswith("- ")
+    ]
     return lines[-limit:]
 
 
@@ -138,9 +142,7 @@ def read_bot_soul(agent_id: str, *, settings: Settings | None = None) -> SoulDoc
     return parse_soul_md(raw)
 
 
-def read_bot_prompt_files(
-    agent_id: str, *, settings: Settings | None = None
-) -> dict[str, object]:
+def read_bot_prompt_files(agent_id: str, *, settings: Settings | None = None) -> dict[str, object]:
     """Read prompt.md, skills.md, and soul.md (plus parsed soul traits) for agent_id."""
     cfg = settings or get_settings()
     bdir = ensure_bot_prompt_files(agent_id, settings=cfg)

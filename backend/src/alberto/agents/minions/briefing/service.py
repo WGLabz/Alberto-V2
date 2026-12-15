@@ -1,4 +1,4 @@
-"""Hub-hosted OOB Briefing Minion: HTML formatter, Attention Hub publisher, push relay & Scout prompt analyzer."""
+"""Hub-hosted OOB Briefing Minion: HTML formatter, Attention Hub publisher & Scout analyzer."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import json
 import re
 import time
 from collections.abc import Callable
+from contextlib import suppress
 from html.parser import HTMLParser
 from typing import Any
 
@@ -67,7 +68,19 @@ _ALLOWED_TAGS = frozenset(
 )
 _VOID_TAGS = frozenset({"hr", "br"})
 _DROP_CONTENT_TAGS = frozenset(
-    {"script", "style", "iframe", "object", "embed", "form", "input", "button", "textarea", "svg", "math"}
+    {
+        "script",
+        "style",
+        "iframe",
+        "object",
+        "embed",
+        "form",
+        "input",
+        "button",
+        "textarea",
+        "svg",
+        "math",
+    }
 )
 _SAFE_CLASS_RE = re.compile(r"^[a-zA-Z0-9_\- ]{1,120}$")
 _SAFE_HREF_RE = re.compile(r"^(https?://|mailto:)", re.IGNORECASE)
@@ -82,19 +95,26 @@ _ANALYZE_PROMPT_SYSTEM = (
     '"suggested_fetch_prompt": "...", "suggested_analysis_prompt": "...", '
     '"recommended_thinking_mode": "fast|butler|deep"}\n'
     "Rules:\n"
-    "- matched_bots: exact agent_ids from the provided roster that can fulfill the Scout's mission.\n"
-    "- missing_capabilities: capabilities the user asked for that NO active bot in the roster provides.\n"
-    "- warnings: concise actionable issues (missing bot, vague alert criteria, high-frequency cron with deep thinking, etc.).\n"
-    "- suggested_fetch_prompt: crisp, specific data-gathering instruction (preserve user intent).\n"
-    "- suggested_analysis_prompt: clear criteria for what counts as urgent/warning/info and what to ignore.\n"
-    "- recommended_thinking_mode: 'fast' for routine checks/status/weather/calendar, 'butler' for complex digest synthesis, 'deep' only for heavy multi-step reasoning.\n"
-    "- Set status='good' only when matched_bots is non-empty (or pinned bots exist) and there are no major warnings.\n"
+    "- matched_bots: exact agent_ids from the provided roster "
+    "that can fulfill the Scout's mission.\n"
+    "- missing_capabilities: capabilities the user asked for "
+    "that NO active bot in the roster provides.\n"
+    "- warnings: concise actionable issues (missing bot, vague alert criteria, "
+    "high-frequency cron with deep thinking, etc.).\n"
+    "- suggested_fetch_prompt: crisp, specific data-gathering instruction "
+    "(preserve user intent).\n"
+    "- suggested_analysis_prompt: clear criteria for what counts as "
+    "urgent/warning/info and what to ignore.\n"
+    "- recommended_thinking_mode: 'fast' for routine checks/status/weather/calendar, "
+    "'butler' for complex digest synthesis, 'deep' only for heavy multi-step reasoning.\n"
+    "- Set status='good' only when matched_bots is non-empty "
+    "(or pinned bots exist) and there are no major warnings.\n"
     "Never include markdown fences or extra text."
 )
 
 
 class _AllowlistHTMLSanitizer(HTMLParser):
-    """Strict allowlist HTML sanitizer — strips scripts, styles, iframes, event handlers, and unsafe URLs."""
+    """Strict allowlist HTML sanitizer: strips scripts, styles, iframes, handlers, unsafe URLs."""
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=False)
@@ -233,7 +253,7 @@ def markdown_to_safe_html(title: str, summary: str, details_md: str) -> str:
 
 
 class BriefingMinionService:
-    """Hub-hosted OOB Minion owning HTML briefing formatting, Attention Hub publishing, push relay, and Scout prompt review."""
+    """Hub-hosted OOB Minion for HTML briefings, Attention Hub, push relay & Scout review."""
 
     def __init__(
         self,
@@ -280,10 +300,8 @@ class BriefingMinionService:
 
     def _emit(self, event_type: str, data: dict[str, Any]) -> None:
         if self._on_event is not None:
-            try:
+            with suppress(Exception):
                 self._on_event(event_type, data)
-            except Exception:  # noqa: BLE001
-                pass
 
     async def _resolve_llm_config(self) -> LLMEndpointConfig | None:
         """Resolve briefing-minion's configured LLM endpoint from registry.db (or Hub defaults)."""
@@ -389,7 +407,8 @@ class BriefingMinionService:
         try:
             prompt_files = read_bot_prompt_files(BRIEFING_MINION_ID, settings=self._settings)
             sys_prompt = str(prompt_files.get("prompt_md") or "").strip() or (
-                "Convert the briefing into a clean, compact semantic HTML fragment without scripts or styles."
+                "Convert the briefing into a clean, compact semantic HTML fragment "
+                "without scripts or styles."
             )
             user_prompt = (
                 f"Source: {source_name or caller_agent_id}\n"
@@ -440,7 +459,7 @@ class BriefingMinionService:
         visibility: str = "shared",
         metadata: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """Persist an Attention Hub item, prune stale unpinned rows (>30d), and broadcast WS update."""
+        """Persist Attention Hub item, prune unpinned rows (>30d), and broadcast WS update."""
         auto_db = self._settings.control_db_path("automation")
         item_id = new_ulid("att")
         safe_html = (
@@ -463,10 +482,8 @@ class BriefingMinionService:
             visibility=visibility,
             metadata_json=json.dumps(metadata or {}, ensure_ascii=False),
         )
-        try:
+        with suppress(Exception):
             await prune_old_attention_items(auto_db, days=30)
-        except Exception:  # noqa: BLE001
-            pass
         unread_count = await count_unread_attention(auto_db)
         self._emit(
             "attention.created",
@@ -504,7 +521,7 @@ class BriefingMinionService:
             if severity in ("urgent", "critical", "error")
             else ("high" if severity == "warning" else "default")
         )
-        return await self._push.send(
+        res = await self._push.send(
             title=title[:120] or f"Alberto ({source_id or 'Attention'})",
             body=summary[:500],
             priority=prio,
@@ -515,6 +532,7 @@ class BriefingMinionService:
                 "severity": severity,
             },
         )
+        return dict(res)
 
     # --- Orchestrated Pipeline: format_and_publish ---
 
@@ -535,7 +553,7 @@ class BriefingMinionService:
         suppress_push: bool = False,
         caller_agent_id: str | None = None,
     ) -> dict[str, Any]:
-        """Run the full Attention Hub ingestion pipeline: HTML format -> persist -> WS -> mobile push."""
+        """Run Attention Hub ingestion pipeline: HTML format -> persist -> WS -> mobile push."""
         used_fallback = False
         final_html = details_html
         if not final_html:
@@ -590,10 +608,13 @@ class BriefingMinionService:
     ) -> dict[str, Any]:
         """Review & rectify a draft Scout's prompts against the live connected specialist roster."""
         roster_lines = [
-            f"- {b['id']} | {b.get('name', b['id'])} ({b.get('category', 'utility')}) — {b.get('summary', '')}"
+            f"- {b['id']} | {b.get('name', b['id'])} "
+            f"({b.get('category', 'utility')}) — {b.get('summary', '')}"
             for b in available_bots
         ]
-        roster_blob = "\n".join(roster_lines) if roster_lines else "(no active specialist bots connected)"
+        roster_blob = (
+            "\n".join(roster_lines) if roster_lines else "(no active specialist bots connected)"
+        )
         user_prompt = (
             f"Scout Name: {name or '(unnamed)'}\n"
             f"Cron Expression: {cron_expr}\n"
@@ -616,14 +637,18 @@ class BriefingMinionService:
             parsed = json.loads(text)
             if isinstance(parsed, dict):
                 valid_ids = {str(b["id"]) for b in available_bots}
-                matched = [str(x) for x in (parsed.get("matched_bots") or []) if str(x) in valid_ids]
+                matched = [
+                    str(x) for x in (parsed.get("matched_bots") or []) if str(x) in valid_ids
+                ]
                 rec_mode = str(parsed.get("recommended_thinking_mode") or "fast").lower()
                 if rec_mode not in ("fast", "butler", "deep"):
                     rec_mode = "fast"
                 return {
                     "status": "good" if parsed.get("status") == "good" else "needs_changes",
                     "matched_bots": matched,
-                    "missing_capabilities": [str(x) for x in (parsed.get("missing_capabilities") or [])],
+                    "missing_capabilities": [
+                        str(x) for x in (parsed.get("missing_capabilities") or [])
+                    ],
                     "warnings": [str(x) for x in (parsed.get("warnings") or [])],
                     "suggested_fetch_prompt": str(
                         parsed.get("suggested_fetch_prompt") or fetch_prompt
@@ -648,16 +673,24 @@ class BriefingMinionService:
         if len((fetch_prompt or "").strip()) < 12:
             warnings.append("Fetch prompt is very short — describe what data to retrieve.")
         if len((analysis_prompt or "").strip()) < 15:
-            warnings.append("Analysis prompt is short — specify what should trigger an alert vs be ignored.")
+            warnings.append(
+                "Analysis prompt is short — specify what should trigger an alert vs be ignored."
+            )
         if thinking_mode == "deep" and cron_expr.startswith("*/"):
-            warnings.append("Frequent cron with Deep thinking can saturate local oMLX — consider Fast mode.")
+            warnings.append(
+                "Frequent cron with Deep thinking can saturate local oMLX — consider Fast mode."
+            )
         return {
             "status": "needs_changes" if warnings else "good",
-            "matched_bots": [b for b in pinned_bot_ids if any(x["id"] == b for x in available_bots)],
+            "matched_bots": [
+                b for b in pinned_bot_ids if any(x["id"] == b for x in available_bots)
+            ],
             "missing_capabilities": [],
             "warnings": warnings,
             "suggested_fetch_prompt": fetch_prompt.strip(),
             "suggested_analysis_prompt": analysis_prompt.strip(),
-            "recommended_thinking_mode": "fast" if thinking_mode == "deep" and cron_expr.startswith("*/") else thinking_mode,
+            "recommended_thinking_mode": "fast"
+            if thinking_mode == "deep" and cron_expr.startswith("*/")
+            else thinking_mode,
             "used_fallback": True,
         }

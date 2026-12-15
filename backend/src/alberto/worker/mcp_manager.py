@@ -6,7 +6,7 @@ import asyncio
 import json
 import re
 from collections.abc import Sequence
-from contextlib import AsyncExitStack
+from contextlib import AsyncExitStack, suppress
 from typing import Any
 
 import httpx2
@@ -78,7 +78,7 @@ def _resolve_json_type_name(prop_def: dict[str, Any]) -> str:
 
 
 def _compact_json_schema(schema: dict[str, Any], *, max_desc_len: int = 220) -> dict[str, Any]:
-    """Build a compact JSON Schema dict without Pydantic anyOf/null/title bloat or deprecated fields."""
+    """Build a compact JSON Schema dict without Pydantic anyOf/null/title or deprecated fields."""
     props = schema.get("properties")
     if not isinstance(props, dict):
         return {"type": "object", "properties": {}}
@@ -168,10 +168,8 @@ def _format_mcp_result(call_result: Any, *, max_chars: int = 24_000) -> str:
     # Compact pretty-printed JSON before truncating so more real data fits in the token budget
     stripped = text.strip()
     if len(stripped) > 256 and stripped[0] in ("{", "["):
-        try:
+        with suppress(Exception):
             text = json.dumps(json.loads(stripped), separators=(",", ":"), ensure_ascii=False)
-        except Exception:
-            pass
     if len(text) > max_chars:
         return f"{text[:max_chars]}\n...[truncated {len(text) - max_chars} chars]"
     return text
@@ -230,9 +228,7 @@ class MCPClientManager:
             self._stack = None
             await stack.aclose()
 
-    async def _connect_one(
-        self, stack: AsyncExitStack, cfg: MCPServerConfig
-    ) -> ClientSession:
+    async def _connect_one(self, stack: AsyncExitStack, cfg: MCPServerConfig) -> ClientSession:
         if cfg.transport == "stdio":
             assert cfg.command is not None  # validated by MCPServerConfig  # noqa: S101
             params = StdioServerParameters(
@@ -358,8 +354,7 @@ class MCPClientManager:
             return self._build_deferred_tools(allowed)
 
         compacted: list[tuple[DiscoveredMCPTool, bool, dict[str, Any]]] = [
-            (meta, req_apr, _compact_json_schema(meta.input_schema))
-            for meta, req_apr in allowed
+            (meta, req_apr, _compact_json_schema(meta.input_schema)) for meta, req_apr in allowed
         ]
         total_schema_bytes = sum(
             len(json.dumps(schema, separators=(",", ":"), ensure_ascii=False))
@@ -471,7 +466,8 @@ class MCPClientManager:
                 coroutine=_search_tools,
                 name="search_tools",
                 description=(
-                    f"Search the local tool registry for exact tool schemas before calling invoke_tool. "
+                    "Search the local tool registry for exact tool schemas "
+                    "before calling invoke_tool. "
                     f"Available tools ({len(allowed)}): {catalog_names}"
                 ),
                 args_schema=_SearchToolsArgs,

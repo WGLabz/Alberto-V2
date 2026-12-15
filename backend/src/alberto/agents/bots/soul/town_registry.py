@@ -7,6 +7,7 @@ so personality generation always reflects the exact static city layout with zero
 from __future__ import annotations
 
 import json
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +22,9 @@ TOWN_PLACES: list[dict[str, Any]] = [
         "vibe": "cozy social dining",
         "best_chronotypes": ["day_walker", "night_owl"],
         "visit_allowed": True,
-        "description": "Warm neighborhood bistro along Main Boulevard for coffee, meals, and lively banter.",
+        "description": (
+            "Warm neighborhood bistro along Main Boulevard for coffee, meals, and lively banter."
+        ),
     },
     {
         "id": "bakery",
@@ -138,7 +141,10 @@ TOWN_PLACES: list[dict[str, Any]] = [
         "vibe": "exploratory & outdoorsy",
         "best_chronotypes": ["early_bird", "day_walker", "night_owl"],
         "visit_allowed": True,
-        "description": "Dedicated residential colony of small houses east of Homevale where periodic Scouts live.",
+        "description": (
+            "Dedicated residential colony of small houses east of Homevale "
+            "where periodic Scouts live."
+        ),
     },
     {
         "id": "town_planning_office",
@@ -147,7 +153,10 @@ TOWN_PLACES: list[dict[str, Any]] = [
         "vibe": "architectural & thoughtful",
         "best_chronotypes": ["day_walker"],
         "visit_allowed": True,
-        "description": "Dedicated studio of the Town Planner (soul-agent) across Main Boulevard from Scout Town.",
+        "description": (
+            "Dedicated studio of the Town Planner (soul-agent) across Main Boulevard "
+            "from Scout Town."
+        ),
     },
     {
         "id": "central_park",
@@ -156,7 +165,10 @@ TOWN_PLACES: list[dict[str, Any]] = [
         "vibe": "lush & social promenade",
         "best_chronotypes": ["early_bird", "day_walker"],
         "visit_allowed": True,
-        "description": "Manicured central gazebo, stone footpaths, and flowerbeds for relaxed strolls and meetups.",
+        "description": (
+            "Manicured central gazebo, stone footpaths, and flowerbeds "
+            "for relaxed strolls and meetups."
+        ),
     },
     {
         "id": "art_gallery",
@@ -174,7 +186,9 @@ TOWN_PLACES: list[dict[str, Any]] = [
         "vibe": "craftsmanship & tinkering",
         "best_chronotypes": ["early_bird", "day_walker"],
         "visit_allowed": True,
-        "description": "Maker studios and MCP relay courtyard where Helper bots build and maintain tools.",
+        "description": (
+            "Maker studios and MCP relay courtyard where Helper bots build and maintain tools."
+        ),
     },
     {
         "id": "rooftop_observatory",
@@ -183,7 +197,10 @@ TOWN_PLACES: list[dict[str, Any]] = [
         "vibe": "stargazing, science & quiet awe",
         "best_chronotypes": ["night_owl", "day_walker"],
         "visit_allowed": True,
-        "description": "Domed telescope observatory and holographic star-map deck overlooking the alpine peaks.",
+        "description": (
+            "Domed telescope observatory and holographic star-map deck "
+            "overlooking the alpine peaks."
+        ),
     },
     {
         "id": "cyber_gym",
@@ -192,7 +209,10 @@ TOWN_PLACES: list[dict[str, Any]] = [
         "vibe": "energetic, athletic & disciplined",
         "best_chronotypes": ["early_bird", "day_walker"],
         "visit_allowed": True,
-        "description": "Glass-fronted neon fitness studio and dojo east of Homevale for morning workouts and focus.",
+        "description": (
+            "Glass-fronted neon fitness studio and dojo east of Homevale "
+            "for morning workouts and focus."
+        ),
     },
     {
         "id": "zen_garden",
@@ -201,7 +221,10 @@ TOWN_PLACES: list[dict[str, Any]] = [
         "vibe": "serene, mindful & meditative",
         "best_chronotypes": ["early_bird", "day_walker", "night_owl"],
         "visit_allowed": True,
-        "description": "Peaceful timber tea pagoda with raked sand garden, stone lanterns, and tranquil koi pond.",
+        "description": (
+            "Peaceful timber tea pagoda with raked sand garden, stone lanterns, "
+            "and tranquil koi pond."
+        ),
     },
     {
         "id": "music_plaza",
@@ -210,7 +233,10 @@ TOWN_PLACES: list[dict[str, Any]] = [
         "vibe": "lively, musical & social concerts",
         "best_chronotypes": ["day_walker", "night_owl"],
         "visit_allowed": True,
-        "description": "Open-air amphitheater with glowing equalizer stage for evening concerts and friendly banter.",
+        "description": (
+            "Open-air amphitheater with glowing equalizer stage "
+            "for evening concerts and friendly banter."
+        ),
     },
     {
         "id": "river_pier",
@@ -219,7 +245,10 @@ TOWN_PLACES: list[dict[str, Any]] = [
         "vibe": "breezy, scenic & peaceful waterfront",
         "best_chronotypes": ["early_bird", "day_walker", "night_owl"],
         "visit_allowed": True,
-        "description": "Timber waterfront boardwalk overlooking the winding East River for quiet reflection and fishing.",
+        "description": (
+            "Timber waterfront boardwalk overlooking the winding East River "
+            "for quiet reflection and fishing."
+        ),
     },
     {
         "id": "tech_coffee_lab",
@@ -228,7 +257,10 @@ TOWN_PLACES: list[dict[str, Any]] = [
         "vibe": "caffeinated, tinkerer & collaborative",
         "best_chronotypes": ["early_bird", "day_walker", "night_owl"],
         "visit_allowed": True,
-        "description": "Industrial espresso roastery across from the Grand Memory Library for deep work and peer chats.",
+        "description": (
+            "Industrial espresso roastery across from the Grand Memory Library "
+            "for deep work and peer chats."
+        ),
     },
     {
         "id": "memory_library",
@@ -237,7 +269,10 @@ TOWN_PLACES: list[dict[str, Any]] = [
         "vibe": "deep archival knowledge",
         "best_chronotypes": ["day_walker", "night_owl"],
         "visit_allowed": True,
-        "description": "Home of the Knowledge Graph, Markdown archive, and Vector Index with a quiet reading terrace.",
+        "description": (
+            "Home of the Knowledge Graph, Markdown archive, and Vector Index "
+            "with a quiet reading terrace."
+        ),
     },
     {
         "id": "post_office",
@@ -285,7 +320,7 @@ def read_town_registry_json(settings: Settings | None = None) -> dict[str, Any]:
     expected = build_town_registry_payload()
     if not path.exists():
         write_town_registry_json(settings)
-    try:
+    with suppress(Exception):
         data = json.loads(path.read_text(encoding="utf-8"))
         if (
             isinstance(data, dict)
@@ -295,6 +330,4 @@ def read_town_registry_json(settings: Settings | None = None) -> dict[str, Any]:
             return data
         # Auto-refresh stale on-disk registry when new city places are added in code
         write_town_registry_json(settings)
-    except Exception:  # noqa: BLE001
-        pass
     return expected

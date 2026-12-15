@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
 import json
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, cast
 
 from langchain.agents import create_agent
@@ -18,11 +18,11 @@ from alberto.agents.butler.master_graph import (
     DiscoverAgentsFn,
     build_master_graph,
 )
-from alberto.models.domain.worker import WorkerBootBundle
 from alberto.core.compaction_ctx import (
     DEFAULT_KEEP_RECENT,
     get_session_compaction_summary,
 )
+from alberto.models.domain.worker import WorkerBootBundle
 
 _PRIOR_TOOL_MAX_CHARS = 400
 

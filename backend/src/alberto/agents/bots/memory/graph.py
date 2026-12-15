@@ -511,9 +511,7 @@ class GraphRepository:
         )
 
     def retract_fact(self, fact_id: str) -> bool:
-        row = self._conn.execute(
-            "SELECT subject_id FROM Fact WHERE id = ?", (fact_id,)
-        ).fetchone()
+        row = self._conn.execute("SELECT subject_id FROM Fact WHERE id = ?", (fact_id,)).fetchone()
         if row is None:
             return False
         now = _iso_now()
@@ -613,15 +611,41 @@ class GraphRepository:
             "SELECT * FROM Fact ORDER BY source_tier ASC, recorded_at DESC"
         ).fetchall()
         _stop = {
-            "the", "and", "for", "are", "was", "were", "has", "have", "had",
-            "who", "what", "when", "where", "why", "how", "from", "with",
-            "this", "that", "about", "into", "your", "you", "can", "does",
-            "did", "not", "but", "all", "any", "our", "out", "now",
+            "the",
+            "and",
+            "for",
+            "are",
+            "was",
+            "were",
+            "has",
+            "have",
+            "had",
+            "who",
+            "what",
+            "when",
+            "where",
+            "why",
+            "how",
+            "from",
+            "with",
+            "this",
+            "that",
+            "about",
+            "into",
+            "your",
+            "you",
+            "can",
+            "does",
+            "did",
+            "not",
+            "but",
+            "all",
+            "any",
+            "our",
+            "out",
+            "now",
         }
-        q_tokens = {
-            tok.strip("?!.,;:\"'()[]")
-            for tok in query_text.lower().split()
-        }
+        q_tokens = {tok.strip("?!.,;:\"'()[]") for tok in query_text.lower().split()}
         q_tokens = {tok for tok in q_tokens if len(tok) >= 3 and tok not in _stop}
         matched: list[dict[str, Any]] = []
         if query_text.strip() and not q_tokens:
@@ -657,7 +681,8 @@ class GraphRepository:
         ):
             return None
         facts = self._conn.execute(
-            "SELECT id, predicate, statement, scope, owner_id, status, source_tier, valid_from, valid_to "
+            "SELECT id, predicate, statement, scope, owner_id, "
+            "status, source_tier, valid_from, valid_to "
             "FROM Fact WHERE subject_id = ? ORDER BY recorded_at DESC",
             (entity_id,),
         ).fetchall()

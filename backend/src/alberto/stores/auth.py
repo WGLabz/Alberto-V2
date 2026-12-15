@@ -54,7 +54,8 @@ async def upsert_primary_owner(
             await conn.execute(
                 """
                 INSERT INTO users(
-                    id, username, display_name, password_hash, role, is_active, created_at, updated_at
+                    id, username, display_name, password_hash, role,
+                    is_active, created_at, updated_at
                 ) VALUES ('usr_primary', ?, ?, ?, 'owner', 1, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     username = excluded.username,
@@ -72,7 +73,8 @@ async def upsert_primary_owner(
             raise
         async with conn.execute("SELECT * FROM users WHERE id = 'usr_primary'") as cur:
             row = await cur.fetchone()
-            assert row is not None
+            if row is None:
+                raise RuntimeError("Primary user row missing after upsert")
             return dict(row)
 
 
@@ -160,7 +162,8 @@ async def insert_user(
             raise
         async with conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)) as cur:
             row = await cur.fetchone()
-            assert row is not None
+            if row is None:
+                raise RuntimeError(f"User row '{user_id}' missing after insert")
             return dict(row)
 
 
@@ -294,7 +297,9 @@ async def upsert_user_relationship(
         try:
             await conn.execute(
                 """
-                INSERT INTO user_relationships(id, user_id, related_user_id, relation_type, created_at)
+                INSERT INTO user_relationships(
+                    id, user_id, related_user_id, relation_type, created_at
+                )
                 VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(user_id, related_user_id, relation_type) DO NOTHING
                 """,
@@ -316,7 +321,8 @@ async def upsert_user_relationship(
             (user_id, related_user_id, relation_type),
         ) as cur:
             row = await cur.fetchone()
-            assert row is not None
+            if row is None:
+                raise RuntimeError("User relationship row missing after insert")
             return dict(row)
 
 
@@ -438,9 +444,7 @@ async def rotate_client_session_refresh(
 
 async def get_client_session(auth_db: Path, session_id: str) -> dict[str, Any] | None:
     async with open_sqlite(auth_db, secure_file=True) as conn:
-        async with conn.execute(
-            "SELECT * FROM client_sessions WHERE id = ?", (session_id,)
-        ) as cur:
+        async with conn.execute("SELECT * FROM client_sessions WHERE id = ?", (session_id,)) as cur:
             row = await cur.fetchone()
     return dict(row) if row is not None else None
 
@@ -451,7 +455,8 @@ async def list_active_client_sessions(
     async with open_sqlite(auth_db, secure_file=True) as conn:
         if user_id is not None:
             query = """
-                SELECT id, user_id, device_name, platform, last_seen_at, expires_at, created_at, revoked_at
+                SELECT id, user_id, device_name, platform, last_seen_at,
+                       expires_at, created_at, revoked_at
                 FROM client_sessions
                 WHERE revoked_at IS NULL AND user_id = ?
                 ORDER BY last_seen_at DESC
@@ -459,7 +464,8 @@ async def list_active_client_sessions(
             params: tuple[Any, ...] = (user_id,)
         else:
             query = """
-                SELECT id, user_id, device_name, platform, last_seen_at, expires_at, created_at, revoked_at
+                SELECT id, user_id, device_name, platform, last_seen_at,
+                       expires_at, created_at, revoked_at
                 FROM client_sessions
                 WHERE revoked_at IS NULL
                 ORDER BY last_seen_at DESC

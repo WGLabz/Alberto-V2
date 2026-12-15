@@ -35,10 +35,6 @@ from langgraph.types import Command
 from pydantic import BaseModel
 
 from alberto.agents.butler.master_graph import AskBotFn, DiscoverAgentsFn
-from alberto.core.fs import ensure_secure_dir
-from alberto.core.logging import get_logger
-from alberto.models.domain.worker import WorkerBootBundle
-from alberto.worker.adapters import build_runtime_graph
 from alberto.core.compaction_ctx import (
     DEFAULT_COMPACT_RATIO,
     DEFAULT_KEEP_RECENT,
@@ -49,6 +45,10 @@ from alberto.core.compaction_ctx import (
 from alberto.core.compaction_ctx import (
     deterministic_fallback_summary as _deterministic_fallback_summary,
 )
+from alberto.core.fs import ensure_secure_dir
+from alberto.core.logging import get_logger
+from alberto.models.domain.worker import WorkerBootBundle
+from alberto.worker.adapters import build_runtime_graph
 from alberto.worker.mcp_manager import MCPClientManager
 from alberto.worker.model_factory import (
     ModelFactory,
@@ -104,7 +104,7 @@ def _content_to_text(content: Any, extra: dict[str, Any] | None = None) -> str:
 
 
 def _chunk_text_delta(msg: Any) -> str:
-    """Extract user-visible text delta from a streaming LLM chunk (excludes reasoning & final AIMessage)."""
+    """Extract user-visible text delta from a streaming LLM chunk (no reasoning/final msg)."""
     if not isinstance(msg, AIMessageChunk):
         return ""
     content = getattr(msg, "content", None)
@@ -336,9 +336,7 @@ class ButlerAgentExecutor(AgentExecutor):
         await self._sessions.ensure_session(
             context_id, title=display_user_text[:60], user_id=caller_user_id
         )
-        await self._sessions.set_session_status(
-            context_id, "running", last_a2a_task_id=task_id
-        )
+        await self._sessions.set_session_status(context_id, "running", last_a2a_task_id=task_id)
         await self._sessions.append_message(
             session_id=context_id,
             role="user",
@@ -395,7 +393,9 @@ class ButlerAgentExecutor(AgentExecutor):
             except Exception:
                 now_local = datetime.now(UTC)
                 tz_name = "UTC"
-            time_ctx = f"[Current date/time: {now_local.strftime('%A, %Y-%m-%d %H:%M %Z')} ({tz_name})]\n"
+            time_ctx = (
+                f"[Current date/time: {now_local.strftime('%A, %Y-%m-%d %H:%M %Z')} ({tz_name})]\n"
+            )
             inp = {"messages": [HumanMessage(content=f"{time_ctx}{user_text}")]}
             if hasattr(graph, "astream"):
                 try:
@@ -490,11 +490,11 @@ class ButlerAgentExecutor(AgentExecutor):
                             error=str(exc),
                         )
                     t_args = json.dumps(t_args_dict, indent=2, ensure_ascii=False)
-                    id_line = f"\n\nApproval ID: `{created_approval_id}`" if created_approval_id else ""
+                    id_line = (
+                        f"\n\nApproval ID: `{created_approval_id}`" if created_approval_id else ""
+                    )
                     msg_text = (
-                        f"**Approval Required** — `{t_name}`\n\n"
-                        f"```json\n{t_args}\n```"
-                        f"{id_line}"
+                        f"**Approval Required** — `{t_name}`\n\n```json\n{t_args}\n```{id_line}"
                     )
                 elif interrupts:
                     msg_text = f"Approval required: {interrupts[0]}"
@@ -532,9 +532,7 @@ class ButlerAgentExecutor(AgentExecutor):
             )
             await updater.cancel()
         except TimeoutError:
-            await self._sessions.set_session_status(
-                context_id, "failed", last_a2a_task_id=task_id
-            )
+            await self._sessions.set_session_status(context_id, "failed", last_a2a_task_id=task_id)
             await updater.failed(
                 message=updater.new_agent_message(
                     [Part(text=f"Task timed out after {effective_timeout}s.")]
@@ -547,9 +545,7 @@ class ButlerAgentExecutor(AgentExecutor):
                 error_type=type(exc).__name__,
                 error_detail=str(exc)[:300],
             )
-            await self._sessions.set_session_status(
-                context_id, "failed", last_a2a_task_id=task_id
-            )
+            await self._sessions.set_session_status(context_id, "failed", last_a2a_task_id=task_id)
             await updater.failed(
                 message=updater.new_agent_message(
                     [Part(text=f"Worker execution error ({type(exc).__name__}).")]
@@ -638,6 +634,7 @@ def create_worker_app(
                     hub_headers = {"Authorization": f"Bearer {hub_token}"} if hub_token else {}
 
                     if eff_discover is None:
+
                         async def _hub_discover() -> list[CandidateAgentMeta]:
                             async with httpx.AsyncClient(timeout=15.0) as cli:
                                 resp = await cli.post(
@@ -652,6 +649,7 @@ def create_worker_app(
                         eff_discover = _hub_discover
 
                     if eff_ask is None:
+
                         async def _hub_ask(target_agent_id: str, instruction: str) -> str:
                             ask_timeout = max(float(bundle.task_timeout_sec) + 60.0, 180.0)
                             async with httpx.AsyncClient(timeout=ask_timeout) as cli:

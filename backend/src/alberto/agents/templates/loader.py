@@ -119,7 +119,7 @@ def apply_template_update(
     files: list[str] | None = None,
     contents: dict[str, str] | None = None,
 ) -> dict[str, Any]:
-    """Apply latest shipped template files (or user-reviewed overrides) into `bot_dir` and update `.template_meta.json`."""
+    """Apply latest shipped template files (or overrides) into `bot_dir` and update metadata."""
     res = render_provider_templates(provider_id, display_label=display_label)
     if res is None:
         raise FileNotFoundError(f"No shipped template found for provider '{provider_id}'")

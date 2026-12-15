@@ -200,7 +200,8 @@ async def seed_builtin_minions(settings: Settings) -> None:
         ],
         summary=(
             "Non-chat Hub Minion converting Scout/system findings into sanitized HTML, "
-            "publishing to the Attention Hub, relaying mobile push alerts, and auditing Scout prompts."
+            "publishing to the Attention Hub, relaying mobile push alerts, "
+            "and auditing Scout prompts."
         ),
         trust_zone="trusted_local",
         runtime_type="langgraph_agent",
@@ -263,7 +264,9 @@ class GraphMinionService:
 
     def _load_system_prompt(self) -> str:
         files = read_bot_prompt_files(GRAPH_MINION_ID, settings=self._settings)
-        parts = [p.strip() for p in (files["prompt_md"], files["skills_md"]) if p and p.strip()]
+        parts = [
+            str(p).strip() for p in (files["prompt_md"], files["skills_md"]) if p and str(p).strip()
+        ]
         return "\n\n".join(parts) if parts else _FALLBACK_SYSTEM_PROMPT
 
     async def _resolve_llm_config(self) -> LLMEndpointConfig:
@@ -383,9 +386,7 @@ class GraphMinionService:
             relevant_existing = [
                 e
                 for e in all_existing_entities
-                if _is_speaker_entity(
-                    str(e["id"]), user_id=user_id, display_name=display_name
-                )
+                if _is_speaker_entity(str(e["id"]), user_id=user_id, display_name=display_name)
                 or _text_mentions_entity(text, str(e["id"]), str(e["canonical_name"]))
             ]
             if relevant_existing:
@@ -416,9 +417,7 @@ class GraphMinionService:
                     return True
                 existing = existing_by_id.get(eid)
                 if existing is not None:
-                    return _text_mentions_entity(
-                        text, eid, str(existing["canonical_name"])
-                    )
+                    return _text_mentions_entity(text, eid, str(existing["canonical_name"]))
                 if canonical_name and _is_internal_system_id(canonical_name):
                     return False
                 return True

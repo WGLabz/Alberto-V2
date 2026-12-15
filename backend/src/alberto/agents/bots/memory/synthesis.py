@@ -169,7 +169,9 @@ class DeepKnowledgeSynthesizer:
 
     def _load_system_prompt(self) -> str:
         files = read_bot_prompt_files(SYNTHESIS_MINION_ID, settings=self._settings)
-        parts = [p.strip() for p in (files["prompt_md"], files["skills_md"]) if p and p.strip()]
+        parts = [
+            str(p).strip() for p in (files["prompt_md"], files["skills_md"]) if p and str(p).strip()
+        ]
         return "\n\n".join(parts) if parts else _SYNTHESIS_SYSTEM_PROMPT
 
     async def _resolve_model(self) -> BaseChatModel:

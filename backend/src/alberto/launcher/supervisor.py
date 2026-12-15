@@ -18,7 +18,6 @@ import psutil  # type: ignore[import-untyped]
 from pydantic import SecretStr
 
 from alberto.core.bot_files import read_bot_prompt_files
-from alberto.models.soul import format_soul_prompt_block
 from alberto.core.config import Settings, get_settings
 from alberto.core.ids import new_ulid
 from alberto.core.logging import get_logger, register_secret_for_redaction
@@ -27,6 +26,7 @@ from alberto.launcher.priv_broker import BrokerProcessHandle, broker_rpc
 from alberto.models.domain.llm import LLMEndpointConfig, LLMProviderType, ModelRuntimeSpec
 from alberto.models.domain.mcp import MCPServerConfig, ToolPermission
 from alberto.models.domain.worker import AgentRole, WorkerBootBundle, WorkerRuntimeType
+from alberto.models.soul import format_soul_prompt_block
 from alberto.provisioning.catalog import get_provider_preset, resolve_secret_placeholders
 from alberto.provisioning.oauth import OAuth2PKCEService, OAuthProviderEndpoints
 from alberto.provisioning.prompts import assemble_three_layer_prompt
@@ -335,7 +335,7 @@ class WorkerLauncher:
                                     )
                                     scoped_secrets["OAUTH_ACCESS_TOKEN"] = fresh_token
                                 except Exception as exc:
-                                    log.warning(
+                                    logger.warning(
                                         "oauth_auto_refresh_failed",
                                         agent_id=agent_id,
                                         integration_instance_id=str(int_id),

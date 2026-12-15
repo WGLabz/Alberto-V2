@@ -477,7 +477,8 @@ async def insert_scout(
             raise
         async with conn.execute("SELECT * FROM scouts WHERE id = ?", (scout_id,)) as cur:
             row = await cur.fetchone()
-            assert row is not None
+            if row is None:
+                raise RuntimeError(f"Scout row '{scout_id}' missing after insert")
             return dict(row)
 
 
@@ -676,7 +677,8 @@ async def record_scout_run(
             raise
         async with conn.execute("SELECT * FROM scout_runs WHERE id = ?", (run_id,)) as cur:
             row = await cur.fetchone()
-            assert row is not None
+            if row is None:
+                raise RuntimeError(f"Scout run row '{run_id}' missing after insert")
             return dict(row)
 
 
@@ -749,7 +751,8 @@ async def insert_attention_item(
             raise
         async with conn.execute("SELECT * FROM attention_items WHERE id = ?", (item_id,)) as cur:
             row = await cur.fetchone()
-            assert row is not None
+            if row is None:
+                raise RuntimeError(f"Attention item '{item_id}' missing after insert")
             return dict(row)
 
 

@@ -22,13 +22,13 @@ from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Send
 from pydantic import BaseModel, Field, ValidationError
 
-from alberto.core.logging import get_logger
-from alberto.models.domain.worker import CandidateAgentMeta
-from alberto.models.llm.routing import DelegationSubtask, RoutingPlan
 from alberto.core.compaction_ctx import (
     DEFAULT_KEEP_RECENT,
     get_session_compaction_summary,
 )
+from alberto.core.logging import get_logger
+from alberto.models.domain.worker import CandidateAgentMeta
+from alberto.models.llm.routing import DelegationSubtask, RoutingPlan
 
 logger = get_logger(__name__)
 
@@ -52,7 +52,8 @@ MASTER_LAYER1_PROMPT = (
     "NOT `memory-agent`. Only delegate to `memory-agent` when the user asks to READ, SEARCH, "
     "or FORGET/DELETE saved notes, facts, or preferences — NEVER delegate to `memory-agent` "
     "just to save or remember new facts (acknowledge directly; background memory captures "
-    "them asynchronously), and do not add `memory-agent` alongside a domain specialist unless asked.\n"
+    "them asynchronously), and do not add `memory-agent` "
+    "alongside a domain specialist unless asked.\n"
     "- Only explain unavailability if the needed specialist is offline, unconfigured, "
     "or detached.\n"
     "Never invent agent_ids not present in the roster."
@@ -477,10 +478,7 @@ def build_master_graph(
             [
                 SystemMessage(content=MASTER_SYNTHESIS_PROMPT),
                 HumanMessage(
-                    content=(
-                        f"User request:\n{user_text}\n\n"
-                        f"Specialist responses:\n{summary_blob}"
-                    )
+                    content=(f"User request:\n{user_text}\n\nSpecialist responses:\n{summary_blob}")
                 ),
             ]
         )

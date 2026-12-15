@@ -265,7 +265,7 @@ def create_users_router(
     memory_api: Any = None,
     graph: Any = None,
 ) -> APIRouter:
-    """Create /api/v1/users router (household person accounts, profiles, personality & relationships)."""
+    """Create /api/v1/users router (household accounts, profiles, personality & relationships)."""
     router = APIRouter(prefix="/api/v1/users", tags=["users"])
     require_owner = make_require_owner(auth)
     require_user = make_require_user(auth)

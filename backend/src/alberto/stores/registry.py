@@ -98,7 +98,11 @@ async def register_agent(
             resolved_ep_id = str(ep_row["id"]) if ep_row is not None else None
             resolved_model = (
                 model_name
-                or (str(ep_row["default_model"]) if ep_row is not None and ep_row["default_model"] else None)
+                or (
+                    str(ep_row["default_model"])
+                    if ep_row is not None and ep_row["default_model"]
+                    else None
+                )
                 or cfg.default_llm_model
             )
             await conn.execute(
@@ -194,14 +198,11 @@ async def patch_agent_runtime(
     }
 
 
-async def get_agent_runtime_config(
-    reg_db: Path, agent_id: str
-) -> dict[str, Any] | None:
+async def get_agent_runtime_config(reg_db: Path, agent_id: str) -> dict[str, Any] | None:
     """Return latest agent_runtime_configs row for agent_id, or None."""
     async with open_sqlite(reg_db) as conn:
         async with conn.execute(
-            "SELECT * FROM agent_runtime_configs WHERE agent_id = ? "
-            "ORDER BY version DESC LIMIT 1",
+            "SELECT * FROM agent_runtime_configs WHERE agent_id = ? ORDER BY version DESC LIMIT 1",
             (agent_id,),
         ) as cur:
             row = await cur.fetchone()
@@ -353,9 +354,7 @@ async def get_llm_endpoint(
     """Fetch a single LLM endpoint by id."""
     cfg = settings or get_settings()
     async with open_sqlite(cfg.control_db_path("registry")) as conn:
-        async with conn.execute(
-            "SELECT * FROM llm_endpoints WHERE id = ?", (endpoint_id,)
-        ) as cur:
+        async with conn.execute("SELECT * FROM llm_endpoints WHERE id = ?", (endpoint_id,)) as cur:
             row = await cur.fetchone()
     return dict(row) if row is not None else None
 
@@ -503,9 +502,7 @@ async def fetch_agent_boot_records(
                     prompt_row = dict(prow)
 
         endpoint_id = str(rt["llm_endpoint_id"] or default_llm_endpoint_id)
-        async with conn.execute(
-            "SELECT * FROM llm_endpoints WHERE id = ?", (endpoint_id,)
-        ) as cur:
+        async with conn.execute("SELECT * FROM llm_endpoints WHERE id = ?", (endpoint_id,)) as cur:
             ep_row = await cur.fetchone()
 
         int_row: dict[str, Any] | None = None
@@ -841,7 +838,9 @@ async def update_mcp_tool_permission(
             return None
         next_enabled = int(enabled) if enabled is not None else int(row["enabled"])
         next_apr = (
-            int(requires_approval) if requires_approval is not None else int(row["requires_approval"])
+            int(requires_approval)
+            if requires_approval is not None
+            else int(row["requires_approval"])
         )
         await conn.execute(
             "UPDATE agent_tool_permissions SET enabled = ?, requires_approval = ? "

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
+from contextlib import suppress
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -158,7 +159,6 @@ def create_village_ws_router(
         ws_entry = (websocket, session_id, viewer.id)
         active_sockets.add(ws_entry)
         queue = bus.subscribe()
-        from alberto.hub.approvals import ApprovalService
 
         approvals_svc = ApprovalService.from_settings(settings)
         read_task: asyncio.Task[None] | None = None
@@ -201,12 +201,10 @@ def create_village_ws_router(
             for row in agent_rows:
                 aid = str(row.get("id") or "")
                 if aid:
-                    try:
+                    with suppress(Exception):
                         row["soul"] = read_bot_soul(aid, settings=settings).traits.model_dump(
                             mode="json"
                         )
-                    except Exception:
-                        pass
             approvals = [
                 a
                 for a in await approvals_svc.list_approvals(status="pending")
@@ -281,9 +279,9 @@ def create_village_ws_router(
         except (WebSocketDisconnect, asyncio.CancelledError):
             pass
         finally:
-            for t in (read_task, write_task):
-                if t is not None and not t.done():
-                    t.cancel()
+            for task in (read_task, write_task):
+                if task is not None and not task.done():
+                    task.cancel()
             active_sockets.discard(ws_entry)
             bus.unsubscribe(queue)
 

@@ -11,13 +11,22 @@ from pydantic import BaseModel
 from alberto.api.v1.auth import make_require_user
 from alberto.api.v1.errors import api_error as _api_error
 from alberto.core.config import Settings
-from alberto.hub.auth import AuthService, ClientSessionInfo
+from alberto.hub.auth import AuthService
 from alberto.hub.visibility import can_access_record, session_user
+from alberto.models.api.auth import ClientSessionInfo
 from alberto.stores.automation import (
     delete_attention_item as repo_delete_attention_item,
+)
+from alberto.stores.automation import (
     get_attention_item as repo_get_attention_item,
+)
+from alberto.stores.automation import (
     list_attention_items as repo_list_attention_items,
+)
+from alberto.stores.automation import (
     mark_all_attention_read as repo_mark_all_attention_read,
+)
+from alberto.stores.automation import (
     update_attention_item as repo_update_attention_item,
 )
 

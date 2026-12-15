@@ -1,4 +1,4 @@
-"""Household multi-user auth, JWT access tokens, revocable client_sessions, QR pairing & ws-ticket."""
+"""Household auth: JWT access tokens, revocable client_sessions, QR pairing & ws-ticket."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import secrets
 import time
 from collections import deque
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -60,7 +61,7 @@ _PASSWORD_HASHER = PasswordHasher()
 
 
 class AuthError(PermissionError):
-    """Raised on invalid credentials, expired/revoked tokens, forbidden actions, or bad QR/WS codes."""
+    """Raised on invalid creds, expired/revoked tokens, forbidden actions, or bad QR/WS codes."""
 
     def __init__(self, code: str, message: str, *, status_code: int = 401) -> None:
         super().__init__(message)
@@ -80,6 +81,8 @@ def _iso_utc(dt: datetime) -> str:
 def _row_to_user(
     row: dict[str, Any], relationships: list[UserRelationshipInfo] | None = None
 ) -> UserInfo:
+    raw_style = row.get("avatar_style")
+    avatar_style = raw_style if raw_style in ("neutral", "male", "female") else "neutral"
     return UserInfo(
         id=str(row["id"]),
         username=str(row["username"]),
@@ -92,11 +95,7 @@ def _row_to_user(
         school_or_work=str(row.get("school_or_work") or ""),
         notes=str(row.get("notes") or ""),
         avatar_color=str(row.get("avatar_color") or "#38bdf8"),
-        avatar_style=(
-            row.get("avatar_style")
-            if row.get("avatar_style") in ("neutral", "male", "female")
-            else "neutral"
-        ),
+        avatar_style=avatar_style,  # type: ignore[arg-type]
         telegram_user_id=str(row.get("telegram_user_id") or ""),
         relationships=relationships or [],
         created_at=str(row.get("created_at") or ""),
@@ -135,10 +134,8 @@ class AuthService:
         self, *, session_id: str | None = None, user_id: str | None = None
     ) -> None:
         for cb in list(self._revocation_listeners):
-            try:
+            with suppress(Exception):
                 cb(session_id, user_id)
-            except Exception:  # noqa: BLE001
-                pass
 
     def _check_rate_limit(self, bucket_key: str) -> None:
         """Sliding-window rate limit for auth endpoints (login & QR claim)."""
@@ -425,7 +422,10 @@ class AuthService:
         row = await get_user_by_id(auth_db, user_id)
         if row is None:
             return None
-        rels = [UserRelationshipInfo(**r) for r in await list_user_relationships(auth_db, user_id=user_id)]
+        rels = [
+            UserRelationshipInfo(**r)
+            for r in await list_user_relationships(auth_db, user_id=user_id)
+        ]
         return _row_to_user(row, rels)
 
     async def create_user(
@@ -472,7 +472,9 @@ class AuthService:
             school_or_work=school_or_work.strip(),
             notes=notes.strip(),
             avatar_color=avatar_color.strip() or "#38bdf8",
-            avatar_style=avatar_style if avatar_style in ("neutral", "male", "female") else "neutral",
+            avatar_style=avatar_style
+            if avatar_style in ("neutral", "male", "female")
+            else "neutral",
             telegram_user_id=telegram_user_id.strip(),
         )
         ensure_user_personality_file(
@@ -533,11 +535,7 @@ class AuthService:
             school_or_work=school_or_work.strip() if school_or_work is not None else None,
             notes=notes.strip() if notes is not None else None,
             avatar_color=avatar_color.strip() if avatar_color is not None else None,
-            avatar_style=(
-                avatar_style
-                if avatar_style in ("neutral", "male", "female")
-                else None
-            ),
+            avatar_style=(avatar_style if avatar_style in ("neutral", "male", "female") else None),
             telegram_user_id=telegram_user_id.strip() if telegram_user_id is not None else None,
             now_iso=now_iso,
         )
@@ -546,7 +544,10 @@ class AuthService:
         if is_active is False or password is not None:
             await revoke_user_sessions(auth_db, user_id, now_iso)
             self._notify_revocation(user_id=user_id)
-        rels = [UserRelationshipInfo(**r) for r in await list_user_relationships(auth_db, user_id=user_id)]
+        rels = [
+            UserRelationshipInfo(**r)
+            for r in await list_user_relationships(auth_db, user_id=user_id)
+        ]
         return _row_to_user(row, rels)
 
     async def change_my_password(
@@ -701,9 +702,7 @@ class AuthService:
         )
         return WsTicketResponse(ticket=ticket, expires_at=exp_iso, ttl_sec=ttl_sec)
 
-    def consume_ws_ticket(
-        self, ticket: str, *, now_monotonic: float | None = None
-    ) -> str:
+    def consume_ws_ticket(self, ticket: str, *, now_monotonic: float | None = None) -> str:
         """Validate & consume a single-use WS ticket; returns its owning session_id."""
         now = now_monotonic if now_monotonic is not None else time.monotonic()
         pending = self._ws_tickets.pop(ticket, None)

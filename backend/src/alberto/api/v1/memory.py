@@ -8,7 +8,6 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from alberto.agents.bots.memory import (
-    DEFAULT_OWNER_SCOPES,
     CallerScopeToken,
     DeepKnowledgeSynthesizer,
     GraphRepository,

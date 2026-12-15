@@ -19,7 +19,7 @@ import json
 import re
 import time
 from collections.abc import Awaitable, Callable
-from contextlib import asynccontextmanager, nullcontext
+from contextlib import nullcontext, suppress
 from datetime import UTC, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -89,11 +89,14 @@ _SOUL_GEN_SYSTEM_PROMPT = (
     "living in Scout Town of Alberto's 3D Cyber City. Output ONLY valid Markdown starting with "
     "YAML frontmatter delimited by --- lines containing:\n"
     "archetype, accent_color (hex #RRGGBB), chronotype (early_bird|day_walker|night_owl), "
-    "sociability (0.0-1.0), commute_mode (walk|bike|scooter), home_style (archivist_cottage|minimal_pod), "
+    "sociability (0.0-1.0), commute_mode (walk|bike|scooter), "
+    "home_style (archivist_cottage|minimal_pod), "
     "accessory (none|visor|shades|glasses|headphones|antenna), "
     "favorite_venues (list including scout_town and 2 other venues from: bistro, bakery, bookshop, "
-    "night_market, arcade, zoo, bench, playground), idle_quips (3 short in-character lines <= 55 chars).\n"
-    "After the closing ---, write a 2-3 sentence persona description matching the Scout's name and domain."
+    "night_market, arcade, zoo, bench, playground), "
+    "idle_quips (3 short in-character lines <= 55 chars).\n"
+    "After the closing ---, write a 2-3 sentence persona description "
+    "matching the Scout's name and domain."
 )
 
 
@@ -130,19 +133,17 @@ def _in_quiet_hours(
 
 
 def _parse_pinned_bot_ids(scout: dict[str, Any]) -> list[str]:
-    """Return pinned specialist bot IDs from target_bot_ids_json + legacy target_integration_bot_id."""
+    """Return pinned specialist bot IDs from target_bot_ids_json + legacy target field."""
     out: list[str] = []
     raw_json = scout.get("target_bot_ids_json")
     if raw_json:
-        try:
+        with suppress(Exception):
             arr = json.loads(str(raw_json))
             if isinstance(arr, list):
                 for item in arr:
                     s = str(item or "").strip()
                     if s and s not in out:
                         out.append(s)
-        except Exception:  # noqa: BLE001
-            pass
     legacy = str(scout.get("target_integration_bot_id") or "").strip()
     if legacy and legacy != "auto" and legacy not in out:
         out.append(legacy)
@@ -154,7 +155,7 @@ def _parse_analysis_json(raw: str, *, fallback_title: str = "Scout Briefing") ->
     m = _JSON_BLOCK_RE.search(text)
     if m:
         text = m.group(0)
-    try:
+    with suppress(Exception):
         data = json.loads(text)
         if isinstance(data, dict):
             # Support both new publish_attention schema and legacy notify_butler schema
@@ -162,13 +163,9 @@ def _parse_analysis_json(raw: str, *, fallback_title: str = "Scout Briefing") ->
             sev = str(data.get("severity") or "info").strip().lower()
             if sev not in ("info", "warning", "urgent"):
                 sev = "info"
-            summary = str(
-                data.get("summary") or data.get("butler_summary") or ""
-            ).strip()[:240]
+            summary = str(data.get("summary") or data.get("butler_summary") or "").strip()[:240]
             butler_summary = str(data.get("butler_summary") or summary).strip()[:240]
-            details_md = str(
-                data.get("details_md") or butler_summary or summary
-            ).strip()
+            details_md = str(data.get("details_md") or butler_summary or summary).strip()
             title = str(data.get("title") or fallback_title).strip()[:120]
             return {
                 "publish_attention": publish,
@@ -184,8 +181,6 @@ def _parse_analysis_json(raw: str, *, fallback_title: str = "Scout Briefing") ->
                 ),
                 "summary": summary[:180],
             }
-    except Exception:  # noqa: BLE001
-        pass
     fallback = raw.strip()[:180] or "Scout analysis completed."
     return {
         "publish_attention": False,
@@ -280,7 +275,8 @@ class ScoutService:
         ep = LLMEndpointConfig(
             endpoint_id=str(ep_row["id"]),
             provider_type=str(ep_row["provider_type"]),  # type: ignore[arg-type]
-            model_name=model_name or str(ep_row.get("default_model") or self._cfg.default_llm_model),
+            model_name=model_name
+            or str(ep_row.get("default_model") or self._cfg.default_llm_model),
             base_url=str(ep_row["base_url"]) if ep_row.get("base_url") else None,
             api_key=api_key,
             read_timeout_sec=600.0,
@@ -319,10 +315,8 @@ class ScoutService:
 
     def _emit_village(self, event_type: str, payload: dict[str, Any]) -> None:
         if self._village_bus is not None:
-            try:
+            with suppress(Exception):
                 self._village_bus.publish(event_type, payload)
-            except Exception:  # noqa: BLE001
-                pass
 
     async def _list_eligible_specialists(self) -> list[dict[str, Any]]:
         """List active specialist bots eligible for Scout auto-routing."""
@@ -355,7 +349,8 @@ class ScoutService:
             return [(str(eligible[0]["id"]), fetch_prompt)]
 
         roster_lines = [
-            f"- {r['id']} | {r.get('name', r['id'])} ({r.get('category', 'utility')}) — {r.get('summary', '')}"
+            f"- {r['id']} | {r.get('name', r['id'])} "
+            f"({r.get('category', 'utility')}) — {r.get('summary', '')}"
             for r in eligible
         ]
         planner_user = (
@@ -399,7 +394,9 @@ class ScoutService:
         scored: list[tuple[int, str]] = []
         for r in eligible:
             rid = str(r["id"])
-            tokens = f"{rid} {r.get('name', '')} {r.get('category', '')} {r.get('summary', '')}".lower()
+            tokens = (
+                f"{rid} {r.get('name', '')} {r.get('category', '')} {r.get('summary', '')}".lower()
+            )
             score = sum(1 for w in re.findall(r"[a-z]{3,}", haystack) if w in tokens)
             if score > 0:
                 scored.append((score, rid))
@@ -491,8 +488,7 @@ class ScoutService:
             try:
                 # Query bots sequentially so single-GPU local oMLX doesn't thrash KV cache
                 results = [
-                    await _query_one(i, bid, instr)
-                    for i, (bid, instr) in enumerate(target_plan)
+                    await _query_one(i, bid, instr) for i, (bid, instr) in enumerate(target_plan)
                 ]
                 if len(results) == 1:
                     fetched_text = results[0][1]

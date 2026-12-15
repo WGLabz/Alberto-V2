@@ -16,29 +16,47 @@ from alberto.api.v1.village_ws import VillageEventBus
 from alberto.core.bot_files import (
     ensure_bot_prompt_files,
     read_bot_prompt_files,
-    read_bot_soul,
     write_bot_prompt_files,
 )
 from alberto.core.config import Settings
 from alberto.events.scheduler import DeterministicScheduler
-from alberto.hub.auth import AuthService, ClientSessionInfo
+from alberto.hub.auth import AuthService
 from alberto.hub.visibility import session_user
+from alberto.models.api.auth import ClientSessionInfo
 from alberto.stores.automation import (
     delete_scout as repo_delete_scout,
+)
+from alberto.stores.automation import (
     get_scout as repo_get_scout,
+)
+from alberto.stores.automation import (
     get_scout_by_name as repo_get_scout_by_name,
+)
+from alberto.stores.automation import (
     insert_scout as repo_insert_scout,
+)
+from alberto.stores.automation import (
     list_scout_runs as repo_list_scout_runs,
+)
+from alberto.stores.automation import (
     list_scouts as repo_list_scouts,
+)
+from alberto.stores.automation import (
     update_scout as repo_update_scout,
 )
 from alberto.stores.registry import (
     delete_agent as repo_delete_agent,
+)
+from alberto.stores.registry import (
     get_agent_runtime_config,
-    list_agents as repo_list_agents,
     patch_agent_runtime,
-    register_agent as repo_register_agent,
     update_agent_metadata,
+)
+from alberto.stores.registry import (
+    list_agents as repo_list_agents,
+)
+from alberto.stores.registry import (
+    register_agent as repo_register_agent,
 )
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
@@ -68,7 +86,10 @@ class ScoutCreateRequest(BaseModel):
         max_length=2000,
     )
     analysis_prompt: str = Field(
-        default="Analyze the fetched data. Publish an Attention Hub briefing if actionable. Extract durable personal facts for Memory.",
+        default=(
+            "Analyze the fetched data. Publish an Attention Hub briefing if actionable. "
+            "Extract durable personal facts for Memory."
+        ),
         max_length=8000,
     )
     soul_md: str | None = Field(default=None, max_length=8000)
@@ -209,7 +230,7 @@ def create_scouts_v1_router(
             and a.get("id") not in ("master", "memory-agent", "soul-agent")
             and a.get("category") not in ("minion", "scout", "soul_planner", "helper")
         ]
-        return await briefing_minion.analyze_scout_prompt(
+        result = await briefing_minion.analyze_scout_prompt(
             name=body.name.strip(),
             fetch_prompt=body.fetch_prompt.strip(),
             analysis_prompt=body.analysis_prompt.strip(),
@@ -218,6 +239,7 @@ def create_scouts_v1_router(
             pinned_bot_ids=[b.strip() for b in body.target_bot_ids if b.strip()],
             available_bots=eligible,
         )
+        return dict(result)
 
     @router.post("/scouts/generate-soul")
     async def generate_scout_soul_endpoint(
@@ -265,12 +287,14 @@ def create_scouts_v1_router(
     @router.post("/scouts")
     async def create_scout_endpoint(
         body: ScoutCreateRequest,
-        owner: dict[str, Any] = Depends(require_owner),  # noqa: B008
+        owner: ClientSessionInfo = Depends(require_owner),  # noqa: B008
     ) -> dict[str, Any]:
         clean_name = body.name.strip()
         existing = await repo_get_scout_by_name(auto_db, clean_name)
         if existing is not None:
-            raise _api_error(409, "SCOUT_NAME_TAKEN", f"A scout named '{clean_name}' already exists.")
+            raise _api_error(
+                409, "SCOUT_NAME_TAKEN", f"A scout named '{clean_name}' already exists."
+            )
         try:
             scout_id = _slugify_scout_id(clean_name)
         except ValueError as exc:
@@ -379,7 +403,9 @@ def create_scouts_v1_router(
             clean_name = body.name.strip()
             dup = await repo_get_scout_by_name(auto_db, clean_name)
             if dup is not None and str(dup["id"]) != scout_id:
-                raise _api_error(409, "SCOUT_NAME_TAKEN", f"A scout named '{clean_name}' already exists.")
+                raise _api_error(
+                    409, "SCOUT_NAME_TAKEN", f"A scout named '{clean_name}' already exists."
+                )
         else:
             clean_name = str(existing["name"])
 
@@ -431,7 +457,9 @@ def create_scouts_v1_router(
             new_target_ids_json = json.dumps([new_target_bot] if new_target_bot else [])
             target_label = new_target_bot or "Auto (from prompt)"
         else:
-            target_label = str(existing.get("target_integration_bot_id") or "") or "Auto (from prompt)"
+            target_label = (
+                str(existing.get("target_integration_bot_id") or "") or "Auto (from prompt)"
+            )
 
         enabled_val = body.enabled if body.enabled is not None else bool(existing.get("enabled", 1))
         await update_agent_metadata(
@@ -456,7 +484,8 @@ def create_scouts_v1_router(
             thinking_mode=body.thinking_mode,
         )
         _notify_roster_changed()
-        assert updated is not None
+        if updated is None:
+            raise _api_error(404, "SCOUT_NOT_FOUND", f"Scout '{scout_id}' not found.")
         return await _hydrate_scout(updated, settings=settings)
 
     @router.delete("/scouts/{scout_id}")

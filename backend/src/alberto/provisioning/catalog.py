@@ -52,7 +52,9 @@ BUILTIN_PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
                 placeholder="GOCSPX-...",
                 required=False,
                 secret=True,
-                help_text="Stored encrypted in vault.db; required for Google Web OAuth token exchange.",
+                help_text=(
+                    "Stored encrypted in vault.db; required for Google Web OAuth token exchange."
+                ),
             ),
             ProviderFieldSpec(
                 key="OAUTH_ACCESS_TOKEN",
@@ -78,7 +80,8 @@ BUILTIN_PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
         ],
         setup_hint=(
             "Uses Google's official free remote Calendar MCP (calendarmcp.googleapis.com/mcp/v1). "
-            "Enable Google Calendar API in Google Cloud Console and add separate instances for Personal/Work."
+            "Enable Google Calendar API in Google Cloud Console "
+            "and add separate instances for Personal/Work."
         ),
     ),
     ProviderPreset(
@@ -212,7 +215,8 @@ BUILTIN_PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
         provider_id="openrouteservice",
         name="OpenRouteService (Maps & Routes)",
         description=(
-            "Free OpenStreetMap routing, distances, travel time estimates, and geocoding (2,000 req/day, no credit card)."
+            "Free OpenStreetMap routing, distances, travel time estimates, "
+            "and geocoding (2,000 req/day, no credit card)."
         ),
         icon="map-pin",
         category="utility",
@@ -234,7 +238,8 @@ BUILTIN_PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
             ),
         ],
         setup_hint=(
-            "Runs a built-in zero-config local MCP server calling OpenRouteService (2,000 free requests/day)."
+            "Runs a built-in zero-config local MCP server calling OpenRouteService "
+            "(2,000 free requests/day)."
         ),
     ),
     ProviderPreset(

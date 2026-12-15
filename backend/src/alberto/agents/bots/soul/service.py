@@ -9,9 +9,9 @@ Strictly decoupled from Master Butler and all specialist bots:
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from typing import Any
 
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -43,7 +43,9 @@ async def seed_builtin_soul_agent(settings: Settings) -> str:
         kind="llm_agent",
         builtin=True,
         category="soul_planner",
-        summary="Dedicated Town Planner & Soul Architect for crafting soul.md and personality.md files.",
+        summary=(
+            "Dedicated Town Planner & Soul Architect for crafting soul.md and personality.md files."
+        ),
         avatar_style="soul_planner",
         trust_zone="trusted_local",
         settings=settings,
@@ -66,10 +68,8 @@ class SoulPlannerService:
 
     def _emit_village(self, event_type: str, payload: dict[str, Any]) -> None:
         if self._village_bus is not None:
-            try:
+            with suppress(Exception):
                 self._village_bus.publish(event_type, payload)
-            except Exception:  # noqa: BLE001
-                pass
 
     async def _invoke_llm(self, system_prompt: str, user_prompt: str) -> str:
         if self._llm_invoker is not None:
@@ -104,7 +104,8 @@ class SoulPlannerService:
         ep = LLMEndpointConfig(
             endpoint_id=str(ep_row["id"]),
             provider_type=str(ep_row["provider_type"]),  # type: ignore[arg-type]
-            model_name=model_name or str(ep_row.get("default_model") or self._cfg.default_llm_model),
+            model_name=model_name
+            or str(ep_row.get("default_model") or self._cfg.default_llm_model),
             base_url=str(ep_row["base_url"]) if ep_row.get("base_url") else None,
             api_key=api_key,
             model_params={"temperature": 0.6},
@@ -131,17 +132,21 @@ class SoulPlannerService:
             f"- Allowed `favorite_venues` IDs ONLY: [{allowed_ids}]\n"
             "- Allowed `chronotype`: early_bird | day_walker | night_owl\n"
             "- Allowed `commute_mode`: walk | bike | scooter | car\n"
-            "- Allowed `home_style`: cyber_townhouse | neon_loft | archivist_cottage | minimal_pod\n"
-            "- Allowed `accessory`: none | monocle | visor | shades | glasses | headphones | antenna\n"
-            "- Include a `routine` map for non-working hours with keys `dawn`, `day`, `dusk`, `night` "
+            "- Allowed `home_style`: "
+            "cyber_townhouse | neon_loft | archivist_cottage | minimal_pod\n"
+            "- Allowed `accessory`: "
+            "none | monocle | visor | shades | glasses | headphones | antenna\n"
+            "- Include a `routine` map for non-working hours "
+            "with keys `dawn`, `day`, `dusk`, `night` "
             "(each mapped to ONE valid venue ID from the allowed list above).\n"
-            "- Diversify `favorite_venues` and `routine` across both Downtown AND the spacious Outer-District "
-            "venues (`zen_garden`, `rooftop_observatory`, `cyber_gym`, `music_plaza`, `river_pier`, "
-            "`tech_coffee_lab`, `central_park`, `memory_library`, `art_gallery`, `artisan_quarter`) "
+            "- Diversify `favorite_venues` and `routine` across both Downtown AND the spacious "
+            "Outer-District venues (`zen_garden`, `rooftop_observatory`, `cyber_gym`, "
+            "`music_plaza`, `river_pier`, `tech_coffee_lab`, `central_park`, `memory_library`, "
+            "`art_gallery`, `artisan_quarter`) "
             "to match the character's role and vibe instead of clustering everyone in `bistro`.\n"
-            "- NEVER invent venues, streets, or landmarks outside the Official Town Registry below.\n\n"
-            "## Official Town Registry (Visitable Venues)\n"
-            + "\n".join(compact_places)
+            "- NEVER invent venues, streets, or landmarks "
+            "outside the Official Town Registry below.\n\n"
+            "## Official Town Registry (Visitable Venues)\n" + "\n".join(compact_places)
         )
 
     async def generate_soul(
@@ -159,7 +164,8 @@ class SoulPlannerService:
             if is_person:
                 user_prompt = (
                     f"Draft a warm, grounded `personality.md` for household person '{target_name}' "
-                    f"(role: {target_kind}).\nContext: {context or 'Household member living in Homevale.'}\n"
+                    f"(role: {target_kind}).\n"
+                    f"Context: {context or 'Household member living in Homevale.'}\n"
                     "Reference real venues from the Town Registry that fit their interests. "
                     "Return ONLY the Markdown content."
                 )
@@ -169,11 +175,11 @@ class SoulPlannerService:
                     f"(type: {target_kind}).\n"
                     f"Context / role: {context or 'Active citizen of Alberto Cyber City.'}\n"
                     "Return ONLY the raw `soul.md` starting with `---` YAML frontmatter "
-                    "(including `routine: {dawn, day, dusk, night}`) and using ONLY valid venue IDs "
-                    "from the Official Town Registry. Include rich backstory, domain philosophy, "
-                    "5+ signature phrases, nuanced demeanor under pressure, vivid dawn/day/dusk/night "
-                    "city life across real Town Registry venues, memorable quirks, and social dynamics "
-                    "with other residents."
+                    "(including `routine: {dawn, day, dusk, night}`) and using ONLY valid venue "
+                    "IDs from the Official Town Registry. Include rich backstory, domain "
+                    "philosophy, 5+ signature phrases, nuanced demeanor under pressure, vivid "
+                    "dawn/day/dusk/night city life across real Town Registry venues, memorable "
+                    "quirks, and social dynamics with other residents."
                 )
             raw = await self._invoke_llm(sys_prompt, user_prompt)
             cleaned = raw.strip()
@@ -217,7 +223,8 @@ class SoulPlannerService:
                 f"OWNER: {message.strip()}\n\n"
                 "Reply helpfully as the Town Planner. If the Owner asks you to draft or rewrite "
                 "the soul/personality file, include the complete updated file inside a single "
-                "```markdown ... ``` block so the UI can offer a one-click 'Apply to Editor' button."
+                "```markdown ... ``` block so the UI can offer a one-click "
+                "'Apply to Editor' button."
             )
             reply = await self._invoke_llm(sys_prompt, user_prompt)
             # Extract optional fenced markdown draft for one-click apply

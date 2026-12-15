@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 import httpx
 from fastapi import FastAPI, HTTPException
@@ -42,11 +44,11 @@ from alberto.api.v1.audio import create_audio_and_push_router
 from alberto.api.v1.auth import create_auth_router, create_users_router
 from alberto.api.v1.core import create_core_v1_router
 from alberto.api.v1.helpers import create_helpers_v1_router
-from alberto.api.v1.scouts import create_scouts_v1_router
-from alberto.api.v1.souls import create_souls_v1_router
 from alberto.api.v1.idempotency import IdempotencyMiddleware
 from alberto.api.v1.memory import create_memory_v1_router
 from alberto.api.v1.oauth import create_oauth_router
+from alberto.api.v1.scouts import create_scouts_v1_router
+from alberto.api.v1.souls import create_souls_v1_router
 from alberto.api.v1.village_ws import VillageEventBus, create_village_ws_router
 from alberto.channels.telegram import TelegramAdapter, TelegramPollingRunner
 from alberto.core.config import Settings, get_settings
@@ -214,9 +216,7 @@ def create_hub_app(
         top_k=cfg.memory_rerank_top_k,
         http_client=http_client,
     )
-    retrieval = RetrievalEngine(
-        graph=graph, vector=vector, markdown=markdown, reranker=reranker
-    )
+    retrieval = RetrievalEngine(graph=graph, vector=vector, markdown=markdown, reranker=reranker)
     synthesizer = DeepKnowledgeSynthesizer(
         settings=cfg,
         graph=graph,
@@ -338,7 +338,10 @@ def create_hub_app(
                     correlation_id=ev.correlation_id,
                     causation_id=ev.event_id,
                     payload={
-                        "text": f"Speaker ({display_name}): {user_msg}\nAssistant ({src_agent}): {bot_reply[:800]}",
+                        "text": (
+                            f"Speaker ({display_name}): {user_msg}\n"
+                            f"Assistant ({src_agent}): {bot_reply[:800]}"
+                        ),
                         "source_agent": src_agent,
                         "user_id": user_id,
                         "display_name": display_name,
@@ -510,8 +513,9 @@ def create_hub_app(
                     f"Owner: user_id={user_id}\n"
                     f"Candidate Facts:\n{text}\n\n"
                     "Evaluate these durable facts discovered by a periodic Scout. "
-                    "Call extract_to_graph(text) for structured entities/relationships/preferences, "
-                    "save_note for substantial narrative notes, or reply NO_MEMORY if nothing is new."
+                    "Call extract_to_graph(text) for structured entities, relations, and "
+                    "preferences, save_note for substantial narrative notes, or reply "
+                    "NO_MEMORY if nothing is new."
                 )
                 await hub.ask_bot(
                     target_agent_id="memory-agent",
@@ -557,7 +561,11 @@ def create_hub_app(
         rows = await list_agents(cfg)
 
         async def _boot_one(row: dict[str, object]) -> None:
-            if row.get("lifecycle_status") != "active" or row.get("category") in ("minion", "scout", "soul_planner"):
+            if row.get("lifecycle_status") != "active" or row.get("category") in (
+                "minion",
+                "scout",
+                "soul_planner",
+            ):
                 return
             aid = str(row["id"])
             if cfg.lazy_boot_specialists and aid != "master":
@@ -702,7 +710,9 @@ def create_hub_app(
                             "to": "telegram-post",
                             "correlation_id": tg_corr_id,
                             "phase": "replied",
-                            "summary": f"Telegram reply to {speaker.display_name if speaker else 'Owner'}",
+                            "summary": (
+                                f"Telegram reply to {speaker.display_name if speaker else 'Owner'}"
+                            ),
                         },
                     )
                     return reply_text
@@ -909,11 +919,7 @@ def create_hub_app(
             if full_path.startswith(("api/", "internal/")) or full_path in ("api", "internal"):
                 raise HTTPException(status_code=404, detail="Not Found")
             candidate = (ui_dist_resolved / full_path).resolve()
-            if (
-                full_path
-                and candidate.is_file()
-                and ui_dist_resolved in candidate.parents
-            ):
+            if full_path and candidate.is_file() and ui_dist_resolved in candidate.parents:
                 return FileResponse(candidate)
             return FileResponse(ui_dist_resolved / "index.html")
 

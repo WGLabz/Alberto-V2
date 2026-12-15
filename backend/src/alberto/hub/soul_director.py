@@ -14,6 +14,7 @@ import json
 import re
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Any
 
@@ -26,7 +27,6 @@ from alberto.core.config import Settings
 from alberto.core.logging import get_logger
 from alberto.core.user_files import read_user_personality
 from alberto.core.vault import CredentialVault
-from alberto.stores.auth import list_users as repo_list_users
 from alberto.models.domain.llm import LLMEndpointConfig
 from alberto.models.soul import (
     KNOWN_VENUES,
@@ -34,7 +34,9 @@ from alberto.models.soul import (
     SoulDirectorConfig,
     SoulIntent,
 )
-from alberto.stores.registry import get_llm_endpoint, list_agents as repo_list_agents
+from alberto.stores.auth import list_users as repo_list_users
+from alberto.stores.registry import get_llm_endpoint
+from alberto.stores.registry import list_agents as repo_list_agents
 from alberto.worker.model_factory import ModelFactory
 
 logger = get_logger(__name__)
@@ -43,22 +45,28 @@ LLMInvoker = Callable[[str, str], Awaitable[str]]
 
 _JSON_BLOCK_RE = re.compile(r"\{.*\}", re.DOTALL)
 
-# Byte-static system prompt (derived from KNOWN_VENUES at import time to preserve oMLX KV-cache prefix reuse)
+# Byte-static system prompt (derived from KNOWN_VENUES at import time for oMLX KV-cache reuse)
 _KNOWN_VENUES_PIPE = "|".join(KNOWN_VENUES)
 _SOUL_DIRECTOR_SYSTEM_PROMPT = (
     "You are the Cyber City Soul Director. Given short soul profiles of AI agents "
     "and the current city context, output ONLY valid JSON matching:\n"
     '{"intents":[{"agent_id":"...","mood":"calm|curious|energized|reflective|playful|focused",'
     f'"target_venue":"{_KNOWN_VENUES_PIPE}",'
-    '"bubble":"short in-character thought or banter line under 65 chars","social_with":"optional agent_id or null",'
+    '"bubble":"short in-character thought or banter line under 65 chars",'
+    '"social_with":"optional agent_id or null",'
     '"stay_sec":45}]}\n'
-    "Pick 2 to 4 agents per tick. Match their chronotype, favorite_venues, routine, and personality. "
-    "When an agent has a `routine` venue for the current phase (dawn/day/dusk/night), follow it ~75% of the time "
+    "Pick 2 to 4 agents per tick. "
+    "Match their chronotype, favorite_venues, routine, and personality. "
+    "When an agent has a `routine` venue for the current phase (dawn/day/dusk/night), "
+    "follow it ~75% of the time "
     "and add subtle ~25% spontaneity (e.g., visiting another favorite venue or socializing). "
-    "At night, early_bird and day_walker agents and household residents naturally sleep at home unless actively working; "
-    "favor night_owl agents for late-night venues (night_market, rooftop_observatory, tech_coffee_lab, arcade, music_plaza, zen_garden). "
-    "Occasionally pair 2 agents at the same venue (bistro, night_market, arcade, zoo, bookshop, music_plaza, "
-    "zen_garden, tech_coffee_lab, or river_pier) with social_with pointing to each other and a witty 2-line "
+    "At night, early_bird and day_walker agents and household residents naturally sleep at home "
+    "unless actively working; "
+    "favor night_owl agents for late-night venues (night_market, rooftop_observatory, "
+    "tech_coffee_lab, arcade, music_plaza, zen_garden). "
+    "Occasionally pair 2 agents at the same venue (bistro, night_market, arcade, zoo, bookshop, "
+    "music_plaza, zen_garden, tech_coffee_lab, or river_pier) with social_with pointing to each "
+    "other and a witty 2-line "
     "cosmetic banter exchange in their bubbles. "
     "Keep bubbles grounded and concise. Never include markdown fences or extra text."
 )
@@ -77,7 +85,7 @@ def _compute_city_phase_label(now_utc: datetime | None = None) -> tuple[str, str
     else:
         season = "winter"
     # 10-minute (600s) compressed day cycle
-    cycle_frac = ((dt.timestamp() % 600.0) / 600.0)
+    cycle_frac = (dt.timestamp() % 600.0) / 600.0
     hour = cycle_frac * 24.0
     if 5.5 <= hour < 7.5:
         phase = "dawn"
@@ -357,10 +365,10 @@ class SoulDirector:
                 valid_ids.add(aid)
                 profile_lines.append(f"- {aid} ({row.get('name', aid)}): archetype=citizen")
 
-        # Load active household resident profiles (asleep indoors at night, so omit from night prompts)
+        # Load active household residents (asleep indoors at night, omitted from night prompts)
         resident_lines: list[str] = []
         if phase != "night":
-            try:
+            with suppress(Exception):
                 auth_db = self._settings.control_db_path("auth")
                 if auth_db.is_file():
                     for u in await repo_list_users(auth_db):
@@ -376,11 +384,10 @@ class SoulDirector:
                         pers = read_user_personality(uid, self._settings).strip()
                         pers_hint = " ".join(pers.splitlines()[:2]).strip()[:80]
                         resident_lines.append(
-                            f"- {uid} ({disp}): role={rel}, school_or_work={u.get('school_or_work') or 'home'}, "
+                            f"- {uid} ({disp}): role={rel}, "
+                            f"school_or_work={u.get('school_or_work') or 'home'}, "
                             f"personality={pers_hint or 'friendly household member'}"
                         )
-            except Exception:  # noqa: BLE001
-                pass
 
         if not profile_lines and not resident_lines:
             return []
@@ -431,19 +438,18 @@ class SoulDirector:
             data["trigger"] = trigger
             self._last_intents[intent.agent_id] = data
             self._bus.publish("agent.soul_intent", data)
-            # Record a concise reflection in data/bots/<id>/journal.md for bots only (never residents)
+            # Record a concise reflection in data/bots/<id>/journal.md (bots only, never residents)
             if intent.agent_id in resident_ids:
                 continue
             last_j = self._last_journal_monotonic.get(intent.agent_id, 0.0)
             if intent.bubble and (now_m - last_j) >= 300.0:
                 self._last_journal_monotonic[intent.agent_id] = now_m
                 partner = f" with {intent.social_with}" if intent.social_with else ""
-                try:
+                with suppress(Exception):
                     append_bot_journal_entry(
                         intent.agent_id,
-                        f"[{hhmm} · {intent.mood} · {intent.target_venue}{partner}] {intent.bubble}",
+                        f"[{hhmm} · {intent.mood} · {intent.target_venue}{partner}] "
+                        f"{intent.bubble}",
                         settings=self._settings,
                     )
-                except Exception:
-                    pass
         return intents

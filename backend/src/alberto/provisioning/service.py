@@ -73,10 +73,8 @@ def deterministic_template_proposal(
         f"- `{t.tool_name}` ({classes[t.tool_name]}): {t.description or 'No description'}"
         for t in sorted_tools
     ]
-    layer2 = (
-        f"You manage the '{display_label}' integration.\n"
-        "Available discovered tools:\n"
-        + ("\n".join(tool_lines) if tool_lines else "- (none)")
+    layer2 = f"You manage the '{display_label}' integration.\nAvailable discovered tools:\n" + (
+        "\n".join(tool_lines) if tool_lines else "- (none)"
     )
     policies = [
         ProposedToolPolicy(
@@ -232,10 +230,7 @@ class ProvisioningService:
         model_name: str | None = None,
         master_model: BaseChatModel | None = None,
         category: AgentCategory | None = None,
-        trust_zone: Literal[
-            "trusted_local", "untrusted_input", "remote_untrusted"
-        ]
-        | None = None,
+        trust_zone: Literal["trusted_local", "untrusted_input", "remote_untrusted"] | None = None,
         auth_method: str | None = None,
         secrets: dict[str, str] | None = None,
         vault: CredentialVault | None = None,
@@ -249,9 +244,7 @@ class ProvisioningService:
         resolved_category: AgentCategory = (
             category if category is not None else (preset.category if preset else "utility")
         )
-        resolved_trust_zone: Literal[
-            "trusted_local", "untrusted_input", "remote_untrusted"
-        ] = (
+        resolved_trust_zone: Literal["trusted_local", "untrusted_input", "remote_untrusted"] = (
             trust_zone
             if trust_zone is not None
             else (preset.trust_zone if preset else "trusted_local")
@@ -313,10 +306,13 @@ class ProvisioningService:
                 await vault.put_secret("integration_instance", int_id, secret_key, secret_val)
 
         # Seed rich, workable prompt.md, skills.md (with discovered MCP tools), and soul.md
-        tool_bullets = "\n".join(
-            f"- `{t.tool_name}`: {(t.description or 'MCP tool').strip().splitlines()[0][:140]}"
-            for t in discovered[:25]
-        ) or "- Use the connected MCP tools to fulfill user requests."
+        tool_bullets = (
+            "\n".join(
+                f"- `{t.tool_name}`: {(t.description or 'MCP tool').strip().splitlines()[0][:140]}"
+                for t in discovered[:25]
+            )
+            or "- Use the connected MCP tools to fulfill user requests."
+        )
         role_summary = (
             getattr(clamped, "role_description", None)
             or f"Dedicated {provider_id} specialist for {display_label}."
@@ -348,10 +344,13 @@ class ProvisioningService:
                 f"You are **{display_label}**, a dedicated specialist bot for `{provider_id}`.\n\n"
                 f"## Role & Behavior\n"
                 f"{role_summary}\n\n"
-                f"- Always use your connected MCP tools immediately to fetch real data rather than guessing or explaining tool names to the user.\n"
-                f"- Never ask for permission before running read-only search/list tools; just run them and report the results.\n"
+                "- Always use your connected MCP tools immediately to fetch real data "
+                "rather than guessing or explaining tool names to the user.\n"
+                "- Never ask for permission before running read-only search/list tools; "
+                "just run them and report the results.\n"
                 f"- Be concise, accurate, and include dates, times, and titles clearly.\n"
-                f"- Confirm before destructive actions (such as deleting files, events, or messages).\n"
+                "- Confirm before destructive actions "
+                "(such as deleting files, events, or messages).\n"
             )
             skills_md = (
                 f"# {display_label} Skills\n\n"
@@ -359,7 +358,8 @@ class ProvisioningService:
                 f"{tool_bullets}\n\n"
                 f"## Playbook\n"
                 f"- Prefer read/search tools first to gather context before making changes.\n"
-                f"- Report exact results and any errors clearly back to Master Butler or the user.\n"
+                "- Report exact results and any errors clearly "
+                "back to Master Butler or the user.\n"
             )
             (bdir / "prompt.md").write_text(prompt_md, encoding="utf-8")
             (bdir / "skills.md").write_text(skills_md, encoding="utf-8")
@@ -388,6 +388,4 @@ class ProvisioningService:
         """Disconnect integration, wipe vault credentials, and mark specialist 'detached'."""
         if vault is not None:
             await vault.delete_owner_secrets("integration_instance", integration_instance_id)
-        return await disconnect_integration_atomic(
-            self._registry_db_path, integration_instance_id
-        )
+        return await disconnect_integration_atomic(self._registry_db_path, integration_instance_id)

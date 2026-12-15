@@ -142,7 +142,8 @@ class SessionStore:
         async with open_sqlite(self._db_path, secure_file=True) as conn:
             async with conn.execute(
                 """
-                SELECT id, user_id, title, status, last_a2a_task_id, unread_count, created_at, updated_at
+                SELECT id, user_id, title, status, last_a2a_task_id,
+                       unread_count, created_at, updated_at
                 FROM sessions
                 WHERE id = ?
                 """,
@@ -157,7 +158,8 @@ class SessionStore:
         async with open_sqlite(self._db_path, secure_file=True) as conn:
             if user_id is not None:
                 sql = """
-                    SELECT id, user_id, title, status, last_a2a_task_id, unread_count, created_at, updated_at
+                    SELECT id, user_id, title, status, last_a2a_task_id,
+                       unread_count, created_at, updated_at
                     FROM sessions
                     WHERE user_id = ?
                     ORDER BY updated_at DESC
@@ -166,7 +168,8 @@ class SessionStore:
                 params: tuple[Any, ...] = (user_id, limit)
             else:
                 sql = """
-                    SELECT id, user_id, title, status, last_a2a_task_id, unread_count, created_at, updated_at
+                    SELECT id, user_id, title, status, last_a2a_task_id,
+                       unread_count, created_at, updated_at
                     FROM sessions
                     ORDER BY updated_at DESC
                     LIMIT ?

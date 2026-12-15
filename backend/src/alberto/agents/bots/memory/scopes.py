@@ -38,7 +38,7 @@ def scope_token_for_user(
     all_user_ids: Iterable[str] | None = None,
     requested_scopes: Iterable[str] | None = None,
 ) -> CallerScopeToken:
-    """Build a CallerScopeToken enforcing household role ceilings (children blocked from adult scopes)."""
+    """Build a CallerScopeToken enforcing household role ceilings (blocks child -> adult)."""
     authorized = scopes_for_user(role, user_id, all_user_ids=all_user_ids)
     if requested_scopes is not None:
         req_set = frozenset(s for s in requested_scopes if s)

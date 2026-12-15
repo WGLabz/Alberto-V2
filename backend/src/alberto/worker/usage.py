@@ -38,7 +38,7 @@ class AsyncUsageCallback(AsyncCallbackHandler):
         self._start_times: dict[UUID, float] = {}
         self._first_token_times: dict[UUID, float] = {}
         self.last_record: UsageRecord | None = None
-        # Cumulative totals across every LLM call in this turn (tool loops may call the LLM many times)
+        # Cumulative totals across every LLM call in this turn (tool loops call LLM many times)
         self.turn_totals: dict[str, Any] = {
             "prompt_tokens": 0,
             "completion_tokens": 0,

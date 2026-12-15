@@ -10,11 +10,6 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import SecretStr
 
 from alberto.core.bot_files import read_bot_prompt_files
-from alberto.core.config import Settings
-from alberto.core.logging import get_logger
-from alberto.core.vault import CredentialVault
-from alberto.models.domain.llm import LLMEndpointConfig, LLMProviderType
-from alberto.stores.registry import fetch_agent_boot_records
 from alberto.core.compaction_ctx import (
     deterministic_fallback_summary as _deterministic_fallback_summary,
 )
@@ -22,6 +17,11 @@ from alberto.core.compaction_ctx import (
     estimate_text_tokens,
     estimate_transcript_tokens,
 )
+from alberto.core.config import Settings
+from alberto.core.logging import get_logger
+from alberto.core.vault import CredentialVault
+from alberto.models.domain.llm import LLMEndpointConfig, LLMProviderType
+from alberto.stores.registry import fetch_agent_boot_records
 from alberto.worker.model_factory import ModelFactory, enable_thinking_context
 
 logger = get_logger(__name__)

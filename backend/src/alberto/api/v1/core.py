@@ -66,22 +66,28 @@ from alberto.stores.control import (
 )
 from alberto.stores.registry import (
     get_llm_endpoint,
+    is_oob_agent,
 )
 from alberto.stores.registry import (
     list_agents as repo_list_agents,
 )
 from alberto.stores.registry import (
     list_all_mcp_tools as repo_list_all_mcp_tools,
+)
+from alberto.stores.registry import (
     list_integrations as repo_list_integrations,
-    update_mcp_tool_permission as repo_update_mcp_tool_permission,
 )
 from alberto.stores.registry import (
     list_llm_endpoints as repo_list_llm_endpoints,
 )
 from alberto.stores.registry import (
-    is_oob_agent,
     patch_agent_runtime as repo_patch_agent_runtime,
+)
+from alberto.stores.registry import (
     rename_agent as repo_rename_agent,
+)
+from alberto.stores.registry import (
+    update_mcp_tool_permission as repo_update_mcp_tool_permission,
 )
 from alberto.stores.registry import (
     upsert_llm_endpoint as repo_upsert_llm_endpoint,
@@ -157,6 +163,7 @@ def create_core_v1_router(
             visibility=str(match.get("visibility") or "shared"),
         ):
             raise _api_error(403, "AGENT_FORBIDDEN", f"Agent '{agent_id}' is not accessible")
+
     bg_tasks: dict[str, tuple[asyncio.Task[Any], str]] = {}
     approvals_svc = ApprovalService.from_settings(
         settings,
@@ -218,7 +225,8 @@ def create_core_v1_router(
                 for ev in events
                 if (
                     str(ev.get("agent_id") or "") in allowed_ids
-                    and str(ev.get("event_type") or "") not in ("approval.created", "approval.resolved")
+                    and str(ev.get("event_type") or "")
+                    not in ("approval.created", "approval.resolved")
                     and (
                         not isinstance(ev.get("payload"), dict)
                         or not ev["payload"].get("user_id")
@@ -318,10 +326,10 @@ def create_core_v1_router(
                 "ok",
                 "okay",
             }
+
             def _build_speaker_block() -> str:
                 parts = [
-                    f"[Speaker: {viewer.display_name} "
-                    f"(user_id={viewer.id}, role={viewer.role})]"
+                    f"[Speaker: {viewer.display_name} (user_id={viewer.id}, role={viewer.role})]"
                 ]
                 profile_bits: list[str] = []
                 if viewer.relationship_label:
@@ -492,9 +500,7 @@ def create_core_v1_router(
                 if http_client is not None:
                     await _consume_worker_stream(http_client)
                 else:
-                    async with httpx.AsyncClient(
-                        timeout=settings.default_task_timeout_sec
-                    ) as cli:
+                    async with httpx.AsyncClient(timeout=settings.default_task_timeout_sec) as cli:
                         await _consume_worker_stream(cli)
 
                 reply_text = final_reply or "".join(streamed_parts)
@@ -528,12 +534,8 @@ def create_core_v1_router(
                 )
 
                 # Publish turn completion on shared Hub EventBus for reactive subscribers
-                # Only completed turns qualify — never pending approvals, failures, or cancellations.
-                if (
-                    reply_text
-                    and final_state == "TASK_STATE_COMPLETED"
-                    and event_bus is not None
-                ):
+                # Only completed turns qualify — never pending approvals, failures, or cancels.
+                if reply_text and final_state == "TASK_STATE_COMPLETED" and event_bus is not None:
                     event_bus.publish(
                         "chat.turn_completed",
                         publisher_id="hub",
@@ -574,9 +576,7 @@ def create_core_v1_router(
                 raise
             except Exception as exc:  # noqa: BLE001
                 logger.warning("chat_turn_failed", agent_id=agent_id, error=type(exc).__name__)
-                stream_q.put_nowait(
-                    ("error", {"task_id": task_id, "error": type(exc).__name__})
-                )
+                stream_q.put_nowait(("error", {"task_id": task_id, "error": type(exc).__name__}))
             finally:
                 if on_chat_turn_end is not None:
                     on_chat_turn_end()
@@ -835,16 +835,11 @@ def create_core_v1_router(
             models = [str(m["id"]) for m in data if isinstance(m, dict) and "id" in m]
             return {"endpoint_id": endpoint_id, "models": models}
         except httpx.HTTPStatusError as exc:
-            if exc.response.status_code == 403:
-                raise _api_error(
-                    403,
-                    "SESSION_FORBIDDEN",
-                    "Session belongs to another user",
-                ) from exc
             raise _api_error(
-                503,
-                "AGENT_OFFLINE",
-                f"Agent '{agent_id}' returned error {exc.response.status_code}",
+                502,
+                "INFERENCE_UNREACHABLE",
+                f"Endpoint '{endpoint_id}' returned HTTP {exc.response.status_code} "
+                f"from {base_url}/models",
                 retryable=True,
             ) from exc
         except httpx.HTTPError as exc:
@@ -916,7 +911,9 @@ def create_core_v1_router(
         if oauth_staging_id and vault is not None:
             for secret_key in ("OAUTH_ACCESS_TOKEN", "OAUTH_REFRESH_TOKEN", "OAUTH_CLIENT_SECRET"):
                 if not merged_secrets.get(secret_key):
-                    val = await vault.get_secret("integration_instance", oauth_staging_id, secret_key)
+                    val = await vault.get_secret(
+                        "integration_instance", oauth_staging_id, secret_key
+                    )
                     if val:
                         merged_secrets[secret_key] = val
 
@@ -1104,7 +1101,9 @@ def create_core_v1_router(
             jobs = await scheduler_svc.list_jobs(limit=500)
             match = next((j for j in jobs if j["id"] == schedule_id), None)
             if match is not None and match.get("owner_user_id") != viewer.id:
-                raise _api_error(403, "SCHEDULE_FORBIDDEN", "Cannot modify another person's schedule")
+                raise _api_error(
+                    403, "SCHEDULE_FORBIDDEN", "Cannot modify another person's schedule"
+                )
         updated = await scheduler_svc.patch_job(
             schedule_id,
             title=body.title,
@@ -1128,7 +1127,9 @@ def create_core_v1_router(
             jobs = await scheduler_svc.list_jobs(limit=500)
             match = next((j for j in jobs if j["id"] == schedule_id), None)
             if match is not None and match.get("owner_user_id") != viewer.id:
-                raise _api_error(403, "SCHEDULE_FORBIDDEN", "Cannot delete another person's schedule")
+                raise _api_error(
+                    403, "SCHEDULE_FORBIDDEN", "Cannot delete another person's schedule"
+                )
         deleted = await scheduler_svc.delete_job(schedule_id)
         if not deleted:
             raise _api_error(404, "SCHEDULE_NOT_FOUND", f"Schedule '{schedule_id}' not found")
@@ -1146,7 +1147,9 @@ def create_core_v1_router(
         items = [
             {
                 **a,
-                "agent_name": agent_names.get(str(a.get("agent_id") or ""), str(a.get("agent_id") or "")),
+                "agent_name": agent_names.get(
+                    str(a.get("agent_id") or ""), str(a.get("agent_id") or "")
+                ),
             }
             for a in await approvals_svc.list_approvals(status=status)
             if can_access_record(
@@ -1339,7 +1342,7 @@ def create_core_v1_router(
     ) -> dict[str, Any]:
         if soul_director is None:
             return {"mode": "off", "running": False, "active_viewers": 0}
-        return soul_director.status_snapshot()
+        return dict(soul_director.status_snapshot())
 
     @router.put("/village/soul-director")
     async def update_soul_director_config(
@@ -1349,7 +1352,7 @@ def create_core_v1_router(
         if soul_director is None:
             raise _api_error(503, "SOUL_DIRECTOR_UNAVAILABLE", "SoulDirector is unavailable")
         soul_director.update_config(body.model_dump(exclude_unset=True))
-        return soul_director.status_snapshot()
+        return dict(soul_director.status_snapshot())
 
     @router.get("/system/events/metrics")
     async def get_event_bus_metrics(
@@ -1424,7 +1427,9 @@ def create_core_v1_router(
             settings=settings,
         )
         if updated is None:
-            raise _api_error(404, "TOOL_NOT_FOUND", f"Tool '{tool_name}' not found for '{agent_id}'")
+            raise _api_error(
+                404, "TOOL_NOT_FOUND", f"Tool '{tool_name}' not found for '{agent_id}'"
+            )
         return updated
 
     return router

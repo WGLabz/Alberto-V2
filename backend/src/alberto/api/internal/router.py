@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -23,8 +24,6 @@ from alberto.agents.bots.memory import (
     normalize_entity_id,
     scope_token_for_user,
 )
-from alberto.hub.visibility import can_access_record
-from alberto.stores.registry import list_agents as repo_list_agents
 from alberto.agents.bots.memory.ops_db import (
     ensure_entity_type_registered,
     ensure_predicate_registered,
@@ -34,12 +33,11 @@ from alberto.core.config import Settings
 from alberto.events.bridge import EventBridge, verify_webhook_signature
 from alberto.hub.event_bus import AgentEventBus, TopicPermissionError
 from alberto.hub.mesh import MeshHub, RegisteredWorker, StarTopologyViolationError
+from alberto.hub.visibility import can_access_record
 from alberto.stores.registry import (
     get_helper as repo_get_helper,
 )
-from alberto.stores.registry import (
-    list_agents as repo_list_agents,
-)
+from alberto.stores.registry import list_agents as repo_list_agents
 from alberto.stores.registry import (
     list_helpers as repo_list_helpers,
 )
@@ -196,7 +194,11 @@ def create_internal_router(
                 capability=body.arguments.get("capability"),
                 include_unavailable=bool(body.arguments.get("include_unavailable", True)),
             )
-            if speaker is not None and getattr(speaker, "role", None) == "child" and settings is not None:
+            if (
+                speaker is not None
+                and getattr(speaker, "role", None) == "child"
+                and settings is not None
+            ):
                 rows = await repo_list_agents(settings, include_helpers=True)
                 allowed_ids = {
                     str(r["id"])
@@ -216,7 +218,11 @@ def create_internal_router(
             raise HTTPException(
                 status_code=422, detail="ask_bot requires 'agent_id' and 'instruction'"
             )
-        if speaker is not None and getattr(speaker, "role", None) == "child" and settings is not None:
+        if (
+            speaker is not None
+            and getattr(speaker, "role", None) == "child"
+            and settings is not None
+        ):
             rows = await repo_list_agents(settings, include_helpers=True)
             match = next((r for r in rows if r["id"] == target), None)
             if match is not None and not can_access_record(
@@ -295,7 +301,7 @@ def create_internal_router(
         """Hub-mediated HTML briefing formatter & Attention Hub publisher."""
         if briefing_minion is None:
             raise HTTPException(status_code=503, detail="Briefing Minion service unavailable")
-        return await briefing_minion.format_and_publish(
+        res = await briefing_minion.format_and_publish(
             source_type=body.source_type,
             source_id=caller.agent_id,
             source_name=body.source_name or caller.agent_id,
@@ -308,6 +314,7 @@ def create_internal_router(
             suppress_push=body.suppress_push,
             caller_agent_id=caller.agent_id,
         )
+        return dict(res)
 
     @router.post("/events/publish")
     async def internal_publish_event(
@@ -394,7 +401,7 @@ def create_internal_router(
                 caller_agent_id=agent_id,
             )
         if settings is not None:
-            try:
+            with suppress(Exception):
                 from alberto.stores.auth import list_users as repo_list_users
 
                 rows = await repo_list_users(settings.control_db_path("auth"))
@@ -407,8 +414,6 @@ def create_internal_router(
                     caller_agent_id=agent_id,
                     all_user_ids=all_uids,
                 )
-            except Exception:  # noqa: BLE001
-                pass
         return default_owner_scope_token(agent_id)
 
     @router.post("/memory/search")
@@ -430,12 +435,7 @@ def create_internal_router(
         body: InternalMemoryFactRequest,
         caller: RegisteredWorker = Depends(_require_worker),  # noqa: B008
     ) -> dict[str, Any]:
-        if (
-            settings is None
-            or graph is None
-            or memory_api is None
-            or vector is None
-        ):
+        if settings is None or graph is None or memory_api is None or vector is None:
             raise HTTPException(status_code=503, detail="Memory store unavailable")
         raw_subj = " ".join(body.subject.strip().split())
         if not raw_subj:

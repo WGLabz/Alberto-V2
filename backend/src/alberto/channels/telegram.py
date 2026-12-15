@@ -247,7 +247,10 @@ class TelegramPollingRunner:
                 if cb_id:
                     await self._post_api(
                         "answerCallbackQuery",
-                        {"callback_query_id": cb_id, "text": f"Decision recorded: {res.get('status', 'ok')}"},
+                        {
+                            "callback_query_id": cb_id,
+                            "text": f"Decision recorded: {res.get('status', 'ok')}",
+                        },
                     )
                 return res
             except TelegramAuthError as exc:
@@ -255,7 +258,11 @@ class TelegramPollingRunner:
                     with contextlib.suppress(Exception):
                         await self._post_api(
                             "answerCallbackQuery",
-                            {"callback_query_id": cb_id, "text": str(exc)[:180], "show_alert": True},
+                            {
+                                "callback_query_id": cb_id,
+                                "text": str(exc)[:180],
+                                "show_alert": True,
+                            },
                         )
                 return {"rejected": True, "reason": str(exc)}
         return None

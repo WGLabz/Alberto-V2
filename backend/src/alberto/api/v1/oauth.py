@@ -40,7 +40,7 @@ def create_oauth_router(
     @router.post("/start")
     async def oauth_start(
         body: OAuthStartRequest,
-        _: dict[str, Any] = Depends(require_auth),
+        _: dict[str, Any] = Depends(require_auth),  # noqa: B008
     ) -> dict[str, Any]:
         preset = get_provider_preset(body.provider_id)
         if preset is None:
@@ -129,7 +129,9 @@ def create_oauth_router(
         return HTMLResponse(
             content=_callback_html(
                 ok=True,
-                message="Connected! Tokens saved securely in Alberto Vault. You can close this tab.",
+                message=(
+                    "Connected! Tokens saved securely in Alberto Vault. You can close this tab."
+                ),
                 instance_id=str(result.get("integration_instance_id", "")),
                 provider_id=str(result.get("provider_id", "")),
             )
@@ -138,9 +140,7 @@ def create_oauth_router(
     return router
 
 
-def _callback_html(
-    *, ok: bool, message: str, instance_id: str = "", provider_id: str = ""
-) -> str:
+def _callback_html(*, ok: bool, message: str, instance_id: str = "", provider_id: str = "") -> str:
     payload_ok = "true" if ok else "false"
     safe_inst = html.escape(instance_id)
     safe_prov = html.escape(provider_id)
@@ -152,8 +152,16 @@ def _callback_html(
   <meta charset="utf-8" />
   <title>{title}</title>
   <style>
-    body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #141210; color: #F2EDE7; display: flex; align-items: center; justify-content: center; min-height: 100vh; margin: 0; }}
-    .card {{ background: #1B1917; border: 1px solid rgba(255,245,235,0.1); border-radius: 10px; padding: 24px 28px; max-width: 420px; text-align: center; }}
+    body {{
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      background: #141210; color: #F2EDE7;
+      display: flex; align-items: center; justify-content: center;
+      min-height: 100vh; margin: 0;
+    }}
+    .card {{
+      background: #1B1917; border: 1px solid rgba(255,245,235,0.1);
+      border-radius: 10px; padding: 24px 28px; max-width: 420px; text-align: center;
+    }}
     h2 {{ margin: 0 0 8px; font-size: 18px; color: {accent}; }}
     p {{ margin: 0; font-size: 14px; color: #9E968E; line-height: 1.5; }}
   </style>
