@@ -6,11 +6,11 @@
 
 | ID | Item | Target Gate | Mitigation / Contingency | Status |
 |---|---|---|---|---|
-| `R-01` | Local Windows dev host has Python `3.13.14` + `pip 26.1.2`, but lacks `uv` (needed for `P0-01`) and `docker` (needed for Linux UID `0600` exit gate unless run in WSL) | `P0-01` / `P0-18` | Install `uv` (`pip install uv` or `winget`); run Linux UID smoke tests in WSL/Docker at Phase 0 exit | Open |
-| `R-02` | `M0-1`: Verify exact `LadybugDB` PyPI wheel hash (`ladybug` coordinate check) & Parquet `EXPORT DATABASE` on Win11 + Linux | `P1-M0-01` | Wrapped behind `GraphRepository`; SQLite recursive-CTE fallback documented | Open |
-| `R-03` | `M0-2`: Verify Chroma `1.5.x` `PersistentClient` releases NTFS file handles on retired blue/green collection drop | `P1-M0-02` | Wrapped behind `VectorRepository`; `LanceDB` embedded fallback documented | Open |
-| `R-04` | `M0-3` / `POC-3`: Benchmark remote 16 GB Mac mini **oMLX** `json_schema` latency & batch-32 `/v1/embeddings` throughput | `P0-03` / `P1-M0-03` | Tune `max_parallel_delegations=2`, `enable_thinking=false` on fast routers | Open |
-| `R-05` | Mac mini sleep / LAN wake drops inference mid-day | Ops Setup | Set `sudo pmset -a sleep 0` on Mac mini + `3s` connect timeout & `INFERENCE_UNREACHABLE` badge in Hub | Open |
+| `R-01` | Local Windows dev host uses system Python `3.13` + `pip` (no `uv` needed) and lacks `docker` daemon for live Linux UID `0600` container smoke test | `BKL-04` / Release | `BKL-04` (`PrivilegeBroker` + `infra/entrypoint.sh`) implemented & unit-tested; run live `docker compose up` UID `0600` smoke test on target Linux host or WSL2 Docker | Mitigated (Linux host check pending) |
+| `R-02` | `M0-1`: Verify exact `LadybugDB` PyPI wheel (`real_ladybug`) & Parquet `EXPORT DATABASE` on Win11 + Linux | `P1-M0-01` | Verified on Win11 via `GraphRepository` + `memory-agent` test suite; SQLite recursive-CTE fallback retained | Verified (Win11) |
+| `R-03` | `M0-2`: Verify Chroma `1.5.x` `PersistentClient` releases NTFS file handles on retired blue/green collection drop | `P1-M0-02` | Verified on Win11 NTFS via `VectorRepository` blue/green rebuild tests; `LanceDB` fallback documented | Verified |
+| `R-04` | `M0-3` / `POC-3`: Benchmark remote 16 GB Mac mini **oMLX** `json_schema` latency & batch-32 `/v1/embeddings` throughput | `P0-03` / `P1-M0-03` | Verified live (`test_poc3_omlx.py` passing); tuned `max_parallel_delegations=2`, per-turn `enable_thinking`, tool compaction & deferred tool search (`P5-03`) | Verified |
+| `R-05` | Mac mini sleep / LAN wake drops inference mid-day | Ops Setup | Set `sudo pmset -a sleep 0` on Mac mini + `3s` connect timeout & `INFERENCE_UNREACHABLE` badge in Hub | Open (Ops) |
 
 ---
 
