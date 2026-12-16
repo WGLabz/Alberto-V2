@@ -46,10 +46,17 @@ const router = createRouter({
       meta: { title: 'Attention Hub' },
     },
     {
+      path: '/workflows',
+      name: 'workflows',
+      component: () => import('@/views/WorkflowsView.vue'),
+      meta: { title: 'Workflows' },
+    },
+    {
       path: '/schedules',
+      alias: '/reminders',
       name: 'schedules',
       component: () => import('@/views/SchedulesView.vue'),
-      meta: { title: 'Schedules' },
+      meta: { title: 'Clock & Reminders' },
     },
     {
       path: '/agents',

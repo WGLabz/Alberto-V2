@@ -7,7 +7,7 @@ export interface PushNotificationFrame {
   seq: number;
   id: string;
   type: 'notification';
-  kind: 'reminder' | 'timer' | 'briefing' | 'approval' | 'alert' | 'system';
+  kind: 'alarm' | 'reminder' | 'timer' | 'briefing' | 'approval' | 'alert' | 'system';
   severity: 'info' | 'warning' | 'urgent';
   title: string;
   body: string;
@@ -116,7 +116,12 @@ export function useNotificationsWs() {
                   ? 'info'
                   : 'success';
             ui.showToast(`${frame.title}: ${frame.body}`, tone);
-            if (frame.kind === 'timer' || frame.kind === 'reminder' || frame.severity === 'urgent') {
+            if (
+              frame.kind === 'alarm' ||
+              frame.kind === 'timer' ||
+              frame.kind === 'reminder' ||
+              frame.severity === 'urgent'
+            ) {
               playSubtleChime();
             }
           }

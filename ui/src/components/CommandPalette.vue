@@ -7,6 +7,7 @@ import {
   Brain,
   CheckSquare,
   Clock,
+  Compass,
   Map,
   Moon,
   QrCode,
@@ -47,7 +48,7 @@ interface CommandItem {
 const allItems = computed<CommandItem[]>(() => {
   const nav: CommandItem[] = [
     { id: 'nav-hq', label: 'HQ & Village', section: 'Navigation', hint: '/', icon: Map, run: () => void router.push('/') },
-    { id: 'nav-schedules', label: 'Schedules', section: 'Navigation', hint: '/schedules', icon: Clock, run: () => void router.push('/schedules') },
+    { id: 'nav-schedules', label: 'Clock & Reminders', section: 'Navigation', hint: '/schedules', icon: Clock, run: () => void router.push('/schedules') },
     { id: 'nav-obs', label: 'Observability', section: 'Navigation', hint: '/observability', icon: Activity, run: () => void router.push('/observability') },
     { id: 'nav-memory', label: 'Memory Vault & Graph', section: 'Navigation', hint: '/memory', icon: Brain, run: () => void router.push('/memory') },
     { id: 'nav-market', label: 'Marketplace', section: 'Navigation', hint: '/marketplace', icon: Store, run: () => void router.push('/marketplace') },
@@ -55,14 +56,24 @@ const allItems = computed<CommandItem[]>(() => {
     { id: 'nav-settings', label: 'Settings', section: 'Navigation', hint: '/settings', icon: Settings, run: () => void router.push('/settings') },
   ];
   if (!auth.isChild) {
-    nav.splice(1, 0, {
-      id: 'nav-approvals',
-      label: 'Approvals (HITL)',
-      section: 'Navigation',
-      hint: '/approvals',
-      icon: CheckSquare,
-      run: () => void router.push('/approvals'),
-    });
+    nav.splice(1, 0,
+      {
+        id: 'nav-approvals',
+        label: 'Approvals (HITL)',
+        section: 'Navigation',
+        hint: '/approvals',
+        icon: CheckSquare,
+        run: () => void router.push('/approvals'),
+      },
+      {
+        id: 'nav-workflows',
+        label: 'Workflows (Scouts)',
+        section: 'Navigation',
+        hint: '/workflows',
+        icon: Compass,
+        run: () => void router.push('/workflows'),
+      },
+    );
   }
 
   const agents: CommandItem[] = ws.agents.value

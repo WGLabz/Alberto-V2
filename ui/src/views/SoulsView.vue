@@ -853,7 +853,7 @@ onUnmounted(() => {
         <div v-if="groupedItems.length === 0" class="muted-sm" style="padding: 12px 6px">
           <template v-if="categoryFilter === 'scouts'">
             No scouts configured yet. Create one in
-            <a href="#" @click.prevent="$router.push('/schedules')">Schedules → Scouts</a>.
+            <a href="#" @click.prevent="$router.push('/workflows')">Workflows</a>.
           </template>
           <template v-else>No matching agents found.</template>
         </div>
