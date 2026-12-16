@@ -237,7 +237,10 @@ async def test_v1_clock_create_and_zero_llm_fire(
 
             before_seq = app.state.notification_engine.latest_seq
             await app.state.dispatch_clock_item(item)
-            await asyncio.sleep(0.1)
+            for _ in range(20):
+                if app.state.notification_engine.latest_seq > before_seq:
+                    break
+                await asyncio.sleep(0.05)
 
             assert llm_called is False
             assert app.state.notification_engine.latest_seq > before_seq
