@@ -414,6 +414,8 @@ export class ZooAndRiverProp implements VillageProp {
     this.artisanSignMat.needsUpdate = true;
     this.textures.push(nextTex);
     if (prevTex) {
+      const idx = this.textures.indexOf(prevTex);
+      if (idx >= 0) this.textures.splice(idx, 1);
       prevTex.dispose();
     }
     if (this.artisanHit) {
@@ -3262,13 +3264,15 @@ export class ZooAndRiverProp implements VillageProp {
     }
     // Glide boats, ducks, fish & crocodiles smoothly along the main river and feeding tributaries
     if (this.riverCurve) {
+      const pt = this.tmpCurvePt;
+      const tan = this.tmpCurveTan;
       for (const v of this.riverVessels) {
         const activeCurve = v.curve ?? this.riverCurve;
         const wave = 0.5 - 0.5 * Math.cos(elapsed * v.speed * Math.PI * 2 + v.offset * Math.PI * 2);
         const dir = Math.sin(elapsed * v.speed * Math.PI * 2 + v.offset * Math.PI * 2) >= 0 ? 1 : -1;
         const t = v.tMin + wave * (v.tMax - v.tMin);
-        const pt = activeCurve.getPoint(t);
-        const tan = activeCurve.getTangent(t).normalize();
+        activeCurve.getPoint(t, pt);
+        activeCurve.getTangent(t, tan).normalize();
         const nx = -tan.z;
         const nz = tan.x;
         const surfaceY = v.isTributary ? tributaryWaterYAt(t) : WATER_SURFACE_Y;
@@ -3287,8 +3291,8 @@ export class ZooAndRiverProp implements VillageProp {
         const cycle = elapsed * f.speed + f.phase;
         const t = Math.max(0.08, Math.min(0.96, f.baseT + Math.sin(cycle) * f.tSpan));
         const dir = Math.cos(cycle) >= 0 ? 1 : -1;
-        const pt = activeCurve.getPoint(t);
-        const tan = activeCurve.getTangent(t).normalize();
+        activeCurve.getPoint(t, pt);
+        activeCurve.getTangent(t, tan).normalize();
         const nx = -tan.z;
         const nz = tan.x;
         const swayAmp = f.isTributary ? 0.16 : 0.35;
@@ -3470,19 +3474,27 @@ export class ZooAndRiverProp implements VillageProp {
     }
   }
 
+  private tmpCurvePt = new THREE.Vector3();
+  private tmpCurveTan = new THREE.Vector3();
+
   dispose(): void {
     for (const t of this.textures) t.dispose();
     this.textures = [];
+    const geos = new Set<THREE.BufferGeometry>();
+    const mats = new Set<THREE.Material>();
     this.group.traverse((obj) => {
       if (obj instanceof THREE.InstancedMesh) {
         obj.dispose();
       }
       if (obj instanceof THREE.Mesh) {
-        obj.geometry.dispose();
-        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
-        else obj.material.dispose();
+        geos.add(obj.geometry);
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => mats.add(m));
+        else mats.add(obj.material);
       }
     });
+    for (const g of geos) g.dispose();
+    for (const m of mats) m.dispose();
     this.group.clear();
+    this.group.removeFromParent();
   }
 }

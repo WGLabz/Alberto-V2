@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { resolveCityClock } from '../engine/CityClock';
 import { resolveBlendedEnvironment } from '../engine/LightingTheme';
+import { batchStaticMeshes } from '../engine/StaticBatcher';
 import { NIGHT_MARKET_POS, NIGHT_MARKET_SPOTS, type VenueSpot } from './CommunityProp';
 import type {
   PropMountContext,
@@ -86,6 +87,15 @@ export class CyberCityLandmarksProp implements VillageProp {
     this.buildMidtownArcade();
     this.buildElevatedMonorail();
     this.buildUptownSkyline();
+    batchStaticMeshes(this.group, [
+      this.monorailTrainEast,
+      this.monorailTrainWest,
+      this.holoCluster,
+      this.approvalRing,
+      this.approvalOrb,
+      ...this.spireRings,
+      ...this.steamMeshes.map((s) => s.mesh),
+    ]);
     this.onEnvironment(ctx.phase, ctx.hour, this.dramaticSeasons);
     ctx.root.add(this.group);
   }
@@ -566,9 +576,13 @@ export class CyberCityLandmarksProp implements VillageProp {
     const nightGlow = Math.max(0, Math.min(1, (blended.lampEmissiveIntensity - 0.12) / 1.8));
     for (const m of this.lanternMats) m.emissiveIntensity = 0.35 + nightGlow * 1.3;
     for (const m of this.signMats) m.emissiveIntensity = 0.32 + nightGlow * 1.05;
-    for (const m of this.holoMats) m.emissiveIntensity = 0.45 + nightGlow * 1.1;
+    this.baseHoloIntensity = 0.45 + nightGlow * 1.1;
+    for (const m of this.holoMats) m.emissiveIntensity = this.baseHoloIntensity;
     for (const m of this.skylineGlowMats) m.emissiveIntensity = 0.25 + nightGlow * 1.2;
   }
+
+  private baseHoloIntensity = 0.45;
+  private wasPulsingGraph = false;
 
   update(dt: number, elapsed: number, snapshot: VillageWorldSnapshot): void {
     // Continuous one-way twin-track metro trains gliding horizon-to-horizon (-166..+194) just like Main Boulevard
@@ -579,7 +593,8 @@ export class CyberCityLandmarksProp implements VillageProp {
     if (this.monorailTrainWest) {
       this.monorailTrainWest.position.x = 284 - ((elapsed * 16.0 + span * 0.5) % span);
     }
-    const packetCount = Object.keys(snapshot.activePackets).length;
+    let packetCount = 0;
+    for (const _k in snapshot.activePackets) packetCount++;
     const spireBoost = (this.isDarkSky ? 1.35 : 0.65) + Math.min(1.6, packetCount * 0.55);
     if (this.spireCoreMat) {
       this.spireCoreMat.emissiveIntensity = spireBoost + Math.sin(elapsed * 3.2) * 0.25;
@@ -598,11 +613,12 @@ export class CyberCityLandmarksProp implements VillageProp {
     this.holoCluster.rotation.y += dt * (pulsingGraph ? 2.4 : 0.45);
     this.holoCluster.position.y = 4.45 + Math.sin(elapsed * (pulsingGraph ? 5.5 : 1.8)) * 0.16;
     if (pulsingGraph) {
+      this.wasPulsingGraph = true;
       const pulse = 1.6 + Math.sin(elapsed * 9.0) * 0.6;
       for (const m of this.holoMats) m.emissiveIntensity = pulse;
-    } else {
-      const baseIntensity = this.isDarkSky ? 0.85 : 0.4;
-      for (const m of this.holoMats) m.emissiveIntensity = baseIntensity;
+    } else if (this.wasPulsingGraph) {
+      this.wasPulsingGraph = false;
+      for (const m of this.holoMats) m.emissiveIntensity = this.baseHoloIntensity;
     }
 
     // Ramen stall steam wisps
@@ -635,13 +651,23 @@ export class CyberCityLandmarksProp implements VillageProp {
   dispose(): void {
     for (const t of this.textures) t.dispose();
     this.textures = [];
+    const geos = new Set<THREE.BufferGeometry>();
+    const mats = new Set<THREE.Material>();
     this.group.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
-        obj.geometry.dispose();
-        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
-        else obj.material.dispose();
+        geos.add(obj.geometry);
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => mats.add(m));
+        else mats.add(obj.material);
       }
     });
+    for (const g of geos) g.dispose();
+    for (const m of mats) m.dispose();
+    this.spireRings = [];
+    this.holoMats = [];
+    this.lanternMats = [];
+    this.signMats = [];
+    this.skylineGlowMats = [];
+    this.steamMeshes = [];
     this.group.clear();
     this.group.removeFromParent();
   }

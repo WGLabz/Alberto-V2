@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { resolveCityClock } from '../engine/CityClock';
 import { resolveBlendedEnvironment } from '../engine/LightingTheme';
+import { batchStaticMeshes } from '../engine/StaticBatcher';
 import type { VenueSpot } from './CommunityProp';
 import type {
   PropMountContext,
@@ -136,6 +137,11 @@ export class SoulVenuesProp implements VillageProp {
     this.buildCyberGym();
     this.buildMusicPlaza();
     this.buildRiverPier();
+    batchStaticMeshes(this.group, [
+      this.observatoryDome,
+      ...this.eqBars,
+      ...this.koiFish.map((k) => k.mesh),
+    ]);
     this.onEnvironment(ctx.phase, ctx.hour, this.dramaticSeasons);
     ctx.root.add(this.group);
   }
@@ -574,13 +580,21 @@ export class SoulVenuesProp implements VillageProp {
   dispose(): void {
     for (const t of this.textures) t.dispose();
     this.textures = [];
+    const geos = new Set<THREE.BufferGeometry>();
+    const mats = new Set<THREE.Material>();
     this.group.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
-        obj.geometry.dispose();
-        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
-        else obj.material.dispose();
+        geos.add(obj.geometry);
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => mats.add(m));
+        else mats.add(obj.material);
       }
     });
+    for (const g of geos) g.dispose();
+    for (const m of mats) m.dispose();
+    this.eqBars = [];
+    this.koiFish = [];
+    this.glowMats = [];
+    this.daytimeGlowMats = [];
     this.group.clear();
     this.group.removeFromParent();
   }

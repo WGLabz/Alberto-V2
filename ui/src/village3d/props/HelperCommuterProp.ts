@@ -38,10 +38,29 @@ export class HelperCommuterProp implements VillageProp {
   private sharedHeadGeo = new THREE.BoxGeometry(0.28, 0.24, 0.26);
   private sharedVisorGeo = new THREE.BoxGeometry(0.22, 0.08, 0.04);
   private sharedSparkGeo = new THREE.TorusGeometry(0.38, 0.05, 6, 14);
+  private sharedBodyMat = new THREE.MeshLambertMaterial({ color: 0xf97316 });
+  private sharedVisorMat = new THREE.MeshLambertMaterial({
+    color: 0xfacc15,
+    emissive: 0xf59e0b,
+    emissiveIntensity: 0.9,
+  });
+  private sharedSparkMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.85,
+  });
   private disposables: Array<{ dispose(): void }> = [];
 
   mount(ctx: PropMountContext): void {
-    this.disposables.push(this.sharedBodyGeo, this.sharedHeadGeo, this.sharedVisorGeo, this.sharedSparkGeo);
+    this.disposables.push(
+      this.sharedBodyGeo,
+      this.sharedHeadGeo,
+      this.sharedVisorGeo,
+      this.sharedSparkGeo,
+      this.sharedBodyMat,
+      this.sharedVisorMat,
+      this.sharedSparkMat,
+    );
     ctx.root.add(this.group);
   }
 
@@ -59,26 +78,14 @@ export class HelperCommuterProp implements VillageProp {
     visibleHelpers.forEach((h, idx) => {
       if (this.commuters.has(h.id)) return;
       const g = new THREE.Group();
-      const bodyMat = new THREE.MeshLambertMaterial({ color: 0xf97316 });
-      const visorMat = new THREE.MeshStandardMaterial({
-        color: 0xfacc15,
-        emissive: 0xf59e0b,
-        emissiveIntensity: 0.9,
-      });
-      const sparkMat = new THREE.MeshBasicMaterial({
-        color: 0x38bdf8,
-        transparent: true,
-        opacity: 0.85,
-      });
-      this.disposables.push(bodyMat, visorMat, sparkMat);
 
-      const body = new THREE.Mesh(this.sharedBodyGeo, bodyMat);
+      const body = new THREE.Mesh(this.sharedBodyGeo, this.sharedBodyMat);
       body.position.y = 0.26;
-      const head = new THREE.Mesh(this.sharedHeadGeo, bodyMat);
+      const head = new THREE.Mesh(this.sharedHeadGeo, this.sharedBodyMat);
       head.position.y = 0.58;
-      const visor = new THREE.Mesh(this.sharedVisorGeo, visorMat);
+      const visor = new THREE.Mesh(this.sharedVisorGeo, this.sharedVisorMat);
       visor.position.set(0, 0.59, 0.14);
-      const sparkRing = new THREE.Mesh(this.sharedSparkGeo, sparkMat);
+      const sparkRing = new THREE.Mesh(this.sharedSparkGeo, this.sharedSparkMat);
       sparkRing.rotation.x = Math.PI / 2;
       sparkRing.position.y = 0.42;
       sparkRing.visible = false;
@@ -218,5 +225,6 @@ export class HelperCommuterProp implements VillageProp {
     this.disposables = [];
     this.commuters.clear();
     this.group.clear();
+    this.group.removeFromParent();
   }
 }

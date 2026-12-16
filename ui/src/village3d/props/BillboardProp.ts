@@ -14,14 +14,14 @@ import type {
 export class BillboardProp implements VillageProp {
   readonly id = 'village-billboard';
   private group = new THREE.Group();
-  private canvas: HTMLCanvasElement;
-  private texture: THREE.CanvasTexture;
-  private screenMat: THREE.MeshBasicMaterial;
+  private canvas: HTMLCanvasElement | null = null;
+  private texture: THREE.CanvasTexture | null = null;
+  private screenMat: THREE.MeshBasicMaterial | null = null;
   private disposables: Array<{ dispose(): void }> = [];
   private lastDrawKey = '';
   private lastSnapshot: VillageWorldSnapshot | null = null;
 
-  constructor() {
+  mount(ctx: PropMountContext) {
     this.canvas = document.createElement('canvas');
     this.canvas.width = 512;
     this.canvas.height = 256;
@@ -29,9 +29,6 @@ export class BillboardProp implements VillageProp {
     this.texture.minFilter = THREE.LinearFilter;
     this.texture.colorSpace = THREE.SRGBColorSpace;
     this.screenMat = new THREE.MeshBasicMaterial({ map: this.texture });
-  }
-
-  mount(ctx: PropMountContext) {
     this.group.name = 'village-billboard';
     // Positioned cleanly on the East shoulder of Central HQ (clear of East Perimeter Walkway)
     this.group.position.set(6.35, 0, -3.4);
@@ -132,6 +129,7 @@ export class BillboardProp implements VillageProp {
     if (drawKey === this.lastDrawKey) return;
     this.lastDrawKey = drawKey;
 
+    if (!this.canvas || !this.texture) return;
     const ctx = this.canvas.getContext('2d');
     if (!ctx) return;
 
@@ -186,8 +184,11 @@ export class BillboardProp implements VillageProp {
   }
 
   dispose() {
-    this.texture.dispose();
-    this.screenMat.dispose();
+    this.texture?.dispose();
+    this.texture = null;
+    this.screenMat?.dispose();
+    this.screenMat = null;
+    this.canvas = null;
     for (const d of this.disposables) d.dispose();
     this.disposables = [];
     this.group.removeFromParent();

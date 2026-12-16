@@ -18,6 +18,30 @@ export interface StaticBatchResult {
  * - Never touches objects with `userData.hit` or their descendants (raycast targets).
  * - Never touches meshes with children, multi-material arrays, hidden meshes, or existing InstancedMeshes.
  */
+function geometryBatchKey(geo: THREE.BufferGeometry): string {
+  if (geo instanceof THREE.BoxGeometry) {
+    const p = geo.parameters;
+    return `box:${p.width}:${p.height}:${p.depth}:${p.widthSegments}:${p.heightSegments}:${p.depthSegments}`;
+  }
+  if (geo instanceof THREE.CylinderGeometry) {
+    const p = geo.parameters;
+    return `cyl:${p.radiusTop}:${p.radiusBottom}:${p.height}:${p.radialSegments}:${p.heightSegments}:${p.openEnded ? 1 : 0}`;
+  }
+  if (geo instanceof THREE.SphereGeometry) {
+    const p = geo.parameters;
+    return `sph:${p.radius}:${p.widthSegments}:${p.heightSegments}`;
+  }
+  if (geo instanceof THREE.ConeGeometry) {
+    const p = geo.parameters;
+    return `cone:${p.radius}:${p.height}:${p.radialSegments}:${p.openEnded ? 1 : 0}`;
+  }
+  if (geo instanceof THREE.PlaneGeometry) {
+    const p = geo.parameters;
+    return `plane:${p.width}:${p.height}:${p.widthSegments}:${p.heightSegments}`;
+  }
+  return geo.uuid;
+}
+
 export function batchStaticMeshes(
   root: THREE.Object3D,
   excludeRoots: Iterable<THREE.Object3D | null | undefined> = [],
@@ -62,7 +86,8 @@ export function batchStaticMeshes(
     if (!obj.geometry || !obj.material) return;
 
     const noShadowCast = Boolean(obj.userData?.noShadowCast);
-    const key = `${obj.geometry.uuid}|${obj.material.uuid}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}|${noShadowCast ? 1 : 0}`;
+    const geoKey = geometryBatchKey(obj.geometry);
+    const key = `${geoKey}|${obj.material.uuid}|${obj.castShadow ? 1 : 0}|${obj.receiveShadow ? 1 : 0}|${noShadowCast ? 1 : 0}`;
     let bucket = buckets.get(key);
     if (!bucket) {
       bucket = {

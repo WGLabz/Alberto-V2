@@ -436,30 +436,34 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
     }
     this.libraryStatsTex.needsUpdate = true;
 
-    // Rebuild physical 3D book stacks on the Markdown Wing terrace & shelves (disposing old GPU resources)
-    while (this.bookStacksGroup.children.length > 0) {
-      const child = this.bookStacksGroup.children[0] as THREE.Mesh;
-      child.geometry?.dispose();
-      (child.material as THREE.Material | undefined)?.dispose();
-      this.bookStacksGroup.remove(child);
-    }
+    // Update single pooled InstancedMesh of physical 3D book stacks (zero per-update geo/mat churn)
     const visualBooks = Math.max(4, Math.min(36, stats.docs * 2 + Math.ceil(stats.facts / 2)));
-    const palette = ['#f59e0b', '#38bdf8', '#a855f7', '#10b981', '#f43f5e', '#eab308'];
-    for (let i = 0; i < visualBooks; i++) {
-      const pile = Math.floor(i / 6);
-      const level = i % 6;
-      const px = 4.1 + (pile % 3) * 1.95;
-      const pz = pile < 3 ? 3.4 : 4.25;
-      const bookMat = new THREE.MeshStandardMaterial({
-        color: palette[i % palette.length],
-        roughness: 0.55,
-      });
-      const book = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.11, 0.30), bookMat);
-      book.position.set(px, 0.41 + level * 0.115, pz);
-      book.rotation.y = ((i * 19) % 7 - 3) * 0.08;
-      book.castShadow = true;
-      this.bookStacksGroup.add(book);
+    let inst = this.bookStacksGroup.children[0] as THREE.InstancedMesh | undefined;
+    if (!inst) {
+      const bookGeo = new THREE.BoxGeometry(0.42, 0.11, 0.30);
+      const bookMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+      inst = new THREE.InstancedMesh(bookGeo, bookMat, 36);
+      inst.castShadow = true;
+      const palette = ['#f59e0b', '#38bdf8', '#a855f7', '#10b981', '#f43f5e', '#eab308'];
+      const dummy = new THREE.Object3D();
+      const color = new THREE.Color();
+      for (let i = 0; i < 36; i++) {
+        const pile = Math.floor(i / 6);
+        const level = i % 6;
+        const px = 4.1 + (pile % 3) * 1.95;
+        const pz = pile < 3 ? 3.4 : 4.25;
+        dummy.position.set(px, 0.41 + level * 0.115, pz);
+        dummy.rotation.set(0, ((i * 19) % 7 - 3) * 0.08, 0);
+        dummy.updateMatrix();
+        inst.setMatrixAt(i, dummy.matrix);
+        color.set(palette[i % palette.length]);
+        inst.setColorAt(i, color);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      this.bookStacksGroup.add(inst);
     }
+    inst.count = visualBooks;
   }
 
   private buildTelegramPostOffice(): void {
@@ -580,29 +584,44 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
     }
     this.postStatsTex.needsUpdate = true;
 
-    // Rebuild physical 3D mailbag / parcel stacks on the right side of the porch (disposing old GPU resources)
-    const oldMats = new Set<THREE.Material>();
-    while (this.mailStacksGroup.children.length > 0) {
-      const child = this.mailStacksGroup.children[0] as THREE.Mesh;
-      child.geometry?.dispose();
-      if (child.material && !Array.isArray(child.material)) oldMats.add(child.material);
-      this.mailStacksGroup.remove(child);
-    }
-    for (const m of oldMats) m.dispose();
+    // Pooled InstancedMeshes for mailbags & envelopes (zero per-update geo/mat churn)
     const mailCount = Math.max(2, Math.min(18, totalIn + totalOut));
-    const bagMat = new THREE.MeshStandardMaterial({ color: '#d97706', roughness: 0.65 });
-    const envMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', emissive: '#38bdf8', emissiveIntensity: 0.25 });
-    for (let i = 0; i < mailCount; i++) {
-      const col = i % 3;
-      const row = Math.floor(i / 3);
-      const item = new THREE.Mesh(
-        i % 2 === 0 ? new THREE.BoxGeometry(0.32, 0.16, 0.24) : new THREE.BoxGeometry(0.28, 0.08, 0.20),
-        i % 2 === 0 ? bagMat : envMat,
-      );
-      item.position.set(1.45 + col * 0.36, 0.12 + row * 0.17, -2.05);
-      item.castShadow = true;
-      this.mailStacksGroup.add(item);
+    let bagInst = this.mailStacksGroup.children[0] as THREE.InstancedMesh | undefined;
+    let envInst = this.mailStacksGroup.children[1] as THREE.InstancedMesh | undefined;
+    if (!bagInst || !envInst) {
+      const bagGeo = new THREE.BoxGeometry(0.32, 0.16, 0.24);
+      const envGeo = new THREE.BoxGeometry(0.28, 0.08, 0.20);
+      const bagMat = new THREE.MeshLambertMaterial({ color: '#d97706' });
+      const envMat = new THREE.MeshLambertMaterial({
+        color: '#f8fafc',
+        emissive: '#38bdf8',
+        emissiveIntensity: 0.25,
+      });
+      bagInst = new THREE.InstancedMesh(bagGeo, bagMat, 9);
+      envInst = new THREE.InstancedMesh(envGeo, envMat, 9);
+      bagInst.castShadow = true;
+      envInst.castShadow = true;
+      const dummy = new THREE.Object3D();
+      let bIdx = 0;
+      let eIdx = 0;
+      for (let i = 0; i < 18; i++) {
+        const col = i % 3;
+        const row = Math.floor(i / 3);
+        dummy.position.set(1.45 + col * 0.36, 0.12 + row * 0.17, -2.05);
+        dummy.rotation.set(0, 0, 0);
+        dummy.updateMatrix();
+        if (i % 2 === 0) {
+          bagInst.setMatrixAt(bIdx++, dummy.matrix);
+        } else {
+          envInst.setMatrixAt(eIdx++, dummy.matrix);
+        }
+      }
+      bagInst.instanceMatrix.needsUpdate = true;
+      envInst.instanceMatrix.needsUpdate = true;
+      this.mailStacksGroup.add(bagInst, envInst);
     }
+    bagInst.count = Math.ceil(mailCount / 2);
+    envInst.count = Math.floor(mailCount / 2);
   }
 
   private buildCourierMesh(): void {
@@ -735,11 +754,17 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
   }
 
   getBookCount(): number {
+    const first = this.bookStacksGroup.children[0];
+    if (first instanceof THREE.InstancedMesh) return first.count;
     return this.bookStacksGroup.children.length;
   }
 
   getMailCount(): number {
-    return this.mailStacksGroup.children.length;
+    let total = 0;
+    for (const child of this.mailStacksGroup.children) {
+      total += child instanceof THREE.InstancedMesh ? child.count : 1;
+    }
+    return total;
   }
 
   getCourierPhase(): CourierPhase {
@@ -767,16 +792,21 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
     // Trigger live courier delivery whenever an inbound OR outbound Telegram packet arrives on the Hub bus!
     for (const [key, pkt] of Object.entries(snapshot.activePackets ?? {})) {
       if (this.seenTelegramPackets.has(key)) continue;
-      if (pkt.from === 'telegram-post') {
+      if (pkt.from === 'telegram-post' || pkt.to === 'telegram-post') {
+        if (this.seenTelegramPackets.size >= 256) {
+          const oldest = this.seenTelegramPackets.values().next().value;
+          if (oldest !== undefined) this.seenTelegramPackets.delete(oldest);
+        }
         this.seenTelegramPackets.add(key);
-        const label =
-          pkt.label || (pkt as { summary?: string }).summary || 'Telegram for Butler!';
-        this.dispatchDelivery(label, pkt.to || 'master');
-      } else if (pkt.to === 'telegram-post') {
-        this.seenTelegramPackets.add(key);
-        const label =
-          pkt.label || (pkt as { summary?: string }).summary || 'Telegram reply sent!';
-        this.dispatchOutboundReply(label, pkt.from || 'master');
+        if (pkt.from === 'telegram-post') {
+          const label =
+            pkt.label || (pkt as { summary?: string }).summary || 'Telegram for Butler!';
+          this.dispatchDelivery(label, pkt.to || 'master');
+        } else {
+          const label =
+            pkt.label || (pkt as { summary?: string }).summary || 'Telegram reply sent!';
+          this.dispatchOutboundReply(label, pkt.from || 'master');
+        }
       }
     }
   }
