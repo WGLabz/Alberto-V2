@@ -98,6 +98,7 @@ export interface VillageEngineCallbacks {
   onHover: (hit: RaycastHit | null, screenX: number, screenY: number) => void;
   onFollowChange?: (agentId: string | null) => void;
   onResidentFollowChange?: (residentId: string | null) => void;
+  onAutoTourChange?: (enabled: boolean) => void;
   onMinimapUpdate?: (state: MinimapState) => void;
 }
 
@@ -185,6 +186,10 @@ export class VillageEngine {
   private propRegistry = new PropRegistry();
   private audio = new VillageAudio();
   private lastMinimapTs = 0;
+  private minimapVisible = false;
+  private lastPickableSig = '';
+  private steppingAutoTour = false;
+  private persistTimer: ReturnType<typeof setInterval> | null = null;
 
   private seatByAgent = new Map<string, number>();
   private venueSpotByAgent = new Map<string, { venue: string; idx: number }>();
@@ -246,7 +251,6 @@ export class VillageEngine {
     },
   };
   private persistedAgentCache: Record<string, AgentStorySnapshot> = {};
-  private lastPersistTs = 0;
 
   private hoverRing: THREE.Mesh;
   private hoverRingGeo: THREE.RingGeometry;
@@ -255,6 +259,13 @@ export class VillageEngine {
   private lastHoveredHit: RaycastHit | null = null;
   private lastRebalanceTs = 0;
   private contextLost = false;
+  private telegramPostVec = new THREE.Vector3(POST_OFFICE_POS.x, 1.5, POST_OFFICE_POS.z);
+  private liftRidersBuf: AgentActor[] = [];
+  private fullCrowdBuf: Array<{ id: string; x: number; y: number; z: number }> = [];
+
+  get isContextLost(): boolean {
+    return this.contextLost;
+  }
   private dustGroup = new THREE.Group();
   private dustGeo: THREE.IcosahedronGeometry;
   private dustPuffs: Array<{
@@ -342,11 +353,10 @@ export class VillageEngine {
     this.camera = new THREE.PerspectiveCamera(40, width / height, 0.8, 540);
     this.camera.position.copy(DEFAULT_CAM_POS);
 
-    // 3. Fast WebGLRenderer with Logarithmic Depth Buffer + Filmic ACES Tone Mapping (zero Z-fighting flicker!)
+    // 3. Fast WebGLRenderer with standard hardware depth buffer (early-Z) + Filmic ACES Tone Mapping
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       alpha: false,
-      logarithmicDepthBuffer: true,
       powerPreference: 'high-performance',
       stencil: false,
       preserveDrawingBuffer: false,
@@ -501,15 +511,24 @@ export class VillageEngine {
 
     // 11. Smooth continuous 10-minute seasonal CityClock gradient refresh (4x/sec)
     this.clockTimer = setInterval(() => {
+      if (this.disposed || this.paused || this.contextLost || document.hidden || !this.inViewport) {
+        return;
+      }
       if (this.snapshot.skyMode === 'auto' || this.snapshot.skyMode === 'realtime') {
         const nextEnv = resolveTimeOfDay(this.snapshot.skyMode, new Date(), {
           dramaticSeasons: this.snapshot.dramaticSeasons,
         });
         if (nextEnv.phase !== this.currentPhase || Math.abs(nextEnv.hour - this.currentHour) > 0.008) {
-          this.applyEnvironment(nextEnv.phase, nextEnv.hour);
+          this.applyEnvironment(nextEnv.phase, nextEnv.hour, nextEnv);
         }
       }
     }, 250);
+
+    // 11b. Persist story off the RAF hot path (every 5s while active)
+    this.persistTimer = setInterval(() => {
+      if (this.disposed || this.paused || document.hidden) return;
+      this.persistStoryNow();
+    }, 5000);
 
     // 12. Listeners & observers
     this.resizeObserver = new ResizeObserver(this.onResize);
@@ -550,7 +569,7 @@ export class VillageEngine {
       dramaticSeasons: next.dramaticSeasons,
     });
     if (env.phase !== this.currentPhase || Math.abs(env.hour - this.currentHour) > 0.04) {
-      this.applyEnvironment(env.phase, env.hour);
+      this.applyEnvironment(env.phase, env.hour, env);
     }
 
     const topoKey = next.agents.map((a) => `${a.id}:${a.category ?? ''}:${a.role}`).join('|');
@@ -596,12 +615,23 @@ export class VillageEngine {
     );
 
     this.propRegistry.notifySnapshot(next);
-    this.refreshPickablePropTargets();
+    const pickableSig = `${next.helpers.length}:${(next.residents ?? []).map((r) => r.id).join(',')}`;
+    if (pickableSig !== this.lastPickableSig) {
+      this.lastPickableSig = pickableSig;
+      this.refreshPickablePropTargets();
+    }
   }
 
   setPaused(paused: boolean) {
     this.paused = paused;
     this.evaluateLoopState();
+  }
+
+  setMinimapVisible(visible: boolean) {
+    this.minimapVisible = visible;
+    if (visible) {
+      this.emitMinimapState();
+    }
   }
 
   setSoundEnabled(enabled: boolean) {
@@ -625,6 +655,9 @@ export class VillageEngine {
   }
 
   flyTo(endPos: THREE.Vector3, endTarget: THREE.Vector3, duration = 0.45) {
+    if (!this.steppingAutoTour && this.autoTourEnabled) {
+      this.setAutoTour(false);
+    }
     this.setFollowing(null);
     this.camTransition = {
       startPos: this.camera.position.clone(),
@@ -784,11 +817,15 @@ export class VillageEngine {
   }
 
   setAutoTour(enabled: boolean) {
+    const changed = this.autoTourEnabled !== enabled;
     this.autoTourEnabled = enabled;
     this.autoTourTimer = 0;
+    if (changed) {
+      this.callbacks.onAutoTourChange?.(enabled);
+    }
     if (enabled) {
       this.setFollowing(null);
-      this.followingResidentId = null;
+      this.setFollowingResident(null);
       this.stepAutoTour();
     }
   }
@@ -816,7 +853,12 @@ export class VillageEngine {
       () => this.focusTechCoffeeLab(),
       () => this.focusFarmlands(),
     ];
-    stops[this.autoTourIdx % stops.length]();
+    this.steppingAutoTour = true;
+    try {
+      stops[this.autoTourIdx % stops.length]();
+    } finally {
+      this.steppingAutoTour = false;
+    }
     this.autoTourIdx = (this.autoTourIdx + 1) % stops.length;
   }
 
@@ -834,13 +876,19 @@ export class VillageEngine {
     }
   }
 
-  private applyEnvironment(phase: TimeOfDayPhase, hour: number) {
+  private applyEnvironment(
+    phase: TimeOfDayPhase,
+    hour: number,
+    precomputedEnv?: ReturnType<typeof resolveTimeOfDay>,
+  ) {
     const phaseChanged = phase !== this.currentPhase;
     this.currentPhase = phase;
     this.currentHour = hour;
-    const envMeta = resolveTimeOfDay(this.snapshot.skyMode, new Date(), {
-      dramaticSeasons: this.snapshot.dramaticSeasons,
-    });
+    const envMeta =
+      precomputedEnv ??
+      resolveTimeOfDay(this.snapshot.skyMode, new Date(), {
+        dramaticSeasons: this.snapshot.dramaticSeasons,
+      });
     const p = resolveBlendedEnvironment(
       hour,
       envMeta.season,
@@ -858,7 +906,7 @@ export class VillageEngine {
     } else if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.color.setHex(p.fog);
     }
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.04 - p.starOpacity * 0.13;
     this.hemiLight.color.setHex(p.hemiSky);
     this.hemiLight.groundColor.setHex(p.hemiGround);
     this.hemiLight.intensity = p.hemiIntensity;
@@ -1005,7 +1053,9 @@ export class VillageEngine {
 
   private onOrbitStart = () => {
     this.camTransition = null;
-    this.autoTourEnabled = false;
+    if (this.autoTourEnabled) {
+      this.setAutoTour(false);
+    }
     // Keep followingAgentId active so user can freely rotate/zoom around Master (or any followed villager)!
   };
 
@@ -1242,7 +1292,9 @@ export class VillageEngine {
         home.setAwake(!actor.isActuallySleepingInside, this.currentPhase);
       }
     }
-    const fullCrowd = [...extraCrowd];
+    const fullCrowd = this.fullCrowdBuf;
+    fullCrowd.length = 0;
+    for (let i = 0; i < extraCrowd.length; i++) fullCrowd.push(extraCrowd[i]);
     for (const actor of this.actors.values()) {
       if (!actor.mesh.group.visible) continue;
       const ap = actor.currentPosition;
@@ -1265,13 +1317,14 @@ export class VillageEngine {
 
     this.packetTrails.update(this.elapsed, this.snapshot.activePackets, (id) => {
       if (id === 'telegram-post') {
-        return new THREE.Vector3(POST_OFFICE_POS.x, 1.5, POST_OFFICE_POS.z);
+        return this.telegramPostVec;
       }
       const actor = this.actors.get(id);
       return actor ? actor.currentPosition : null;
     });
 
-    const liftRiders: AgentActor[] = [];
+    const liftRiders = this.liftRidersBuf;
+    liftRiders.length = 0;
     let minionGateOpen = false;
     let botGateOpen = false;
     let scoutGateOpen = false;
@@ -1310,12 +1363,7 @@ export class VillageEngine {
     );
     this.propRegistry.update(dt, this.elapsed, this.snapshot);
 
-    if (now - this.lastPersistTs > 3000) {
-      this.lastPersistTs = now;
-      this.persistStoryNow();
-    }
-
-    if (now - this.lastMinimapTs > 250) {
+    if (this.minimapVisible && now - this.lastMinimapTs > 250) {
       this.lastMinimapTs = now;
       this.emitMinimapState();
     }
@@ -1348,7 +1396,7 @@ export class VillageEngine {
   }
 
   private renderSingleFrame() {
-    if (this.disposed) return;
+    if (this.disposed || this.contextLost) return;
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -1436,8 +1484,8 @@ export class VillageEngine {
     this.pickablePropTargets = pickable;
   }
 
-  private pickAtEvent(ev: PointerEvent | MouseEvent): RaycastHit | null {
-    const rect = this.renderer.domElement.getBoundingClientRect();
+  private pickAtEvent(ev: PointerEvent | MouseEvent, precomputedRect?: DOMRect): RaycastHit | null {
+    const rect = precomputedRect ?? this.renderer.domElement.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
     this.pointerNdc.x = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
     this.pointerNdc.y = -((ev.clientY - rect.top) / rect.height) * 2 + 1;
@@ -1614,10 +1662,10 @@ export class VillageEngine {
     if (now - this.lastHoverCheckTs < 55) return;
     this.lastHoverCheckTs = now;
 
-    const hit = this.pickAtEvent(ev);
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const hit = this.pickAtEvent(ev, rect);
     this.renderer.domElement.style.cursor = hit ? 'pointer' : 'grab';
     this.updateHoverRing(hit);
-    const rect = this.container.getBoundingClientRect();
     this.callbacks.onHover(hit, ev.clientX - rect.left, ev.clientY - rect.top);
   };
 
@@ -1640,6 +1688,10 @@ export class VillageEngine {
     if (this.clockTimer !== null) {
       clearInterval(this.clockTimer);
       this.clockTimer = null;
+    }
+    if (this.persistTimer !== null) {
+      clearInterval(this.persistTimer);
+      this.persistTimer = null;
     }
 
     this.resizeObserver.disconnect();

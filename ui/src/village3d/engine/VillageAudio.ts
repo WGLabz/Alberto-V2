@@ -32,6 +32,10 @@ export class VillageAudio {
     gain.gain.exponentialRampToValueAtTime(0.0001, now + 1.15);
     osc.connect(gain);
     gain.connect(this.ctx.destination);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
     osc.start(now);
     osc.stop(now + 1.2);
   }

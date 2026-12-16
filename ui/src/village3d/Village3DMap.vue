@@ -417,12 +417,16 @@ async function mountEngine() {
       onResidentFollowChange: (id) => {
         followingResidentId.value = id;
       },
+      onAutoTourChange: (enabled) => {
+        autoTour.value = enabled;
+      },
       onMinimapUpdate: (state) => {
         minimap.value = state;
       },
     });
     engine.setPaused(paused.value);
     engine.setSoundEnabled(soundEnabled.value);
+    engine.setMinimapVisible(showMinimap.value);
   } catch (err) {
     webglError.value = (err as Error).message || 'Failed to initialize 3D Village';
   } finally {
@@ -608,6 +612,10 @@ watch(
   { deep: false },
 );
 
+watch(showMinimap, (visible) => {
+  engine?.setMinimapVisible(visible);
+});
+
 watch(
   [() => cityClock.value.phase, () => cityClock.value.season],
   ([phase, season]) => {
@@ -660,7 +668,17 @@ function followFromLegend(agent: VillageAgent) {
 onMounted(() => {
   void fetchSoulDirectorMode();
   document.addEventListener('click', onDocumentClick);
+  const win = window as unknown as {
+    __albertoSetPaused?: (p: boolean) => void;
+    __albertoIsContextLost?: () => boolean;
+  };
+  win.__albertoSetPaused = (p: boolean) => {
+    paused.value = p;
+    engine?.setPaused(p);
+  };
+  win.__albertoIsContextLost = () => Boolean(engine?.isContextLost);
   hudClockTimer = setInterval(() => {
+    if (skyMode.value !== 'auto' && skyMode.value !== 'realtime') return;
     cityClock.value = resolveCityClock(skyMode.value, new Date(), {
       dramaticSeasons: dramaticSeasons.value,
     });
@@ -672,6 +690,12 @@ onMounted(() => {
 
 onUnmounted(() => {
   document.removeEventListener('click', onDocumentClick);
+  const win = window as unknown as {
+    __albertoSetPaused?: (p: boolean) => void;
+    __albertoIsContextLost?: () => boolean;
+  };
+  delete win.__albertoSetPaused;
+  delete win.__albertoIsContextLost;
   if (hudClockTimer) {
     clearInterval(hudClockTimer);
     hudClockTimer = null;

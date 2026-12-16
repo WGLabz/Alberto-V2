@@ -69,6 +69,7 @@ function pushTicker(text: string) {
 let sparkTimer: ReturnType<typeof setTimeout> | null = null;
 let lastEventId = 0;
 let socket: WebSocket | null = null;
+let connectInFlight: Promise<void> | null = null;
 let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 let pingTimer: ReturnType<typeof setInterval> | null = null;
 let pongTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
@@ -93,10 +94,25 @@ function routeKeyOf(a: string, b: string): string {
 }
 
 const packetExpiryTimers = new Map<string, ReturnType<typeof setTimeout>>();
+const inFlightByCorrelation = new Map<string, { rk: string; expiresAt: number }>();
+
+function syncInFlightRoutesFromMap(now = Date.now()) {
+  const nextRoutes: Record<string, number> = {};
+  for (const [cid, entry] of inFlightByCorrelation.entries()) {
+    if (entry.expiresAt <= now) {
+      inFlightByCorrelation.delete(cid);
+      continue;
+    }
+    const prev = nextRoutes[entry.rk] ?? 0;
+    if (entry.expiresAt > prev) nextRoutes[entry.rk] = entry.expiresAt;
+  }
+  inFlightRoutes.value = nextRoutes;
+}
 
 function clearTransientPacketState() {
   for (const t of packetExpiryTimers.values()) clearTimeout(t);
   packetExpiryTimers.clear();
+  inFlightByCorrelation.clear();
   activePackets.value = {};
   inFlightRoutes.value = {};
 }
@@ -156,15 +172,13 @@ function sweepExpiredPackets() {
   if (changedPackets) activePackets.value = nextPackets;
 
   let changedRoutes = false;
-  const nextRoutes: Record<string, number> = {};
-  for (const [rk, exp] of Object.entries(inFlightRoutes.value)) {
-    if (exp > now) {
-      nextRoutes[rk] = exp;
-    } else {
+  for (const [cid, entry] of inFlightByCorrelation.entries()) {
+    if (entry.expiresAt <= now) {
+      inFlightByCorrelation.delete(cid);
       changedRoutes = true;
     }
   }
-  if (changedRoutes) inFlightRoutes.value = nextRoutes;
+  if (changedRoutes) syncInFlightRoutesFromMap(now);
 }
 
 function isActivePendingApproval(a: ApprovalItem, nowMs = Date.now()): boolean {
@@ -230,20 +244,29 @@ function scheduleReconnect(connectFn: () => Promise<void>) {
 export function useVillageWs() {
   const { request } = useApi();
 
-  if (!sweepTimer) {
-    sweepTimer = setInterval(() => {
-      sweepExpiredPackets();
-      sweepExpiredApprovals();
-    }, 5000);
+  function ensureSweepTimer() {
+    if (!sweepTimer) {
+      sweepTimer = setInterval(() => {
+        sweepExpiredPackets();
+        sweepExpiredApprovals();
+      }, 5000);
+    }
   }
+
+  ensureSweepTimer();
 
   async function connect() {
     stopped = false;
+    ensureSweepTimer();
     if (socket && socket.readyState <= WebSocket.OPEN) return;
+    if (connectInFlight) return connectInFlight;
+    connectInFlight = (async () => {
     try {
       const { ticket } = await request<{ ticket: string }>('/api/v1/auth/ws-ticket', {
         method: 'POST',
       });
+      if (stopped) return;
+      if (socket && socket.readyState <= WebSocket.OPEN) return;
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const url = `${proto}//${window.location.host}/api/v1/ws/village?ticket=${encodeURIComponent(ticket)}&since_event_id=${lastEventId}`;
       socket = new WebSocket(url);
@@ -345,15 +368,13 @@ export function useVillageWs() {
             if (phase === 'completed' || (msg.data.active === false && phase !== 'failed')) {
               // Call finished: stop outbound loop & in-flight route immediately; terminal reply finishes its own 580ms glide
               clearPacketsByCorrelation(corrId, 'sent');
-              const nextRoutes = { ...inFlightRoutes.value };
-              delete nextRoutes[rk];
-              inFlightRoutes.value = nextRoutes;
+              inFlightByCorrelation.delete(corrId);
+              syncInFlightRoutesFromMap(now);
             } else if (phase === 'replied' || phase === 'failed') {
               // Terminal event: replace outbound loop with one crisp 580ms return glide
               clearPacketsByCorrelation(corrId, 'sent');
-              const nextRoutes = { ...inFlightRoutes.value };
-              delete nextRoutes[rk];
-              inFlightRoutes.value = nextRoutes;
+              inFlightByCorrelation.delete(corrId);
+              syncInFlightRoutesFromMap(now);
               if (to) {
                 const pktId = String(
                   msg.data.packet_id ?? `pkt_${now}_${Math.random().toString(36).slice(2, 6)}`,
@@ -385,10 +406,8 @@ export function useVillageWs() {
               const pktId = String(
                 msg.data.packet_id ?? `pkt_${now}_${Math.random().toString(36).slice(2, 6)}`,
               );
-              inFlightRoutes.value = {
-                ...inFlightRoutes.value,
-                [rk]: now + ORPHAN_SAFETY_TTL_MS,
-              };
+              inFlightByCorrelation.set(corrId, { rk, expiresAt: now + ORPHAN_SAFETY_TTL_MS });
+              syncInFlightRoutesFromMap(now);
               activePackets.value = {
                 ...activePackets.value,
                 [pktId]: {
@@ -447,14 +466,29 @@ export function useVillageWs() {
       connected.value = false;
       stopHeartbeat();
       scheduleReconnect(connect);
+    } finally {
+      connectInFlight = null;
     }
+    })();
+    return connectInFlight;
   }
 
   function disconnect() {
     stopped = true;
     stopHeartbeat();
     clearTransientPacketState();
-    if (reconnectTimer) clearTimeout(reconnectTimer);
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    if (sweepTimer) {
+      clearInterval(sweepTimer);
+      sweepTimer = null;
+    }
+    if (sparkTimer) {
+      clearTimeout(sparkTimer);
+      sparkTimer = null;
+    }
     socket?.close();
     socket = null;
   }
