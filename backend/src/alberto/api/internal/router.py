@@ -271,7 +271,7 @@ def create_internal_router(
         # Inject speaker-scoped [Saved Places] ONLY for location-aware bots (Maps, Weather)
         effective_instruction = instruction
         if memory_api is not None and target.lower().startswith(
-            ("openrouteservice", "open_meteo", "open-meteo")
+            ("maps", "openrouteservice", "open_meteo", "open-meteo")
         ):
             with suppress(Exception):
                 if speaker is not None:

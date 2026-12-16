@@ -24,7 +24,7 @@ from alberto.hub.auth import AuthService
 from alberto.hub.mesh import MeshHub
 from alberto.api.internal.router import create_internal_router
 from alberto.api.v1.places import create_places_v1_router
-from alberto.mcps import openrouteservice_mcp
+from alberto.mcps import maps_mcp
 
 
 async def _init_memory(tmp_path: Path) -> tuple[Settings, GraphRepository, MemoryAPI]:
@@ -334,7 +334,7 @@ async def test_maps_only_injection_in_internal_master_ask_bot(tmp_path: Path) ->
             json={
                 "tool": "ask_bot",
                 "arguments": {
-                    "agent_id": "openrouteservice-abc123",
+                    "agent_id": "maps-abc123",
                     "instruction": "How far is the airport?",
                 },
             },
@@ -377,7 +377,7 @@ async def test_maps_only_injection_in_internal_master_ask_bot(tmp_path: Path) ->
 
 
 @pytest.mark.asyncio
-async def test_openrouteservice_mcp_focus_point_params(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_maps_mcp_focus_point_params(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("ORS_API_KEY", "test-key")
     seen_params: list[dict[str, Any]] = []
 
@@ -397,7 +397,7 @@ async def test_openrouteservice_mcp_focus_point_params(monkeypatch: pytest.Monke
         )
 
     monkeypatch.setattr(httpx.AsyncClient, "get", _fake_get)
-    res = await openrouteservice_mcp.geocode_place(
+    res = await maps_mcp.geocode_place(
         "Airport", limit=2, focus_lat=18.6041, focus_lon=73.8174
     )
     assert res["matches"][0]["label"] == "Pune Airport"
@@ -414,3 +414,70 @@ def test_mesh_hub_active_location_isolates_concurrent_users(tmp_path: Path) -> N
     # User B must NEVER inherit User A's GPS
     assert hub.get_active_location("sess_b", user_id="usr_b") is None
     assert hub.get_active_location(None, user_id="usr_b") is None
+
+
+@pytest.mark.asyncio
+async def test_fused_maps_mcp_tomtom_live_traffic_and_ors_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("TOMTOM_API_KEY", "tt-key")
+    monkeypatch.setenv("ORS_API_KEY", "ors-key")
+
+    async def _fake_tomtom_get(self: httpx.AsyncClient, url: str, **kwargs: Any) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "routes": [
+                    {
+                        "summary": {
+                            "lengthInMeters": 14200,
+                            "travelTimeInSeconds": 2040,
+                            "noTrafficTravelTimeInSeconds": 1380,
+                            "trafficDelayInSeconds": 660,
+                        },
+                        "guidance": {"instructions": [{"message": "Merge onto Baner Rd"}]},
+                    }
+                ]
+            },
+            request=httpx.Request("GET", url),
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", _fake_tomtom_get)
+    res = await maps_mcp.get_route(
+        "Home, 18.6041, 73.8174", "Office, 18.5912, 73.7389"
+    )
+    assert res["provider"] == "tomtom"
+    assert res["live_traffic"] is True
+    assert res["distance_km"] == 14.2
+    assert res["duration_minutes"] == 34.0
+    assert res["no_traffic_minutes"] == 23.0
+    assert res["traffic_delay_minutes"] == 11.0
+    assert res["traffic_status"] == "heavy"
+    assert res["map_url"].startswith("/map?o_lat=18.604100")
+
+    # If TomTom fails, transparently falls back to OpenRouteService
+    async def _fail_get(self: httpx.AsyncClient, url: str, **kwargs: Any) -> httpx.Response:
+        raise httpx.ConnectError("tomtom down")
+
+    async def _fake_ors_post(self: httpx.AsyncClient, url: str, **kwargs: Any) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "routes": [
+                    {
+                        "summary": {"distance": 14000, "duration": 1440},
+                        "segments": [{"steps": [{"instruction": "Turn left"}]}],
+                    }
+                ]
+            },
+            request=httpx.Request("POST", url),
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "get", _fail_get)
+    monkeypatch.setattr(httpx.AsyncClient, "post", _fake_ors_post)
+    fb = await maps_mcp.get_route(
+        "Home, 18.6041, 73.8174", "Office, 18.5912, 73.7389"
+    )
+    assert fb["provider"] == "openrouteservice"
+    assert fb["live_traffic"] is False
+    assert fb["duration_minutes"] == 24.0

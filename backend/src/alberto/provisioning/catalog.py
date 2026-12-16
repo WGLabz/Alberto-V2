@@ -212,34 +212,49 @@ BUILTIN_PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
         ),
     ),
     ProviderPreset(
-        provider_id="openrouteservice",
-        name="OpenRouteService (Maps & Routes)",
+        provider_id="maps",
+        name="Maps Bot (Live Traffic + OpenStreetMap)",
         description=(
-            "Free OpenStreetMap routing, distances, travel time estimates, "
-            "and geocoding (2,000 req/day, no credit card)."
+            "Fused Maps & Live Traffic bot combining TomTom live traffic ETAs/delays "
+            "(2,500 req/day free, no card) and OpenRouteService OpenStreetMap routing "
+            "(2,000 req/day free, no card). Configure either key or both."
         ),
         icon="map-pin",
         category="utility",
         trust_zone="trusted_local",
         auth_method="api_key",
         optional=True,
-        default_display_label="Maps & Routes",
+        default_display_label="Maps Bot",
         default_transport="stdio",
         default_command=sys.executable,
-        default_args=["-m", "alberto.mcps.openrouteservice_mcp"],
+        default_args=["-m", "alberto.mcps.maps_mcp"],
         secret_fields=[
             ProviderFieldSpec(
-                key="ORS_API_KEY",
-                label="OpenRouteService API Key",
-                placeholder="eyJvcmciOiI1YjNjZTM1OTc4NTExMTAwMDFjZjYyNDgi...",
-                required=True,
+                key="TOMTOM_API_KEY",
+                label="TomTom API Key (Live Traffic)",
+                placeholder="Your TomTom developer API key...",
+                required=False,
                 secret=True,
-                help_text="Get a free API key at openrouteservice.org (no credit card required).",
+                help_text=(
+                    "Free at developer.tomtom.com (2,500 req/day, no credit card). "
+                    "Enables live traffic ETAs and congestion delays."
+                ),
+            ),
+            ProviderFieldSpec(
+                key="ORS_API_KEY",
+                label="OpenRouteService API Key (OSM Fallback & Geocoding)",
+                placeholder="eyJvcmciOiI1YjNjZTM1OTc4NTExMTAwMDFjZjYyNDgi...",
+                required=False,
+                secret=True,
+                help_text=(
+                    "Free at openrouteservice.org (2,000 req/day, no credit card). "
+                    "Used for Pelias geocoding and fallback routing."
+                ),
             ),
         ],
         setup_hint=(
-            "Runs a built-in zero-config local MCP server calling OpenRouteService "
-            "(2,000 free requests/day)."
+            "Provide TOMTOM_API_KEY for live traffic ETAs, ORS_API_KEY for OpenStreetMap "
+            "routing, or both fused together (TomTom live traffic + ORS fallback)."
         ),
     ),
     ProviderPreset(

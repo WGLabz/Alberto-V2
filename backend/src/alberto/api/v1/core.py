@@ -401,7 +401,7 @@ def create_core_v1_router(
                 speaker_hdr = _build_speaker_block()
                 outbound_text = f"{speaker_hdr}\n\n[User Message]\n{body.message}"
             elif memory_api is not None and agent_id.lower().startswith(
-                ("openrouteservice", "open_meteo", "open-meteo")
+                ("maps", "openrouteservice", "open_meteo", "open-meteo")
             ):
                 try:
                     all_uids = (

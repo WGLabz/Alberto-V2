@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from contextlib import suppress
 from typing import Any, Literal
+from urllib.parse import quote
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException
@@ -27,8 +28,16 @@ from alberto.stores.registry import list_integrations
 
 _ORS_GEOCODE_URL = "https://api.heigit.org/pelias/v1/search"
 _ORS_DIRECTIONS_URL = "https://api.heigit.org/openrouteservice/v2/directions"
+_TOMTOM_ROUTING_URL = "https://api.tomtom.com/routing/1/calculateRoute"
+_TOMTOM_GEOCODE_URL = "https://api.tomtom.com/search/2/geocode"
 _NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search"
 _VALID_PROFILES = {"driving-car", "foot-walking", "cycling-regular", "driving-hgv"}
+_TOMTOM_TRAVEL_MODE = {
+    "driving-car": "car",
+    "foot-walking": "pedestrian",
+    "cycling-regular": "bicycle",
+    "driving-hgv": "truck",
+}
 
 
 class PlaceUpsertRequest(BaseModel):
@@ -63,18 +72,28 @@ class RoutePreviewRequest(BaseModel):
     profile: str = "driving-car"
 
 
-async def _resolve_ors_api_key(settings: Settings, vault: CredentialVault) -> str:
-    """Resolve ORS_API_KEY from any configured openrouteservice integration or env."""
+async def _resolve_maps_secret(
+    settings: Settings, vault: CredentialVault, key_name: str
+) -> str:
+    """Resolve a Maps Bot secret (TOMTOM_API_KEY or ORS_API_KEY) from Vault or env."""
     with suppress(Exception):
         integrations = await list_integrations(settings)
         for inst in integrations:
-            if str(inst.get("provider_id") or "").lower() == "openrouteservice":
+            if str(inst.get("provider_id") or "").lower() in ("maps", "openrouteservice"):
                 secret = await vault.get_secret(
-                    "integration_instance", str(inst["id"]), "ORS_API_KEY"
+                    "integration_instance", str(inst["id"]), key_name
                 )
                 if secret and secret.strip():
                     return secret.strip()
-    return os.environ.get("ORS_API_KEY", "").strip()
+    return os.environ.get(key_name, "").strip()
+
+
+async def _resolve_ors_api_key(settings: Settings, vault: CredentialVault) -> str:
+    return await _resolve_maps_secret(settings, vault, "ORS_API_KEY")
+
+
+async def _resolve_tomtom_api_key(settings: Settings, vault: CredentialVault) -> str:
+    return await _resolve_maps_secret(settings, vault, "TOMTOM_API_KEY")
 
 
 def _scope_for_visibility(visibility: str, user_id: str, role: str) -> tuple[str, str]:
@@ -116,10 +135,12 @@ def create_places_v1_router(
         items = memory_api.list_places(token, include_unpinned=include_unpinned)
         default_origin = memory_api.default_origin_place(token)
         ors_key = await _resolve_ors_api_key(settings, vault)
+        tomtom_key = await _resolve_tomtom_api_key(settings, vault)
         return {
             "items": items,
             "default_origin_id": default_origin["id"] if default_origin else None,
-            "ors_configured": bool(ors_key),
+            "ors_configured": bool(ors_key or tomtom_key),
+            "live_traffic_configured": bool(tomtom_key),
         }
 
     @router.post("", status_code=201)
@@ -234,6 +255,7 @@ def create_places_v1_router(
         token = await _user_token(session)
         default_origin = memory_api.default_origin_place(token)
         ors_key = await _resolve_ors_api_key(settings, vault)
+        tomtom_key = await _resolve_tomtom_api_key(settings, vault)
         capped = max(1, min(limit, 8))
 
         try:
@@ -263,6 +285,37 @@ def create_places_v1_router(
                             }
                             for f in features
                             if f.get("geometry", {}).get("coordinates")
+                        ],
+                    }
+
+                if tomtom_key:
+                    tt_params: dict[str, Any] = {"key": tomtom_key, "limit": capped}
+                    if default_origin and default_origin["pinned"]:
+                        tt_params["lat"] = default_origin["lat"]
+                        tt_params["lon"] = default_origin["lon"]
+                    resp = await client.get(
+                        f"{_TOMTOM_GEOCODE_URL}/{quote(query, safe='')}.json",
+                        params=tt_params,
+                    )
+                    resp.raise_for_status()
+                    rows = resp.json().get("results", [])
+                    return {
+                        "query": query,
+                        "provider": "tomtom",
+                        "matches": [
+                            {
+                                "label": str(r.get("address", {}).get("freeformAddress") or query),
+                                "name": str(
+                                    r.get("poi", {}).get("name")
+                                    or r.get("address", {}).get("municipality")
+                                    or query
+                                ),
+                                "lat": float(r["position"]["lat"]),
+                                "lon": float(r["position"]["lon"]),
+                                "country": str(r.get("address", {}).get("country") or ""),
+                            }
+                            for r in rows
+                            if r.get("position")
                         ],
                     }
 
@@ -336,16 +389,74 @@ def create_places_v1_router(
         )
 
         ors_key = await _resolve_ors_api_key(settings, vault)
-        if not ors_key:
+        tomtom_key = await _resolve_tomtom_api_key(settings, vault)
+        if not ors_key and not tomtom_key:
             raise HTTPException(
                 status_code=503,
                 detail=(
-                    "OpenRouteService API key not configured. "
-                    "Connect OpenRouteService in Marketplace to preview routes."
+                    "Maps routing key not configured. "
+                    "Connect Maps Bot (TomTom and/or OpenRouteService) in Marketplace."
                 ),
             )
 
         prof = body.profile if body.profile in _VALID_PROFILES else "driving-car"
+        if tomtom_key:
+            travel_mode = _TOMTOM_TRAVEL_MODE.get(prof, "car")
+            tt_url = (
+                f"{_TOMTOM_ROUTING_URL}/{o_lat:.6f},{o_lon:.6f}:{d_lat:.6f},{d_lon:.6f}/json"
+            )
+            try:
+                async with httpx.AsyncClient(timeout=20.0) as client:
+                    resp = await client.get(
+                        tt_url,
+                        params={
+                            "key": tomtom_key,
+                            "traffic": "true",
+                            "travelMode": travel_mode,
+                            "instructionsType": "text",
+                            "computeTravelTimeFor": "all",
+                        },
+                    )
+                    resp.raise_for_status()
+                    tt_routes = resp.json().get("routes", [])
+                if tt_routes:
+                    r0 = tt_routes[0]
+                    summary = r0.get("summary", {})
+                    dur_min = round(float(summary.get("travelTimeInSeconds", 0.0)) / 60.0, 1)
+                    delay_min = round(float(summary.get("trafficDelayInSeconds", 0.0)) / 60.0, 1)
+                    no_traffic_sec = summary.get("noTrafficTravelTimeInSeconds")
+                    no_traffic_min = (
+                        round(float(no_traffic_sec) / 60.0, 1)
+                        if isinstance(no_traffic_sec, (int, float))
+                        else round(max(0.0, dur_min - delay_min), 1)
+                    )
+                    pts = [
+                        [float(pt["latitude"]), float(pt["longitude"])]
+                        for leg in r0.get("legs", [])
+                        for pt in leg.get("points", [])
+                        if "latitude" in pt and "longitude" in pt
+                    ]
+                    ins = r0.get("guidance", {}).get("instructions", [])
+                    steps = [str(i.get("message", "")) for i in ins[:12] if i.get("message")]
+                    return {
+                        "origin": {"label": o_label, "lat": o_lat, "lon": o_lon},
+                        "destination": {"label": d_label, "lat": d_lat, "lon": d_lon},
+                        "profile": prof,
+                        "provider": "tomtom",
+                        "live_traffic": True,
+                        "distance_km": round(float(summary.get("lengthInMeters", 0.0)) / 1000.0, 2),
+                        "duration_minutes": dur_min,
+                        "no_traffic_minutes": no_traffic_min,
+                        "traffic_delay_minutes": delay_min,
+                        "geometry": pts,
+                        "key_steps": steps[:12],
+                    }
+            except httpx.HTTPError:
+                if not ors_key:
+                    raise HTTPException(
+                        status_code=502, detail="TomTom routing request failed"
+                    ) from None
+
         try:
             async with httpx.AsyncClient(timeout=20.0) as client:
                 resp = await client.post(
@@ -384,6 +495,8 @@ def create_places_v1_router(
             "origin": {"label": o_label, "lat": o_lat, "lon": o_lon},
             "destination": {"label": d_label, "lat": d_lat, "lon": d_lon},
             "profile": prof,
+            "provider": "openrouteservice",
+            "live_traffic": False,
             "distance_km": round(float(summary.get("distance", 0.0)) / 1000.0, 2),
             "duration_minutes": round(float(summary.get("duration", 0.0)) / 60.0, 1),
             "geometry": geometry,
