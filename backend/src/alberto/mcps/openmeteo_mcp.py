@@ -91,12 +91,13 @@ async def _resolve_location(
             "Location is required (provide a city name, 'lat,lon', or configure DEFAULT_LOCATION)."
         )
 
-    parts = [p.strip() for p in query.split(",")]
-    if len(parts) == 2:
+    parts = [p.strip() for p in query.split(",") if p.strip()]
+    if len(parts) >= 2:
         try:
-            lat, lon = float(parts[0]), float(parts[1])
+            lat, lon = float(parts[-2]), float(parts[-1])
             if -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0:
-                return lat, lon, f"{lat:.4f}, {lon:.4f}", "auto"
+                label = ", ".join(parts[:-2]) if len(parts) > 2 else f"{lat:.4f}, {lon:.4f}"
+                return lat, lon, label, "auto"
         except ValueError:
             pass
 

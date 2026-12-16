@@ -343,7 +343,22 @@ async def test_maps_only_injection_in_internal_master_ask_bot(tmp_path: Path) ->
         assert "[Saved Places]" in dispatched[0]["instruction"]
         assert "18.60410, 73.81740" in dispatched[0]["instruction"]
 
-        # 2. Non-maps bot does NOT get [Saved Places] bloated into its instruction
+        # 2. Weather Bot (open_meteo) also receives [Saved Places]
+        r_wx = client.post(
+            "/internal/mcp/master",
+            headers=headers,
+            json={
+                "tool": "ask_bot",
+                "arguments": {
+                    "agent_id": "open_meteo-wx001",
+                    "instruction": "What is the weather at Home?",
+                },
+            },
+        )
+        assert r_wx.status_code == 200
+        assert "[Saved Places]" in dispatched[1]["instruction"]
+
+        # 3. Non-location bot does NOT get [Saved Places] bloated into its instruction
         r2 = client.post(
             "/internal/mcp/master",
             headers=headers,
@@ -356,7 +371,7 @@ async def test_maps_only_injection_in_internal_master_ask_bot(tmp_path: Path) ->
             },
         )
         assert r2.status_code == 200
-        assert dispatched[1]["instruction"] == "List open PRs"
+        assert dispatched[2]["instruction"] == "List open PRs"
     finally:
         graph.close()
 

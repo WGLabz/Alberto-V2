@@ -268,9 +268,11 @@ def create_internal_router(
                     detail=f"Agent '{target}' is not accessible to child speaker",
                 )
 
-        # Inject speaker-scoped [Saved Places] ONLY for Maps (openrouteservice) bots via MemoryAPI
+        # Inject speaker-scoped [Saved Places] ONLY for location-aware bots (Maps, Weather)
         effective_instruction = instruction
-        if memory_api is not None and target.lower().startswith("openrouteservice"):
+        if memory_api is not None and target.lower().startswith(
+            ("openrouteservice", "open_meteo", "open-meteo")
+        ):
             with suppress(Exception):
                 if speaker is not None:
                     place_tok = scope_token_for_user(
