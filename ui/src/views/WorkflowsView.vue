@@ -15,6 +15,7 @@ import {
 import BaseBadge from '@/components/base/BaseBadge.vue';
 import BaseButton from '@/components/base/BaseButton.vue';
 import BaseCard from '@/components/base/BaseCard.vue';
+import BaseInput from '@/components/base/BaseInput.vue';
 import BaseModal from '@/components/base/BaseModal.vue';
 import { useApi } from '@/composables/useApi';
 import { useUiStore } from '@/stores/ui';
