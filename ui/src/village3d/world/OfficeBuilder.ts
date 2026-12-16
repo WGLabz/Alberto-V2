@@ -10,6 +10,7 @@ import {
   OFFICE_FLOOR_HEIGHT,
   OFFICE_LOUNGE_FLOOR,
 } from './LayoutPlanner';
+import { batchStaticMeshes } from '../engine/StaticBatcher';
 import type { RaycastHit, TimeOfDayPhase } from '../types';
 
 export interface OfficeRig {
@@ -656,6 +657,10 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
     floorWashMat.opacity = isEvening ? 0.42 : isNight ? 0.06 : 0.16;
   }
   setEnvironment(initialPhase);
+
+  // Batch repeated static frame pillars, rails, perimeter fence & lounge furniture
+  const batchedOffice = batchStaticMeshes(group, [liftCabin, radarPivot, crystal, holoRing]);
+  disposables.push(...batchedOffice.instancedMeshes);
 
   function update(
     dt: number,

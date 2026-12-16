@@ -377,50 +377,6 @@ export function createAgentHome(
     }
 
     disposables.push(podMat, domeMat);
-  } else if (slot.kind === 'helper') {
-    // === HELPER MICRO-SHED (Workshop kiosk with awning & spark ring) ===
-    zzzHeight = 1.6;
-    const shedGeo = new THREE.BoxGeometry(1.05, 0.88, 0.95);
-    const shedMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
-    const shed = new THREE.Mesh(shedGeo, shedMat);
-    shed.position.y = 0.44;
-    shed.userData.hit = hit;
-    group.add(shed);
-
-    const roofGeo = new THREE.BoxGeometry(1.26, 0.16, 1.18);
-    const roofMat = new THREE.MeshLambertMaterial({ color: accent });
-    const roof = new THREE.Mesh(roofGeo, roofMat);
-    roof.position.y = 0.94;
-    roof.rotation.x = 0.15;
-    roof.userData.hit = hit;
-    group.add(roof);
-
-    // Mini awning overhang
-    const awnGeo = new THREE.BoxGeometry(0.85, 0.07, 0.32);
-    const awnMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0 });
-    const awn = new THREE.Mesh(awnGeo, awnMat);
-    awn.position.set(0, 0.76, 0.62);
-    awn.rotation.x = 0.28;
-    group.add(awn);
-
-    const winGeo = new THREE.BoxGeometry(0.64, 0.32, 0.08);
-    const win = new THREE.Mesh(winGeo, windowMat);
-    win.position.set(0, 0.5, 0.49);
-    group.add(win);
-
-    const sparkGeo = new THREE.RingGeometry(0.64, 0.96, 16);
-    sparkMat = new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0,
-      side: THREE.DoubleSide,
-    });
-    const sparkRing = new THREE.Mesh(sparkGeo, sparkMat);
-    sparkRing.rotation.x = -Math.PI / 2;
-    sparkRing.position.y = 0.08;
-    group.add(sparkRing);
-
-    disposables.push(shedGeo, shedMat, roofGeo, roofMat, awnGeo, awnMat, winGeo, sparkGeo, sparkMat);
   } else {
     // === BOT COTTAGE (Stylized studio home with per-bot distinct wall texture & shingled roof) ===
     zzzHeight = 3.1;
@@ -547,6 +503,7 @@ export function createAgentHome(
   let currentAwake = false;
   let lastAwakeState: boolean | null = null;
   let lastAwakePhase: TimeOfDayPhase | null = null;
+  let activeAccentColor: number | string = accent;
 
   function setAwake(awake: boolean, phase: TimeOfDayPhase) {
     if (lastAwakeState === awake && lastAwakePhase === phase) return;
@@ -558,8 +515,8 @@ export function createAgentHome(
       windowMat.color.setHex(tc.windowOnEmissive);
       windowMat.emissive.setHex(tc.windowOnEmissive);
       windowMat.emissiveIntensity = tc.windowOnIntensity;
-      beaconMat.color.setHex(accent);
-      beaconMat.emissive.setHex(accent);
+      beaconMat.color.set(activeAccentColor);
+      beaconMat.emissive.set(activeAccentColor);
       beaconMat.emissiveIntensity = 1.1;
       spillMat.opacity = tc.isDarkSky ? 0.62 : 0.24;
       zzzSprite.visible = false;
@@ -611,8 +568,11 @@ export function createAgentHome(
 
   function setSoulAccent(accentHex?: string) {
     if (accentHex && /^#[0-9a-f]{6}$/i.test(accentHex)) {
-      beaconMat.color.set(accentHex);
-      beaconMat.emissive.set(accentHex);
+      activeAccentColor = accentHex;
+      if (currentAwake) {
+        beaconMat.color.set(accentHex);
+        beaconMat.emissive.set(accentHex);
+      }
       spillMat.color.set(accentHex);
     }
   }

@@ -65,32 +65,8 @@ export function segmentHitsWater(
   a: Pick<Vec3Tuple, 'x' | 'z'>,
   b: Pick<Vec3Tuple, 'x' | 'z'>,
 ): boolean {
-  const dx = b.x - a.x;
-  const dz = b.z - a.z;
   for (const box of WATER_OBSTACLES) {
-    let tMin = 0;
-    let tMax = 1;
-    if (Math.abs(dx) < 1e-6) {
-      if (a.x < box.minX || a.x > box.maxX) continue;
-    } else {
-      let t1 = (box.minX - a.x) / dx;
-      let t2 = (box.maxX - a.x) / dx;
-      if (t1 > t2) [t1, t2] = [t2, t1];
-      tMin = Math.max(tMin, t1);
-      tMax = Math.min(tMax, t2);
-      if (tMin > tMax) continue;
-    }
-    if (Math.abs(dz) < 1e-6) {
-      if (a.z < box.minZ || a.z > box.maxZ) continue;
-    } else {
-      let t1 = (box.minZ - a.z) / dz;
-      let t2 = (box.maxZ - a.z) / dz;
-      if (t1 > t2) [t1, t2] = [t2, t1];
-      tMin = Math.max(tMin, t1);
-      tMax = Math.min(tMax, t2);
-      if (tMin > tMax) continue;
-    }
-    if (tMin <= tMax && tMax >= 0 && tMin <= 1) return true;
+    if (segmentHitsBox(a, b, box)) return true;
   }
   return false;
 }
@@ -237,22 +213,32 @@ export function clampOutOfSolids(
     return out;
   }
   let { x, z } = out;
-  const allowOffice = opts?.allowOffice ?? isInsideOffice(out);
+  const allowOffice = opts?.allowOffice ?? false;
   const allowApartment = opts?.allowApartment ?? (out.y >= 0.05 && isInsideFamilyApartment(out));
-  for (const box of getAllSolidObstacles()) {
-    if (allowOffice && box.id === 'central-office-hq') continue;
-    if (allowApartment && box.id === 'family-residence') continue;
-    if (x >= box.minX && x <= box.maxX && z >= box.minZ && z <= box.maxZ) {
-      const dLeft = Math.abs(x - box.minX);
-      const dRight = Math.abs(box.maxX - x);
-      const dTop = Math.abs(z - box.minZ);
-      const dBottom = Math.abs(box.maxZ - z);
-      const m = Math.min(dLeft, dRight, dTop, dBottom);
-      if (m === dLeft) x = box.minX - 0.1;
-      else if (m === dRight) x = box.maxX + 0.1;
-      else if (m === dTop) z = box.minZ - 0.1;
-      else z = box.maxZ + 0.1;
+  const obstacles = getAllSolidObstacles();
+  // Two-pass clamp: prevents pushing out of building A from landing inside adjacent building B or water
+  for (let pass = 0; pass < 2; pass++) {
+    let moved = false;
+    for (const box of obstacles) {
+      if (allowOffice && box.id === 'central-office-hq') continue;
+      if (allowApartment && box.id === 'family-residence') continue;
+      if (x >= box.minX && x <= box.maxX && z >= box.minZ && z <= box.maxZ) {
+        const dLeft = Math.abs(x - box.minX);
+        const dRight = Math.abs(box.maxX - x);
+        const dTop = Math.abs(z - box.minZ);
+        const dBottom = Math.abs(box.maxZ - z);
+        const m = Math.min(dLeft, dRight, dTop, dBottom);
+        if (m === dLeft) x = box.minX - 0.1;
+        else if (m === dRight) x = box.maxX + 0.1;
+        else if (m === dTop) z = box.minZ - 0.1;
+        else z = box.maxZ + 0.1;
+        moved = true;
+      }
     }
+    if (!moved) break;
+    const waterSafe = clampOutOfWater({ x, y: out.y, z });
+    x = waterSafe.x;
+    z = waterSafe.z;
   }
   return { x, y: out.y, z };
 }
@@ -285,15 +271,23 @@ export const BOT_AVE_Z = 26.2;
 export const BOT_AVE2_Z = 35.4;
 
 function minionAveZFor(z: number): number {
-  const block = Math.max(0, Math.floor((z - 23.2) / 16.0));
-  const localZ = z - 23.2 - block * 16.0;
-  return (localZ >= 9.0 ? MINION_AVE2_Z : MINION_AVE_Z) + block * 16.0;
+  if (z >= 59.0) {
+    const block = Math.max(0, Math.floor((z - 60.7) / 16.0));
+    const localZ = z - 60.7 - block * 16.0;
+    return (localZ >= 9.0 ? MINION_AVE2_Z : MINION_AVE_Z) + 37.5 + block * 16.0;
+  }
+  const localZ = z - 23.2;
+  return localZ >= 9.0 ? MINION_AVE2_Z : MINION_AVE_Z;
 }
 
 function botAveZFor(z: number): number {
-  const block = Math.max(0, Math.floor((z - 21.5) / 17.5));
-  const localZ = z - 21.5 - block * 17.5;
-  return (localZ >= 9.2 ? BOT_AVE2_Z : BOT_AVE_Z) + block * 17.5;
+  if (z >= 59.0) {
+    const block = Math.max(0, Math.floor((z - 60.0) / 17.5));
+    const localZ = z - 60.0 - block * 17.5;
+    return (localZ >= 9.2 ? BOT_AVE2_Z : BOT_AVE_Z) + 38.5 + block * 17.5;
+  }
+  const localZ = z - 21.5;
+  return localZ >= 9.2 ? BOT_AVE2_Z : BOT_AVE_Z;
 }
 
 function isInNEParkland(p: Pick<Vec3Tuple, 'x' | 'z'>): boolean {
@@ -327,12 +321,12 @@ function isInScoutTown(p: Pick<Vec3Tuple, 'x' | 'z'>): boolean {
 }
 
 export function scoutAveZFor(z: number): number {
-  const block = Math.max(0, Math.min(3, Math.floor((z - 8.5) / SCOUT_BLOCK_PITCH)));
+  const block = Math.max(0, Math.floor((z - 8.5) / SCOUT_BLOCK_PITCH));
   return SCOUT_AVE_Z + block * SCOUT_BLOCK_PITCH;
 }
 
 function southColonyFor(p: Pick<Vec3Tuple, 'x' | 'z'>): 'minion' | 'bot' | null {
-  if (p.z < 20.0 || p.z > 44.0 || isInScoutTown(p)) return null;
+  if (p.z < 20.0 || (p.z > 44.5 && p.z < 59.0) || isInScoutTown(p)) return null;
   if (p.x >= -36.0 && p.x <= -4.0) return 'minion';
   if (p.x >= 42.0 && p.x <= 70.0) return 'bot';
   return null;
@@ -765,7 +759,7 @@ function detourAroundWater(start: Vec3Tuple, waypoints: Vec3Tuple[]): Vec3Tuple[
   for (const wp of waypoints) {
     if (wp.y <= 0.5 && prev.y <= 0.5 && segmentHitsWater(prev, wp)) {
       for (const box of WATER_OBSTACLES) {
-        if (!segmentHitsWater(prev, wp)) break;
+        if (!segmentHitsBox(prev, wp, box)) continue;
         // Check if this specific box is hit by testing against padded corners
         const leftX = box.minX - margin;
         const rightX = box.maxX + margin;
@@ -889,10 +883,26 @@ function detourAroundSolids(
           ) {
             continue;
           }
+          // Prefer detour that also avoids neighboring solid obstacles
+          let hitsOther = false;
+          for (const other of solids) {
+            if (other === box) continue;
+            if (other.id === 'central-office-hq' && allowOffice) continue;
+            if (other.id === 'family-residence' && allowApartment) continue;
+            if (
+              segmentHitsBox(prev, c1, other) ||
+              segmentHitsBox(c1, c2, other) ||
+              segmentHitsBox(c2, wp, other)
+            ) {
+              hitsOther = true;
+              break;
+            }
+          }
           const len =
             Math.hypot(c1.x - prev.x, c1.z - prev.z) +
             Math.hypot(c2.x - c1.x, c2.z - c1.z) +
-            Math.hypot(wp.x - c2.x, wp.z - c2.z);
+            Math.hypot(wp.x - c2.x, wp.z - c2.z) +
+            (hitsOther ? 200 : 0);
           if (len < bestLen) {
             bestLen = len;
             bestPair = [c1, c2];
@@ -1039,7 +1049,8 @@ export function computeVillageLayout(
     const colIdx = Math.floor(inBlock / botRows.length);
     const x = botColXs[colIdx];
     const row = botRows[rowIdx];
-    const extraZ = block * 17.5;
+    // Jump Block 1+ cleanly south of the South Valley River (z ∈ [47, 58])
+    const extraZ = block === 0 ? 0 : 38.5 + (block - 1) * 17.5;
     maxAbsX = Math.max(maxAbsX, Math.abs(x));
     const homePos: Vec3Tuple = { x, y: 0, z: row.homeZ + extraZ };
     agentSlots.set(bot.id, {
@@ -1073,7 +1084,8 @@ export function computeVillageLayout(
     const colIdx = Math.floor(inBlock / minionRows.length);
     const x = minionColXs[colIdx];
     const row = minionRows[rowIdx];
-    const extraZ = block * 16.0;
+    // Jump Block 1+ cleanly south of the South Valley River (z ∈ [47, 58])
+    const extraZ = block === 0 ? 0 : 37.5 + (block - 1) * 16.0;
     maxAbsX = Math.max(maxAbsX, Math.abs(x));
     const homePos: Vec3Tuple = { x, y: 0, z: row.homeZ + extraZ };
     agentSlots.set(mn.id, {
@@ -1097,7 +1109,7 @@ export function computeVillageLayout(
   ];
   scouts.forEach((sc, idx) => {
     const perBlock = scoutColXs.length * scoutRows.length;
-    const block = Math.min(3, Math.floor(idx / perBlock));
+    const block = Math.floor(idx / perBlock);
     const inBlock = idx % perBlock;
     const rowIdx = inBlock % scoutRows.length;
     const colIdx = Math.floor(inBlock / scoutRows.length);

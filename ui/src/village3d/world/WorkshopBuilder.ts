@@ -44,6 +44,7 @@ function createWorkshopSignTexture(): THREE.CanvasTexture {
     ctx.fillText('WORKSHOP', 128, 34);
   }
   const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
   tex.minFilter = THREE.LinearFilter;
   tex.needsUpdate = true;
   return tex;
@@ -230,6 +231,7 @@ export function createToolShedWorkshop(
   pegCanvas.height = 224;
   drawToolPegboard(pegCanvas, [], null);
   const pegTex = new THREE.CanvasTexture(pegCanvas);
+  pegTex.colorSpace = THREE.SRGBColorSpace;
   pegTex.minFilter = THREE.LinearFilter;
   const pegGeo = new THREE.PlaneGeometry(2.75, 1.2);
   const pegMat = new THREE.MeshBasicMaterial({ map: pegTex });

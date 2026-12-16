@@ -104,12 +104,12 @@ const FLAT_CITY_ZONES: ReadonlyArray<FlatZoneRect> = [
   // Highway Tunnels at West (-104) & East (224)
   { minX: -116.0, maxX: -92.0, minZ: -10.5, maxZ: 10.5, blend: 5.0 },
   { minX: 212.0, maxX: 236.0, minZ: -10.5, maxZ: 10.5, blend: 5.0 },
-  // South-East Riverbend Farmstead & Zoo South Bridge farm road
-  { minX: 14.5, maxX: 66.5, minZ: 56.5, maxZ: 69.5, blend: 4.5 },
+  // South-East Riverbend Farmstead & Zoo South Bridge farm road (+ Bot Block 1+ south expansion pad)
+  { minX: 14.5, maxX: 70.0, minZ: 56.5, maxZ: 82.0, blend: 4.5 },
   // East Bank Pastures & Apple Orchard
   { minX: 84.5, maxX: 117.5, minZ: 38.0, maxZ: 59.5, blend: 4.5 },
-  // South-West Valley Crop Fields
-  { minX: -37.5, maxX: -8.5, minZ: 57.5, maxZ: 69.5, blend: 4.5 },
+  // South-West Valley Crop Fields (+ Minion Block 1+ south expansion pad)
+  { minX: -37.5, maxX: -6.0, minZ: 57.5, maxZ: 82.0, blend: 4.5 },
   // Bridge approach aprons (so bridge abutments meet level roads)
   { minX: 67.5, maxX: 72.5, minZ: 24.5, maxZ: 28.5, blend: 2.2 },
   { minX: 83.5, maxX: 90.0, minZ: 24.5, maxZ: 28.5, blend: 2.2 },
@@ -125,7 +125,7 @@ const BRIDGE_ANCHORS: ReadonlyArray<Omit<RiverBridgeSpec, 't'>> = [
 
 let cachedCurve: THREE.CatmullRomCurve3 | null = null;
 let cachedBridges: ReadonlyArray<RiverBridgeSpec> | null = null;
-let cachedSamples: ReadonlyArray<RiverProfileSample> | null = null;
+const cachedSamplesByCount = new Map<number, ReadonlyArray<RiverProfileSample>>();
 
 /**
  * Returns the canonical meandering Cyber City river spline.
@@ -297,14 +297,16 @@ export function sampleRiverProfile(t: number): RiverProfileSample {
 
 /** Pre-sampled river table for fast spatial queries during terrain generation & prop placement. */
 export function getRiverProfileSamples(count = 260): ReadonlyArray<RiverProfileSample> {
-  if (!cachedSamples || cachedSamples.length !== count + 1) {
-    const arr: RiverProfileSample[] = [];
+  let arr = cachedSamplesByCount.get(count);
+  if (!arr) {
+    const built: RiverProfileSample[] = [];
     for (let i = 0; i <= count; i++) {
-      arr.push(sampleRiverProfile(i / count));
+      built.push(sampleRiverProfile(i / count));
     }
-    cachedSamples = arr;
+    arr = built;
+    cachedSamplesByCount.set(count, arr);
   }
-  return cachedSamples;
+  return arr;
 }
 
 /**
@@ -345,7 +347,7 @@ export function riverCrossSectionElevation(sample: RiverProfileSample, lat: numb
 
   // 2. Submerged riverbed: stepped shallow shoal + asymmetric deep thalweg
   // Normalize lateral coordinate across the water surface into [-1, +1]
-  const uSigned = isRight ? lat / Math.max(0.1, waterHalf) : lat / Math.max(0.1, waterHalf);
+  const uSigned = lat / Math.max(0.1, waterHalf);
   const edgeDist = 1 - Math.abs(uSigned); // 0 at bank edge, 1 at center
 
   // Stepped shallow shoal shelf near each bank (wider on inner point-bar)
@@ -800,6 +802,39 @@ function smin(a: number, b: number, k = 0.28): number {
  * - Carved below `0` (down to ~`-2.15`) inside the uneven-width, stepped-depth river channel.
  * - Organic undulating hills, greenbelt berms (`0.6m–2.8m`), and rolling valley foothills (`2.5m–8.5m`) elsewhere.
  */
+function computeHillHeightWithQueries(
+  x: number,
+  z: number,
+  near: ReturnType<typeof queryNearestRiver>,
+  bankHalf: number,
+  nearTrib: ReturnType<typeof queryNearestTributary>,
+): number {
+  const mask = cityHillMask(x, z);
+  if (mask <= 0.0001) return 0;
+
+  let riverRimFade = smoothstep(bankHalf, bankHalf + 5.5, near.dist);
+  if (nearTrib) {
+    riverRimFade = Math.min(
+      riverRimFade,
+      smoothstep(nearTrib.sample.bankHalf, nearTrib.sample.bankHalf + 3.5, nearTrib.dist),
+    );
+  }
+
+  const lowWave = (Math.sin(x * 0.026 + 0.6) * Math.cos(z * 0.031 - 0.4) + 1.0) * 0.5;
+  const midWave =
+    (Math.sin(x * 0.068 - z * 0.052 + 1.3) * Math.cos(z * 0.074 + x * 0.024) + 1.0) * 0.5;
+  const fineWave = (Math.sin(x * 0.14 + z * 0.12 - 0.8) + 1.0) * 0.5;
+
+  const northFoothill = smoothstep(-28, -72, z) * 6.2;
+  const southFoothill = smoothstep(56, 118, z) * 4.4;
+  const westFoothill = smoothstep(-82, -165, x) * 4.2;
+  const eastFoothill = smoothstep(168, 255, x) * 4.0;
+  const outerBoost = Math.max(northFoothill, southFoothill, westFoothill, eastFoothill);
+
+  const baseUndulation = lowWave * 1.45 + midWave * 0.85 + fineWave * 0.25;
+  return (baseUndulation + outerBoost * (0.45 + 0.55 * lowWave)) * mask * riverRimFade;
+}
+
 export function sampleTerrainHeight(x: number, z: number): number {
   // 1. Check main river channel carving first
   const near = queryNearestRiver(x, z);
@@ -820,35 +855,8 @@ export function sampleTerrainHeight(x: number, z: number): number {
     }
   }
 
-  // 2. Flat city pad mask
-  const mask = cityHillMask(x, z);
-  if (mask <= 0.0001) return 0;
-
-  // Fade hills smoothly down to 0 right at the river & tributary bank rims so banks stitch seamlessly
-  let riverRimFade = smoothstep(bankHalf, bankHalf + 5.5, near.dist);
-  if (nearTrib) {
-    riverRimFade = Math.min(riverRimFade, smoothstep(nearTrib.sample.bankHalf, nearTrib.sample.bankHalf + 3.5, nearTrib.dist));
-  }
-
-  // 3. Multi-octave organic valley hills + rolling foothills
-  const lowWave =
-    (Math.sin(x * 0.026 + 0.6) * Math.cos(z * 0.031 - 0.4) + 1.0) * 0.5;
-  const midWave =
-    (Math.sin(x * 0.068 - z * 0.052 + 1.3) * Math.cos(z * 0.074 + x * 0.024) + 1.0) * 0.5;
-  const fineWave = (Math.sin(x * 0.14 + z * 0.12 - 0.8) + 1.0) * 0.5;
-
-  // Stronger elevation relief in outer foothills (North toward mountains, South beyond farms, East/West flanks)
-  const northFoothill = smoothstep(-28, -72, z) * 6.2;
-  const southFoothill = smoothstep(56, 118, z) * 4.4;
-  const westFoothill = smoothstep(-82, -165, x) * 4.2;
-  const eastFoothill = smoothstep(168, 255, x) * 4.0;
-  const outerBoost = Math.max(northFoothill, southFoothill, westFoothill, eastFoothill);
-
-  // Inner greenbelt gentle berms & rolling parklands (0.7m .. 2.4m) + outer foothills (up to ~8.5m)
-  const baseUndulation = lowWave * 1.45 + midWave * 0.85 + fineWave * 0.25;
-  const hillHeight = (baseUndulation + outerBoost * (0.45 + 0.55 * lowWave)) * mask * riverRimFade;
-
-  return hillHeight;
+  // 2-3. Flat city pad mask + organic hills
+  return computeHillHeightWithQueries(x, z, near, bankHalf, nearTrib);
 }
 
 /**
@@ -918,7 +926,8 @@ export function buildSculptedTerrainGeometry(): THREE.BufferGeometry {
       y = tribY - 0.22;
       tmp.copy(cFlatMeadow);
     } else {
-      y = sampleTerrainHeight(x, z) - 0.012;
+      // Reuse already-computed `near` and `nearTrib` instead of re-scanning 552 river/tributary samples!
+      y = computeHillHeightWithQueries(x, z, near, bankHalf, nearTrib) - 0.012;
       if (y > 4.2) {
         const f = Math.min(1, (y - 4.2) / 4.5);
         tmp.copy(cHillCrest).lerp(cFoothillRock, f);

@@ -21,6 +21,7 @@ import {
   getPlazaSealTexture,
 } from '../engine/LightingTheme';
 import { buildSculptedTerrainGeometry } from './RiverAndTerrain';
+import { batchStaticMeshes } from '../engine/StaticBatcher';
 import type { BuildingSlot, TimeOfDayPhase } from '../types';
 
 export interface TerrainRig {
@@ -449,7 +450,7 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
 
   // Instanced paved driveways / walkways connecting every agent house & workshop cleanly to the Boulevard curb (Layer 1 top 0.042)
   const driveGeo = new THREE.BoxGeometry(1.05, 0.06, 1.0);
-  const MAX_DRIVES = 64;
+  const MAX_DRIVES = 256;
   const drivesMesh = new THREE.InstancedMesh(driveGeo, walkMat, MAX_DRIVES);
   drivesMesh.count = 0;
   group.add(drivesMesh);
@@ -583,6 +584,18 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
     dirHeadMat,
   );
 
+  // Batch repeated static curbs, footpaths, cross-streets & walkways into InstancedMeshes
+  const batchedTerrain = batchStaticMeshes(group, [
+    roadWest,
+    roadEast,
+    laneLineWest,
+    laneLineEast,
+    scoutTownGroup,
+    crosswalkMesh,
+    drivesMesh,
+  ]);
+  disposables.push(...batchedTerrain.instancedMeshes);
+
   const dummy = new THREE.Object3D();
 
   function updateLayout(slots: BuildingSlot[], halfWidthX: number) {
@@ -657,6 +670,7 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
     plazaMat.color.setHex(p.plaza);
     curbMat.color.setHex(p.plaza);
     scoutPadMat.color.setHex(p.plaza);
+    planPadMat.color.setHex(p.plaza);
   }
 
   function dispose() {
