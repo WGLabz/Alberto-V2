@@ -24,7 +24,7 @@ from alberto.core.config import Settings
 from alberto.core.fs import atomic_write_bytes, ensure_secure_dir
 
 _MAGIC = b"ALBERTO_BACKUP_V1\n"
-_CONTROL_BACKUP_DBS = ("registry", "vault", "auth", "automation")
+_CONTROL_BACKUP_DBS = ("registry", "vault", "auth", "automation", "clock")
 
 
 def _derive_fernet_key(passphrase: str, salt: bytes) -> bytes:

@@ -12,7 +12,7 @@ from alberto.core.ids import new_ulid
 from alberto.hub.visibility import can_access_record
 from alberto.models.api.auth import UserInfo
 
-NotificationKind = Literal["reminder", "timer", "briefing", "approval", "alert", "system"]
+NotificationKind = Literal["alarm", "reminder", "timer", "briefing", "approval", "alert", "system"]
 NotificationSeverity = Literal["info", "warning", "urgent"]
 
 

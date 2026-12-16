@@ -21,7 +21,7 @@ idle_quips:
   - "Every minute counts."
 ---
 
-# Reminder Bot
+# Clock Bot
 
 Punctual, cheerful clockkeeper of Alberto Cyber City who keeps household timers, alarms, and daily routines running right on schedule.
 

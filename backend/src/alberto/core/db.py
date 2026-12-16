@@ -22,6 +22,7 @@ CONTROL_DBS: tuple[tuple[ControlDbName, bool], ...] = (
     ("vault", True),
     ("auth", True),
     ("automation", False),
+    ("clock", False),
     ("runtime_state", False),
     ("audit_logs", False),
 )

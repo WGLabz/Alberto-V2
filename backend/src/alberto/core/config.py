@@ -18,6 +18,7 @@ ControlDbName = Literal[
     "vault",
     "auth",
     "automation",
+    "clock",
     "runtime_state",
     "audit_logs",
 ]

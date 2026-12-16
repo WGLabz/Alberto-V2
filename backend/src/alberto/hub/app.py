@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 
 from alberto.agents.bots.admin.registration import seed_builtin_admin_agent
 from alberto.agents.bots.browser.registration import seed_builtin_browser_agent
+from alberto.agents.bots.clock.registration import seed_builtin_clock_agent
 from alberto.agents.bots.memory import (
     DeepKnowledgeSynthesizer,
     GraphRepository,
@@ -31,7 +32,6 @@ from alberto.agents.bots.memory import (
     VectorRepository,
     migrate_memory_ops,
 )
-from alberto.agents.bots.reminder.registration import seed_builtin_reminder_agent
 from alberto.agents.bots.soul import SoulPlannerService, seed_builtin_soul_agent
 from alberto.agents.helpers import JSHelperRunner, seed_builtin_helpers
 from alberto.agents.minions import (
@@ -49,6 +49,7 @@ from alberto.api.v1.auth import (
     create_users_router,
     sync_all_users_to_graph,
 )
+from alberto.api.v1.clock import create_clock_v1_router
 from alberto.api.v1.core import create_core_v1_router
 from alberto.api.v1.helpers import create_helpers_v1_router
 from alberto.api.v1.idempotency import IdempotencyMiddleware
@@ -64,6 +65,7 @@ from alberto.core.ids import new_ulid
 from alberto.core.logging import get_logger
 from alberto.core.vault import CredentialVault
 from alberto.events.bridge import EventBridge
+from alberto.events.clock_scheduler import ClockService
 from alberto.events.push import PushNotificationService
 from alberto.events.scheduler import DeterministicScheduler
 from alberto.hub.auth import AuthService
@@ -216,6 +218,7 @@ def create_hub_app(
         vector_delete_fn=vector.delete_by_source_id,
     )
     scheduler = DeterministicScheduler.from_settings(cfg)
+    clock_service = ClockService.from_settings(cfg)
     event_bridge = EventBridge.from_settings(cfg)
     reranker = OmlxRerankerProvider(
         base_url=cfg.default_llm_base_url,
@@ -416,7 +419,15 @@ def create_hub_app(
             ev.payload.get("notification_kind")
             or ("reminder" if source_type == "reminder" else "alert")
         )
-        if ntf_kind not in ("reminder", "timer", "briefing", "approval", "alert", "system"):
+        if ntf_kind not in (
+            "alarm",
+            "reminder",
+            "timer",
+            "briefing",
+            "approval",
+            "alert",
+            "system",
+        ):
             ntf_kind = "alert"
         eff_sev = severity if severity in ("info", "warning", "urgent") else "info"
 
@@ -463,7 +474,9 @@ def create_hub_app(
             source_name=source_name,
             owner_user_id=str(owner_user_id) if owner_user_id else None,
             visibility=visibility,
-            action_route="/schedules" if ntf_kind in ("timer", "reminder") else "/attention",
+            action_route=(
+                "/schedules" if ntf_kind in ("alarm", "timer", "reminder") else "/attention"
+            ),
             attention_id=attention_id,
         )
 
@@ -628,20 +641,23 @@ def create_hub_app(
         owner_uid = str(job.get("owner_user_id") or "") or None
         vis = str(job.get("visibility") or "shared")
         if job.get("action_mode") == "deterministic_notify":
-            is_timer = title.lower().startswith("timer:")
+            low_title = title.lower()
+            is_alarm = low_title.startswith("alarm:")
+            is_timer = low_title.startswith("timer:")
             safe_title = _html.escape(title)
             safe_msg = _html.escape(msg)
             details_html = (
                 f"<section class='briefing'><h3>{safe_title}</h3><p>{safe_msg}</p></section>"
             )
+            ntf_kind_val = "alarm" if is_alarm else ("timer" if is_timer else "reminder")
             event_bus.publish(
                 "agent.alert",
-                publisher_id="reminder-agent",
+                publisher_id="clock-agent",
                 payload={
                     "source_type": "reminder",
-                    "source_name": "Reminder Bot",
-                    "notification_kind": "timer" if is_timer else "reminder",
-                    "severity": "warning" if is_timer else "info",
+                    "source_name": "Clock Bot",
+                    "notification_kind": ntf_kind_val,
+                    "severity": "urgent" if is_alarm else ("warning" if is_timer else "info"),
                     "title": title,
                     "summary": msg,
                     "details_md": msg,
@@ -680,20 +696,47 @@ def create_hub_app(
 
     timer_wakeup_handle: list[asyncio.TimerHandle | None] = [None]
 
+    async def _dispatch_clock_item(item: dict[str, object]) -> None:
+        kind = str(item.get("kind") or "reminder")
+        title = str(item.get("title") or kind.title())
+        spoken = str(item.get("spoken_message") or "").strip() or title
+        owner_uid = str(item.get("owner_user_id") or "") or None
+        vis = str(item.get("visibility") or "shared")
+        safe_title = _html.escape(title)
+        safe_msg = _html.escape(spoken)
+        details_html = (
+            f"<section class='briefing'><h3>{safe_title}</h3><p>{safe_msg}</p></section>"
+        )
+        sev = "urgent" if kind == "alarm" else ("warning" if kind == "timer" else "info")
+        event_bus.publish(
+            "agent.alert",
+            publisher_id="clock-agent",
+            payload={
+                "source_type": "reminder",
+                "source_name": "Clock Bot",
+                "notification_kind": kind,
+                "severity": sev,
+                "title": title,
+                "summary": spoken,
+                "details_md": spoken,
+                "details_html": details_html,
+                "owner_user_id": owner_uid,
+                "visibility": vis,
+            },
+        )
+
     async def _arm_next_timer_wakeup() -> None:
         if timer_wakeup_handle[0] is not None:
             timer_wakeup_handle[0].cancel()
             timer_wakeup_handle[0] = None
         try:
-            jobs = await scheduler.list_jobs(limit=100)
+            clock_items = await clock_service.list_items(status="active", limit=100)
         except Exception:  # noqa: BLE001
             return
         now_dt = datetime.now(UTC)
         soonest_delay: float | None = None
-        for j in jobs:
-            if j.get("status") != "active" or j.get("schedule_kind") != "once":
-                continue
-            raw_at = str(j.get("next_run_at") or j.get("run_at") or "").strip()
+        for item in clock_items:
+            raw_at = str(item.get("next_run_at") or item.get("run_at") or "").strip()
             if not raw_at:
                 continue
             try:
@@ -716,9 +759,9 @@ def create_hub_app(
 
     async def _tick_and_rearm() -> None:
         try:
-            await scheduler.tick_due_jobs(_dispatch_scheduled_job)
+            await clock_service.tick_due_items(_dispatch_clock_item)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("timer_wakeup_tick_failed", error=str(exc))
+            logger.warning("clock_wakeup_tick_failed", error=str(exc))
         await _arm_next_timer_wakeup()
 
     def _trigger_timer_rearm() -> None:
@@ -734,6 +777,7 @@ def create_hub_app(
             try:
                 await hub.sweep_stale_heartbeats()
                 await scheduler.tick_due_jobs(_dispatch_scheduled_job)
+                await clock_service.tick_due_items(_dispatch_clock_item)
                 await _arm_next_timer_wakeup()
                 if launcher is not None and cfg.worker_idle_reap_sec > 0:
                     await hub.reap_idle_workers(
@@ -753,7 +797,7 @@ def create_hub_app(
         await seed_default_control_records(cfg)
         await seed_builtin_admin_agent(cfg)
         await seed_builtin_browser_agent(cfg)
-        await seed_builtin_reminder_agent(cfg)
+        await seed_builtin_clock_agent(cfg)
         await seed_builtin_helpers(cfg)
         await seed_builtin_minions(cfg)
         await seed_builtin_soul_agent(cfg)
@@ -976,6 +1020,14 @@ def create_hub_app(
         )
     )
     app.include_router(
+        create_clock_v1_router(
+            settings=cfg,
+            auth=auth,
+            clock_service=clock_service,
+            on_clock_changed=_trigger_timer_rearm,
+        )
+    )
+    app.include_router(
         create_attention_v1_router(
             settings=cfg,
             auth=auth,
@@ -1022,8 +1074,8 @@ def create_hub_app(
             minions=minions_map,
             reranker=reranker,
             js_runner=js_runner,
-            scheduler=scheduler,
-            on_schedule_changed=_trigger_timer_rearm,
+            clock_service=clock_service,
+            on_clock_changed=_trigger_timer_rearm,
         )
     )
 
@@ -1059,6 +1111,8 @@ def create_hub_app(
     app.state.notification_engine = notification_engine
     app.state.scheduler = scheduler
     app.state.dispatch_scheduled_job = _dispatch_scheduled_job
+    app.state.clock_service = clock_service
+    app.state.dispatch_clock_item = _dispatch_clock_item
     app.state.event_bus = event_bus
     app.state.launcher = launcher
     app.state.helper_runner = js_runner

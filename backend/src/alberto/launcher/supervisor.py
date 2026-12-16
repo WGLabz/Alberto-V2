@@ -164,15 +164,15 @@ def _builtin_admin_mcp_config(
     )
 
 
-def _builtin_scheduler_mcp_config(*, hub_url: str | None = None) -> MCPServerConfig | None:
-    mcp_script = Path(__file__).resolve().parents[3] / "mcps" / "scheduler-mcp" / "server.py"
+def _builtin_clock_mcp_config(*, hub_url: str | None = None) -> MCPServerConfig | None:
+    mcp_script = Path(__file__).resolve().parents[3] / "mcps" / "clock-mcp" / "server.py"
     if not mcp_script.is_file():
         return None
     args = [str(mcp_script)]
     if hub_url:
         args.extend(["--hub-url", hub_url])
     return MCPServerConfig(
-        server_id="scheduler-mcp",
+        server_id="clock-mcp",
         transport="stdio",
         command=sys.executable,
         args=args,
@@ -472,10 +472,10 @@ class WorkerLauncher:
                         ),
                     ]
 
-        if agent_id == "reminder-agent" and not mcp_servers:
-            sched_cfg = _builtin_scheduler_mcp_config(hub_url=self._hub_url)
-            if sched_cfg is not None:
-                mcp_servers.append(sched_cfg)
+        if agent_id == "clock-agent" and not mcp_servers:
+            clock_cfg = _builtin_clock_mcp_config(hub_url=self._hub_url)
+            if clock_cfg is not None:
+                mcp_servers.append(clock_cfg)
                 if tool_permissions is None:
                     tool_permissions = [
                         ToolPermission(
@@ -485,6 +485,7 @@ class WorkerLauncher:
                             quarantined=False,
                         )
                         for tname in (
+                            "set_alarm",
                             "set_timer",
                             "create_reminder",
                             "list_reminders",

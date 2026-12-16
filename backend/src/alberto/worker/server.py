@@ -606,7 +606,7 @@ def create_worker_app(
                         merged_env.update(srv.env)
                         if (
                             srv.server_id
-                            in ("memory-mcp", "admin-mcp", "helpers-mcp", "scheduler-mcp")
+                            in ("memory-mcp", "admin-mcp", "helpers-mcp", "clock-mcp")
                             and hub_token
                         ):
                             merged_env["ALBERTO_HUB_TOKEN"] = hub_token
