@@ -690,11 +690,31 @@ def create_core_v1_router(
     ) -> dict[str, Any]:
         await _require_agent_access(agent_id, session)
         viewer = session_user(session)
+        eff_user_id = viewer.id if viewer.role == "child" else user_id
         params: dict[str, Any] = {"limit": limit}
-        if viewer.role == "child":
-            params["user_id"] = viewer.id
-        elif user_id:
-            params["user_id"] = user_id
+        if eff_user_id:
+            params["user_id"] = eff_user_id
+        if hub.get_registered(agent_id) is None:
+            # Bot is sleeping/offline: read sessions.db directly (0 MB RAM, no 503)
+            sessions_db = settings.bot_sessions_db_path(agent_id)
+            if not sessions_db.is_file():
+                return {"items": []}
+            try:
+                from alberto.stores.worker import SessionStore
+                from alberto.worker.server import _strip_injected_memory_context
+
+                store = SessionStore(sessions_db)
+                rows = await store.list_sessions(limit=limit, user_id=eff_user_id)
+                for row in rows:
+                    title = str(row.get("title") or "")
+                    if title.startswith("[Relevant Memory Context]") or title.startswith(
+                        "[Speaker: "
+                    ):
+                        cleaned = _strip_injected_memory_context(title)
+                        row["title"] = cleaned if cleaned != title else "Chat"
+                return {"items": rows}
+            except (PermissionError, OSError):
+                return {"items": []}
         return await _proxy_worker_get(agent_id, "/internal/sessions", params=params)
 
     @router.get("/sessions/{session_id}/messages")
@@ -712,6 +732,29 @@ def create_core_v1_router(
             params["after_id"] = after_id
         if viewer.role == "child":
             params["viewer_user_id"] = viewer.id
+        if hub.get_registered(agent_id) is None:
+            # Bot is sleeping/offline: read sessions.db directly with identical child ACL
+            sessions_db = settings.bot_sessions_db_path(agent_id)
+            if not sessions_db.is_file():
+                return {"items": []}
+            try:
+                from alberto.stores.worker import SessionStore
+                from alberto.worker.server import _strip_injected_memory_context
+
+                store = SessionStore(sessions_db)
+                if viewer.role == "child":
+                    sess = await store.get_session(session_id)
+                    if sess is not None and str(sess.get("user_id") or "usr_primary") != viewer.id:
+                        raise _api_error(
+                            403, "SESSION_FORBIDDEN", "Session belongs to another user"
+                        )
+                items = await store.list_messages(session_id, after_id=after_id, limit=limit)
+                for item in items:
+                    if item.get("role") == "user" and isinstance(item.get("content"), str):
+                        item["content"] = _strip_injected_memory_context(item["content"])
+                return {"items": items}
+            except (PermissionError, OSError):
+                return {"items": []}
         return await _proxy_worker_get(
             agent_id, f"/internal/sessions/{session_id}/messages", params=params
         )

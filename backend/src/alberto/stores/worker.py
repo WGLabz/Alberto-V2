@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from alberto.core.db import MIGRATIONS_ROOT, apply_migrations, open_sqlite
+from alberto.core.fs import enforce_secure_file
 from alberto.core.ids import new_ulid
 from alberto.models.domain.llm import UsageRecord
 
@@ -24,6 +25,9 @@ class SessionStore:
             MIGRATIONS_ROOT / "bot" / "sessions",
             secure_file=True,
         )
+        # Allow Hub (group member of worker GID) to read sessions.db while worker sleeps (0660)
+        if self._db_path.exists():
+            enforce_secure_file(self._db_path, mode=0o660)
         return await self.mark_inflight_interrupted()
 
     async def mark_inflight_interrupted(self) -> int:
@@ -139,7 +143,7 @@ class SessionStore:
                 raise
 
     async def get_session(self, session_id: str) -> dict[str, Any] | None:
-        async with open_sqlite(self._db_path, secure_file=True) as conn:
+        async with open_sqlite(self._db_path, secure_file=False) as conn:
             async with conn.execute(
                 """
                 SELECT id, user_id, title, status, last_a2a_task_id,
@@ -155,7 +159,7 @@ class SessionStore:
     async def list_sessions(
         self, *, limit: int = 25, user_id: str | None = None
     ) -> list[dict[str, Any]]:
-        async with open_sqlite(self._db_path, secure_file=True) as conn:
+        async with open_sqlite(self._db_path, secure_file=False) as conn:
             if user_id is not None:
                 sql = """
                     SELECT id, user_id, title, status, last_a2a_task_id,
@@ -185,7 +189,7 @@ class SessionStore:
         after_id: str | None = None,
         limit: int = 50,
     ) -> list[dict[str, Any]]:
-        async with open_sqlite(self._db_path, secure_file=True) as conn:
+        async with open_sqlite(self._db_path, secure_file=False) as conn:
             if after_id:
                 async with conn.execute(
                     """
