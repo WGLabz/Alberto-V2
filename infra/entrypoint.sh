@@ -61,6 +61,8 @@ for bot_dir in "${DATA_ROOT}/bots"/*; do
     chown -R butler-worker:butler-worker "${bot_dir}"
   fi
   chmod 2770 "${bot_dir}"
+  # Keep shared Hub (group) + Worker (owner) prompt/soul/meta files group-rw (zero world access)
+  find "${bot_dir}" -maxdepth 1 -type f \( -name '*.md' -o -name '.template_meta.json' \) -exec chmod 0660 {} +
 done
 
 # Exec minimal root-owned PrivilegeBroker; it spawns "$@" (alberto.hub) dropped to UID 1001
