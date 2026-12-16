@@ -16,6 +16,7 @@ import {
   OFFICE_ELEVATOR_POS,
   OFFICE_FLOOR_HEIGHT,
   OFFICE_FLOORS,
+  SCOUT_GATE_X,
   setDynamicHomeObstacles,
   type WorldObstacleBox,
 } from '../world/LayoutPlanner';
@@ -170,6 +171,7 @@ export class VillageEngine {
   private homesRoot = new THREE.Group();
   private actorsRoot = new THREE.Group();
   private propsRoot = new THREE.Group();
+  private pickablePropTargets: THREE.Object3D[] = [];
 
   private terrain: TerrainRig;
   private office: OfficeRig;
@@ -490,6 +492,7 @@ export class VillageEngine {
       dramaticSeasons: Boolean(initialSnapshot.dramaticSeasons),
     });
     applyShadowFlags(this.propsRoot, true, true);
+    this.refreshPickablePropTargets();
 
     // 10. Initial snapshot sync
     this.audio.setPhase(this.currentPhase);
@@ -593,6 +596,7 @@ export class VillageEngine {
     );
 
     this.propRegistry.notifySnapshot(next);
+    this.refreshPickablePropTargets();
   }
 
   setPaused(paused: boolean) {
@@ -1270,6 +1274,7 @@ export class VillageEngine {
     const liftRiders: AgentActor[] = [];
     let minionGateOpen = false;
     let botGateOpen = false;
+    let scoutGateOpen = false;
     for (const actor of this.actors.values()) {
       if (!actor.mesh.group.visible) continue;
       const p = actor.currentPosition;
@@ -1285,13 +1290,16 @@ export class VillageEngine {
       if (!botGateOpen && Math.hypot(p.x - BOT_GATE_X, p.z - 21.5) < 2.8) {
         botGateOpen = true;
       }
+      if (!scoutGateOpen && Math.hypot(p.x - SCOUT_GATE_X, p.z - 7.2) < 2.8) {
+        scoutGateOpen = true;
+      }
     }
     let activeLiftY: number | null = null;
     if (liftRiders.length > 0) {
       const lead = liftRiders.find((r) => r.isMoving) ?? liftRiders[0];
       activeLiftY = lead.currentPosition.y;
     }
-    this.communityProp.setSecurityGateOpen(minionGateOpen, botGateOpen);
+    this.communityProp.setSecurityGateOpen(minionGateOpen, botGateOpen, scoutGateOpen);
 
     this.office.update(
       dt,
@@ -1413,6 +1421,21 @@ export class VillageEngine {
     this.hoverRing.visible = false;
   }
 
+  private refreshPickablePropTargets() {
+    const pickable: THREE.Object3D[] = [];
+    const collect = (obj: THREE.Object3D) => {
+      if (obj.userData?.hit) {
+        pickable.push(obj);
+        return;
+      }
+      for (const child of obj.children) {
+        collect(child);
+      }
+    };
+    collect(this.propsRoot);
+    this.pickablePropTargets = pickable;
+  }
+
   private pickAtEvent(ev: PointerEvent | MouseEvent): RaycastHit | null {
     const rect = this.renderer.domElement.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
@@ -1424,7 +1447,7 @@ export class VillageEngine {
       this.actorsRoot,
       this.homesRoot,
       this.office.group,
-      this.propsRoot,
+      ...this.pickablePropTargets,
     ];
     const hits = this.raycaster.intersectObjects(targets, true);
     let fallbackHit: RaycastHit | null = null;

@@ -75,6 +75,18 @@ let pongTimeoutTimer: ReturnType<typeof setTimeout> | null = null;
 let sweepTimer: ReturnType<typeof setInterval> | null = null;
 let reconnectDelayMs = 2000;
 let stopped = false;
+let lastCityClock: { phase: string; season: string } | null = null;
+
+function sendCityClock(phase: string, season: string) {
+  lastCityClock = { phase, season };
+  if (socket && socket.readyState === WebSocket.OPEN) {
+    try {
+      socket.send(JSON.stringify({ type: 'city.clock', phase, season }));
+    } catch {
+      // Ignore transient socket send error
+    }
+  }
+}
 
 function routeKeyOf(a: string, b: string): string {
   return [a, b].sort().join('<->');
@@ -242,6 +254,9 @@ export function useVillageWs() {
         reconnectDelayMs = 2000;
         clearTransientPacketState();
         startHeartbeat();
+        if (lastCityClock) {
+          sendCityClock(lastCityClock.phase, lastCityClock.season);
+        }
       };
 
       socket.onmessage = (ev) => {
@@ -460,5 +475,6 @@ export function useVillageWs() {
     connect,
     disconnect,
     syncPendingApprovals,
+    sendCityClock,
   };
 }

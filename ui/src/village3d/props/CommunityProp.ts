@@ -8,6 +8,7 @@ import {
 import { OFFICE_CENTER, OFFICE_DOOR_POS } from '../world/LayoutPlanner';
 import { HIGHWAY_TUNNEL_XS } from './NatureProp';
 import { resolveCityClock } from '../engine/CityClock';
+import { batchStaticMeshes } from '../engine/StaticBatcher';
 import type {
   PropMountContext,
   RaycastHit,
@@ -123,6 +124,7 @@ export const BOOKSHOP_SPOTS: ReadonlyArray<VenueSpot> = [
 export const MOBILITY_DOCK_POS = { x: -2.5, y: 0, z: 3.10 } as const;
 export const MINION_TOWNSHIP_POS = { x: -20.0, y: 0, z: 32.0 } as const;
 export const BOT_COLONY_POS = { x: 56.0, y: 0, z: 30.8 } as const;
+export const SCOUT_COLONY_POS = { x: 171.0, y: 0, z: 14.0 } as const;
 
 // Shared roadside bench spots (outer edge of twin footpaths at z = ±2.68, clear of walkers & fountains!)
 export const ROADSIDE_BENCHES: ReadonlyArray<VenueSpot> = [
@@ -226,12 +228,16 @@ export class CommunityProp implements VillageProp {
   private clockMinutePivot: THREE.Group | null = null;
   private securityBarriers: Array<{
     pivot: THREE.Group;
-    kind: 'minion' | 'bot';
+    kind: 'minion' | 'bot' | 'scout';
     gateX: number;
     gateZ: number;
     lift: number;
   }> = [];
-  private gateOpenByKind: Record<'minion' | 'bot', boolean> = { minion: false, bot: false };
+  private gateOpenByKind: Record<'minion' | 'bot' | 'scout', boolean> = {
+    minion: false,
+    bot: false,
+    scout: false,
+  };
   private fountainDrops: Array<{
     mesh: THREE.Mesh;
     angle: number;
@@ -281,9 +287,10 @@ export class CommunityProp implements VillageProp {
     this.playgroundOccupied = occupied;
   }
 
-  setSecurityGateOpen(minionOpen: boolean, botOpen: boolean) {
+  setSecurityGateOpen(minionOpen: boolean, botOpen: boolean, scoutOpen = false) {
     this.gateOpenByKind.minion = minionOpen;
     this.gateOpenByKind.bot = botOpen;
+    this.gateOpenByKind.scout = scoutOpen;
   }
 
   mount(ctx: PropMountContext) {
@@ -326,6 +333,7 @@ export class CommunityProp implements VillageProp {
     this.mountMarketStall(palette);
     this.mountMinionTownship(palette);
     this.mountBotColony(palette);
+    this.mountScoutColony(palette);
     this.mountTownSquareFountain(palette);
     this.mountCityBlocks(palette);
     this.mountFairyLights(palette);
@@ -333,6 +341,19 @@ export class CommunityProp implements VillageProp {
     this.mountTownspeople();
     this.mountRoadTraffic();
     this.onEnvironment(ctx.phase);
+
+    const batched = batchStaticMeshes(this.group, [
+      this.clockHourPivot,
+      this.clockMinutePivot,
+      this.swingLeft,
+      this.swingRight,
+      this.seesawBeam,
+      ...this.securityBarriers.map((b) => b.pivot),
+      ...this.fountainDrops.map((d) => d.mesh),
+      ...this.townspeople.map((t) => t.group),
+      ...this.roadTraffic.map((v) => v.group),
+    ]);
+    this.disposables.push(...batched.instancedMeshes);
 
     ctx.root.add(this.group);
   }
@@ -1061,6 +1082,9 @@ export class CommunityProp implements VillageProp {
       // Bot Colony North gateway garlands (aligned to Bot Colony north gate at x = 56, z = 21.5)
       { a: [45.0, 0.95, 21.5], b: [54.15, 2.55, 21.5], sag: 0.3, count: 10 },
       { a: [57.85, 2.55, 21.5], b: [67.0, 0.95, 21.5], sag: 0.3, count: 10 },
+      // Scout Colony North gateway garlands (aligned to Scout Colony north gate at x = 171, z = 7.2)
+      { a: [154.0, 0.95, 7.2], b: [169.15, 2.55, 7.2], sag: 0.35, count: 12 },
+      { a: [172.85, 2.55, 7.2], b: [188.0, 0.95, 7.2], sag: 0.35, count: 12 },
     ];
 
     const totalBulbs = strands.reduce((sum, s) => sum + s.count, 0);
@@ -1790,12 +1814,166 @@ export class CommunityProp implements VillageProp {
     );
   }
 
+  private mountScoutColony(palette: (typeof ENVIRONMENT_PALETTES)[TimeOfDayPhase]) {
+    // East Gate Scout Colony District (x ∈ [154.0, 188.0], z ∈ [7.2, 20.8], centered at x=171, z=14)
+    // 34x13.6 slate-stone outpost with Scout Avenue (z=14), N-S Gate Spine (x=171), emerald-teal
+    // neon perimeter fence, arched SCOUT COLONY gateway, security booth & split south expansion gate.
+    const sc = new THREE.Group();
+    sc.position.set(SCOUT_COLONY_POS.x, SCOUT_COLONY_POS.y, SCOUT_COLONY_POS.z);
+
+    const hit: RaycastHit = {
+      type: 'billboard',
+      id: 'scout-colony',
+      label: 'Scout Colony',
+      subtitle: 'Autonomous Scouts & Briefings Outpost (East Gate)',
+    };
+
+    const cw = 34.0;
+    const cd = 13.6;
+    const hw = cw / 2;
+    const hd = cd / 2;
+
+    const padGeo = new THREE.BoxGeometry(cw, 0.08, cd);
+    const padMat = new THREE.MeshLambertMaterial({
+      color: 0x1e3336,
+      map: getSurfaceTexture('stone'),
+    });
+    const pad = new THREE.Mesh(padGeo, padMat);
+    pad.position.y = 0.04;
+    pad.userData.hit = hit;
+    sc.add(pad);
+
+    // Subtle emerald-teal evening plaza glow
+    const glowGeo = new THREE.PlaneGeometry(18.0, 9.0);
+    const glowMat = new THREE.MeshBasicMaterial({
+      map: getRadialGlowTexture('rgba(20, 184, 166, 0.45)'),
+      transparent: true,
+      opacity: palette.isDarkSky ? 0.5 : 0.14,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.shopSpillMats.push(glowMat);
+    const glow = new THREE.Mesh(glowGeo, glowMat);
+    glow.rotation.x = -Math.PI / 2;
+    glow.position.set(0, 0.1, 0);
+    sc.add(glow);
+
+    // East-West Scout Avenue (local z = 0 -> world 14.0) + central N-S Scout Gate Spine (local x = 0 -> world 171.0)
+    const aveMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+    const aveGeo = new THREE.BoxGeometry(cw - 1.4, 0.04, 1.9);
+    const ave = new THREE.Mesh(aveGeo, aveMat);
+    ave.position.set(0, 0.085, 0);
+    const spineGeo = new THREE.BoxGeometry(2.3, 0.04, cd - 0.6);
+    const spine = new THREE.Mesh(spineGeo, aveMat);
+    spine.position.set(0, 0.085, 0);
+    sc.add(ave, spine);
+
+    // Teal architectural perimeter trim + lantern posts (split at North & South expansion gates)
+    const trimMat = new THREE.MeshLambertMaterial({
+      color: 0x14b8a6,
+      emissive: 0x14b8a6,
+      emissiveIntensity: palette.isDarkSky ? 0.9 : 0.4,
+    });
+    const postMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
+    const sideLenN = hw - 1.85;
+    const railNWGeo = new THREE.BoxGeometry(sideLenN, 0.07, 0.07);
+    const railVGeo = new THREE.BoxGeometry(0.07, 0.07, cd);
+    const postGeo = new THREE.BoxGeometry(0.16, 0.72, 0.16);
+    const lampGeo = new THREE.SphereGeometry(0.12, 7, 7);
+
+    const rNW = new THREE.Mesh(railNWGeo, trimMat);
+    rNW.position.set(-(1.85 + sideLenN / 2), 0.48, -hd);
+    const rNE = new THREE.Mesh(railNWGeo, trimMat);
+    rNE.position.set(1.85 + sideLenN / 2, 0.48, -hd);
+    const rW = new THREE.Mesh(railVGeo, trimMat);
+    rW.position.set(-hw, 0.48, 0);
+    const rE = new THREE.Mesh(railVGeo, trimMat);
+    rE.position.set(hw, 0.48, 0);
+    const rSW = new THREE.Mesh(railNWGeo, trimMat);
+    rSW.position.set(-(1.85 + sideLenN / 2), 0.48, hd);
+    const rSE = new THREE.Mesh(railNWGeo, trimMat);
+    rSE.position.set(1.85 + sideLenN / 2, 0.48, hd);
+    sc.add(rNW, rNE, rW, rE, rSW, rSE);
+
+    for (const [px, pz] of [
+      [-hw, -hd],
+      [hw, -hd],
+      [-hw, hd],
+      [hw, hd],
+      [-hw, 0],
+      [hw, 0],
+      [-9.0, -hd],
+      [9.0, -hd],
+      [-9.0, hd],
+      [9.0, hd],
+    ]) {
+      const p = new THREE.Mesh(postGeo, postMat);
+      p.position.set(px, 0.36, pz);
+      const orb = new THREE.Mesh(lampGeo, trimMat);
+      orb.position.set(px, 0.8, pz);
+      sc.add(p, orb);
+    }
+
+    // Grand "SCOUT COLONY" entrance gateway facing North toward Main Boulevard
+    const gatePillarGeo = new THREE.BoxGeometry(0.26, 2.55, 0.26);
+    const gL = new THREE.Mesh(gatePillarGeo, postMat);
+    gL.position.set(-1.85, 1.28, -hd);
+    const gR = new THREE.Mesh(gatePillarGeo, postMat);
+    gR.position.set(1.85, 1.28, -hd);
+    const gateBeamGeo = new THREE.BoxGeometry(4.1, 0.2, 0.3);
+    const gTop = new THREE.Mesh(gateBeamGeo, trimMat);
+    gTop.position.set(0, 2.55, -hd);
+
+    const signTex = createShopSignTexture('SCOUT COLONY', '#042F2E', '#14B8A6', '#CCFBF1');
+    const signGeo = new THREE.PlaneGeometry(3.05, 0.6);
+    const signMat = new THREE.MeshBasicMaterial({ map: signTex, side: THREE.FrontSide });
+    const sign = new THREE.Mesh(signGeo, signMat);
+    sign.position.set(0, 2.98, -hd + 0.015);
+    sign.userData.hit = hit;
+    const signBack = new THREE.Mesh(signGeo, signMat);
+    signBack.position.set(0, 2.98, -hd - 0.015);
+    signBack.rotation.y = Math.PI;
+    signBack.userData.hit = hit;
+    sc.add(gL, gR, gTop, sign, signBack);
+    this.addColonySecurityGate(
+      sc,
+      hd,
+      trimMat,
+      postMat,
+      'scout',
+      SCOUT_COLONY_POS.x,
+      SCOUT_COLONY_POS.z - hd,
+    );
+
+    this.group.add(sc);
+    this.disposables.push(
+      padGeo,
+      padMat,
+      glowGeo,
+      glowMat,
+      aveMat,
+      aveGeo,
+      spineGeo,
+      trimMat,
+      postMat,
+      railNWGeo,
+      railVGeo,
+      postGeo,
+      lampGeo,
+      gatePillarGeo,
+      gateBeamGeo,
+      signTex,
+      signGeo,
+      signMat,
+    );
+  }
+
   private addColonySecurityGate(
     parent: THREE.Group,
     hd: number,
     accentMat: THREE.MeshLambertMaterial,
     postMat: THREE.MeshLambertMaterial,
-    kind: 'minion' | 'bot',
+    kind: 'minion' | 'bot' | 'scout',
     gateX: number,
     gateZ: number,
   ) {

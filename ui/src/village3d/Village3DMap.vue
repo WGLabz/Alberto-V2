@@ -608,6 +608,14 @@ watch(
   { deep: false },
 );
 
+watch(
+  [() => cityClock.value.phase, () => cityClock.value.season],
+  ([phase, season]) => {
+    villageWs.sendCityClock(phase, season);
+  },
+  { immediate: true },
+);
+
 const statusGroups = computed(() => {
   const online: VillageAgent[] = [];
   const working: VillageAgent[] = [];

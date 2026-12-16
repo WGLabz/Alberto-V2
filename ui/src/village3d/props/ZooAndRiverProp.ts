@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { resolveCityClock } from '../engine/CityClock';
+import { batchStaticMeshes } from '../engine/StaticBatcher';
 import { resolveBlendedEnvironment } from '../engine/LightingTheme';
 import {
   RIVER_EAST_X,
@@ -227,6 +228,20 @@ export class ZooAndRiverProp implements VillageProp {
     this.buildRiverFarmlands();
     this.buildWanderingNpcs();
     this.onEnvironment(ctx.phase, ctx.hour);
+    batchStaticMeshes(this.group, [
+      ...this.riverVessels.map((v) => v.group),
+      ...this.riverFish.map((f) => f.group),
+      ...this.riverCrocs.map((c) => c.group),
+      ...this.farmSpinners.map((s) => s.obj),
+      ...this.irrigationDrops.map((d) => d.mesh),
+      ...this.damSpinners,
+      ...this.damFoamMeshes.map((f) => f.mesh),
+      ...this.damPowerBars,
+      ...this.damPeople.map((p) => p.group),
+      ...this.paddySwayRows.map((r) => r.group),
+      ...this.farmSheep.map((s) => s.group),
+      ...this.animals.map((a) => a.group),
+    ]);
     ctx.root.add(this.group);
   }
 
@@ -3459,6 +3474,9 @@ export class ZooAndRiverProp implements VillageProp {
     for (const t of this.textures) t.dispose();
     this.textures = [];
     this.group.traverse((obj) => {
+      if (obj instanceof THREE.InstancedMesh) {
+        obj.dispose();
+      }
       if (obj instanceof THREE.Mesh) {
         obj.geometry.dispose();
         if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
