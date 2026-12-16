@@ -66,7 +66,7 @@ def ensure_bot_prompt_files(
     prompt_file = bdir / "prompt.md"
     skills_file = bdir / "skills.md"
     soul_file = bdir / "soul.md"
-    mode = 0o600 if agent_id not in OOB_AGENT_DIRS else 0o644
+    mode = 0o660 if agent_id not in OOB_AGENT_DIRS else 0o644
     if not prompt_file.exists():
         atomic_write_bytes(
             prompt_file,
@@ -130,7 +130,7 @@ def append_bot_journal_entry(
         existing.append(f"- {clean}")
     trimmed = existing[-max_entries:]
     content = f"# {agent_id} Daily Journal\n\n" + "\n".join(trimmed) + "\n"
-    atomic_write_bytes(jpath, content.encode("utf-8"), mode=0o600)
+    atomic_write_bytes(jpath, content.encode("utf-8"), mode=0o660)
     return trimmed
 
 
@@ -169,7 +169,7 @@ def write_bot_prompt_files(
     """Atomically update prompt.md, skills.md, and/or soul.md for agent_id."""
     cfg = settings or get_settings()
     bdir = ensure_bot_prompt_files(agent_id, settings=cfg)
-    mode = 0o644 if agent_id in OOB_AGENT_DIRS else 0o600
+    mode = 0o644 if agent_id in OOB_AGENT_DIRS else 0o660
     if prompt_md is not None:
         atomic_write_bytes(bdir / "prompt.md", prompt_md.encode("utf-8"), mode=mode)
     if skills_md is not None:

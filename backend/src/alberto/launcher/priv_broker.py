@@ -132,6 +132,11 @@ def _prepare_bot_dir(data_dir: Path, agent_id: str, uid: int, gid: int) -> Path:
         for child in bot_dir.iterdir():
             try:
                 _posix_chown(child, uid, gid)
+                # Shared Hub (group) + Worker (owner) prompt/soul/meta files: 0660 (no world)
+                if child.is_file() and (
+                    child.suffix == ".md" or child.name == ".template_meta.json"
+                ):
+                    os.chmod(child, 0o660)
             except OSError:
                 pass
     return bot_dir

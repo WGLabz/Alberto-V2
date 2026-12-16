@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import hmac
+import os
+import signal
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
@@ -692,10 +694,25 @@ def create_worker_app(
                 hb_headers = {"Authorization": f"Bearer {hub_token}"}
 
                 async def _heartbeat_loop() -> None:
+                    # Brief initial delay so Hub registers our hub_token right after /health ready
+                    await asyncio.sleep(2.0)
+                    consec_unauth = 0
                     async with httpx.AsyncClient(timeout=5.0) as cli:
                         while True:
                             try:
-                                await cli.post(hb_url, headers=hb_headers)
+                                resp = await cli.post(hb_url, headers=hb_headers)
+                                if resp.status_code == 401:
+                                    consec_unauth += 1
+                                    if consec_unauth >= 3:
+                                        logger.warning(
+                                            "worker_orphaned_self_exit",
+                                            agent_id=bundle.agent_id,
+                                            consec_unauth=consec_unauth,
+                                        )
+                                        os.kill(os.getpid(), signal.SIGTERM)
+                                        return
+                                elif resp.status_code < 400:
+                                    consec_unauth = 0
                             except httpx.HTTPError:
                                 pass
                             await asyncio.sleep(15.0)

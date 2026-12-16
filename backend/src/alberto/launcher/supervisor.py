@@ -587,13 +587,14 @@ class WorkerLauncher:
         register_secret_for_redaction(bearer_token)
         register_secret_for_redaction(hub_token)
 
+        proc: subprocess.Popen[bytes] | BrokerProcessHandle | None = None
+        worker: ManagedWorker | None = None
         try:
             bundle, rt_ver, pr_ver, mf_ver = await self.build_boot_bundle(agent_id, port)
             env = self._build_scoped_env(
                 bundle, bearer_token=bearer_token, hub_token=hub_token
             )
             stderr_log = self._settings.bot_dir(agent_id) / "worker.log"
-            proc: subprocess.Popen[bytes] | BrokerProcessHandle
             if self._settings.launcher_socket:
                 resp = await asyncio.to_thread(
                     broker_rpc,
@@ -627,8 +628,17 @@ class WorkerLauncher:
                 worker.status = "online"
                 await self._upsert_runtime_state(worker)
             return worker
-        except Exception:
+        except Exception as exc:
             self._workers.pop(agent_id, None)
+            if proc is not None and proc.poll() is None:
+                if isinstance(proc, BrokerProcessHandle):
+                    await asyncio.to_thread(proc.terminate_via_broker, grace_sec=3.0)
+                else:
+                    await asyncio.to_thread(_terminate_tree, proc.pid, 3.0)
+            if worker is not None:
+                worker.status = "crashed"
+                worker.last_error = str(exc)[-1000:]
+                await self._upsert_runtime_state(worker)
             self._ports.release(port)
             raise
 

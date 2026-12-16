@@ -163,7 +163,7 @@ def create_hub_app(
             role = "master" if agent_id == "master" else "specialist"
             village_bus.publish("bot.status_changed", {"agent_id": agent_id, "status": "working"})
             try:
-                managed = await launcher.start_worker(agent_id, ready_timeout_sec=45.0)
+                managed = await launcher.start_worker(agent_id, ready_timeout_sec=90.0)
                 reg = hub.register_worker(
                     agent_id=managed.agent_id,
                     role=role,
