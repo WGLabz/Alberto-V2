@@ -330,6 +330,8 @@ export class VehicleManager {
     v.rig.spinWheels(dt, speed);
   }
 
+  private reservedParkSlots = new Map<string, { zone: string; slotIndex: number }>();
+
   private pickFreeSlot(
     zone: Exclude<ParkingZone, 'in_use' | 'home'>,
     ignoreVehicleId?: string,
@@ -340,14 +342,22 @@ export class VehicleManager {
       if (v.id === ignoreVehicleId) continue;
       if (v.zone === zone && v.slotIndex >= 0) used.add(v.slotIndex);
     }
+    for (const [vid, res] of this.reservedParkSlots.entries()) {
+      if (vid === ignoreVehicleId) continue;
+      if (res.zone === zone && res.slotIndex >= 0) used.add(res.slotIndex);
+    }
     for (let i = 0; i < slots.length; i++) {
       if (!used.has(i)) return { slotIndex: i, spec: slots[i] };
     }
-    // Offset overflow vehicle slightly beside slot 0 so it never stacks at identical coordinates
+    // Distribute overflow vehicles in a neat grid beside slot 0 so they never stack identically
+    let overflowIdx = 0;
+    while (used.has(slots.length + overflowIdx)) overflowIdx++;
     const base = slots[0];
+    const col = (overflowIdx % 3) + 1;
+    const row = Math.floor(overflowIdx / 3) + 1;
     return {
-      slotIndex: slots.length,
-      spec: { ...base, x: base.x + 0.72, z: base.z + 0.45 },
+      slotIndex: slots.length + overflowIdx,
+      spec: { ...base, x: base.x + 0.72 * col, z: base.z + 0.45 * row },
     };
   }
 
@@ -357,9 +367,13 @@ export class VehicleManager {
     vehicleId?: string,
   ): Vec3Tuple {
     if (zone === 'home') {
+      if (vehicleId) this.reservedParkSlots.delete(vehicleId);
       return { x: fallbackPos.x + 0.85, y: 0.02, z: fallbackPos.z };
     }
-    const { spec } = this.pickFreeSlot(zone, vehicleId);
+    const { slotIndex, spec } = this.pickFreeSlot(zone, vehicleId);
+    if (vehicleId) {
+      this.reservedParkSlots.set(vehicleId, { zone, slotIndex });
+    }
     return { x: spec.x, y: spec.y, z: spec.z };
   }
 
@@ -371,6 +385,7 @@ export class VehicleManager {
   ) {
     const v = this.vehicles.get(vehicleId);
     if (!v) return;
+    this.reservedParkSlots.delete(vehicleId);
 
     v.riderId = null;
     v.idleSec = 0;

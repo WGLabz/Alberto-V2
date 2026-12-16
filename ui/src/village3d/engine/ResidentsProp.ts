@@ -13,7 +13,7 @@ import {
   buildRoadRoute,
   clampOutOfSolids,
 } from '../world/LayoutPlanner';
-import { resolveCityClock } from './CityClock';
+import { VENUE_DESTINATIONS } from '../world/VenueRegistry';
 import type {
   PropMountContext,
   RaycastHit,
@@ -275,17 +275,17 @@ function buildResidentMesh(r: ResidentSummary): ResidentRig {
   clickProxy.userData.noShadowCast = true;
   root.add(clickProxy);
 
-  const outfitMat = new THREE.MeshStandardMaterial({ color: outfitColor, roughness: 0.48, metalness: 0.1 });
-  const pantsMat = new THREE.MeshStandardMaterial({ color: pantsColor, roughness: 0.65 });
-  const skinMat = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.6 });
-  const hairMat = new THREE.MeshStandardMaterial({ color: hairColor, roughness: 0.55 });
+  const outfitMat = new THREE.MeshLambertMaterial({ color: outfitColor });
+  const pantsMat = new THREE.MeshLambertMaterial({ color: pantsColor });
+  const skinMat = new THREE.MeshLambertMaterial({ color: skinColor });
+  const hairMat = new THREE.MeshLambertMaterial({ color: hairColor });
 
   // Legs
   const leftLeg = new THREE.Group();
   leftLeg.position.set(-0.11, 0.42, 0);
   const lLegMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.055, 0.42, 10), pantsMat);
   lLegMesh.position.y = -0.21;
-  lLegMesh.castShadow = true;
+  lLegMesh.userData.noShadowCast = true;
   lLegMesh.userData.hit = hit;
   leftLeg.add(lLegMesh);
   bodyGroup.add(leftLeg);
@@ -294,7 +294,7 @@ function buildResidentMesh(r: ResidentSummary): ResidentRig {
   rightLeg.position.set(0.11, 0.42, 0);
   const rLegMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.065, 0.055, 0.42, 10), pantsMat);
   rLegMesh.position.y = -0.21;
-  rLegMesh.castShadow = true;
+  rLegMesh.userData.noShadowCast = true;
   rLegMesh.userData.hit = hit;
   rightLeg.add(rLegMesh);
   bodyGroup.add(rightLeg);
@@ -304,35 +304,36 @@ function buildResidentMesh(r: ResidentSummary): ResidentRig {
     // Tapered dress / flared tunic silhouette
     const skirt = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.30, 0.46, 14), outfitMat);
     skirt.position.y = 0.56;
-    skirt.castShadow = true;
+    skirt.userData.noShadowCast = true;
     skirt.userData.hit = hit;
     bodyGroup.add(skirt);
 
     const bodice = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.15, 0.32, 14), outfitMat);
     bodice.position.y = 0.90;
-    bodice.castShadow = true;
+    bodice.userData.noShadowCast = true;
     bodice.userData.hit = hit;
     bodyGroup.add(bodice);
   } else if (style === 'male') {
     // Structured broader shoulders + jacket torso
     const torso = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.58, 0.25), outfitMat);
     torso.position.y = 0.72;
-    torso.castShadow = true;
+    torso.userData.noShadowCast = true;
     torso.userData.hit = hit;
     bodyGroup.add(torso);
 
     // Subtle collar accent
     const collar = new THREE.Mesh(
       new THREE.BoxGeometry(0.22, 0.09, 0.26),
-      new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.5 }),
+      new THREE.MeshLambertMaterial({ color: '#e2e8f0' }),
     );
     collar.position.y = 0.98;
+    collar.userData.noShadowCast = true;
     bodyGroup.add(collar);
   } else {
     // Modern casual hoodie / neutral tunic
     const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.24, 0.60, 14), outfitMat);
     torso.position.y = 0.72;
-    torso.castShadow = true;
+    torso.userData.noShadowCast = true;
     torso.userData.hit = hit;
     bodyGroup.add(torso);
   }
@@ -343,7 +344,7 @@ function buildResidentMesh(r: ResidentSummary): ResidentRig {
   leftArm.position.set(-armOffset, 0.96, 0);
   const lArmMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.048, 0.44, 8), outfitMat);
   lArmMesh.position.y = -0.20;
-  lArmMesh.castShadow = true;
+  lArmMesh.userData.noShadowCast = true;
   leftArm.add(lArmMesh);
   bodyGroup.add(leftArm);
 
@@ -351,14 +352,14 @@ function buildResidentMesh(r: ResidentSummary): ResidentRig {
   rightArm.position.set(armOffset, 0.96, 0);
   const rArmMesh = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.048, 0.44, 8), outfitMat);
   rArmMesh.position.y = -0.20;
-  rArmMesh.castShadow = true;
+  rArmMesh.userData.noShadowCast = true;
   rightArm.add(rArmMesh);
   bodyGroup.add(rightArm);
 
   // Head + Hair style
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 16), skinMat);
   head.position.y = 1.24;
-  head.castShadow = true;
+  head.userData.noShadowCast = true;
   head.userData.hit = hit;
   bodyGroup.add(head);
 
@@ -791,7 +792,34 @@ export class ResidentsProp implements VillageProp {
       .join('|');
     if (sig !== this.lastSignature) {
       this.lastSignature = sig;
-      this.rebuildResidents(residents);
+      const sameRoster =
+        residents.length === this.states.size && residents.every((r) => this.states.has(r.id));
+      if (sameRoster) {
+        for (const r of residents) {
+          const st = this.states.get(r.id);
+          if (!st) continue;
+          const visualChanged =
+            st.summary.avatar_color !== r.avatar_color ||
+            st.summary.avatar_style !== r.avatar_style ||
+            st.summary.role !== r.role ||
+            st.summary.display_name !== r.display_name;
+          st.summary = r;
+          if (visualChanged) {
+            // Rebuild only this resident's rig in place, preserving live position & activity
+            const prevPos = { ...st.pos };
+            const prevYaw = st.facingAngle;
+            disposeObjectTree(st.rig.root);
+            this.residentsGroup.remove(st.rig.root);
+            const nextRig = buildResidentMesh(r);
+            nextRig.root.position.set(prevPos.x, prevPos.y, prevPos.z);
+            nextRig.root.rotation.y = prevYaw;
+            this.residentsGroup.add(nextRig.root);
+            st.rig = nextRig;
+          }
+        }
+      } else {
+        this.rebuildResidents(residents);
+      }
     }
   }
 
@@ -919,8 +947,7 @@ export class ResidentsProp implements VillageProp {
   }
 
   private pickNextRoutine(st: ResidentState, idx: number, total: number, elapsed: number): void {
-    const clock = resolveCityClock('realtime');
-    const hour = this.currentHour ?? clock.hour;
+    const hour = this.currentHour;
     const cycle = Math.floor((elapsed / 18 + idx) % 6);
 
     // Nighttime: household residents naturally sleep in their assigned apartment bedroom
@@ -1100,47 +1127,26 @@ export class ResidentsProp implements VillageProp {
         const stay = Math.max(12, Math.min(90, Number(soulIntent.stay_sec ?? 35)));
         const pairOffset = (idx - (allStates.length - 1) / 2) * 0.65;
         const venue = soulIntent.target_venue;
-        if (venue === 'bistro') {
-          this.setDestination(st, { x: BISTRO_POS.x + pairOffset, y: 0, z: BISTRO_POS.z - 1.85 }, 0, 'dining_bistro', soulIntent.bubble || 'At Bistro', false, stay);
-        } else if (venue === 'bakery') {
-          this.setDestination(st, { x: BAKERY_POS.x + pairOffset, y: 0, z: BAKERY_POS.z - 1.85 }, 0, 'shopping_bakery', soulIntent.bubble || 'At Bakery', false, stay);
-        } else if (venue === 'bookshop') {
-          this.setDestination(st, { x: BOOKSHOP_POS.x + pairOffset, y: 0, z: BOOKSHOP_POS.z - 1.8 }, 0, 'strolling_together', soulIntent.bubble || 'At Bookshop', false, stay);
-        } else if (venue === 'playground') {
-          this.setDestination(st, { x: PLAYGROUND_POS.x + pairOffset, y: 0, z: PLAYGROUND_POS.z - 1.8 }, 0, 'playground', soulIntent.bubble || 'At Playground', false, stay);
-        } else if (venue === 'pool') {
-          this.setDestination(st, { x: POOL_POS.x + pairOffset, y: 0, z: POOL_POS.z - 1.9 }, 0, 'strolling_together', soulIntent.bubble || 'At Pool', false, stay);
-        } else if (venue === 'night_market') {
-          this.setDestination(st, { x: NIGHT_MARKET_POS.x + pairOffset, y: 0, z: NIGHT_MARKET_POS.z + 2.1 }, 0, 'strolling_together', soulIntent.bubble || 'At Night Market', false, stay);
-        } else if (venue === 'zoo') {
-          this.setDestination(st, { x: 18.0 + pairOffset, y: 0, z: 24.5 }, 0, 'strolling_together', soulIntent.bubble || 'At City Zoo', false, stay);
-        } else if (venue === 'cinema') {
-          this.setDestination(st, { x: -18.2 + pairOffset, y: 0, z: -2.2 }, Math.PI, 'strolling_together', soulIntent.bubble || 'At Cinema', false, stay);
-        } else if (venue === 'arcade') {
-          this.setDestination(st, { x: -2.0 + pairOffset, y: 0, z: 12.2 }, 0, 'strolling_together', soulIntent.bubble || 'At Arcade', false, stay);
-        } else if (venue === 'scout_town') {
-          this.setDestination(st, { x: 171.0 + pairOffset, y: 0, z: 14.0 }, 0, 'strolling_together', soulIntent.bubble || 'Visiting Scout Town', false, stay);
-        } else if (venue === 'central_park') {
-          this.setDestination(st, { x: 18.0 + pairOffset, y: 0, z: 12.6 }, 0, 'strolling_together', soulIntent.bubble || 'At Central Park', false, stay);
-        } else if (venue === 'zen_garden') {
-          this.setDestination(st, { x: 123.0 + pairOffset, y: 0, z: -6.3 }, Math.PI, 'strolling_together', soulIntent.bubble || 'At Zen Tea Garden', false, stay);
-        } else if (venue === 'rooftop_observatory') {
-          this.setDestination(st, { x: 145.0 + pairOffset, y: 0, z: -7.2 }, Math.PI, 'strolling_together', soulIntent.bubble || 'At Sky Observatory', false, stay);
-        } else if (venue === 'cyber_gym') {
-          this.setDestination(st, { x: 137.0 + pairOffset, y: 0, z: 2.35 }, 0, 'strolling_together', soulIntent.bubble || 'At Neon Dojo', false, stay);
-        } else if (venue === 'music_plaza') {
-          this.setDestination(st, { x: 132.0 + pairOffset, y: 0, z: 17.8 }, 0, 'strolling_together', soulIntent.bubble || 'At Neon Stage', false, stay);
-        } else if (venue === 'river_pier') {
-          this.setDestination(st, { x: 82.8, y: 0.12, z: 14.5 + pairOffset }, -Math.PI / 2, 'strolling_together', soulIntent.bubble || 'At River Pier', false, stay);
-        } else if (venue === 'tech_coffee_lab') {
-          this.setDestination(st, { x: -78.0 + pairOffset, y: 0, z: -2.6 }, Math.PI, 'strolling_together', soulIntent.bubble || 'At Coffee Lab', false, stay);
-        } else if (venue === 'memory_library') {
-          this.setDestination(st, { x: -78.0 + pairOffset, y: 0, z: 1.9 }, 0, 'strolling_together', soulIntent.bubble || 'At Memory Library', false, stay);
-        } else if (venue === 'art_gallery') {
-          this.setDestination(st, { x: -1.2 + pairOffset, y: 0, z: -9.8 }, Math.PI, 'strolling_together', soulIntent.bubble || 'At Art Gallery', false, stay);
-        } else if (venue === 'home' || venue === 'owner_house') {
+        if (venue === 'home' || venue === 'owner_house') {
           const room = APARTMENT_ROOMS[st.roomIndex];
           this.setDestination(st, room.pos, room.facingAngle, 'relaxing_room', soulIntent.bubble || `Home · ${room.name}`, true, stay);
+        } else {
+          const spec = VENUE_DESTINATIONS[venue];
+          if (spec) {
+            const dest: Vec3Tuple =
+              spec.offsetAxis === 'z'
+                ? { x: spec.pos.x, y: spec.pos.y, z: spec.pos.z + pairOffset }
+                : { x: spec.pos.x + pairOffset, y: spec.pos.y, z: spec.pos.z };
+            this.setDestination(
+              st,
+              dest,
+              spec.facingAngle,
+              spec.activity,
+              soulIntent.bubble || spec.defaultLabel,
+              false,
+              stay,
+            );
+          }
         }
       }
 
@@ -1335,7 +1341,19 @@ export class ResidentsProp implements VillageProp {
           y: st.pos.y,
           z: st.pos.z + pushZ * scale * safeDt * 2.0,
         };
-        st.pos = this.isInsideApartment(st.pos) ? raw : clampOutOfSolids(raw);
+        st.pos = this.isInsideApartment(st.pos)
+          ? {
+              x: Math.max(
+                FAMILY_APARTMENT_POS.x - 3.6,
+                Math.min(FAMILY_APARTMENT_POS.x + 3.6, raw.x),
+              ),
+              y: raw.y,
+              z: Math.max(
+                FAMILY_APARTMENT_POS.z - 2.1,
+                Math.min(FAMILY_APARTMENT_POS.z + 2.1, raw.z),
+              ),
+            }
+          : clampOutOfSolids(raw);
         st.rig.root.position.set(st.pos.x, st.pos.y, st.pos.z);
       }
     }
@@ -1357,6 +1375,9 @@ export class ResidentsProp implements VillageProp {
     this.root.clear();
     this.root.removeFromParent();
     this.pcMonitorMats = [];
+    this.roomLampMats = [];
+    this.lastGreetedByAgent.clear();
+    this.lastSignature = '';
     this.states.clear();
   }
 }

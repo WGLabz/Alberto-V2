@@ -186,11 +186,24 @@ function mealLabelForPhase(phase: TimeOfDayPhase, returning: boolean): string {
   return `${prefix}${returning ? 'DINNER' : 'AT DINNER'} · BISTRO`;
 }
 
+const MAX_BUBBLE_TEX_CACHE = 64;
 const activityBubbleTexCache = new Map<string, THREE.CanvasTexture>();
 
 function getActivityBubbleTexture(text: string): THREE.CanvasTexture {
   const cached = activityBubbleTexCache.get(text);
-  if (cached) return cached;
+  if (cached) {
+    // Refresh LRU order
+    activityBubbleTexCache.delete(text);
+    activityBubbleTexCache.set(text, cached);
+    return cached;
+  }
+  if (activityBubbleTexCache.size >= MAX_BUBBLE_TEX_CACHE) {
+    const oldestKey = activityBubbleTexCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      activityBubbleTexCache.get(oldestKey)?.dispose();
+      activityBubbleTexCache.delete(oldestKey);
+    }
+  }
   const canvas = document.createElement('canvas');
   canvas.width = 280;
   canvas.height = 72;
@@ -847,7 +860,7 @@ export class AgentActor {
               y: this.slot.officeDeskPos.y,
               z: this.slot.officeDeskPos.z,
             },
-            parkZone: this.id === 'soul-agent' || this.slot.kind === 'scout' ? 'home' : 'office',
+            parkZone: this.officeParkZone(),
             keepVehicleOwner: true, // Keep bike reserved outside Office until work ends!
             onArriveMode: 'working_office',
             onArriveFacing: Math.PI, // Face North toward desk monitor
@@ -896,14 +909,34 @@ export class AgentActor {
     }
   }
 
-  setRaining(raining: boolean) {
+  private isRainingNow = false;
+
+  private officeParkZone(): Exclude<ParkingZone, 'in_use'> {
+    return this.id === 'soul-agent' || this.slot.kind === 'scout' ? 'home' : 'office';
+  }
+
+  private isOfficeAllowed(): boolean {
+    return (
+      this.mode === 'commuting_to_office' ||
+      this.mode === 'working_office' ||
+      this.mode === 'office_standby' ||
+      this.activeVenue === 'office_lounge'
+    );
+  }
+
+  private refreshUmbrella() {
     const indoors =
       this.mode === 'sleeping_inside' ||
       this.mode === 'at_home_inside' ||
       this.mode === 'working_office' ||
       this.mode === 'office_standby' ||
       (this.mode === 'at_venue' && Boolean(this.activeSpot?.indoor));
-    this.mesh.setUmbrella(raining && !indoors && this.ridingVehicleId === null);
+    this.mesh.setUmbrella(this.isRainingNow && !indoors && this.ridingVehicleId === null);
+  }
+
+  setRaining(raining: boolean) {
+    this.isRainingNow = raining;
+    this.refreshUmbrella();
   }
 
   /** Apply a live LLM SoulDirector intent without ever interrupting active Office work. */
@@ -1051,7 +1084,7 @@ export class AgentActor {
     this.mode = 'heading_to_venue';
     const { spot, seatIndex } = this.resolveVenueSpot(venue, preferredSeat);
     this.activeSpot = spot;
-    this.activeSeatIndex = venue === 'bistro' || venue === 'office_lounge' ? seatIndex : -1;
+    this.activeSeatIndex = seatIndex;
 
     this.planConnectedTrip(
       {
@@ -1235,6 +1268,7 @@ export class AgentActor {
   private completeStageArrival(stage: PendingTripStage) {
     this.mode = stage.onArriveMode;
     this.mesh.group.rotation.y = stage.onArriveFacing;
+    this.refreshUmbrella();
     if (stage.onArriveMode === 'sleeping_inside') {
       // Arrived at front porch -> step inside home, release bike, turn off lights!
       this.parkActiveVehicle('home', this.slot.porchPos, false);
@@ -1412,7 +1446,7 @@ export class AgentActor {
         this.planConnectedTrip(
           {
             finalTarget: { ...this.slot.officeDeskPos },
-            parkZone: 'office',
+            parkZone: this.officeParkZone(),
             keepVehicleOwner: true,
             onArriveMode: 'working_office',
             onArriveFacing: Math.PI,
@@ -1543,6 +1577,7 @@ export class AgentActor {
             if (this.vehicles.mount(vid, this.id)) {
               this.ridingVehicleId = vid;
               this.mesh.setRiding(true);
+              this.refreshUmbrella();
               const parkPos = this.vehicles.getParkingTarget(stage.parkZone, stage.finalTarget, vid);
               this.pendingPostPark = stage;
               this.setRoadWaypoints(parkPos);
@@ -1579,19 +1614,26 @@ export class AgentActor {
         const ratio = (currentSpeed * dt) / dist;
         const prevX = this.pos.x;
         const prevZ = this.pos.z;
-        const safe = clampOutOfSolids({
-          x: this.pos.x + dx * ratio,
-          y: this.pos.y + dy * ratio,
-          z: this.pos.z + dz * ratio,
-        });
+        const allowOffice = this.isOfficeAllowed();
+        const safe = clampOutOfSolids(
+          {
+            x: this.pos.x + dx * ratio,
+            y: this.pos.y + dy * ratio,
+            z: this.pos.z + dz * ratio,
+          },
+          { allowOffice },
+        );
         const moved = Math.hypot(safe.x - prevX, safe.z - prevZ);
         // If obstacle clamp blocked forward motion, slide tangentially around the edge instead of sticking
         if (moved < currentSpeed * dt * 0.15 && dist > 0.25) {
-          const slide = clampOutOfSolids({
-            x: prevX + this.slideSign * (-dz / dist) * currentSpeed * dt,
-            y: safe.y,
-            z: prevZ + this.slideSign * (dx / dist) * currentSpeed * dt,
-          });
+          const slide = clampOutOfSolids(
+            {
+              x: prevX + this.slideSign * (-dz / dist) * currentSpeed * dt,
+              y: safe.y,
+              z: prevZ + this.slideSign * (dx / dist) * currentSpeed * dt,
+            },
+            { allowOffice },
+          );
           const slid = Math.hypot(slide.x - prevX, slide.z - prevZ);
           if (slid < currentSpeed * dt * 0.15) {
             // Flip tangent direction if corner-blocked
@@ -1608,11 +1650,14 @@ export class AgentActor {
             const finalGoal = this.waypoints[this.waypoints.length - 1];
             if (finalGoal && this.rerouteAttempts <= 2) {
               // Step away & laterally from the obstacle and re-compute a full water/solid-aware route to finalGoal
-              const nudge = clampOutOfSolids({
-                x: prevX - (dx / dist) * 0.6 + this.slideSign * (-dz / dist) * 0.45,
-                y: safe.y,
-                z: prevZ - (dz / dist) * 0.6 + this.slideSign * (dx / dist) * 0.45,
-              });
+              const nudge = clampOutOfSolids(
+                {
+                  x: prevX - (dx / dist) * 0.6 + this.slideSign * (-dz / dist) * 0.45,
+                  y: safe.y,
+                  z: prevZ - (dz / dist) * 0.6 + this.slideSign * (dx / dist) * 0.45,
+                },
+                { allowOffice },
+              );
               this.slideSign *= -1;
               this.pos.set(nudge.x, nudge.y, nudge.z);
               const rerouted = buildRoadRoute(
@@ -1624,12 +1669,24 @@ export class AgentActor {
                 this.waypoints = rerouted.map((p) => new THREE.Vector3(p.x, p.y, p.z));
               }
             } else {
-              // Escalation: after 2 failed reroutes, abort deadlocked path instead of oscillating forever
+              // Escalation: after 2 failed reroutes, abort deadlocked path cleanly (dismounting any bike first)
               this.rerouteAttempts = 0;
               this.waypoints = [];
               if (this.pendingPostPark) {
                 const stage = this.pendingPostPark;
                 this.pendingPostPark = null;
+                if (this.ridingVehicleId && this.vehicles) {
+                  this.vehicles.park(
+                    this.ridingVehicleId,
+                    stage.parkZone,
+                    stage.finalTarget,
+                    stage.keepVehicleOwner,
+                  );
+                  this.ridingVehicleId = null;
+                  this.mesh.setRiding(false);
+                }
+                const safeDest = clampOutOfSolids(stage.finalTarget, { allowOffice });
+                this.pos.set(safeDest.x, safeDest.y, safeDest.z);
                 this.completeStageArrival(stage);
               } else if (this.pendingPostPickup) {
                 const stage = this.pendingPostPickup;
@@ -1638,15 +1695,20 @@ export class AgentActor {
                   this.vehicles.releaseReservation(this.pickupVehicleId, this.id);
                 }
                 this.pickupVehicleId = null;
+                const safeDest = clampOutOfSolids(stage.finalTarget, { allowOffice });
+                this.pos.set(safeDest.x, safeDest.y, safeDest.z);
                 this.completeStageArrival(stage);
               } else if (this.mode === 'roaming') {
                 this.roamPauseSec = 0.25;
               } else if (finalGoal) {
-                const escaped = clampOutOfSolids({
-                  x: finalGoal.x,
-                  y: finalGoal.y,
-                  z: finalGoal.z,
-                });
+                const escaped = clampOutOfSolids(
+                  {
+                    x: finalGoal.x,
+                    y: finalGoal.y,
+                    z: finalGoal.z,
+                  },
+                  { allowOffice },
+                );
                 this.pos.set(escaped.x, escaped.y, escaped.z);
               }
             }
@@ -1805,8 +1867,7 @@ export class AgentActor {
         saved.seatIndex >= 0 ? saved.seatIndex : undefined,
       );
       this.activeSpot = spot;
-      this.activeSeatIndex =
-        this.activeVenue === 'bistro' || this.activeVenue === 'office_lounge' ? seatIndex : -1;
+      this.activeSeatIndex = seatIndex;
       this.pos.set(spot.x, spot.y, spot.z);
       this.mesh.group.position.copy(this.pos);
       this.mesh.group.rotation.y = spot.facingAngle;
@@ -1829,7 +1890,7 @@ export class AgentActor {
             y: this.slot.officeDeskPos.y,
             z: this.slot.officeDeskPos.z,
           },
-          parkZone: 'office',
+          parkZone: this.officeParkZone(),
           keepVehicleOwner: true,
           onArriveMode: 'working_office',
           onArriveFacing: Math.PI,

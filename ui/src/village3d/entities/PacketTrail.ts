@@ -66,6 +66,21 @@ export class PacketTrailSystem {
     packets: Record<string, ActivePacket>,
     resolvePos: (id: string) => THREE.Vector3 | null,
   ) {
+    let hasAny = false;
+    for (const _k in packets) {
+      hasAny = true;
+      break;
+    }
+    if (!hasAny) {
+      if (this.activeCount > 0) {
+        this.activeCount = 0;
+        for (let i = 0; i < MAX_BEAMS; i++) {
+          this.slots[i].beam.visible = false;
+          this.slots[i].pulse.visible = false;
+        }
+      }
+      return;
+    }
     const list = Object.values(packets);
     this.activeCount = list.length;
 
@@ -127,5 +142,6 @@ export class PacketTrailSystem {
       s.pulseMat.dispose();
     }
     this.slots = [];
+    this.group.clear();
   }
 }

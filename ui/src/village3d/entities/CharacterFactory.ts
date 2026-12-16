@@ -57,6 +57,7 @@ export function createCharacterMesh(
   };
 
   const disposables: Array<{ dispose(): void }> = [];
+  let soulAccDisposables: Array<{ dispose(): void }> = [];
   const orbiters: THREE.Object3D[] = [];
   let leftArm: THREE.Object3D | null = null;
   let rightArm: THREE.Object3D | null = null;
@@ -413,6 +414,7 @@ export function createCharacterMesh(
               : opts.activityBadge ?? 'ROAMING · AWAKE';
 
     const plateKey = `${opts.label}|${badge}|${accent}|${opts.theme}`;
+    hit.label = opts.label;
     if (plateKey !== lastPlateKey) {
       lastPlateKey = plateKey;
       nameplateTex?.dispose();
@@ -576,33 +578,28 @@ export function createCharacterMesh(
     if (acc === lastAccessory && validHex === lastAccentHex) return;
     lastAccessory = acc;
     lastAccentHex = validHex;
-    const oldGeos = new Set<THREE.BufferGeometry>();
-    const oldMats = new Set<THREE.Material>();
     while (soulAccGroup.children.length > 0) {
-      const child = soulAccGroup.children.pop()! as THREE.Mesh;
-      if (child.geometry) oldGeos.add(child.geometry);
-      if (child.material && !Array.isArray(child.material)) oldMats.add(child.material);
+      const child = soulAccGroup.children.pop()!;
       soulAccGroup.remove(child);
     }
-    for (const g of oldGeos) g.dispose();
-    for (const m of oldMats) m.dispose();
+    for (const d of soulAccDisposables) d.dispose();
+    soulAccDisposables = [];
     if (acc === 'none') return;
-    const mat = new THREE.MeshStandardMaterial({
+    const mat = new THREE.MeshLambertMaterial({
       color: validHex || 0x38bdf8,
       emissive: validHex || 0x38bdf8,
       emissiveIntensity: 0.45,
-      roughness: 0.25,
     });
-    disposables.push(mat);
+    soulAccDisposables.push(mat);
     if (acc === 'visor' || acc === 'shades') {
       const g = new THREE.BoxGeometry(0.32, 0.09, 0.06);
-      disposables.push(g);
+      soulAccDisposables.push(g);
       const m = new THREE.Mesh(g, mat);
       m.position.set(0, 0.02, 0.17);
       soulAccGroup.add(m);
     } else if (acc === 'monocle' || acc === 'glasses') {
       const g = new THREE.TorusGeometry(0.055, 0.014, 6, 12);
-      disposables.push(g);
+      soulAccDisposables.push(g);
       const r = new THREE.Mesh(g, mat);
       r.position.set(0.075, 0.02, 0.17);
       soulAccGroup.add(r);
@@ -615,7 +612,7 @@ export function createCharacterMesh(
       const bandG = new THREE.TorusGeometry(0.18, 0.022, 6, 14, Math.PI);
       const cupG = new THREE.CylinderGeometry(0.065, 0.065, 0.05, 8);
       cupG.rotateZ(Math.PI / 2);
-      disposables.push(bandG, cupG);
+      soulAccDisposables.push(bandG, cupG);
       const band = new THREE.Mesh(bandG, mat);
       band.position.y = 0.06;
       const cupL = new THREE.Mesh(cupG, mat);
@@ -626,7 +623,7 @@ export function createCharacterMesh(
     } else if (acc === 'antenna') {
       const stemG = new THREE.CylinderGeometry(0.012, 0.016, 0.24, 6);
       const tipG = new THREE.SphereGeometry(0.045, 8, 6);
-      disposables.push(stemG, tipG);
+      soulAccDisposables.push(stemG, tipG);
       const stem = new THREE.Mesh(stemG, mat);
       stem.position.y = 0.24;
       const tip = new THREE.Mesh(tipG, mat);
@@ -643,6 +640,8 @@ export function createCharacterMesh(
 
   function dispose() {
     nameplateTex?.dispose();
+    for (const d of soulAccDisposables) d.dispose();
+    soulAccDisposables = [];
     for (const d of disposables) d.dispose();
   }
 
