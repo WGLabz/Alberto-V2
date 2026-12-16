@@ -481,3 +481,93 @@ async def test_fused_maps_mcp_tomtom_live_traffic_and_ors_fallback(
     assert fb["provider"] == "openrouteservice"
     assert fb["live_traffic"] is False
     assert fb["duration_minutes"] == 24.0
+
+
+@pytest.mark.asyncio
+async def test_patch_integration_updates_secrets_and_label(tmp_path: Path) -> None:
+    from alberto.api.v1.core import create_core_v1_router
+    from alberto.models.domain.mcp import DiscoveredMCPTool
+    from alberto.models.llm.provisioning import ProposedAgentConfig, ProposedToolPolicy
+    from alberto.provisioning.service import ProvisioningService
+    from alberto.stores.provisioning import stage_mcp_integration_atomic
+
+    cfg, graph, memory_api = await _init_memory(tmp_path)
+    try:
+        auth = AuthService(cfg)
+        await auth.ensure_primary_owner()
+        vault = CredentialVault.from_settings(cfg)
+        hub = MeshHub(cfg)
+        provisioning = ProvisioningService(cfg)
+
+        await stage_mcp_integration_atomic(
+            cfg.control_db_path("registry"),
+            integration_instance_id="int_maps_1",
+            provider_id="maps",
+            display_label="Old Maps",
+            integration_type="mcp_stdio",
+            endpoint_cfg_json='{"transport":"stdio","command":"python","args":["-m","alberto.mcps.maps_mcp"],"env":{}}',
+            schema_hash="h1",
+            discovered=[
+                DiscoveredMCPTool(server_id="maps", tool_name="get_route", description="Route")
+            ],
+            classes={"get_route": "read"},
+            clamped=ProposedAgentConfig(
+                name="Old Maps",
+                summary="Maps",
+                capabilities=["routing"],
+                tags=["maps"],
+                layer2_specialist_text="Prompt",
+            ),
+            policy_by_name={
+                "get_route": ProposedToolPolicy(tool_name="get_route", permission_class="read")
+            },
+            agent_id="maps-111111",
+            trust_zone="trusted_local",
+            llm_endpoint_id=None,
+            model_name=None,
+            owner_user_id="usr_primary",
+        )
+        await vault.put_secret("integration_instance", "int_maps_1", "ORS_API_KEY", "ors-orig")
+
+        app = FastAPI()
+        app.include_router(
+            create_core_v1_router(
+                settings=cfg,
+                auth=auth,
+                hub=hub,
+                vault=vault,
+                provisioning=provisioning,
+                memory_api=memory_api,
+            )
+        )
+        tokens = await auth.login(
+            username=cfg.auth_username,
+            password=cfg.auth_password.get_secret_value(),
+            device_name="pytest",
+            platform="web",
+        )
+        headers = {"Authorization": f"Bearer {tokens.access_token}"}
+        client = TestClient(app)
+
+        # GET detail shows configured secret keys (never plaintext)
+        r_get = client.get("/api/v1/integrations/int_maps_1", headers=headers)
+        assert r_get.status_code == 200
+        assert r_get.json()["configured_secret_keys"] == ["ORS_API_KEY"]
+
+        # PATCH adds TOMTOM_API_KEY and renames label while keeping ORS_API_KEY intact
+        r_patch = client.patch(
+            "/api/v1/integrations/int_maps_1",
+            headers=headers,
+            json={
+                "display_label": "Maps Bot",
+                "secrets": {"TOMTOM_API_KEY": "tt-new", "ORS_API_KEY": ""},
+            },
+        )
+        assert r_patch.status_code == 200
+        body = r_patch.json()
+        assert body["display_label"] == "Maps Bot"
+        assert body["configured_secret_keys"] == ["ORS_API_KEY", "TOMTOM_API_KEY"]
+        assert await vault.get_secret("integration_instance", "int_maps_1", "ORS_API_KEY") == "ors-orig"
+        assert await vault.get_secret("integration_instance", "int_maps_1", "TOMTOM_API_KEY") == "tt-new"
+    finally:
+        graph.close()

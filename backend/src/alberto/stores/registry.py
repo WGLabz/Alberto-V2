@@ -444,6 +444,54 @@ async def list_integrations(settings: Settings | None = None) -> list[dict[str, 
             return [dict(r) for r in await cur.fetchall()]
 
 
+async def update_integration_config(
+    integration_id: str,
+    *,
+    display_label: str | None = None,
+    endpoint_config_json: str | None = None,
+    settings: Settings | None = None,
+) -> dict[str, Any] | None:
+    """Update display_label and/or endpoint_config_json for an existing integration."""
+    cfg = settings or get_settings()
+    async with open_sqlite(cfg.control_db_path("registry")) as conn:
+        async with conn.execute(
+            "SELECT * FROM integration_instances "
+            "WHERE id = ? AND connection_status != 'disconnected'",
+            (integration_id,),
+        ) as cur:
+            row = await cur.fetchone()
+        if row is None:
+            return None
+        new_label = (
+            display_label.strip() if display_label is not None else str(row["display_label"])
+        )
+        new_cfg = (
+            endpoint_config_json
+            if endpoint_config_json is not None
+            else str(row["endpoint_config_json"])
+        )
+        await conn.execute(
+            """
+            UPDATE integration_instances
+            SET display_label = ?, endpoint_config_json = ?, updated_at = datetime('now')
+            WHERE id = ?
+            """,
+            (new_label, new_cfg, integration_id),
+        )
+        if display_label is not None:
+            await conn.execute(
+                """
+                UPDATE agents
+                SET name = ?, updated_at = datetime('now')
+                WHERE integration_instance_id = ? AND lifecycle_status != 'archived'
+                """,
+                (new_label, integration_id),
+            )
+        await conn.commit()
+    rows = await list_integrations(cfg)
+    return next((r for r in rows if r["id"] == integration_id), None)
+
+
 async def get_agent_lifecycle_status(reg_db: Path, agent_id: str) -> str | None:
     async with open_sqlite(reg_db) as conn:
         async with conn.execute(

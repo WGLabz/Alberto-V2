@@ -8,7 +8,7 @@ from typing import Any, Literal
 from urllib.parse import quote
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from alberto.agents.bots.memory import (
@@ -30,6 +30,7 @@ _ORS_GEOCODE_URL = "https://api.heigit.org/pelias/v1/search"
 _ORS_DIRECTIONS_URL = "https://api.heigit.org/openrouteservice/v2/directions"
 _TOMTOM_ROUTING_URL = "https://api.tomtom.com/routing/1/calculateRoute"
 _TOMTOM_GEOCODE_URL = "https://api.tomtom.com/search/2/geocode"
+_TOMTOM_TRAFFIC_TILE_URL = "https://api.tomtom.com/traffic/map/4/tile/flow/relative0"
 _NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search"
 _VALID_PROFILES = {"driving-car", "foot-walking", "cycling-regular", "driving-hgv"}
 _TOMTOM_TRAVEL_MODE = {
@@ -415,6 +416,7 @@ def create_places_v1_router(
                             "travelMode": travel_mode,
                             "instructionsType": "text",
                             "computeTravelTimeFor": "all",
+                            "sectionType": "traffic",
                         },
                     )
                     resp.raise_for_status()
@@ -438,6 +440,19 @@ def create_places_v1_router(
                     ]
                     ins = r0.get("guidance", {}).get("instructions", [])
                     steps = [str(i.get("message", "")) for i in ins[:12] if i.get("message")]
+                    traffic_sections = [
+                        {
+                            "start_index": int(sec.get("startPointIndex", 0)),
+                            "end_index": int(sec.get("endPointIndex", 0)),
+                            "category": str(sec.get("simpleCategory") or "JAM"),
+                            "magnitude": int(sec.get("magnitudeOfDelay", 0)),
+                            "delay_minutes": round(
+                                float(sec.get("delayInSeconds", 0.0)) / 60.0, 1
+                            ),
+                        }
+                        for sec in r0.get("sections", [])
+                        if str(sec.get("sectionType", "")).upper() == "TRAFFIC"
+                    ]
                     return {
                         "origin": {"label": o_label, "lat": o_lat, "lon": o_lon},
                         "destination": {"label": d_label, "lat": d_lat, "lon": d_lon},
@@ -448,6 +463,12 @@ def create_places_v1_router(
                         "duration_minutes": dur_min,
                         "no_traffic_minutes": no_traffic_min,
                         "traffic_delay_minutes": delay_min,
+                        "traffic_status": (
+                            "light"
+                            if delay_min <= 2.0
+                            else ("moderate" if delay_min <= 10.0 else "heavy")
+                        ),
+                        "traffic_sections": traffic_sections,
                         "geometry": pts,
                         "key_steps": steps[:12],
                     }
@@ -502,5 +523,47 @@ def create_places_v1_router(
             "geometry": geometry,
             "key_steps": steps[:12],
         }
+
+    @router.get("/traffic-tiles/{z}/{x}/{y}.png")
+    async def proxy_traffic_tile(
+        z: int,
+        x: int,
+        y: int,
+        token: str | None = Query(default=None),
+        authorization: str | None = Header(default=None),
+    ) -> Response:
+        """Proxy TomTom live traffic flow tiles without exposing TOMTOM_API_KEY to clients."""
+        raw_tok = ""
+        if authorization and authorization.startswith("Bearer "):
+            raw_tok = authorization[7:].strip()
+        elif token:
+            raw_tok = token.strip()
+        if not raw_tok:
+            raise HTTPException(status_code=401, detail="Missing access token")
+        try:
+            await auth.verify_access_token(raw_tok)
+        except Exception as exc:
+            raise HTTPException(status_code=401, detail="Invalid access token") from exc
+
+        if not (0 <= z <= 22 and x >= 0 and y >= 0):
+            raise HTTPException(status_code=400, detail="Invalid tile coordinates")
+        tomtom_key = await _resolve_tomtom_api_key(settings, vault)
+        if not tomtom_key:
+            raise HTTPException(status_code=503, detail="TomTom API key not configured")
+
+        tile_url = f"{_TOMTOM_TRAFFIC_TILE_URL}/{z}/{x}/{y}.png"
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                resp = await client.get(tile_url, params={"key": tomtom_key, "tileSize": 256})
+                if resp.status_code == 204 or not resp.content:
+                    return Response(status_code=204)
+                resp.raise_for_status()
+                return Response(
+                    content=resp.content,
+                    media_type="image/png",
+                    headers={"Cache-Control": "private, max-age=120"},
+                )
+        except httpx.HTTPError as exc:
+            raise HTTPException(status_code=502, detail=f"Traffic tile failed: {exc}") from exc
 
     return router

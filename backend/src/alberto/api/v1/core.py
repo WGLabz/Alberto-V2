@@ -47,6 +47,7 @@ from alberto.models.api.auth import ClientSessionInfo
 from alberto.models.api.v1 import (
     ChatRequest,
     IntegrationCreateRequest,
+    IntegrationPatchRequest,
     LLMEndpointCreate,
     ScheduleCreateRequest,
     SchedulePatchRequest,
@@ -87,6 +88,9 @@ from alberto.stores.registry import (
 )
 from alberto.stores.registry import (
     rename_agent as repo_rename_agent,
+)
+from alberto.stores.registry import (
+    update_integration_config as repo_update_integration_config,
 )
 from alberto.stores.registry import (
     update_mcp_tool_permission as repo_update_mcp_tool_permission,
@@ -1087,6 +1091,114 @@ def create_core_v1_router(
             )
             spawned_port = managed.port
         return {"agent_id": agent_id, "status": "active", "port": spawned_port}
+
+    @router.get("/integrations/{integration_id}")
+    async def get_integration_detail(
+        integration_id: str,
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
+    ) -> dict[str, Any]:
+        viewer = session_user(session)
+        rows = await repo_list_integrations(settings)
+        match = next((r for r in rows if r["id"] == integration_id), None)
+        if match is None:
+            raise _api_error(
+                404, "INTEGRATION_NOT_FOUND", f"Integration '{integration_id}' not found"
+            )
+        if viewer.role == "child" and match.get("owner_user_id") != viewer.id:
+            raise _api_error(
+                403, "INTEGRATION_FORBIDDEN", "You can only view your own integrations"
+            )
+        secret_map = await vault.get_owner_secrets("integration_instance", integration_id)
+        try:
+            endpoint_cfg = json.loads(str(match.get("endpoint_config_json") or "{}"))
+        except Exception:
+            endpoint_cfg = {}
+        return {
+            **match,
+            "endpoint_config": endpoint_cfg,
+            "configured_secret_keys": sorted(secret_map.keys()),
+        }
+
+    @router.patch("/integrations/{integration_id}")
+    async def update_integration(
+        integration_id: str,
+        body: IntegrationPatchRequest,
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
+    ) -> dict[str, Any]:
+        viewer = session_user(session)
+        rows = await repo_list_integrations(settings)
+        match = next((r for r in rows if r["id"] == integration_id), None)
+        if match is None:
+            raise _api_error(
+                404, "INTEGRATION_NOT_FOUND", f"Integration '{integration_id}' not found"
+            )
+        if viewer.role == "child" and match.get("owner_user_id") != viewer.id:
+            raise _api_error(
+                403, "INTEGRATION_FORBIDDEN", "You can only edit your own integrations"
+            )
+
+        updated_secret_keys: list[str] = []
+        for skey, sval in (body.secrets or {}).items():
+            clean_key = skey.strip()
+            clean_val = sval.strip()
+            if clean_key and clean_val:
+                await vault.put_secret("integration_instance", integration_id, clean_key, clean_val)
+                updated_secret_keys.append(clean_key)
+
+        new_endpoint_cfg_json: str | None = None
+        if body.url_override is not None or body.config_values is not None:
+            try:
+                cfg_obj = json.loads(str(match.get("endpoint_config_json") or "{}"))
+                if not isinstance(cfg_obj, dict):
+                    cfg_obj = {}
+            except Exception:
+                cfg_obj = {}
+            if body.url_override is not None and body.url_override.strip():
+                cfg_obj["url"] = body.url_override.strip()
+            if body.config_values:
+                env_obj = cfg_obj.get("env")
+                if not isinstance(env_obj, dict):
+                    env_obj = {}
+                for k, v in body.config_values.items():
+                    if k.strip():
+                        env_obj[k.strip()] = v.strip()
+                cfg_obj["env"] = env_obj
+            new_endpoint_cfg_json = json.dumps(cfg_obj, sort_keys=True)
+
+        updated = await repo_update_integration_config(
+            integration_id,
+            display_label=body.display_label,
+            endpoint_config_json=new_endpoint_cfg_json,
+            settings=settings,
+        )
+        if updated is None:
+            raise _api_error(
+                404, "INTEGRATION_NOT_FOUND", f"Integration '{integration_id}' not found"
+            )
+
+        # Restart linked worker if currently awake so updated secrets/env take effect immediately
+        agent_id = updated.get("agent_id")
+        restarted = False
+        if agent_id and launcher is not None and hub.get_registered(str(agent_id)) is not None:
+            hub.deregister_worker(str(agent_id))
+            await launcher.stop_worker(str(agent_id))
+            managed = await launcher.spawn_worker(str(agent_id))
+            hub.register_worker(
+                agent_id=str(agent_id),
+                role="specialist",
+                base_url=managed.base_url,
+                worker_bearer_token=managed.bearer_token,
+                hub_token=managed.hub_token,
+            )
+            restarted = True
+
+        secret_map = await vault.get_owner_secrets("integration_instance", integration_id)
+        return {
+            **updated,
+            "configured_secret_keys": sorted(secret_map.keys()),
+            "updated_secret_keys": updated_secret_keys,
+            "restarted": restarted,
+        }
 
     @router.delete("/integrations/{integration_id}")
     async def disconnect_integration(

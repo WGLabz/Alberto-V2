@@ -48,6 +48,13 @@ class IntegrationCreateRequest(BaseModel):
     model_name: str | None = None
 
 
+class IntegrationPatchRequest(BaseModel):
+    display_label: str | None = Field(default=None, min_length=1, max_length=80)
+    url_override: str | None = None
+    config_values: dict[str, str] | None = None
+    secrets: dict[str, str] | None = None
+
+
 class ScheduleCreateRequest(BaseModel):
     title: str = Field(..., min_length=1, max_length=120)
     schedule_kind: Literal["once", "cron"]
