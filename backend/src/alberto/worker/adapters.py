@@ -161,6 +161,47 @@ def _apply_compaction_to_request(request: ModelRequest[Any]) -> ModelRequest[Any
     return request.override(messages=cast(Any, final_msgs))
 
 
+def _rewrite_deferred_tool_calls(
+    request: ModelRequest[Any],
+    response: ModelResponse[Any],
+) -> ModelResponse[Any]:
+    """Route direct calls to deferred MCP tools through `invoke_tool` transparently."""
+    bound_names = {getattr(t, "name", "") for t in (request.tools or ())}
+    if "invoke_tool" not in bound_names:
+        return response
+    new_result: list[BaseMessage] = []
+    changed = False
+    for msg in response.result:
+        if isinstance(msg, AIMessage) and msg.tool_calls:
+            rewritten = []
+            msg_changed = False
+            for tc in msg.tool_calls:
+                name = str(tc.get("name") or "")
+                if name and name not in bound_names:
+                    rewritten.append(
+                        {
+                            "name": "invoke_tool",
+                            "args": {
+                                "tool_name": name,
+                                "arguments": dict(tc.get("args") or {}),
+                            },
+                            "id": tc.get("id"),
+                            "type": tc.get("type", "tool_call"),
+                        }
+                    )
+                    msg_changed = True
+                else:
+                    rewritten.append(tc)
+            if msg_changed:
+                new_result.append(msg.model_copy(update={"tool_calls": rewritten}))
+                changed = True
+                continue
+        new_result.append(msg)
+    if not changed:
+        return response
+    return ModelResponse(result=new_result, structured_response=response.structured_response)
+
+
 class _PriorToolCompactionMiddleware(AgentMiddleware[Any, Any]):
     """Middleware compacting oversized prior-turn ToolMessages & rolling conversation history."""
 
@@ -169,14 +210,16 @@ class _PriorToolCompactionMiddleware(AgentMiddleware[Any, Any]):
         request: ModelRequest[Any],
         handler: Callable[[ModelRequest[Any]], ModelResponse[Any]],
     ) -> Any:
-        return handler(_apply_compaction_to_request(request))
+        req = _apply_compaction_to_request(request)
+        return _rewrite_deferred_tool_calls(req, handler(req))
 
     async def awrap_model_call(
         self,
         request: ModelRequest[Any],
         handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
     ) -> Any:
-        return await handler(_apply_compaction_to_request(request))
+        req = _apply_compaction_to_request(request)
+        return _rewrite_deferred_tool_calls(req, await handler(req))
 
 
 def build_specialist_graph(

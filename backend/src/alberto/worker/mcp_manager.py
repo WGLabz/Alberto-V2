@@ -422,6 +422,12 @@ class MCPClientManager:
             )
 
         async def _invoke_tool(tool_name: str, arguments: dict[str, Any] | None = None) -> str:
+            if tool_name == "search_tools":
+                args = arguments or {}
+                return await _search_tools(
+                    query=str(args.get("query") or ""),
+                    limit=int(args.get("limit") or 8),
+                )
             entry = by_name.get(tool_name)
             if entry is None:
                 return json.dumps(

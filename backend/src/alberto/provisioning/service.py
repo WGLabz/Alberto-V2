@@ -59,6 +59,19 @@ def _new_specialist_agent_id(provider_id: str) -> str:
     return f"{slug}-{secrets.token_hex(3)}"
 
 
+def _compact_tool_summary(description: str | None, *, max_len: int = 140) -> str:
+    """Extract a single-line summary from an MCP tool description to keep Layer 2 compact."""
+    first_line = next(
+        (line.strip() for line in (description or "").splitlines() if line.strip()),
+        "",
+    )
+    if not first_line:
+        return "No description"
+    if len(first_line) <= max_len:
+        return first_line
+    return first_line[: max_len - 1].rstrip() + "…"
+
+
 def deterministic_template_proposal(
     *,
     display_label: str,
@@ -70,7 +83,7 @@ def deterministic_template_proposal(
     """Zero-LLM deterministic fallback proposal referencing only discovered MCP tools."""
     sorted_tools = sorted(tools, key=lambda t: t.tool_name)
     tool_lines = [
-        f"- `{t.tool_name}` ({classes[t.tool_name]}): {t.description or 'No description'}"
+        f"- `{t.tool_name}` ({classes[t.tool_name]}): {_compact_tool_summary(t.description)}"
         for t in sorted_tools
     ]
     layer2 = f"You manage the '{display_label}' integration.\nAvailable discovered tools:\n" + (

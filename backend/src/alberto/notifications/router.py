@@ -127,13 +127,13 @@ def create_notifications_v1_router(
 
             read_task = asyncio.create_task(_reader())
             write_task = asyncio.create_task(_writer())
-            _done, pending = await asyncio.wait(
+            done, pending = await asyncio.wait(
                 {read_task, write_task}, return_when=asyncio.FIRST_COMPLETED
             )
             for t in pending:
                 t.cancel()
             with suppress(Exception):
-                await asyncio.gather(*pending, return_exceptions=True)
+                await asyncio.gather(*done, *pending, return_exceptions=True)
         except (WebSocketDisconnect, asyncio.CancelledError):
             pass
         finally:
