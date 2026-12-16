@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../api/models.dart';
+import '../../shared/notifications/local_notification_service.dart';
 import '../../shared/providers/session_provider.dart';
 import '../../shared/theme.dart';
 import '../../shared/widgets/segmented_control.dart';
@@ -1019,6 +1023,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   Widget build(BuildContext context) {
     final themeMode = ref.watch(themeModeProvider);
     final voiceEngine = ref.watch(voiceEngineProvider);
+    final alertTone = ref.watch(alertToneProvider);
     final currentUser = ref.watch(sessionProvider).currentUser;
     final c = context.albertoColors;
     final wsPushEnabled = _pushStatus['ws_push_enabled'] == true;
@@ -1156,11 +1161,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   Divider(height: 1, color: c.borderSubtle),
                 ],
                 _navRow(
+                  icon: Icons.alarm_outlined,
+                  title: 'Clock & Reminders',
+                  subtitle: 'Alarms, timers, reminders & stopwatch',
+                  onTap: () => context.push('/reminders'),
+                  c: c,
+                ),
+                Divider(height: 1, color: c.borderSubtle),
+                _navRow(
                   icon: Icons.schedule_outlined,
-                  title: 'Schedules & Reminders',
+                  title: 'Workflow Schedules',
                   subtitle: _schedules.isEmpty
-                      ? 'No active schedules'
-                      : '${_schedules.length} active ${_schedules.length == 1 ? 'schedule' : 'schedules'}',
+                      ? 'No active workflow schedules'
+                      : '${_schedules.length} active ${_schedules.length == 1 ? 'workflow' : 'workflows'}',
                   badge: _schedules.isNotEmpty ? '${_schedules.length}' : null,
                   onTap: _showSchedulesSheet,
                   c: c,
@@ -1281,6 +1294,75 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       StatusBadge(
                         label: pushProvider,
                         tone: pushEnabled ? BadgeTone.online : BadgeTone.offline,
+                      ),
+                    ],
+                  ),
+                ),
+                Divider(height: 1, color: c.borderSubtle),
+                Padding(
+                  padding: const EdgeInsets.all(AlbertoSpacing.s3),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: 28,
+                            height: 28,
+                            decoration: BoxDecoration(
+                              color: c.accentPrimary.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
+                            ),
+                            child: Icon(Icons.alarm_outlined, size: 16, color: c.accentPrimary),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Alarm & Reminder Tone',
+                                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+                                ),
+                                Text(
+                                  'Timers loop on Alarm stream until dismissed',
+                                  style: TextStyle(fontSize: 11.5, color: c.textSecondary),
+                                ),
+                              ],
+                            ),
+                          ),
+                          TextButton.icon(
+                            onPressed: () {
+                              unawaited(
+                                ref.read(localNotificationServiceProvider).testTone(alertTone),
+                              );
+                            },
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                            ),
+                            icon: const Icon(Icons.volume_up_outlined, size: 15),
+                            label: const Text('Test', style: TextStyle(fontSize: 12)),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: AlbertoSpacing.s2),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final opt in AlertToneOption.all)
+                            ChoiceChip(
+                              label: Text(opt.label, style: const TextStyle(fontSize: 12)),
+                              selected: alertTone == opt.id,
+                              visualDensity: VisualDensity.compact,
+                              onSelected: (_) {
+                                unawaited(
+                                  ref.read(alertToneProvider.notifier).setTone(opt.id),
+                                );
+                              },
+                            ),
+                        ],
                       ),
                     ],
                   ),

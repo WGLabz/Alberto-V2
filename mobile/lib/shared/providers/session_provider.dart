@@ -9,6 +9,7 @@ import '../../api/models.dart';
 import '../../api/notifications_ws.dart';
 import '../../api/village_ws.dart';
 import '../error_mapper.dart';
+import '../notifications/alarm_ring_service.dart';
 import '../notifications/local_notification_service.dart';
 
 final authStorageProvider = Provider<AuthCredentialStorage>(
@@ -33,6 +34,10 @@ final notificationsWsProvider = Provider<NotificationsWsClient>((ref) {
 
 final localNotificationServiceProvider = Provider<LocalNotificationService>(
   (ref) => LocalNotificationService(),
+);
+
+final alarmRingServiceProvider = ChangeNotifierProvider<AlarmRingService>(
+  (ref) => AlarmRingService(),
 );
 
 class ThemeModeNotifier extends StateNotifier<ThemeMode> {
@@ -119,6 +124,38 @@ final voiceIdProvider = StateNotifierProvider<VoiceIdNotifier, String>(
   (ref) => VoiceIdNotifier(ref.watch(authStorageProvider)),
 );
 
+/// Persists selected notification / alarm tone preset (e.g. 'pulse', 'bell', 'chime', 'alarm').
+class AlertToneNotifier extends StateNotifier<String> {
+  AlertToneNotifier(this._storage, this._notifs) : super('pulse') {
+    _hydrate();
+  }
+
+  final AuthCredentialStorage _storage;
+  final LocalNotificationService _notifs;
+
+  Future<void> _hydrate() async {
+    final saved = await _storage.readAlertTone();
+    if (!mounted) return;
+    final clean = AlertToneOption.normalize(saved);
+    state = clean;
+    _notifs.setTone(clean);
+  }
+
+  Future<void> setTone(String tone) async {
+    final clean = AlertToneOption.normalize(tone);
+    state = clean;
+    _notifs.setTone(clean);
+    await _storage.saveAlertTone(clean);
+  }
+}
+
+final alertToneProvider = StateNotifierProvider<AlertToneNotifier, String>(
+  (ref) => AlertToneNotifier(
+    ref.watch(authStorageProvider),
+    ref.watch(localNotificationServiceProvider),
+  ),
+);
+
 class AppSessionState {
   const AppSessionState({
     this.initialized = false,
@@ -180,10 +217,16 @@ class SessionController extends StateNotifier<AppSessionState> {
     this._ws,
     this._notifWs,
     this._localNotifs,
+    this._alarmRing,
   ) : super(const AppSessionState()) {
     _api.onSessionExpired = _handleSessionExpired;
     _wsSub = _ws.events.listen(_onVillageEvent);
     _notifSub = _notifWs.notifications.listen(_onPushNotification);
+    _localNotifs.onAlarmTap = (title, body) {
+      unawaited(
+        _alarmRing.startRinging(title: title, spokenText: body, kind: 'alarm'),
+      );
+    };
   }
 
   void _handleSessionExpired() {
@@ -206,6 +249,7 @@ class SessionController extends StateNotifier<AppSessionState> {
   final VillageWsClient _ws;
   final NotificationsWsClient _notifWs;
   final LocalNotificationService _localNotifs;
+  final AlarmRingService _alarmRing;
   StreamSubscription<Map<String, dynamic>>? _wsSub;
   StreamSubscription<Map<String, dynamic>>? _notifSub;
 
@@ -213,15 +257,29 @@ class SessionController extends StateNotifier<AppSessionState> {
     final title = frame['title']?.toString() ?? 'Alberto';
     final body = frame['body']?.toString() ?? '';
     final severity = frame['severity']?.toString() ?? 'info';
+    final kind = frame['kind']?.toString() ?? 'alert';
     final attentionId = frame['attention_id']?.toString();
     unawaited(
       _localNotifs.showNow(
         title: title,
         body: body,
         severity: severity,
+        kind: kind,
         payload: attentionId,
       ),
     );
+    final low = title.toLowerCase();
+    final isAlarmOrTimer =
+        kind == 'alarm' || kind == 'timer' || low.startsWith('alarm:') || low.startsWith('timer:');
+    if (isAlarmOrTimer) {
+      unawaited(
+        _alarmRing.startRinging(
+          title: title,
+          spokenText: body.isNotEmpty ? body : title,
+          kind: kind,
+        ),
+      );
+    }
     state = state.copyWith(
       unreadAttentionCount: state.unreadAttentionCount + 1,
     );
@@ -368,8 +426,8 @@ class SessionController extends StateNotifier<AppSessionState> {
   Future<void> _syncLocalScheduledAlarms() async {
     try {
       await _localNotifs.initialize();
-      final jobs = await _api.listSchedules();
-      await _localNotifs.syncScheduledReminders(jobs);
+      final items = await _api.listClockItems();
+      await _localNotifs.syncScheduledReminders(items);
     } catch (_) {}
   }
 
@@ -404,5 +462,6 @@ final sessionProvider =
     ref.watch(villageWsProvider),
     ref.watch(notificationsWsProvider),
     ref.watch(localNotificationServiceProvider),
+    ref.watch(alarmRingServiceProvider),
   );
 });

@@ -259,6 +259,51 @@ class ApprovalItem {
   }
 }
 
+class ClockItem {
+  const ClockItem({
+    required this.id,
+    required this.kind,
+    required this.title,
+    required this.spokenMessage,
+    required this.scheduleKind,
+    required this.status,
+    this.cronExpr,
+    this.runAt,
+    this.nextRunAt,
+    this.timezone = 'Asia/Kolkata',
+  });
+
+  final String id;
+  final String kind; // alarm | timer | reminder
+  final String title;
+  final String spokenMessage;
+  final String scheduleKind; // once | cron
+  final String status;
+  final String? cronExpr;
+  final String? runAt;
+  final String? nextRunAt;
+  final String timezone;
+
+  bool get isActive => status == 'active';
+  bool get isAlarm => kind == 'alarm';
+  bool get isTimer => kind == 'timer';
+
+  factory ClockItem.fromJson(Map<String, dynamic> json) {
+    return ClockItem(
+      id: (json['id'] ?? '').toString(),
+      kind: (json['kind'] ?? 'reminder').toString(),
+      title: (json['title'] ?? '').toString(),
+      spokenMessage: (json['spoken_message'] ?? '').toString(),
+      scheduleKind: (json['schedule_kind'] ?? 'once').toString(),
+      status: (json['status'] ?? 'active').toString(),
+      cronExpr: json['cron_expr']?.toString(),
+      runAt: json['run_at']?.toString(),
+      nextRunAt: json['next_run_at']?.toString(),
+      timezone: (json['timezone'] ?? 'Asia/Kolkata').toString(),
+    );
+  }
+}
+
 class ScheduleItem {
   const ScheduleItem({
     required this.id,

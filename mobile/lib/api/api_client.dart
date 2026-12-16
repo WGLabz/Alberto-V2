@@ -716,24 +716,28 @@ class AlbertoApiClient {
     await _dio.delete<void>('/api/v1/attention/$itemId');
   }
 
-  // --- Timers & Reminders (/api/v1/schedules create/patch) ---
+  // --- Clock: Alarms, Timers & Reminders (/api/v1/clock -> clock.db) ---
 
-  Future<ScheduleItem> createSchedule(Map<String, dynamic> body) async {
-    final resp = await _dio.post<Map<String, dynamic>>(
-      '/api/v1/schedules',
-      data: body,
+  Future<List<ClockItem>> listClockItems({String? kind}) async {
+    final resp = await _dio.get<Map<String, dynamic>>(
+      '/api/v1/clock',
+      queryParameters: kind != null ? {'kind': kind} : null,
     );
-    return ScheduleItem.fromJson(resp.data ?? const {});
+    final raw = resp.data?['items'] as List<dynamic>? ?? const [];
+    return raw.whereType<Map<String, dynamic>>().map(ClockItem.fromJson).toList();
   }
 
-  Future<ScheduleItem> patchSchedule(
-    String jobId,
-    Map<String, dynamic> body,
-  ) async {
-    final resp = await _dio.patch<Map<String, dynamic>>(
-      '/api/v1/schedules/$jobId',
-      data: body,
-    );
-    return ScheduleItem.fromJson(resp.data ?? const {});
+  Future<ClockItem> createClockItem(Map<String, dynamic> body) async {
+    final resp = await _dio.post<Map<String, dynamic>>('/api/v1/clock', data: body);
+    return ClockItem.fromJson(resp.data ?? const {});
+  }
+
+  Future<ClockItem> patchClockItem(String itemId, Map<String, dynamic> body) async {
+    final resp = await _dio.patch<Map<String, dynamic>>('/api/v1/clock/$itemId', data: body);
+    return ClockItem.fromJson(resp.data ?? const {});
+  }
+
+  Future<void> deleteClockItem(String itemId) async {
+    await _dio.delete<void>('/api/v1/clock/$itemId');
   }
 }
