@@ -45,6 +45,7 @@ class ScheduleCreateRequest(BaseModel):
     title: str = Field(..., min_length=1, max_length=120)
     schedule_kind: Literal["once", "cron"]
     run_at: str | None = None
+    delay_seconds: int | None = Field(default=None, ge=1, le=2_592_000)
     cron_expr: str | None = None
     timezone: str = "Asia/Kolkata"
     action_mode: Literal["deterministic_notify", "dispatch_agent"] = "deterministic_notify"
@@ -59,6 +60,7 @@ class SchedulePatchRequest(BaseModel):
     status: Literal["active", "paused", "completed", "cancelled"] | None = None
     cron_expr: str | None = None
     run_at: str | None = None
+    delay_seconds: int | None = Field(default=None, ge=1, le=2_592_000)
     prompt_or_message: str | None = None
     thinking_mode: Literal["fast", "butler", "deep"] | None = None
 

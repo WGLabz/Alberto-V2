@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import html as _html
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +31,7 @@ from alberto.agents.bots.memory import (
     VectorRepository,
     migrate_memory_ops,
 )
+from alberto.agents.bots.reminder.registration import seed_builtin_reminder_agent
 from alberto.agents.bots.soul import SoulPlannerService, seed_builtin_soul_agent
 from alberto.agents.helpers import JSHelperRunner, seed_builtin_helpers
 from alberto.agents.minions import (
@@ -68,6 +71,7 @@ from alberto.hub.event_bus import AgentEvent, AgentEventBus
 from alberto.hub.mesh import MeshHub, RegisteredWorker
 from alberto.hub.soul_director import SoulDirector
 from alberto.launcher.supervisor import WorkerLauncher
+from alberto.notifications import NotificationEngine, create_notifications_v1_router
 from alberto.provisioning.service import ProvisioningService
 from alberto.stores.control import record_event_dlq
 from alberto.stores.registry import list_agents, register_agent, upsert_llm_endpoint
@@ -150,6 +154,7 @@ def create_hub_app(
         )
 
     event_bus = AgentEventBus(dlq_sink=_dlq_sink)
+    notification_engine = NotificationEngine()
     wake_locks: dict[str, asyncio.Lock] = {}
 
     async def _wake_worker(agent_id: str) -> RegisteredWorker | None:
@@ -395,6 +400,7 @@ def create_hub_app(
         summary = str(ev.payload.get("summary") or "")
         title = str(ev.payload.get("title") or f"Alberto Alert ({ev.publisher_id})")
         details_md = str(ev.payload.get("details_md") or summary)
+        details_html = str(ev.payload.get("details_html") or "")
         source_type = str(
             ev.payload.get("source_type")
             or ("scout" if ev.publisher_id.startswith("scout_") else "agent")
@@ -406,6 +412,13 @@ def create_hub_app(
         metadata = (
             ev.payload.get("metadata") if isinstance(ev.payload.get("metadata"), dict) else {}
         )
+        ntf_kind = str(
+            ev.payload.get("notification_kind")
+            or ("reminder" if source_type == "reminder" else "alert")
+        )
+        if ntf_kind not in ("reminder", "timer", "briefing", "approval", "alert", "system"):
+            ntf_kind = "alert"
+        eff_sev = severity if severity in ("info", "warning", "urgent") else "info"
 
         village_bus.publish(
             "agent.alert",
@@ -417,15 +430,17 @@ def create_hub_app(
                 "summary": summary,
             },
         )
+        attention_id: str | None = None
         if summary or details_md:
             try:
-                await briefing_minion.format_and_publish(
+                pub_res = await briefing_minion.format_and_publish(
                     source_type=source_type,
                     source_id=ev.publisher_id,
                     source_name=source_name,
                     title=title,
                     summary=summary or title,
                     details_md=details_md,
+                    details_html=details_html,
                     severity=severity,
                     owner_user_id=str(owner_user_id) if owner_user_id else None,
                     visibility=visibility,
@@ -433,8 +448,24 @@ def create_hub_app(
                     suppress_push=suppress_push,
                     caller_agent_id=ev.publisher_id,
                 )
+                item = pub_res.get("item") if isinstance(pub_res, dict) else None
+                if isinstance(item, dict) and item.get("id"):
+                    attention_id = str(item["id"])
             except Exception as exc:  # noqa: BLE001
                 logger.warning("briefing_minion_publish_failed", error=str(exc))
+        notification_engine.publish(
+            kind=ntf_kind,  # type: ignore[arg-type]
+            severity=eff_sev,  # type: ignore[arg-type]
+            title=title,
+            body=summary or title,
+            details_html=details_html,
+            source_id=ev.publisher_id,
+            source_name=source_name,
+            owner_user_id=str(owner_user_id) if owner_user_id else None,
+            visibility=visibility,
+            action_route="/schedules" if ntf_kind in ("timer", "reminder") else "/attention",
+            attention_id=attention_id,
+        )
 
     async def _on_chat_turn_completed_soul(ev: AgentEvent) -> None:
         src_agent = str(ev.payload.get("agent_id") or "master")
@@ -594,11 +625,30 @@ def create_hub_app(
     async def _dispatch_scheduled_job(job: dict[str, object]) -> None:
         title = str(job.get("title") or "Scheduled Job")
         msg = str(job.get("prompt_or_message") or title)
+        owner_uid = str(job.get("owner_user_id") or "") or None
+        vis = str(job.get("visibility") or "shared")
         if job.get("action_mode") == "deterministic_notify":
+            is_timer = title.lower().startswith("timer:")
+            safe_title = _html.escape(title)
+            safe_msg = _html.escape(msg)
+            details_html = (
+                f"<section class='briefing'><h3>{safe_title}</h3><p>{safe_msg}</p></section>"
+            )
             event_bus.publish(
                 "agent.alert",
-                publisher_id="hub",
-                payload={"severity": "info", "summary": f"[Schedule] {title}: {msg}"},
+                publisher_id="reminder-agent",
+                payload={
+                    "source_type": "reminder",
+                    "source_name": "Reminder Bot",
+                    "notification_kind": "timer" if is_timer else "reminder",
+                    "severity": "warning" if is_timer else "info",
+                    "title": title,
+                    "summary": msg,
+                    "details_md": msg,
+                    "details_html": details_html,
+                    "owner_user_id": owner_uid,
+                    "visibility": vis,
+                },
             )
             return
         target = str(job.get("target_agent_id") or "")
@@ -619,8 +669,64 @@ def create_hub_app(
             event_bus.publish(
                 "agent.alert",
                 publisher_id="hub",
-                payload={"severity": "info", "summary": f"[Schedule] {title}: {msg}"},
+                payload={
+                    "severity": "info",
+                    "title": title,
+                    "summary": f"[Schedule] {title}: {msg}",
+                    "owner_user_id": owner_uid,
+                    "visibility": vis,
+                },
             )
+
+    timer_wakeup_handle: list[asyncio.TimerHandle | None] = [None]
+
+    async def _arm_next_timer_wakeup() -> None:
+        if timer_wakeup_handle[0] is not None:
+            timer_wakeup_handle[0].cancel()
+            timer_wakeup_handle[0] = None
+        try:
+            jobs = await scheduler.list_jobs(limit=100)
+        except Exception:  # noqa: BLE001
+            return
+        now_dt = datetime.now(UTC)
+        soonest_delay: float | None = None
+        for j in jobs:
+            if j.get("status") != "active" or j.get("schedule_kind") != "once":
+                continue
+            raw_at = str(j.get("next_run_at") or j.get("run_at") or "").strip()
+            if not raw_at:
+                continue
+            try:
+                due_dt = datetime.fromisoformat(raw_at.replace("Z", "+00:00"))
+                if due_dt.tzinfo is None:
+                    due_dt = due_dt.replace(tzinfo=UTC)
+                delay = (due_dt - now_dt).total_seconds()
+            except ValueError:
+                continue
+            if delay <= 60.0 and (soonest_delay is None or delay < soonest_delay):
+                soonest_delay = max(0.05, delay)
+        if soonest_delay is not None:
+            loop = asyncio.get_running_loop()
+
+            def _fire_now() -> None:
+                timer_wakeup_handle[0] = None
+                loop.create_task(_tick_and_rearm())
+
+            timer_wakeup_handle[0] = loop.call_later(soonest_delay, _fire_now)
+
+    async def _tick_and_rearm() -> None:
+        try:
+            await scheduler.tick_due_jobs(_dispatch_scheduled_job)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("timer_wakeup_tick_failed", error=str(exc))
+        await _arm_next_timer_wakeup()
+
+    def _trigger_timer_rearm() -> None:
+        try:
+            loop = asyncio.get_running_loop()
+            loop.create_task(_arm_next_timer_wakeup())
+        except RuntimeError:
+            pass
 
     async def _maintenance_loop() -> None:
         while True:
@@ -628,6 +734,7 @@ def create_hub_app(
             try:
                 await hub.sweep_stale_heartbeats()
                 await scheduler.tick_due_jobs(_dispatch_scheduled_job)
+                await _arm_next_timer_wakeup()
                 if launcher is not None and cfg.worker_idle_reap_sec > 0:
                     await hub.reap_idle_workers(
                         idle_sec=float(cfg.worker_idle_reap_sec),
@@ -646,6 +753,7 @@ def create_hub_app(
         await seed_default_control_records(cfg)
         await seed_builtin_admin_agent(cfg)
         await seed_builtin_browser_agent(cfg)
+        await seed_builtin_reminder_agent(cfg)
         await seed_builtin_helpers(cfg)
         await seed_builtin_minions(cfg)
         await seed_builtin_soul_agent(cfg)
@@ -759,12 +867,16 @@ def create_hub_app(
             telegram_runner.start()
 
         boot_task: asyncio.Task[None] | None = None
+        await _arm_next_timer_wakeup()
         maint_task = asyncio.create_task(_maintenance_loop())
         if launcher is not None:
             boot_task = asyncio.create_task(_boot_active_workers())
         try:
             yield
         finally:
+            if timer_wakeup_handle[0] is not None:
+                timer_wakeup_handle[0].cancel()
+                timer_wakeup_handle[0] = None
             if telegram_runner is not None:
                 await telegram_runner.stop()
             await soul_director.stop()
@@ -813,6 +925,13 @@ def create_hub_app(
             on_chat_turn_start=_on_chat_turn_start,
             on_chat_turn_end=_on_chat_turn_end,
             soul_director=soul_director,
+            on_schedule_changed=_trigger_timer_rearm,
+        )
+    )
+    app.include_router(
+        create_notifications_v1_router(
+            auth=auth,
+            engine=notification_engine,
         )
     )
     app.include_router(
@@ -903,6 +1022,8 @@ def create_hub_app(
             minions=minions_map,
             reranker=reranker,
             js_runner=js_runner,
+            scheduler=scheduler,
+            on_schedule_changed=_trigger_timer_rearm,
         )
     )
 
@@ -935,6 +1056,9 @@ def create_hub_app(
     app.state.vault = vault
     app.state.provisioning = provisioning
     app.state.village_bus = village_bus
+    app.state.notification_engine = notification_engine
+    app.state.scheduler = scheduler
+    app.state.dispatch_scheduled_job = _dispatch_scheduled_job
     app.state.event_bus = event_bus
     app.state.launcher = launcher
     app.state.helper_runner = js_runner

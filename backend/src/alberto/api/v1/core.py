@@ -7,6 +7,7 @@ import hashlib
 import json
 import time
 from collections.abc import AsyncIterator, Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
@@ -144,6 +145,7 @@ def create_core_v1_router(
     on_chat_turn_start: Callable[[], None] | None = None,
     on_chat_turn_end: Callable[[], None] | None = None,
     soul_director: Any = None,
+    on_schedule_changed: Callable[[], None] | None = None,
 ) -> APIRouter:
     """Create shared /api/v1 core router."""
     router = APIRouter(prefix="/api/v1", tags=["v1"])
@@ -1115,11 +1117,16 @@ def create_core_v1_router(
         session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
         viewer = session_user(session)
+        eff_run_at = body.run_at
+        if body.delay_seconds is not None:
+            eff_run_at = (
+                datetime.now(UTC) + timedelta(seconds=int(body.delay_seconds))
+            ).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
         try:
-            return await scheduler_svc.create_job(
+            created = await scheduler_svc.create_job(
                 title=body.title,
                 schedule_kind=body.schedule_kind,
-                run_at=body.run_at,
+                run_at=eff_run_at,
                 cron_expr=body.cron_expr,
                 timezone=body.timezone,
                 action_mode=body.action_mode,
@@ -1132,6 +1139,9 @@ def create_core_v1_router(
             )
         except ValueError as exc:
             raise _api_error(422, "INVALID_SCHEDULE", str(exc)) from exc
+        if on_schedule_changed is not None:
+            on_schedule_changed()
+        return created
 
     @router.patch("/schedules/{schedule_id}")
     async def patch_schedule(
@@ -1147,17 +1157,27 @@ def create_core_v1_router(
                 raise _api_error(
                     403, "SCHEDULE_FORBIDDEN", "Cannot modify another person's schedule"
                 )
+        eff_run_at = body.run_at
+        eff_status = body.status
+        if body.delay_seconds is not None:
+            eff_run_at = (
+                datetime.now(UTC) + timedelta(seconds=int(body.delay_seconds))
+            ).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+            if eff_status is None:
+                eff_status = "active"
         updated = await scheduler_svc.patch_job(
             schedule_id,
             title=body.title,
-            status=body.status,
+            status=eff_status,
             cron_expr=body.cron_expr,
-            run_at=body.run_at,
+            run_at=eff_run_at,
             prompt_or_message=body.prompt_or_message,
             thinking_mode=body.thinking_mode,
         )
         if updated is None:
             raise _api_error(404, "SCHEDULE_NOT_FOUND", f"Schedule '{schedule_id}' not found")
+        if on_schedule_changed is not None:
+            on_schedule_changed()
         return updated
 
     @router.delete("/schedules/{schedule_id}")
@@ -1176,6 +1196,8 @@ def create_core_v1_router(
         deleted = await scheduler_svc.delete_job(schedule_id)
         if not deleted:
             raise _api_error(404, "SCHEDULE_NOT_FOUND", f"Schedule '{schedule_id}' not found")
+        if on_schedule_changed is not None:
+            on_schedule_changed()
         return {"deleted": True, "id": schedule_id}
 
     # --- Approvals & Per-Bot Runtime Controls ---

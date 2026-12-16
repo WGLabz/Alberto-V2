@@ -310,6 +310,7 @@ async def patch_scheduled_job(
     status: str | None = None,
     cron_expr: str | None = None,
     run_at: str | None = None,
+    next_run_at: str | None = None,
     prompt_or_message: str | None = None,
     thinking_mode: str | None = None,
 ) -> dict[str, Any] | None:
@@ -328,11 +329,17 @@ async def patch_scheduled_job(
                 if thinking_mode in ("fast", "butler", "deep")
                 else existing["thinking_mode"]
             )
+            eff_run_at = run_at if run_at is not None else existing["run_at"]
+            eff_next_run = (
+                next_run_at
+                if next_run_at is not None
+                else (run_at if run_at is not None else existing["next_run_at"])
+            )
             await conn.execute(
                 """
                 UPDATE scheduled_jobs
-                SET title = ?, status = ?, cron_expr = ?, run_at = ?, prompt_or_message = ?,
-                    thinking_mode = ?,
+                SET title = ?, status = ?, cron_expr = ?, run_at = ?, next_run_at = ?,
+                    prompt_or_message = ?, thinking_mode = ?,
                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                 WHERE id = ?
                 """,
@@ -340,7 +347,8 @@ async def patch_scheduled_job(
                     title if title is not None else existing["title"],
                     status if status is not None else existing["status"],
                     cron_expr if cron_expr is not None else existing["cron_expr"],
-                    run_at if run_at is not None else existing["run_at"],
+                    eff_run_at,
+                    eff_next_run,
                     (
                         prompt_or_message
                         if prompt_or_message is not None

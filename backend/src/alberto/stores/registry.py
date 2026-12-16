@@ -250,6 +250,7 @@ OOB_AGENT_IDS: frozenset[str] = frozenset(
         "memory-agent",
         "browser-agent",
         "admin-agent",
+        "reminder-agent",
         "soul-agent",
         "graph-minion",
         "synthesis-minion",

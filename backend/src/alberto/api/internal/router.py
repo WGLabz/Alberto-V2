@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from contextlib import suppress
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -123,6 +125,25 @@ class BriefingMinionPublishRequest(BaseModel):
     suppress_push: bool = False
 
 
+class InternalScheduleCreateRequest(BaseModel):
+    title: str = Field(..., min_length=1, max_length=120)
+    schedule_kind: Literal["once", "cron"] = "once"
+    run_at: str | None = None
+    delay_seconds: int | None = Field(default=None, ge=1, le=2_592_000)
+    cron_expr: str | None = None
+    timezone: str = "Asia/Kolkata"
+    prompt_or_message: str = Field(..., min_length=1)
+
+
+class InternalSchedulePatchRequest(BaseModel):
+    title: str | None = None
+    status: Literal["active", "paused", "completed", "cancelled"] | None = None
+    run_at: str | None = None
+    delay_seconds: int | None = Field(default=None, ge=1, le=2_592_000)
+    cron_expr: str | None = None
+    prompt_or_message: str | None = None
+
+
 def create_internal_router(
     hub: MeshHub,
     *,
@@ -141,6 +162,8 @@ def create_internal_router(
     minions: dict[str, Any] | None = None,
     reranker: Any = None,
     js_runner: Any = None,
+    scheduler: Any = None,
+    on_schedule_changed: Callable[[], None] | None = None,
 ) -> APIRouter:
     """Build /internal router with worker heartbeat & Master-only /internal/mcp/master."""
     router = APIRouter(prefix="/internal", include_in_schema=False)
@@ -171,6 +194,16 @@ def create_internal_router(
             raise HTTPException(
                 status_code=403,
                 detail="Only admin-agent or master may access /internal/admin/*",
+            )
+        return worker
+
+    def _require_reminder(
+        worker: RegisteredWorker = Depends(_require_worker),  # noqa: B008
+    ) -> RegisteredWorker:
+        if worker.agent_id not in ("reminder-agent", "master"):
+            raise HTTPException(
+                status_code=403,
+                detail="Only reminder-agent or master may access /internal/schedules/*",
             )
         return worker
 
@@ -705,5 +738,119 @@ def create_internal_router(
             payload=payload,
         )
         return dict(res.model_dump(mode="json"))
+
+    # --- Internal Schedules / Timers / Reminders API (reminder-agent only) ---
+    @router.get("/schedules")
+    async def internal_list_schedules(
+        include_completed: bool = False,
+        _caller: RegisteredWorker = Depends(_require_reminder),  # noqa: B008
+    ) -> dict[str, Any]:
+        if scheduler is None:
+            raise HTTPException(status_code=503, detail="Scheduler service unavailable")
+        speaker = hub.get_active_speaker()
+        all_jobs = await scheduler.list_jobs(limit=200)
+        items = []
+        for j in all_jobs:
+            if str(j.get("target_agent_id") or "").startswith("scout_"):
+                continue
+            if not include_completed and str(j.get("status") or "") in ("completed", "cancelled"):
+                continue
+            if speaker is not None and getattr(speaker, "role", None) == "child":
+                if str(j.get("owner_user_id") or "") != str(speaker.id):
+                    continue
+            items.append(j)
+        return {"items": items, "count": len(items)}
+
+    @router.post("/schedules", status_code=201)
+    async def internal_create_schedule(
+        body: InternalScheduleCreateRequest,
+        _caller: RegisteredWorker = Depends(_require_reminder),  # noqa: B008
+    ) -> dict[str, Any]:
+        if scheduler is None:
+            raise HTTPException(status_code=503, detail="Scheduler service unavailable")
+        speaker = hub.get_active_speaker()
+        owner_uid = str(getattr(speaker, "id", "usr_primary") or "usr_primary")
+        role = str(getattr(speaker, "role", "owner") or "owner")
+        vis = "owner_only" if role == "child" else "shared"
+        eff_run_at = body.run_at
+        if body.delay_seconds is not None:
+            eff_run_at = (
+                datetime.now(UTC) + timedelta(seconds=int(body.delay_seconds))
+            ).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        tz = body.timezone or (settings.house_timezone if settings is not None else "Asia/Kolkata")
+        try:
+            created = await scheduler.create_job(
+                title=body.title,
+                schedule_kind=body.schedule_kind,
+                run_at=eff_run_at,
+                cron_expr=body.cron_expr,
+                timezone=tz,
+                action_mode="deterministic_notify",
+                prompt_or_message=body.prompt_or_message,
+                created_by="master",
+                owner_user_id=owner_uid,
+                visibility=vis,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        if on_schedule_changed is not None:
+            on_schedule_changed()
+        return dict(created)
+
+    @router.patch("/schedules/{job_id}")
+    async def internal_patch_schedule(
+        job_id: str,
+        body: InternalSchedulePatchRequest,
+        _caller: RegisteredWorker = Depends(_require_reminder),  # noqa: B008
+    ) -> dict[str, Any]:
+        if scheduler is None:
+            raise HTTPException(status_code=503, detail="Scheduler service unavailable")
+        speaker = hub.get_active_speaker()
+        if speaker is not None and getattr(speaker, "role", None) == "child":
+            jobs = await scheduler.list_jobs(limit=500)
+            match = next((j for j in jobs if j["id"] == job_id), None)
+            if match is not None and str(match.get("owner_user_id") or "") != str(speaker.id):
+                raise HTTPException(status_code=403, detail="Cannot modify another user's reminder")
+        eff_run_at = body.run_at
+        eff_status = body.status
+        if body.delay_seconds is not None:
+            eff_run_at = (
+                datetime.now(UTC) + timedelta(seconds=int(body.delay_seconds))
+            ).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+            if eff_status is None:
+                eff_status = "active"
+        updated = await scheduler.patch_job(
+            job_id,
+            title=body.title,
+            status=eff_status,
+            cron_expr=body.cron_expr,
+            run_at=eff_run_at,
+            prompt_or_message=body.prompt_or_message,
+        )
+        if updated is None:
+            raise HTTPException(status_code=404, detail=f"Reminder '{job_id}' not found")
+        if on_schedule_changed is not None:
+            on_schedule_changed()
+        return dict(updated)
+
+    @router.delete("/schedules/{job_id}")
+    async def internal_delete_schedule(
+        job_id: str,
+        _caller: RegisteredWorker = Depends(_require_reminder),  # noqa: B008
+    ) -> dict[str, Any]:
+        if scheduler is None:
+            raise HTTPException(status_code=503, detail="Scheduler service unavailable")
+        speaker = hub.get_active_speaker()
+        if speaker is not None and getattr(speaker, "role", None) == "child":
+            jobs = await scheduler.list_jobs(limit=500)
+            match = next((j for j in jobs if j["id"] == job_id), None)
+            if match is not None and str(match.get("owner_user_id") or "") != str(speaker.id):
+                raise HTTPException(status_code=403, detail="Cannot delete another user's reminder")
+        deleted = await scheduler.delete_job(job_id)
+        if not deleted:
+            raise HTTPException(status_code=404, detail=f"Reminder '{job_id}' not found")
+        if on_schedule_changed is not None:
+            on_schedule_changed()
+        return {"deleted": True, "id": job_id}
 
     return router

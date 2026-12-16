@@ -41,6 +41,17 @@ def compute_next_cron_utc(
     return _iso_utc(nxt_local.astimezone(UTC))
 
 
+def _normalize_run_at_utc(run_at: str | None, timezone: str = "UTC") -> str | None:
+    """Normalize any ISO-8601 timestamp (including local offsets) to canonical UTC ISO."""
+    if not run_at or not run_at.strip():
+        return None
+    raw = run_at.strip()
+    dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=ZoneInfo(timezone))
+    return _iso_utc(dt.astimezone(UTC))
+
+
 class DeterministicScheduler:
     """Polls scheduled_jobs in automation.db and fires due once/cron jobs with 0 idle LLM cost."""
 
@@ -69,19 +80,22 @@ class DeterministicScheduler:
         thinking_mode: str = "fast",
     ) -> dict[str, Any]:
         job_id = new_ulid("sch")
+        eff_run_at = _normalize_run_at_utc(run_at, timezone) if run_at else None
         if schedule_kind == "cron":
             if not cron_expr:
                 raise ValueError("cron schedule requires cron_expr")
             next_run: str | None = compute_next_cron_utc(cron_expr, timezone)
         else:
-            next_run = run_at
+            if not eff_run_at:
+                raise ValueError("once schedule requires run_at")
+            next_run = eff_run_at
 
         return await insert_scheduled_job(
             self._db,
             job_id=job_id,
             title=title,
             schedule_kind=schedule_kind,
-            run_at=run_at,
+            run_at=eff_run_at,
             cron_expr=cron_expr,
             timezone=timezone,
             action_mode=action_mode,
@@ -110,13 +124,18 @@ class DeterministicScheduler:
         prompt_or_message: str | None = None,
         thinking_mode: str | None = None,
     ) -> dict[str, Any] | None:
+        eff_run_at = _normalize_run_at_utc(run_at) if run_at is not None else None
+        eff_next_run: str | None = eff_run_at
+        if cron_expr is not None:
+            eff_next_run = compute_next_cron_utc(cron_expr, "UTC")
         return await patch_scheduled_job(
             self._db,
             schedule_id,
             title=title,
             status=status,
             cron_expr=cron_expr,
-            run_at=run_at,
+            run_at=eff_run_at,
+            next_run_at=eff_next_run,
             prompt_or_message=prompt_or_message,
             thinking_mode=thinking_mode,
         )
