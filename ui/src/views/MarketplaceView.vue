@@ -73,8 +73,13 @@ const configValues = reactive<Record<string, string>>({});
 const secretValues = reactive<Record<string, string>>({});
 
 // Custom MCP Authorization state
-type CustomAuthType = 'none' | 'bearer' | 'api_key' | 'basic' | 'custom_headers';
+type CustomAuthType = 'none' | 'bearer' | 'api_key' | 'basic' | 'custom_headers' | 'oauth';
 const customAuthType = ref<CustomAuthType>('none');
+const haAuthMode = ref<'secret_url' | 'oauth'>('secret_url');
+const haAuthModeOptions = [
+  { value: 'secret_url', label: 'Secret URL (Recommended — Custom Component / Add-on)' },
+  { value: 'oauth', label: 'OAuth 2.1 (ha-mcp-oauth)' },
+];
 const customBearerToken = ref('');
 const customApiKeyHeader = ref('X-API-Key');
 const customApiKeyValue = ref('');
@@ -86,6 +91,7 @@ const customHeaders = ref<Array<{ name: string; value: string; secret: boolean }
 
 const customAuthOptions = [
   { value: 'none', label: 'None (No Auth)' },
+  { value: 'oauth', label: 'OAuth 2.1 (MCP Auto-Discovery)' },
   { value: 'bearer', label: 'Bearer Token' },
   { value: 'api_key', label: 'API Key / App Key Header' },
   { value: 'basic', label: 'Basic Auth (Username & Password)' },
@@ -139,12 +145,17 @@ function stagingSlugFor(label: string, fallback: string): string {
 }
 
 function restoreStagedOAuth() {
-  if (!activePreset.value || activePreset.value.auth_method !== 'oauth2_pkce') {
+  const supportsOAuth =
+    activePreset.value?.auth_method === 'oauth2_pkce' ||
+    (activePreset.value?.provider_id === 'home_assistant' && haAuthMode.value === 'oauth') ||
+    (!activePreset.value && customAuthType.value === 'oauth');
+  if (!supportsOAuth) {
     oauthConnected.value = false;
     oauthStagingId.value = '';
     return;
   }
-  const slug = stagingSlugFor(displayLabel.value, activePreset.value.provider_id);
+  const fallback = activePreset.value?.provider_id || providerId.value || 'custom_mcp';
+  const slug = stagingSlugFor(displayLabel.value, fallback);
   const saved = sessionStorage.getItem(`alberto_oauth_staging:${slug}`);
   oauthConnected.value = Boolean(saved);
   oauthStagingId.value = saved || '';
@@ -223,7 +234,8 @@ function selectPreset(preset: ProviderPreset) {
     ownerUserId.value = '';
     displayLabel.value = preset.default_display_label;
   }
-  mcpUrl.value = preset.default_url ?? '';
+  haAuthMode.value = 'secret_url';
+  mcpUrl.value = preset.provider_id === 'home_assistant' ? '' : (preset.default_url ?? '');
   restoreStagedOAuth();
   resetDynamicFields();
   for (const field of preset.config_fields) configValues[field.key] = '';
@@ -238,6 +250,7 @@ function selectCustomMcp() {
   mcpUrl.value = 'http://127.0.0.1:8101/mcp';
   resetDynamicFields();
   resetCustomAuth();
+  restoreStagedOAuth();
   drawerStep.value = 'configure';
 }
 
@@ -289,7 +302,11 @@ async function connectIntegration() {
     };
 
     if (preset && preset.provider_id === providerId.value.trim()) {
-      body.url_override = mcpUrl.value.trim() || undefined;
+      const sendUrlOverride =
+        preset.provider_id !== 'home_assistant' || haAuthMode.value === 'oauth';
+      if (sendUrlOverride) {
+        body.url_override = mcpUrl.value.trim() || undefined;
+      }
     } else {
       const headers: Record<string, string> = {};
       if (customAuthType.value === 'bearer' && customBearerToken.value.trim()) {
@@ -366,9 +383,21 @@ const visibleConfigFields = computed(() =>
 );
 
 const visibleSecretFields = computed(() =>
-  (activePreset.value?.secret_fields ?? []).filter(
-    (f) => activePreset.value?.auth_method !== 'oauth2_pkce' || !OAUTH_CRED_KEYS.has(f.key),
-  ),
+  (activePreset.value?.secret_fields ?? []).filter((f) => {
+    if (activePreset.value?.auth_method === 'oauth2_pkce' && OAUTH_CRED_KEYS.has(f.key)) {
+      return false;
+    }
+    if (activePreset.value?.provider_id === 'home_assistant' && haAuthMode.value === 'oauth') {
+      return false;
+    }
+    return true;
+  }),
+);
+
+const isDynamicMcpOAuth = computed(
+  () =>
+    (activePreset.value?.provider_id === 'home_assistant' && haAuthMode.value === 'oauth') ||
+    (!activePreset.value && customAuthType.value === 'oauth'),
 );
 
 const manualOAuthConfigFields = computed(() =>
@@ -390,19 +419,22 @@ async function copyRedirectUri() {
 }
 
 async function startOAuthConnect() {
-  if (!activePreset.value) return;
+  const pid = activePreset.value?.provider_id || providerId.value.trim() || 'custom_mcp';
+  const fallbackLabel = activePreset.value?.default_display_label || pid;
+  const dynamicOAuth = isDynamicMcpOAuth.value;
+  if (dynamicOAuth && !mcpUrl.value.trim()) {
+    ui.showToast('Enter the MCP Endpoint URL before starting OAuth', 'danger');
+    return;
+  }
   oauthBusy.value = true;
   try {
-    const instId =
-      (displayLabel.value || activePreset.value.default_display_label || activePreset.value.provider_id)
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, '-')
-        .replace(/^-|-$/g, '') || activePreset.value.provider_id;
+    const instId = stagingSlugFor(displayLabel.value || fallbackLabel, pid);
     const res = await request<{ authorization_url: string; state: string }>('/api/v1/oauth/start', {
       method: 'POST',
       body: JSON.stringify({
-        provider_id: activePreset.value.provider_id,
+        provider_id: pid,
         integration_instance_id: instId,
+        mcp_url: dynamicOAuth ? mcpUrl.value.trim() : undefined,
         client_id: configValues.OAUTH_CLIENT_ID || undefined,
         client_secret: secretValues.OAUTH_CLIENT_SECRET || undefined,
       }),
@@ -416,9 +448,9 @@ async function startOAuthConnect() {
         oauthConnected.value = true;
         oauthStagingId.value = sid;
         sessionStorage.setItem(`alberto_oauth_staging:${instId}`, sid);
-        ui.showToast('Google OAuth connected — tokens saved in Vault', 'success');
+        ui.showToast('OAuth connected — tokens saved in Vault', 'success');
       } else {
-        ui.showToast('Google OAuth did not complete', 'danger');
+        ui.showToast('OAuth did not complete', 'danger');
       }
       popup?.close();
     };
@@ -667,24 +699,34 @@ onMounted(() => void loadAll());
 
         <div v-if="activePreset?.provider_id === 'home_assistant'" class="oauth-guide-box">
           <div style="font-weight: 600; font-size: var(--text-xs); margin-bottom: 6px">
-            Step-by-step Home Assistant MCP setup
+            Step-by-step Home Assistant setup (ha-mcp)
           </div>
           <ol class="oauth-guide-steps" style="margin-top: 0">
             <li>
-              In Home Assistant, go to
-              <strong>Settings → Devices &amp; Services → + Add Integration</strong> and enable
-              <strong>Model Context Protocol Server</strong>.
+              Follow the
+              <a
+                href="https://homeassistant-ai.github.io/ha-mcp/setup/"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                ha-mcp Setup Wizard
+              </a>
+              to install the <strong>HA Custom Component</strong> (recommended) or run the HA App /
+              Docker / <code>uvx</code> server.
             </li>
-            <li>
-              Set <strong>MCP Endpoint URL</strong> to
-              <code>http://&lt;your-ha-ip&gt;:8123/mcp_server/sse</code> (SSE) or
-              <code>http://&lt;your-ha-ip&gt;:8123/api/mcp</code> (Streamable HTTP) — both are
-              supported automatically.
+            <li v-if="haAuthMode === 'secret_url'">
+              In Home Assistant, open
+              <strong>Settings → Devices &amp; Services → HA-MCP Server → Configure</strong>, copy
+              your secret webhook URL (e.g.
+              <code>http://homeassistant.local:8123/api/webhook/...</code> or
+              <code>http://&lt;host&gt;:9583/private_...</code>), and paste it into
+              <strong>HA-MCP Secret URL</strong> below (stored encrypted in <code>vault.db</code>).
             </li>
-            <li>
-              In Home Assistant, open <strong>Profile → Security → Long-Lived Access Tokens</strong>,
-              create a token, paste it below (encrypted in <code>vault.db</code>), and click
-              <strong>Connect</strong>.
+            <li v-else>
+              Enter your <code>ha-mcp-oauth</code> Streamable HTTP endpoint URL below (e.g.
+              <code>https://ha-mcp.example.com/mcp</code>), then click
+              <strong>Sign in with OAuth</strong> (uses MCP OAuth 2.1 auto-discovery + Dynamic
+              Client Registration).
             </li>
           </ol>
         </div>
@@ -805,21 +847,47 @@ onMounted(() => void loadAll());
           monospace
         />
         <BaseInput v-model="displayLabel" label="Display Label" placeholder="e.g. Work Gmail" />
+        <BaseSelect
+          v-if="activePreset?.provider_id === 'home_assistant'"
+          :model-value="haAuthMode"
+          label="Connection Mode"
+          :options="haAuthModeOptions"
+          @update:model-value="
+            (val: string) => {
+              haAuthMode = val as 'secret_url' | 'oauth';
+              restoreStagedOAuth();
+            }
+          "
+        />
+
         <BaseInput
-          v-if="!activePreset || activePreset.default_transport === 'http'"
+          v-if="
+            (!activePreset || activePreset.default_transport === 'http') &&
+            !(activePreset?.provider_id === 'home_assistant' && haAuthMode === 'secret_url')
+          "
           v-model="mcpUrl"
           label="MCP Endpoint URL"
-          placeholder="http://127.0.0.1:8101/mcp"
+          :placeholder="
+            activePreset?.provider_id === 'home_assistant'
+              ? 'https://ha-mcp.example.com/mcp'
+              : 'http://127.0.0.1:8101/mcp'
+          "
           monospace
         />
 
         <!-- Custom MCP Authorization Section -->
         <div v-if="!activePreset" class="auth-section stack">
           <BaseSelect
-            v-model="customAuthType"
+            :model-value="customAuthType"
             label="Authorization"
             :options="customAuthOptions"
             hint="Credentials are stored encrypted in Vault and injected via ${SECRET} placeholders."
+            @update:model-value="
+              (val: string) => {
+                customAuthType = val as CustomAuthType;
+                restoreStagedOAuth();
+              }
+            "
           />
 
           <BaseInput
@@ -965,6 +1033,27 @@ onMounted(() => void loadAll());
           <BaseBadge v-if="oauthConnected" tone="online">Connected</BaseBadge>
           <BaseButton v-else variant="secondary" size="sm" :loading="oauthBusy" @click="startOAuthConnect">
             Sign in with Google
+          </BaseButton>
+        </div>
+
+        <div
+          v-if="isDynamicMcpOAuth"
+          class="oauth-callout row-between"
+          style="padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); background: var(--bg-elevated);"
+        >
+          <div>
+            <div style="font-weight: 600; font-size: var(--text-sm);">MCP OAuth 2.1 PKCE</div>
+            <div class="muted" style="font-size: var(--text-xs);">
+              {{
+                oauthConnected
+                  ? 'Tokens saved securely in Vault.'
+                  : 'Auto-discovers server OAuth metadata & registers client dynamically.'
+              }}
+            </div>
+          </div>
+          <BaseBadge v-if="oauthConnected" tone="online">Connected</BaseBadge>
+          <BaseButton v-else variant="secondary" size="sm" :loading="oauthBusy" @click="startOAuthConnect">
+            Sign in with OAuth
           </BaseButton>
         </div>
 
