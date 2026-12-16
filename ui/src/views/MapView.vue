@@ -48,12 +48,22 @@ interface SearchMatch {
   country: string;
 }
 
+interface TrafficSection {
+  start_index: number;
+  end_index: number;
+  category: string;
+  magnitude: number;
+  delay_minutes: number;
+}
+
 interface RoutePreview {
   origin: { label: string; lat: number; lon: number };
   destination: { label: string; lat: number; lon: number };
   profile: string;
   provider?: string;
   live_traffic?: boolean;
+  traffic_status?: 'light' | 'moderate' | 'heavy';
+  traffic_sections?: TrafficSection[];
   distance_km: number;
   duration_minutes: number;
   no_traffic_minutes?: number;
@@ -72,10 +82,13 @@ const mapEl = ref<HTMLDivElement | null>(null);
 let map: L.Map | null = null;
 const markers = new Map<string, L.Marker>();
 let draftMarker: L.Marker | null = null;
-let routeLayer: L.Polyline | null = null;
+let routeGroup: L.FeatureGroup | null = null;
+let trafficLayer: L.TileLayer | null = null;
 
 const places = ref<SavedPlace[]>([]);
 const orsConfigured = ref(false);
+const liveTrafficConfigured = ref(false);
+const showTrafficLayer = ref(false);
 const loading = ref(true);
 const saving = ref(false);
 
@@ -219,6 +232,27 @@ function syncMapMarkers(): void {
   }
 }
 
+function syncTrafficLayer(): void {
+  if (!map) return;
+  if (trafficLayer) {
+    map.removeLayer(trafficLayer);
+    trafficLayer = null;
+  }
+  if (!liveTrafficConfigured.value || !showTrafficLayer.value || !auth.accessToken) return;
+  const tok = encodeURIComponent(auth.accessToken);
+  trafficLayer = L.tileLayer(`/api/v1/places/traffic-tiles/{z}/{x}/{y}.png?token=${tok}`, {
+    maxZoom: 19,
+    opacity: 0.78,
+    zIndex: 20,
+    attribution: 'Traffic &copy; TomTom',
+  }).addTo(map);
+}
+
+function toggleTrafficLayer(): void {
+  showTrafficLayer.value = !showTrafficLayer.value;
+  syncTrafficLayer();
+}
+
 async function loadPlaces(): Promise<void> {
   loading.value = true;
   try {
@@ -226,9 +260,12 @@ async function loadPlaces(): Promise<void> {
       items: SavedPlace[];
       default_origin_id: string | null;
       ors_configured: boolean;
+      live_traffic_configured?: boolean;
     }>('/api/v1/places?include_unpinned=true');
     places.value = res.items;
     orsConfigured.value = res.ors_configured;
+    liveTrafficConfigured.value = Boolean(res.live_traffic_configured);
+    syncTrafficLayer();
     if (!routeOriginId.value && res.default_origin_id) {
       routeOriginId.value = res.default_origin_id;
     }
@@ -408,13 +445,52 @@ function selectSearchMatch(m: SearchMatch): void {
   openNewPin(m.lat, m.lon, m.name, m.label);
 }
 
+function drawRouteWithTraffic(res: RoutePreview): void {
+  if (!map) return;
+  if (routeGroup) {
+    map.removeLayer(routeGroup);
+    routeGroup = null;
+  }
+  if (res.geometry.length === 0) return;
+
+  const group = L.featureGroup();
+  const baseColor = res.live_traffic ? '#5FA878' : '#D97757';
+  L.polyline(res.geometry, {
+    color: baseColor,
+    weight: 5,
+    opacity: 0.9,
+  }).addTo(group);
+
+  for (const sec of res.traffic_sections ?? []) {
+    const start = Math.max(0, sec.start_index);
+    const end = Math.min(res.geometry.length - 1, sec.end_index);
+    if (end <= start) continue;
+    const segCoords = res.geometry.slice(start, end + 1);
+    const segColor = sec.magnitude >= 3 ? '#E06C65' : '#E5A93B';
+    const segLine = L.polyline(segCoords, {
+      color: segColor,
+      weight: 6,
+      opacity: 0.96,
+    }).addTo(group);
+    const label =
+      sec.delay_minutes > 0
+        ? `${sec.category} · +${sec.delay_minutes} min`
+        : `${sec.category} · slow traffic`;
+    segLine.bindTooltip(label, { sticky: true });
+  }
+
+  group.addTo(map);
+  routeGroup = group;
+  map.fitBounds(group.getBounds(), { padding: [36, 36] });
+}
+
 function clearRoute(): void {
   routePreview.value = null;
   stepsExpanded.value = false;
-  if (routeLayer && map) {
-    map.removeLayer(routeLayer);
+  if (routeGroup && map) {
+    map.removeLayer(routeGroup);
   }
-  routeLayer = null;
+  routeGroup = null;
 }
 
 async function computeRoute(): Promise<void> {
@@ -433,17 +509,7 @@ async function computeRoute(): Promise<void> {
       }),
     });
     routePreview.value = res;
-    if (routeLayer && map) {
-      map.removeLayer(routeLayer);
-    }
-    if (map && res.geometry.length > 0) {
-      routeLayer = L.polyline(res.geometry, {
-        color: '#D97757',
-        weight: 4,
-        opacity: 0.9,
-      }).addTo(map);
-      map.fitBounds(routeLayer.getBounds(), { padding: [36, 36] });
-    }
+    drawRouteWithTraffic(res);
   } catch (err) {
     ui.showToast(`Route preview failed: ${String(err)}`, 'danger');
   } finally {
@@ -496,17 +562,7 @@ async function computeRouteFromCoords(
       }),
     });
     routePreview.value = res;
-    if (routeLayer && map) {
-      map.removeLayer(routeLayer);
-    }
-    if (map && res.geometry.length > 0) {
-      routeLayer = L.polyline(res.geometry, {
-        color: '#D97757',
-        weight: 4,
-        opacity: 0.9,
-      }).addTo(map);
-      map.fitBounds(routeLayer.getBounds(), { padding: [36, 36] });
-    }
+    drawRouteWithTraffic(res);
   } catch (err) {
     ui.showToast(`Route preview failed: ${String(err)}`, 'danger');
   } finally {
@@ -556,6 +612,7 @@ onMounted(() => {
     });
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
+      className: 'alberto-osm-tiles',
       attribution: '&copy; OpenStreetMap contributors',
     }).addTo(map);
     map.on('click', (e: L.LeafletMouseEvent) => {
@@ -748,17 +805,29 @@ onUnmounted(() => {
     <section class="map-stage">
       <!-- Floating Search Bar -->
       <div class="map-topbar">
-        <form class="search-box" @submit.prevent="runSearch">
-          <Search :size="15" class="search-ico" />
-          <input
-            v-model="searchQuery"
-            class="search-input"
-            placeholder="Search address or landmark (biased near Home)…"
-          />
-          <BaseButton size="sm" variant="secondary" type="submit" :disabled="searching">
-            {{ searching ? '…' : 'Search' }}
-          </BaseButton>
-        </form>
+        <div class="topbar-row">
+          <form class="search-box" @submit.prevent="runSearch">
+            <Search :size="15" class="search-ico" />
+            <input
+              v-model="searchQuery"
+              class="search-input"
+              placeholder="Search address or landmark (biased near Home)…"
+            />
+            <BaseButton size="sm" variant="secondary" type="submit" :disabled="searching">
+              {{ searching ? '…' : 'Search' }}
+            </BaseButton>
+          </form>
+          <button
+            v-if="liveTrafficConfigured"
+            class="traffic-toggle"
+            :class="{ active: showTrafficLayer }"
+            title="Toggle live TomTom traffic flow overlay"
+            @click="toggleTrafficLayer"
+          >
+            <Car :size="13" />
+            Traffic
+          </button>
+        </div>
 
         <div v-if="searchResults.length > 0" class="search-dropdown">
           <button
@@ -833,14 +902,24 @@ onUnmounted(() => {
           <span class="route-stat">
             <strong>{{ routePreview.distance_km }} km</strong> ·
             <strong>{{ routePreview.duration_minutes }} min</strong>
-            <span v-if="routePreview.live_traffic" class="traffic-pill">
+            <span
+              v-if="routePreview.live_traffic"
+              class="traffic-pill"
+              :class="`traffic-pill--${routePreview.traffic_status ?? 'light'}`"
+            >
               {{
                 (routePreview.traffic_delay_minutes ?? 0) > 0
-                  ? `+${routePreview.traffic_delay_minutes}m traffic`
-                  : 'live traffic'
+                  ? `${routePreview.traffic_status ?? 'live'} (+${routePreview.traffic_delay_minutes}m)`
+                  : `${routePreview.traffic_status ?? 'light'} traffic`
               }}
             </span>
-            ({{ routePreview.origin.label }} → {{ routePreview.destination.label }})
+            <span
+              v-if="routePreview.live_traffic && routePreview.no_traffic_minutes !== undefined"
+              class="freeflow-note"
+            >
+              (free-flow {{ routePreview.no_traffic_minutes }} min)
+            </span>
+            · {{ routePreview.origin.label }} → {{ routePreview.destination.label }}
           </span>
           <button
             v-if="routePreview.key_steps.length"
@@ -1144,11 +1223,18 @@ onUnmounted(() => {
   top: 12px;
   left: 52px;
   right: 16px;
-  max-width: 440px;
+  max-width: 540px;
   z-index: 500;
 }
 
+.topbar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .search-box {
+  flex: 1;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1158,6 +1244,28 @@ onUnmounted(() => {
   background: var(--hud-glass);
   backdrop-filter: blur(10px);
   box-shadow: var(--shadow-md);
+}
+
+.traffic-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--hud-glass);
+  backdrop-filter: blur(10px);
+  color: var(--text-secondary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: var(--shadow-md);
+  white-space: nowrap;
+}
+
+.traffic-toggle.active {
+  border-color: var(--status-online);
+  color: var(--status-online);
 }
 
 .search-ico {
@@ -1319,13 +1427,34 @@ onUnmounted(() => {
 
 .traffic-pill {
   display: inline-block;
-  margin: 0 5px;
+  margin: 0 4px;
   padding: 1px 6px;
   border-radius: 999px;
   background: var(--accent-soft);
   color: var(--accent-primary);
   font-size: var(--text-2xs);
   font-weight: 600;
+  text-transform: capitalize;
+}
+
+.traffic-pill--light {
+  background: rgba(95, 168, 120, 0.16);
+  color: var(--status-online);
+}
+
+.traffic-pill--moderate {
+  background: rgba(229, 169, 59, 0.18);
+  color: var(--status-approval);
+}
+
+.traffic-pill--heavy {
+  background: rgba(224, 108, 101, 0.18);
+  color: var(--status-danger);
+}
+
+.freeflow-note {
+  color: var(--text-secondary);
+  font-size: var(--text-2xs);
 }
 
 .steps-toggle {
@@ -1391,12 +1520,12 @@ onUnmounted(() => {
   50% { transform: scale(1.18); }
 }
 
-/* Dark theme OSM tile styling */
-:root .leaflet-tile-pane,
-[data-theme="dark"] .leaflet-tile-pane {
+/* Dark theme OSM base tile styling only (keeps TomTom live traffic colors vivid!) */
+:root .alberto-osm-tiles,
+[data-theme="dark"] .alberto-osm-tiles {
   filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(88%);
 }
-[data-theme="light"] .leaflet-tile-pane {
+[data-theme="light"] .alberto-osm-tiles {
   filter: none;
 }
 </style>

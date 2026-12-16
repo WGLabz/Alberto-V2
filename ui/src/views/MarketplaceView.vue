@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
-import { ArrowLeft, Plug, Plus, Power, Search, Server, Store, Trash2 } from 'lucide-vue-next';
+import { ArrowLeft, Pencil, Plug, Plus, Power, Search, Server, Store, Trash2 } from 'lucide-vue-next';
 import BaseBadge from '@/components/base/BaseBadge.vue';
 import BaseButton from '@/components/base/BaseButton.vue';
 import BaseCard from '@/components/base/BaseCard.vue';
@@ -478,6 +478,96 @@ async function activateBot(agentId: string) {
   }
 }
 
+// Edit integration modal
+const editTarget = ref<IntegrationRow | null>(null);
+const editLabel = ref('');
+const editUrl = ref('');
+const editHasUrl = ref(false);
+const editConfigValues = reactive<Record<string, string>>({});
+const editSecrets = reactive<Record<string, string>>({});
+const editConfiguredSecrets = ref<string[]>([]);
+
+const editPreset = computed<ProviderPreset | null>(() => {
+  if (!editTarget.value) return null;
+  const pid = editTarget.value.provider_id === 'openrouteservice' ? 'maps' : editTarget.value.provider_id;
+  return presets.value.find((p) => p.provider_id === pid) ?? null;
+});
+
+async function openEditIntegration(item: IntegrationRow) {
+  editTarget.value = item;
+  editLabel.value = item.display_label;
+  editUrl.value = '';
+  editHasUrl.value = false;
+  editConfiguredSecrets.value = [];
+  for (const k of Object.keys(editConfigValues)) delete editConfigValues[k];
+  for (const k of Object.keys(editSecrets)) delete editSecrets[k];
+
+  const preset =
+    presets.value.find(
+      (p) => p.provider_id === (item.provider_id === 'openrouteservice' ? 'maps' : item.provider_id),
+    ) ?? null;
+  if (preset) {
+    for (const f of preset.config_fields) editConfigValues[f.key] = '';
+    for (const f of preset.secret_fields) editSecrets[f.key] = '';
+  }
+
+  try {
+    const detail = await request<{
+      endpoint_config?: { url?: string; env?: Record<string, string> };
+      configured_secret_keys?: string[];
+    }>(`/api/v1/integrations/${encodeURIComponent(item.id)}`);
+    editConfiguredSecrets.value = detail.configured_secret_keys ?? [];
+    const ep = detail.endpoint_config ?? {};
+    if (typeof ep.url === 'string' && ep.url.length > 0 && !ep.url.includes('${')) {
+      editHasUrl.value = true;
+      editUrl.value = ep.url;
+    }
+    const env = ep.env ?? {};
+    for (const k of Object.keys(editConfigValues)) {
+      if (typeof env[k] === 'string') editConfigValues[k] = env[k];
+    }
+  } catch (err) {
+    ui.showToast(`Failed to load integration details: ${(err as Error).message}`, 'danger');
+  }
+}
+
+async function saveEditIntegration() {
+  if (!editTarget.value) return;
+  busy.value = true;
+  try {
+    const secretsToSend: Record<string, string> = {};
+    for (const [k, v] of Object.entries(editSecrets)) {
+      if (v.trim()) secretsToSend[k] = v.trim();
+    }
+    const configToSend: Record<string, string> = {};
+    for (const [k, v] of Object.entries(editConfigValues)) {
+      if (v.trim()) configToSend[k] = v.trim();
+    }
+    const res = await request<{ restarted?: boolean }>(
+      `/api/v1/integrations/${encodeURIComponent(editTarget.value.id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({
+          display_label: editLabel.value.trim() || undefined,
+          url_override: editHasUrl.value ? editUrl.value.trim() : undefined,
+          config_values: Object.keys(configToSend).length > 0 ? configToSend : undefined,
+          secrets: Object.keys(secretsToSend).length > 0 ? secretsToSend : undefined,
+        }),
+      },
+    );
+    ui.showToast(
+      res.restarted ? 'Updated integration and restarted bot' : 'Updated integration',
+      'success',
+    );
+    editTarget.value = null;
+    await loadAll();
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    busy.value = false;
+  }
+}
+
 async function confirmDisconnect() {
   if (!disconnectTarget.value) return;
   busy.value = true;
@@ -560,6 +650,10 @@ onMounted(() => void loadAll());
           >
             <Power :size="13" />
             Activate
+          </BaseButton>
+          <BaseButton variant="secondary" size="sm" @click="openEditIntegration(item)">
+            <Pencil :size="13" />
+            Edit
           </BaseButton>
           <BaseButton variant="ghost" size="sm" @click="disconnectTarget = item">
             <Trash2 :size="13" />
@@ -1117,6 +1211,59 @@ onMounted(() => void loadAll());
         </div>
       </form>
     </BaseDrawer>
+
+    <!-- Edit Connected Integration Modal -->
+    <BaseModal
+      :open="Boolean(editTarget)"
+      :title="`Edit ${editTarget?.display_label ?? 'Integration'}`"
+      @close="editTarget = null"
+    >
+      <form class="stack" @submit.prevent="saveEditIntegration">
+        <BaseInput v-model="editLabel" label="Display Label" placeholder="e.g. Maps Bot" required />
+        <BaseInput
+          v-if="editHasUrl"
+          v-model="editUrl"
+          label="MCP Server URL"
+          placeholder="https://..."
+        />
+        <div v-if="editPreset && editPreset.config_fields.length > 0" class="stack">
+          <BaseInput
+            v-for="field in editPreset.config_fields"
+            :key="field.key"
+            v-model="editConfigValues[field.key]"
+            :label="field.label"
+            :placeholder="field.placeholder"
+            :hint="field.help_text"
+          />
+        </div>
+        <div v-if="editPreset && editPreset.secret_fields.length > 0" class="stack">
+          <div v-for="field in editPreset.secret_fields" :key="field.key" class="stack" style="gap: 4px">
+            <div class="row-between">
+              <span style="font-size: var(--text-xs); font-weight: 500">{{ field.label }}</span>
+              <BaseBadge v-if="editConfiguredSecrets.includes(field.key)" tone="online">
+                Saved in Vault
+              </BaseBadge>
+            </div>
+            <BaseInput
+              v-model="editSecrets[field.key]"
+              :placeholder="
+                editConfiguredSecrets.includes(field.key)
+                  ? 'Leave blank to keep existing secret'
+                  : field.placeholder
+              "
+              :hint="field.help_text"
+              type="password"
+            />
+          </div>
+        </div>
+        <div class="row" style="justify-content: flex-end; margin-top: 8px">
+          <BaseButton variant="ghost" size="sm" @click="editTarget = null">Cancel</BaseButton>
+          <BaseButton variant="primary" size="sm" type="submit" :loading="busy">
+            Save Changes
+          </BaseButton>
+        </div>
+      </form>
+    </BaseModal>
 
     <!-- Destructive Disconnect Confirmation Modal -->
     <BaseModal
