@@ -51,6 +51,7 @@ const allItems = computed<CommandItem[]>(() => {
     { id: 'nav-schedules', label: 'Clock & Reminders', section: 'Navigation', hint: '/schedules', icon: Clock, run: () => void router.push('/schedules') },
     { id: 'nav-obs', label: 'Observability', section: 'Navigation', hint: '/observability', icon: Activity, run: () => void router.push('/observability') },
     { id: 'nav-memory', label: 'Memory Vault & Graph', section: 'Navigation', hint: '/memory', icon: Brain, run: () => void router.push('/memory') },
+    { id: 'nav-map', label: 'Places & Map', section: 'Navigation', hint: '/map', icon: Map, run: () => void router.push('/map') },
     { id: 'nav-market', label: 'Marketplace', section: 'Navigation', hint: '/marketplace', icon: Store, run: () => void router.push('/marketplace') },
     { id: 'nav-helpers', label: 'Tool Shed', section: 'Navigation', hint: '/helpers', icon: Wrench, run: () => void router.push('/helpers') },
     { id: 'nav-settings', label: 'Settings', section: 'Navigation', hint: '/settings', icon: Settings, run: () => void router.push('/settings') },

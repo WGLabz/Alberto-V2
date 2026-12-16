@@ -78,6 +78,18 @@ const router = createRouter({
       meta: { title: 'Memory Vault' },
     },
     {
+      path: '/map',
+      name: 'map',
+      component: () => import('@/views/MapView.vue'),
+      meta: { title: 'Places & Map' },
+    },
+    {
+      path: '/embed/map',
+      name: 'embed-map',
+      component: () => import('@/views/MapView.vue'),
+      meta: { title: 'Places & Map', embed: true },
+    },
+    {
       path: '/helpers',
       name: 'helpers',
       component: () => import('@/views/HelpersView.vue'),

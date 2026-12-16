@@ -13,6 +13,7 @@ import {
   Info,
   LogOut,
   Map,
+  MapPin,
   Menu,
   Moon,
   QrCode,
@@ -54,6 +55,7 @@ const allNavItems = [
   { name: 'schedules', path: '/schedules', label: 'Reminders', icon: Clock, hideForChild: false },
   { name: 'agents', path: '/agents', label: 'Agents', icon: Sparkles, hideForChild: true },
   { name: 'memory', path: '/memory', label: 'Memory', icon: Brain, hideForChild: false },
+  { name: 'map', path: '/map', label: 'Places & Map', icon: MapPin, hideForChild: false },
   { name: 'marketplace', path: '/marketplace', label: 'Marketplace', icon: Store, hideForChild: false },
   { name: 'helpers', path: '/helpers', label: 'Tool Shed', icon: Wrench, hideForChild: false },
 ];

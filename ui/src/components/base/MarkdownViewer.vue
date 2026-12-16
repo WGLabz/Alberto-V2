@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { useRouter } from 'vue-router';
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
+
+const router = useRouter();
 
 const props = withDefaults(
   defineProps<{
@@ -25,6 +28,16 @@ const sanitizedHtml = computed(() => {
   const raw = marked.parse(props.content || '', { async: false });
   return DOMPurify.sanitize(typeof raw === 'string' ? raw : '');
 });
+
+function handleLinkClick(event: MouseEvent): void {
+  const anchor = (event.target as HTMLElement | null)?.closest('a');
+  if (!anchor) return;
+  const href = anchor.getAttribute('href') || '';
+  if (href.startsWith('/') && !href.startsWith('//')) {
+    event.preventDefault();
+    void router.push(href);
+  }
+}
 </script>
 
 <template>
@@ -40,7 +53,7 @@ const sanitizedHtml = computed(() => {
       @input="emit('update:content', ($event.target as HTMLTextAreaElement).value)"
     />
     <!-- eslint-disable-next-line vue/no-v-html -->
-    <div v-else class="md-rendered" v-html="sanitizedHtml" />
+    <div v-else class="md-rendered" @click="handleLinkClick" v-html="sanitizedHtml" />
   </div>
 </template>
 
