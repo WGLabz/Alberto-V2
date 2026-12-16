@@ -138,6 +138,11 @@ class _AttentionScreenState extends ConsumerState<AttentionScreen> {
                     label: const Text('Read all', style: TextStyle(fontSize: 12)),
                   ),
                 IconButton(
+                  tooltip: 'Timers & Reminders',
+                  icon: Icon(Icons.alarm_outlined, size: 19, color: c.textSecondary),
+                  onPressed: () => context.push('/reminders'),
+                ),
+                IconButton(
                   tooltip: 'Refresh',
                   icon: Icon(Icons.refresh_rounded, size: 18, color: c.textSecondary),
                   onPressed: _load,

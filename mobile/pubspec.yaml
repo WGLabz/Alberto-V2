@@ -36,6 +36,10 @@ dependencies:
   audioplayers: ^6.1.0
   wakelock_plus: ^1.2.10
 
+  # Native OS Push & Scheduled Local Alarms (Zero Firebase)
+  flutter_local_notifications: ^18.0.1
+  timezone: ^0.10.0
+
 dev_dependencies:
   flutter_test:
     sdk: flutter

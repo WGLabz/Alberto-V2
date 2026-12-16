@@ -1021,8 +1021,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final voiceEngine = ref.watch(voiceEngineProvider);
     final currentUser = ref.watch(sessionProvider).currentUser;
     final c = context.albertoColors;
-    final pushProvider = (_pushStatus['provider'] ?? 'none').toString();
-    final pushEnabled = _pushStatus['enabled'] == true;
+    final wsPushEnabled = _pushStatus['ws_push_enabled'] == true;
+    final fcmEnabled = _pushStatus['enabled'] == true;
+    final pushEnabled = wsPushEnabled || fcmEnabled;
+    final pushProvider = fcmEnabled
+        ? (_pushStatus['provider'] ?? 'fcm').toString()
+        : (wsPushEnabled ? 'websocket' : 'none');
     final sttModel = (_audioStatus['stt_model'] ?? 'whisper').toString();
     final ttsModel = (_audioStatus['tts_model'] ?? 'kokoro').toString();
 
@@ -1268,7 +1272,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
                             ),
                             Text(
-                              'ntfy / FCM delivery',
+                              'In-app WebSocket & local alerts',
                               style: TextStyle(fontSize: 11.5, color: c.textSecondary),
                             ),
                           ],

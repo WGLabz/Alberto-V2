@@ -266,8 +266,11 @@ class ScheduleItem {
     required this.scheduleKind,
     required this.status,
     required this.promptOrMessage,
+    this.actionMode = 'deterministic_notify',
+    this.targetAgentId = '',
     this.cronExpr,
     this.runAt,
+    this.nextRunAt,
   });
 
   final String id;
@@ -275,8 +278,13 @@ class ScheduleItem {
   final String scheduleKind;
   final String status;
   final String promptOrMessage;
+  final String actionMode;
+  final String targetAgentId;
   final String? cronExpr;
   final String? runAt;
+  final String? nextRunAt;
+
+  bool get isActive => status == 'active';
 
   factory ScheduleItem.fromJson(Map<String, dynamic> json) {
     return ScheduleItem(
@@ -285,8 +293,11 @@ class ScheduleItem {
       scheduleKind: (json['schedule_kind'] ?? 'once').toString(),
       status: (json['status'] ?? 'active').toString(),
       promptOrMessage: (json['prompt_or_message'] ?? '').toString(),
+      actionMode: (json['action_mode'] ?? 'deterministic_notify').toString(),
+      targetAgentId: (json['target_agent_id'] ?? '').toString(),
       cronExpr: json['cron_expr']?.toString(),
       runAt: json['run_at']?.toString(),
+      nextRunAt: json['next_run_at']?.toString(),
     );
   }
 }

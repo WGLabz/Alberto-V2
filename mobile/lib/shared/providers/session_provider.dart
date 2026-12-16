@@ -6,8 +6,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../api/api_client.dart';
 import '../../api/auth_storage.dart';
 import '../../api/models.dart';
+import '../../api/notifications_ws.dart';
 import '../../api/village_ws.dart';
 import '../error_mapper.dart';
+import '../notifications/local_notification_service.dart';
 
 final authStorageProvider = Provider<AuthCredentialStorage>(
   (ref) => SecureAuthStorage(),
@@ -22,6 +24,16 @@ final villageWsProvider = Provider<VillageWsClient>((ref) {
   ref.onDispose(ws.dispose);
   return ws;
 });
+
+final notificationsWsProvider = Provider<NotificationsWsClient>((ref) {
+  final ws = NotificationsWsClient(ref.watch(apiClientProvider));
+  ref.onDispose(ws.dispose);
+  return ws;
+});
+
+final localNotificationServiceProvider = Provider<LocalNotificationService>(
+  (ref) => LocalNotificationService(),
+);
 
 class ThemeModeNotifier extends StateNotifier<ThemeMode> {
   ThemeModeNotifier(this._storage) : super(ThemeMode.system) {
@@ -162,14 +174,22 @@ class AppSessionState {
 }
 
 class SessionController extends StateNotifier<AppSessionState> {
-  SessionController(this._storage, this._api, this._ws) : super(const AppSessionState()) {
+  SessionController(
+    this._storage,
+    this._api,
+    this._ws,
+    this._notifWs,
+    this._localNotifs,
+  ) : super(const AppSessionState()) {
     _api.onSessionExpired = _handleSessionExpired;
     _wsSub = _ws.events.listen(_onVillageEvent);
+    _notifSub = _notifWs.notifications.listen(_onPushNotification);
   }
 
   void _handleSessionExpired() {
     if (!mounted || !state.authenticated) return;
     unawaited(_ws.disconnect());
+    unawaited(_notifWs.disconnect());
     state = state.copyWith(
       authenticated: false,
       agents: const [],
@@ -184,7 +204,28 @@ class SessionController extends StateNotifier<AppSessionState> {
   final AuthCredentialStorage _storage;
   final AlbertoApiClient _api;
   final VillageWsClient _ws;
+  final NotificationsWsClient _notifWs;
+  final LocalNotificationService _localNotifs;
   StreamSubscription<Map<String, dynamic>>? _wsSub;
+  StreamSubscription<Map<String, dynamic>>? _notifSub;
+
+  void _onPushNotification(Map<String, dynamic> frame) {
+    final title = frame['title']?.toString() ?? 'Alberto';
+    final body = frame['body']?.toString() ?? '';
+    final severity = frame['severity']?.toString() ?? 'info';
+    final attentionId = frame['attention_id']?.toString();
+    unawaited(
+      _localNotifs.showNow(
+        title: title,
+        body: body,
+        severity: severity,
+        payload: attentionId,
+      ),
+    );
+    state = state.copyWith(
+      unreadAttentionCount: state.unreadAttentionCount + 1,
+    );
+  }
 
   void _onVillageEvent(Map<String, dynamic> ev) {
     final type = ev['type']?.toString() ?? ev['event']?.toString() ?? '';
@@ -317,13 +358,25 @@ class SessionController extends StateNotifier<AppSessionState> {
         clearError: true,
       );
       unawaited(_ws.connect(sinceEventId: snap.latestEventId));
+      unawaited(_notifWs.connect());
+      unawaited(_syncLocalScheduledAlarms());
     } catch (err) {
       state = state.copyWith(error: mapApiError(err));
     }
   }
 
+  Future<void> _syncLocalScheduledAlarms() async {
+    try {
+      await _localNotifs.initialize();
+      final jobs = await _api.listSchedules();
+      await _localNotifs.syncScheduledReminders(jobs);
+    } catch (_) {}
+  }
+
   Future<void> logout() async {
     await _ws.disconnect();
+    await _notifWs.disconnect();
+    await _localNotifs.cancelAllScheduled();
     await _api.logout();
     state = state.copyWith(
       authenticated: false,
@@ -338,6 +391,7 @@ class SessionController extends StateNotifier<AppSessionState> {
   @override
   void dispose() {
     unawaited(_wsSub?.cancel());
+    unawaited(_notifSub?.cancel());
     super.dispose();
   }
 }
@@ -348,5 +402,7 @@ final sessionProvider =
     ref.watch(authStorageProvider),
     ref.watch(apiClientProvider),
     ref.watch(villageWsProvider),
+    ref.watch(notificationsWsProvider),
+    ref.watch(localNotificationServiceProvider),
   );
 });

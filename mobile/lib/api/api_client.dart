@@ -715,4 +715,25 @@ class AlbertoApiClient {
   Future<void> deleteAttention(String itemId) async {
     await _dio.delete<void>('/api/v1/attention/$itemId');
   }
+
+  // --- Timers & Reminders (/api/v1/schedules create/patch) ---
+
+  Future<ScheduleItem> createSchedule(Map<String, dynamic> body) async {
+    final resp = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/schedules',
+      data: body,
+    );
+    return ScheduleItem.fromJson(resp.data ?? const {});
+  }
+
+  Future<ScheduleItem> patchSchedule(
+    String jobId,
+    Map<String, dynamic> body,
+  ) async {
+    final resp = await _dio.patch<Map<String, dynamic>>(
+      '/api/v1/schedules/$jobId',
+      data: body,
+    );
+    return ScheduleItem.fromJson(resp.data ?? const {});
+  }
 }
