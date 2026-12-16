@@ -122,8 +122,8 @@ export const PARKING_ZONES: Record<Exclude<ParkingZone, 'in_use' | 'home'>, read
     { x: 20.0, y: 0.02, z: 9.8, rotationY: Math.PI },
   ],
   memory_library: [
-    { x: -81.8, y: 0.02, z: 2.68, rotationY: Math.PI },
-    { x: -74.2, y: 0.02, z: 2.68, rotationY: Math.PI },
+    { x: -89.2, y: 0.02, z: 2.68, rotationY: Math.PI },
+    { x: -66.8, y: 0.02, z: 2.68, rotationY: Math.PI },
   ],
   art_gallery: [
     { x: -2.4, y: 0.02, z: -9.5, rotationY: 0 },

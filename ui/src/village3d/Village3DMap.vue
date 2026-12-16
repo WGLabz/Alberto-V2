@@ -608,19 +608,46 @@ watch(
   { deep: false },
 );
 
-const statusCounts = computed(() => {
-  let online = 0;
-  let working = 0;
-  let sleeping = 0;
-  let offline = 0;
+const statusGroups = computed(() => {
+  const online: VillageAgent[] = [];
+  const working: VillageAgent[] = [];
+  const sleeping: VillageAgent[] = [];
+  const offline: VillageAgent[] = [];
+  const hitl: VillageAgent[] = [];
   for (const a of props.agents) {
-    if (a.status === 'online') online++;
-    else if (a.status === 'working') working++;
-    else if (a.status === 'sleeping') sleeping++;
-    else offline++;
+    if (a.status === 'online') online.push(a);
+    else if (a.status === 'working') working.push(a);
+    else if (a.status === 'sleeping') sleeping.push(a);
+    else offline.push(a);
+    if (props.pendingAgentIds.has(a.id)) hitl.push(a);
   }
-  return { online, working, sleeping, offline, hitl: props.pendingAgentIds.size };
+  const byName = (x: VillageAgent, y: VillageAgent) =>
+    (x.name || x.id).localeCompare(y.name || y.id);
+  online.sort(byName);
+  working.sort(byName);
+  sleeping.sort(byName);
+  offline.sort(byName);
+  hitl.sort(byName);
+  return { online, working, sleeping, offline, hitl };
 });
+
+const statusLegendItems = computed(() => {
+  const g = statusGroups.value;
+  const items: Array<{ key: string; label: string; dot: string; agents: VillageAgent[] }> = [
+    { key: 'online', label: 'online', dot: 'online', agents: g.online },
+  ];
+  if (g.working.length) items.push({ key: 'working', label: 'office', dot: 'working', agents: g.working });
+  if (g.hitl.length) items.push({ key: 'hitl', label: 'HITL', dot: 'hitl', agents: g.hitl });
+  if (g.sleeping.length) items.push({ key: 'sleeping', label: 'sleeping', dot: 'offline', agents: g.sleeping });
+  if (g.offline.length) items.push({ key: 'offline', label: 'offline', dot: 'offline', agents: g.offline });
+  return items;
+});
+
+function followFromLegend(agent: VillageAgent) {
+  autoTour.value = false;
+  lastClickedAgentId.value = agent.id;
+  engine?.followAgent(agent.id);
+}
 
 onMounted(() => {
   void fetchSoulDirectorMode();
@@ -737,11 +764,35 @@ const embedHide = embedHiddenParts().join(' ');
 
     <!-- Top-Right Compact Telemetry & Scene Controls -->
     <div class="legend-bar" aria-label="Village telemetry summary">
-      <span class="leg-item"><i class="leg-dot online" /><strong>{{ statusCounts.online }}</strong> online</span>
-      <span v-if="statusCounts.working" class="leg-item"><i class="leg-dot working" /><strong>{{ statusCounts.working }}</strong> office</span>
-      <span v-if="statusCounts.hitl" class="leg-item"><i class="leg-dot hitl" /><strong>{{ statusCounts.hitl }}</strong> HITL</span>
-      <span v-if="statusCounts.sleeping" class="leg-item"><i class="leg-dot offline" /><strong>{{ statusCounts.sleeping }}</strong> sleeping</span>
-      <span v-if="statusCounts.offline" class="leg-item"><i class="leg-dot offline" /><strong>{{ statusCounts.offline }}</strong> offline</span>
+      <div
+        v-for="item in statusLegendItems"
+        :key="item.key"
+        class="leg-item"
+        :class="{ 'has-pop': item.agents.length > 0 }"
+        tabindex="0"
+      >
+        <i class="leg-dot" :class="item.dot" />
+        <strong>{{ item.agents.length }}</strong>
+        <span>{{ item.label }}</span>
+        <div v-if="item.agents.length > 0" class="leg-popover" role="tooltip">
+          <div class="leg-popover-card">
+            <div class="leg-pop-head">
+              <i class="leg-dot" :class="item.dot" />
+              <span>{{ item.agents.length }} {{ item.label }}</span>
+            </div>
+            <button
+              v-for="ag in item.agents"
+              :key="ag.id"
+              type="button"
+              class="leg-pop-row"
+              @click.stop="followFromLegend(ag)"
+            >
+              <span class="leg-pop-name">{{ ag.name || ag.id }}</span>
+              <span class="leg-pop-role mono">{{ ag.category || ag.role || 'bot' }}</span>
+            </button>
+          </div>
+        </div>
+      </div>
 
       <span class="hud-sep" aria-hidden="true" />
 
@@ -1487,15 +1538,100 @@ const embedHide = embedHiddenParts().join(' ');
   flex-shrink: 0;
 }
 .leg-item {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 3px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
+  padding: 2px 4px;
+  border-radius: var(--radius-sm);
+  cursor: default;
+}
+.leg-item.has-pop:hover,
+.leg-item.has-pop:focus-within {
+  background: color-mix(in srgb, var(--bg-elevated) 85%, transparent);
+  color: var(--text-primary);
 }
 .leg-item strong {
   color: var(--text-primary);
   font-weight: 600;
+}
+.leg-popover {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  padding-top: 6px;
+  z-index: 40;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(-2px);
+  transition: opacity 120ms ease, transform 120ms ease, visibility 120ms ease;
+}
+.leg-item.has-pop:hover .leg-popover,
+.leg-item.has-pop:focus-within .leg-popover {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateY(0);
+}
+.leg-popover-card {
+  min-width: 170px;
+  max-width: 240px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--bg-surface) 94%, transparent);
+  backdrop-filter: blur(12px);
+  box-shadow: var(--shadow-md);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.leg-pop-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 5px 5px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+}
+.leg-pop-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 4px 6px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+.leg-pop-row:hover {
+  background: color-mix(in srgb, var(--accent-primary) 14%, transparent);
+}
+.leg-pop-name {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.leg-pop-role {
+  font-size: 10px;
+  color: var(--text-secondary);
+  flex-shrink: 0;
 }
 .leg-dot {
   width: 5px;
