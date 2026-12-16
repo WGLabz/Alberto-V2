@@ -26,7 +26,6 @@ from alberto.launcher.priv_broker import BrokerProcessHandle, broker_rpc
 from alberto.models.domain.llm import LLMEndpointConfig, LLMProviderType, ModelRuntimeSpec
 from alberto.models.domain.mcp import MCPServerConfig, ToolPermission
 from alberto.models.domain.worker import AgentRole, WorkerBootBundle, WorkerRuntimeType
-from alberto.models.soul import format_soul_prompt_block
 from alberto.provisioning.catalog import get_provider_preset, resolve_secret_placeholders
 from alberto.provisioning.oauth import OAuth2PKCEService, OAuthProviderEndpoints
 from alberto.provisioning.prompts import assemble_three_layer_prompt
@@ -529,13 +528,12 @@ class WorkerLauncher:
             else layer3 or layer2
         )
         md_files = read_bot_prompt_files(agent_id, settings=self._settings)
-        soul_block = format_soul_prompt_block(str(md_files.get("soul_md", "")))
+        # Keep soul.md for Soul Director / Cyber City only (never inject city lore into chat)
         prompt_parts = [
             p.strip()
             for p in (
                 base_prompt,
                 str(md_files["prompt_md"]),
-                soul_block,
                 str(md_files["skills_md"]),
             )
             if p and p.strip()
