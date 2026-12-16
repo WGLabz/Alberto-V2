@@ -120,6 +120,8 @@ interface ResidentState {
   phaseOffset: number;
   lastSoulIntentTs: number;
   stuckSec?: number;
+  slideSign?: number;
+  rerouteAttempts?: number;
 }
 
 const APARTMENT_FLOOR_Y = 0.08;
@@ -1165,28 +1167,47 @@ export class ResidentsProp implements VillageProp {
           });
           const moved = Math.hypot(next.x - prevX, next.z - prevZ);
           if (moved < speed * safeDt * 0.15 && dist > 0.25 && st.pos.y <= 0.5) {
-            // Slide tangentially around wall corner; re-route if blocked > 1.0s
+            // Slide tangentially around wall corner; flip sign if corner-blocked; escalate if stuck > 1.0s
+            const sign = st.slideSign ?? 1;
             const slide = clampOutOfSolids({
-              x: prevX + (-dz / dist) * speed * safeDt,
+              x: prevX + sign * (-dz / dist) * speed * safeDt,
               y: next.y,
-              z: prevZ + (dx / dist) * speed * safeDt,
+              z: prevZ + sign * (dx / dist) * speed * safeDt,
             });
-            st.pos = slide;
-            st.stuckSec = (st.stuckSec ?? 0) + safeDt;
-            if (st.stuckSec > 1.0) {
+            const slid = Math.hypot(slide.x - prevX, slide.z - prevZ);
+            if (slid < speed * safeDt * 0.15) {
+              st.slideSign = -sign;
+              st.stuckSec = (st.stuckSec ?? 0) + safeDt;
+            } else {
+              st.pos = slide;
+              st.stuckSec = (st.stuckSec ?? 0) + safeDt * 0.65;
+            }
+            if ((st.stuckSec ?? 0) > 1.0) {
               st.stuckSec = 0;
+              st.rerouteAttempts = (st.rerouteAttempts ?? 0) + 1;
               const goal = st.waypoints[st.waypoints.length - 1];
-              if (st.waypoints.length > 1) {
-                st.waypoints.shift();
-              } else if (goal) {
+              if (goal && st.rerouteAttempts <= 2) {
+                const nudge = clampOutOfSolids({
+                  x: prevX - (dx / dist) * 0.6 + sign * (-dz / dist) * 0.45,
+                  y: next.y,
+                  z: prevZ - (dz / dist) * 0.6 + sign * (dx / dist) * 0.45,
+                });
+                st.slideSign = -sign;
+                st.pos = nudge;
                 const walkLane = st.pos.z + goal.z < 0 ? NORTH_FOOTPATH_Z : SOUTH_FOOTPATH_Z;
                 const rerouted = buildRoadRoute(st.pos, goal, walkLane);
-                st.waypoints = rerouted.length > 1 ? rerouted : [];
+                st.waypoints = rerouted.length > 0 ? rerouted : [];
+              } else {
+                // Escalation: pick a fresh reachable venue immediately instead of freezing at the wall
+                st.rerouteAttempts = 0;
+                st.waypoints = [];
+                st.stayRemainingSec = 0.2;
               }
             }
           } else {
             st.pos = next;
             st.stuckSec = Math.max(0, (st.stuckSec ?? 0) - safeDt * 2.0);
+            if (st.stuckSec === 0) st.rerouteAttempts = 0;
           }
           if (Math.hypot(dx, dz) > 0.05) {
             st.facingAngle = Math.atan2(dx, dz);

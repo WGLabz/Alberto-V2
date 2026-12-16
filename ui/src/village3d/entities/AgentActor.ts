@@ -255,6 +255,7 @@ export class AgentActor {
   private pos: THREE.Vector3;
   private stuckSec = 0;
   private slideSign = 1;
+  private rerouteAttempts = 0;
   private isWorking = false;
 
   // Shared physical vehicle state
@@ -1603,15 +1604,16 @@ export class AgentActor {
           // Watchdog: if still blocked against a building wall/bridge edge for >1.0s, re-route cleanly around the obstacle!
           if (this.stuckSec > 1.0) {
             this.stuckSec = 0;
+            this.rerouteAttempts += 1;
             const finalGoal = this.waypoints[this.waypoints.length - 1];
-            if (finalGoal) {
-              // Step slightly away from the obstacle and re-compute a full water/solid-aware route to finalGoal
-              // (avoids dropping a critical bridge crossing waypoint via shift())
+            if (finalGoal && this.rerouteAttempts <= 2) {
+              // Step away & laterally from the obstacle and re-compute a full water/solid-aware route to finalGoal
               const nudge = clampOutOfSolids({
-                x: prevX - (dx / dist) * 0.45,
+                x: prevX - (dx / dist) * 0.6 + this.slideSign * (-dz / dist) * 0.45,
                 y: safe.y,
-                z: prevZ - (dz / dist) * 0.45,
+                z: prevZ - (dz / dist) * 0.6 + this.slideSign * (dx / dist) * 0.45,
               });
+              this.slideSign *= -1;
               this.pos.set(nudge.x, nudge.y, nudge.z);
               const rerouted = buildRoadRoute(
                 { x: this.pos.x, y: this.pos.y, z: this.pos.z },
@@ -1620,24 +1622,39 @@ export class AgentActor {
               );
               if (rerouted.length > 0) {
                 this.waypoints = rerouted.map((p) => new THREE.Vector3(p.x, p.y, p.z));
-              } else if (this.waypoints.length > 1) {
-                this.waypoints.shift();
-              } else {
-                // Fallback: complete stage arrival or pick a fresh roam spot instead of freezing forever
-                this.waypoints = [];
-                if (this.pendingPostPark) {
-                  const stage = this.pendingPostPark;
-                  this.pendingPostPark = null;
-                  this.completeStageArrival(stage);
-                } else if (this.mode === 'roaming') {
-                  this.roamPauseSec = 0.4;
+              }
+            } else {
+              // Escalation: after 2 failed reroutes, abort deadlocked path instead of oscillating forever
+              this.rerouteAttempts = 0;
+              this.waypoints = [];
+              if (this.pendingPostPark) {
+                const stage = this.pendingPostPark;
+                this.pendingPostPark = null;
+                this.completeStageArrival(stage);
+              } else if (this.pendingPostPickup) {
+                const stage = this.pendingPostPickup;
+                this.pendingPostPickup = null;
+                if (this.pickupVehicleId && this.vehicles) {
+                  this.vehicles.releaseReservation(this.pickupVehicleId, this.id);
                 }
+                this.pickupVehicleId = null;
+                this.completeStageArrival(stage);
+              } else if (this.mode === 'roaming') {
+                this.roamPauseSec = 0.25;
+              } else if (finalGoal) {
+                const escaped = clampOutOfSolids({
+                  x: finalGoal.x,
+                  y: finalGoal.y,
+                  z: finalGoal.z,
+                });
+                this.pos.set(escaped.x, escaped.y, escaped.z);
               }
             }
           }
         } else {
           this.pos.set(safe.x, safe.y, safe.z);
           this.stuckSec = Math.max(0, this.stuckSec - dt * 2.0);
+          if (this.stuckSec === 0) this.rerouteAttempts = 0;
         }
         const targetYaw = Math.atan2(dx, dz);
         let diff = targetYaw - this.mesh.group.rotation.y;
