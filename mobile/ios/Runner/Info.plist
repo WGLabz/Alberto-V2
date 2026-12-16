@@ -12,6 +12,8 @@
   <string>Scan the 60-second Alberto Web Console QR code to pair this device.</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>Dictate voice commands to your Alberto Butler.</string>
+  <key>NSLocationWhenInUseUsageDescription</key>
+  <string>Share your current location with Maps &amp; Routes when asking for directions.</string>
   <!-- Allow plain HTTP strictly on private LAN / Home VPN (P6-02) -->
   <key>NSAppTransportSecurity</key>
   <dict>

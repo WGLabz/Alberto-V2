@@ -294,6 +294,7 @@ class AlbertoApiClient {
     bool enableThinking = true,
     bool enableSubagentThinking = false,
     String? idempotencyKey,
+    Map<String, dynamic>? clientLocation,
   }) async* {
     final resp = await _dio.post<ResponseBody>(
       '/api/v1/chat/$agentId',
@@ -303,6 +304,7 @@ class AlbertoApiClient {
         'attachment_ids': attachmentIds,
         'enable_thinking': enableThinking,
         'enable_subagent_thinking': enableSubagentThinking,
+        if (clientLocation != null) 'client_location': clientLocation,
       },
       options: Options(
         responseType: ResponseType.stream,

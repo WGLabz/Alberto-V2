@@ -35,6 +35,7 @@ abstract class AuthCredentialStorage {
   Future<String?> readVoiceId();
   Future<String?> readThinkingMode();
   Future<String?> readAlertTone();
+  Future<bool?> readShareLocation();
 
   Future<void> saveBaseUrl(String baseUrl);
   Future<void> saveWebUiSettings(WebUiSettings settings);
@@ -43,6 +44,7 @@ abstract class AuthCredentialStorage {
   Future<void> saveVoiceId(String voiceId);
   Future<void> saveThinkingMode(String mode);
   Future<void> saveAlertTone(String tone);
+  Future<void> saveShareLocation(bool enabled);
 
   Future<void> saveSession({
     required String baseUrl,
@@ -72,6 +74,7 @@ class SecureAuthStorage implements AuthCredentialStorage {
   static const _kVoiceId = 'alberto_voice_id';
   static const _kThinkingMode = 'alberto_thinking_mode';
   static const _kAlertTone = 'alberto_alert_tone';
+  static const _kShareLocation = 'alberto_share_location';
 
   final FlutterSecureStorage _storage;
 
@@ -110,6 +113,13 @@ class SecureAuthStorage implements AuthCredentialStorage {
   Future<String?> readAlertTone() => _storage.read(key: _kAlertTone);
 
   @override
+  Future<bool?> readShareLocation() async {
+    final raw = await _storage.read(key: _kShareLocation);
+    if (raw == null) return null;
+    return raw == 'true';
+  }
+
+  @override
   Future<void> saveBaseUrl(String baseUrl) => _storage.write(key: _kBaseUrl, value: baseUrl);
 
   @override
@@ -136,6 +146,10 @@ class SecureAuthStorage implements AuthCredentialStorage {
   @override
   Future<void> saveAlertTone(String tone) =>
       _storage.write(key: _kAlertTone, value: tone);
+
+  @override
+  Future<void> saveShareLocation(bool enabled) =>
+      _storage.write(key: _kShareLocation, value: enabled ? 'true' : 'false');
 
   @override
   Future<void> saveSession({
@@ -173,6 +187,7 @@ class InMemoryAuthStorage implements AuthCredentialStorage {
   String? _voiceId;
   String? _thinkingMode;
   String? _alertTone;
+  bool? _shareLocation;
 
   @override
   Future<String?> readBaseUrl() async => _baseUrl;
@@ -205,6 +220,9 @@ class InMemoryAuthStorage implements AuthCredentialStorage {
   Future<String?> readAlertTone() async => _alertTone;
 
   @override
+  Future<bool?> readShareLocation() async => _shareLocation;
+
+  @override
   Future<void> saveBaseUrl(String baseUrl) async => _baseUrl = baseUrl;
 
   @override
@@ -224,6 +242,9 @@ class InMemoryAuthStorage implements AuthCredentialStorage {
 
   @override
   Future<void> saveAlertTone(String tone) async => _alertTone = tone;
+
+  @override
+  Future<void> saveShareLocation(bool enabled) async => _shareLocation = enabled;
 
   @override
   Future<void> saveSession({

@@ -6,6 +6,7 @@ import 'features/attention/attention_screen.dart';
 import 'features/auth/login_screen.dart';
 import 'features/auth/qr_pair_screen.dart';
 import 'features/chat/chat_screen.dart';
+import 'features/map/map_screen.dart';
 import 'features/memory/memory_screen.dart';
 import 'features/reminders/reminders_screen.dart';
 import 'features/settings/settings_screen.dart';
@@ -41,6 +42,12 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: '/reminders',
         builder: (_, __) => const RemindersScreen(),
+      ),
+      GoRoute(
+        path: '/map',
+        builder: (_, state) => MapScreen(
+          queryParameters: state.uri.queryParameters,
+        ),
       ),
       ShellRoute(
         builder: (context, state, child) => AppShell(

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../api/api_client.dart';
 import '../../api/auth_storage.dart';
 import '../../api/models.dart';
+import '../../shared/location/location_service.dart';
 import '../../shared/providers/session_provider.dart';
 
 enum ThinkingMode { fast, butler, deep }
@@ -75,7 +76,12 @@ class ChatState {
 
 /// Disconnect-safe SSE chat controller with lock-screen `?after_id=` catch-up (P6-03).
 class ChatController extends StateNotifier<ChatState> {
-  ChatController(this._api, [this._storage]) : super(const ChatState()) {
+  ChatController(
+    this._api, [
+    this._storage,
+    this._locationService,
+    this._isShareLocationEnabled,
+  ]) : super(const ChatState()) {
     if (_storage != null) {
       unawaited(_hydrateThinkingMode());
     }
@@ -83,6 +89,8 @@ class ChatController extends StateNotifier<ChatState> {
 
   final AlbertoApiClient _api;
   final AuthCredentialStorage? _storage;
+  final LocationService? _locationService;
+  final bool Function()? _isShareLocationEnabled;
   int _turnGen = 0;
   bool _thinkingModeUserSet = false;
 
@@ -292,6 +300,11 @@ class ChatController extends StateNotifier<ChatState> {
       final effSubagentThinking = enableThinkingOverride != null
           ? enableThinkingOverride && state.enableSubagentThinking
           : state.enableSubagentThinking;
+      Map<String, dynamic>? clientLocation;
+      if (_locationService != null && (_isShareLocationEnabled?.call() ?? false)) {
+        final loc = await _locationService.getCurrentLocationIfAllowed();
+        clientLocation = loc?.toJson();
+      }
       await for (final ev in _api.streamChat(
         agentId: state.agentId,
         message: trimmed,
@@ -300,6 +313,7 @@ class ChatController extends StateNotifier<ChatState> {
         enableThinking: effThinking,
         enableSubagentThinking: effSubagentThinking,
         idempotencyKey: idemKey,
+        clientLocation: clientLocation,
       )) {
         if (turnGen != _turnGen) return;
         if (ev['session_id'] != null) {
@@ -445,5 +459,7 @@ final chatControllerProvider = StateNotifierProvider<ChatController, ChatState>(
   (ref) => ChatController(
     ref.watch(apiClientProvider),
     ref.watch(authStorageProvider),
+    ref.watch(locationServiceProvider),
+    () => ref.read(shareLocationProvider),
   ),
 );

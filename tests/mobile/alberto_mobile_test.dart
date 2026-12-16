@@ -6,10 +6,12 @@ import 'package:alberto_mobile/api/auth_storage.dart';
 import 'package:alberto_mobile/api/models.dart';
 import 'package:alberto_mobile/features/chat/chat_controller.dart';
 import 'package:alberto_mobile/features/chat/chat_screen.dart';
+import 'package:alberto_mobile/features/map/map_screen.dart';
 import 'package:alberto_mobile/features/memory/memory_graph_view.dart';
 import 'package:alberto_mobile/features/village/village_screen.dart';
 import 'package:alberto_mobile/features/voice/voice_picker_sheet.dart';
 import 'package:alberto_mobile/features/voice/voice_service.dart';
+import 'package:alberto_mobile/shared/location/location_service.dart';
 import 'package:alberto_mobile/shared/notifications/alarm_ring_service.dart';
 import 'package:alberto_mobile/shared/notifications/local_notification_service.dart';
 import 'package:alberto_mobile/shared/providers/session_provider.dart';
@@ -608,4 +610,73 @@ void main() {
       svc.dispose();
     });
   });
+
+  group('Optional Mobile GPS (client_location)', () {
+    test('ChatController attaches client_location only when shareLocation is enabled', () async {
+      final adapter = _RecordingAdapter((options) {
+        final sse = 'event: delta\ndata: {"text":"15 min"}\n\n'
+            'event: done\ndata: {"session_id":"s_loc"}\n\n';
+        return ResponseBody.fromString(
+          sse,
+          200,
+          headers: {Headers.contentTypeHeader: ['text/event-stream']},
+        );
+      });
+      final storage = InMemoryAuthStorage();
+      await storage.saveSession(
+        baseUrl: 'http://127.0.0.1:8000',
+        accessToken: 'tok',
+        refreshToken: 'ref',
+        sessionId: 'cs_1',
+      );
+      final dio = Dio(BaseOptions(baseUrl: 'http://127.0.0.1:8000'))
+        ..httpClientAdapter = adapter;
+      final api = AlbertoApiClient(storage: storage, dio: dio);
+      final fakeLoc = _FakeLocationService(
+        const ClientLocation(lat: 18.6041, lon: 73.8174, accuracyM: 12.0),
+      );
+
+      var enabled = true;
+      final ctrl = ChatController(api, storage, fakeLoc, () => enabled);
+      await ctrl.sendMessage('How far is Airport?');
+      final firstBody = adapter.requests.last.data as Map<String, dynamic>;
+      expect(firstBody['client_location'], {'lat': 18.6041, 'lon': 73.8174, 'accuracy_m': 12.0});
+
+      enabled = false;
+      await ctrl.sendMessage('How far is Office?');
+      final secondBody = adapter.requests.last.data as Map<String, dynamic>;
+      expect(secondBody.containsKey('client_location'), isFalse);
+    });
+
+    test('buildMapEmbedUri forwards route query params and puts tokens in fragment', () {
+      final uri = buildMapEmbedUri(
+        hubBaseUrl: 'http://192.168.1.50:8000',
+        webUi: const WebUiSettings(port: 5173, sameOrigin: false),
+        accessToken: 'acc_tok',
+        refreshToken: 'ref_tok',
+        queryParameters: const {
+          'o_lat': '18.6041',
+          'o_lon': '73.8174',
+          'd_lat': '18.5822',
+          'd_lon': '73.9197',
+          'profile': 'driving-car',
+        },
+      );
+      expect(uri.host, '192.168.1.50');
+      expect(uri.port, 5173);
+      expect(uri.path, '/embed/map');
+      expect(uri.queryParameters['o_lat'], '18.6041');
+      expect(uri.queryParameters['profile'], 'driving-car');
+      expect(uri.fragment, contains('access=acc_tok'));
+      expect(uri.fragment, contains('refresh=ref_tok'));
+    });
+  });
+}
+
+class _FakeLocationService extends LocationService {
+  const _FakeLocationService(this._loc);
+  final ClientLocation? _loc;
+
+  @override
+  Future<ClientLocation?> getCurrentLocationIfAllowed() async => _loc;
 }

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
 import '../../api/models.dart';
@@ -1270,6 +1271,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                         data: msg.content,
                         selectable: true,
                         styleSheet: _markdownStyle(c, theme),
+                        onTapLink: (_, href, __) {
+                          if (href != null && href.startsWith('/map')) {
+                            context.push(href);
+                          }
+                        },
                       ),
               ),
               if (!msg.streaming && msg.content.isNotEmpty)

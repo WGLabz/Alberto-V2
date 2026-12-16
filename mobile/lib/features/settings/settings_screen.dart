@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../api/models.dart';
+import '../../shared/location/location_service.dart';
 import '../../shared/notifications/local_notification_service.dart';
 import '../../shared/providers/session_provider.dart';
 import '../../shared/theme.dart';
@@ -1187,6 +1188,61 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       : 'Configure API endpoint & Web UI port',
                   onTap: _showServerSettingsSheet,
                   c: c,
+                ),
+                Divider(height: 1, color: c.borderSubtle),
+                _navRow(
+                  icon: Icons.map_outlined,
+                  title: 'Saved Places & Map',
+                  subtitle: 'Pin Home, Office & preview routes',
+                  onTap: () => context.push('/map'),
+                  c: c,
+                ),
+                Divider(height: 1, color: c.borderSubtle),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 28,
+                        height: 28,
+                        decoration: BoxDecoration(
+                          color: c.accentPrimary.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
+                        ),
+                        child: Icon(Icons.my_location_outlined, size: 16, color: c.accentPrimary),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Share GPS with Maps',
+                              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+                            ),
+                            Text(
+                              'Send current GPS per turn for directions (never stored)',
+                              style: TextStyle(fontSize: 11.5, color: c.textSecondary),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Switch.adaptive(
+                        value: ref.watch(shareLocationProvider),
+                        onChanged: (val) async {
+                          final messenger = ScaffoldMessenger.of(context);
+                          final ok = await ref.read(shareLocationProvider.notifier).setEnabled(val);
+                          if (val && !ok && mounted) {
+                            messenger.showSnackBar(
+                              const SnackBar(
+                                content: Text('Location permission denied or GPS disabled'),
+                              ),
+                            );
+                          }
+                        },
+                      ),
+                    ],
+                  ),
                 ),
               ],
             ),
