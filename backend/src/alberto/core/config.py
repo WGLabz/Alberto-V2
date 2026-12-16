@@ -87,11 +87,8 @@ class Settings(BaseSettings):
     webhook_secret: SecretStr = SecretStr("")
     house_timezone: str = "Asia/Kolkata"
 
-    # Optional mobile push notifications (ntfy / FCM, P4-03)
-    push_provider: Literal["none", "ntfy", "fcm"] = "none"
-    ntfy_base_url: str = "https://ntfy.sh"
-    ntfy_topic: str = ""
-    ntfy_token: SecretStr = SecretStr("")
+    # Optional external FCM push notifications (in-app WebSocket push is always active)
+    push_provider: Literal["none", "fcm"] = "none"
     fcm_server_url: str = ""
     fcm_bearer_token: SecretStr = SecretStr("")
     fcm_device_token: SecretStr = SecretStr("")

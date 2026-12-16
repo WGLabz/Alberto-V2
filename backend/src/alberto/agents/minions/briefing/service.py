@@ -513,7 +513,7 @@ class BriefingMinionService:
         attention_id: str = "",
         source_id: str = "",
     ) -> dict[str, Any]:
-        """Relay an Attention Hub item to Mobile Push (ntfy / FCM) when configured."""
+        """Relay an Attention Hub item to the Push Notification channel when configured."""
         if self._push is None or not getattr(self._push, "enabled", False) or not summary:
             return {"delivered": False, "reason": "disabled"}
         prio = (

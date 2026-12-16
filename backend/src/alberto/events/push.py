@@ -1,4 +1,4 @@
-"""Optional background mobile push subscriber supporting ntfy and FCM HTTP v1 (P4-03)."""
+"""Optional external FCM HTTP v1 push subscriber (native WebSocket push is always active)."""
 
 from __future__ import annotations
 
@@ -11,11 +11,9 @@ from alberto.core.logging import get_logger
 
 logger = get_logger(__name__)
 
-_NTFY_PRIORITY = {"low": "2", "default": "3", "high": "4", "urgent": "5"}
-
 
 class PushNotificationService:
-    """Sends push alerts via ntfy or FCM when configured; safe no-op when disabled."""
+    """Sends optional external FCM push alerts when configured; safe no-op when disabled."""
 
     def __init__(
         self,
@@ -32,8 +30,6 @@ class PushNotificationService:
 
     @property
     def enabled(self) -> bool:
-        if self._settings.push_provider == "ntfy":
-            return bool(self._settings.ntfy_topic.strip())
         if self._settings.push_provider == "fcm":
             return bool(
                 self._settings.fcm_server_url.strip()
@@ -45,10 +41,7 @@ class PushNotificationService:
         return {
             "provider": self._settings.push_provider,
             "enabled": self.enabled,
-            "ntfy_base_url": self._settings.ntfy_base_url
-            if self._settings.push_provider == "ntfy"
-            else None,
-            "ntfy_topic_configured": bool(self._settings.ntfy_topic.strip()),
+            "ws_push_enabled": True,
             "fcm_configured": bool(
                 self._settings.fcm_server_url.strip()
                 and self._settings.fcm_device_token.get_secret_value().strip()
@@ -64,14 +57,10 @@ class PushNotificationService:
         tags: list[str] | None = None,
         data: dict[str, str] | None = None,
     ) -> dict[str, Any]:
-        """Deliver a push notification via the configured provider."""
+        """Deliver an external push notification via FCM if configured."""
+        _ = (priority, tags)
         if not self.enabled:
             return {"delivered": False, "provider": self.provider, "reason": "disabled"}
-
-        if self._settings.push_provider == "ntfy":
-            return await self._send_ntfy(
-                title=title, body=body, priority=priority, tags=tags or []
-            )
         if self._settings.push_provider == "fcm":
             return await self._send_fcm(title=title, body=body, data=data or {})
         return {"delivered": False, "provider": self.provider, "reason": "unsupported"}
@@ -92,32 +81,6 @@ class PushNotificationService:
             return await client.post(
                 url, headers=headers, content=content, json=json_body
             )
-
-    async def _send_ntfy(
-        self,
-        *,
-        title: str,
-        body: str,
-        priority: str,
-        tags: list[str],
-    ) -> dict[str, Any]:
-        base = self._settings.ntfy_base_url.rstrip("/")
-        topic = self._settings.ntfy_topic.strip().lstrip("/")
-        headers: dict[str, str] = {
-            "Title": title,
-            "Priority": _NTFY_PRIORITY.get(priority, "3"),
-        }
-        if tags:
-            headers["Tags"] = ",".join(tags)
-        token = self._settings.ntfy_token.get_secret_value().strip()
-        if token:
-            headers["Authorization"] = f"Bearer {token}"
-
-        resp = await self._post(
-            f"{base}/{topic}", headers=headers, content=body.encode("utf-8")
-        )
-        resp.raise_for_status()
-        return {"delivered": True, "provider": "ntfy", "status_code": resp.status_code}
 
     async def _send_fcm(
         self,
