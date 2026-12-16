@@ -301,6 +301,120 @@ BUILTIN_PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
         ),
     ),
     ProviderPreset(
+        provider_id="web_search",
+        name="Web Search & News",
+        description=(
+            "Fast web search, news headlines, and SSRF-guarded page text extraction "
+            "(zero API key required; optional SearXNG, Tavily, or Brave upgrade)."
+        ),
+        icon="search",
+        category="research",
+        trust_zone="untrusted_input",
+        auth_method="none",
+        optional=True,
+        default_display_label="Web Search",
+        default_transport="stdio",
+        default_command=sys.executable,
+        default_args=["-m", "alberto.mcps.web_search_mcp"],
+        config_fields=[
+            ProviderFieldSpec(
+                key="SEARXNG_URL",
+                label="Self-Hosted SearXNG URL (Optional)",
+                placeholder="http://192.168.1.50:8080",
+                required=False,
+                help_text=(
+                    "Optional self-hosted SearXNG base URL. Leave blank to use zero-auth "
+                    "DuckDuckGo + Google News RSS."
+                ),
+            ),
+        ],
+        secret_fields=[
+            ProviderFieldSpec(
+                key="TAVILY_API_KEY",
+                label="Tavily API Key (Optional)",
+                placeholder="tvly-...",
+                required=False,
+                secret=True,
+                help_text="Optional Tavily Search API key for AI-optimized results.",
+            ),
+            ProviderFieldSpec(
+                key="BRAVE_API_KEY",
+                label="Brave Search API Key (Optional)",
+                placeholder="BSA...",
+                required=False,
+                secret=True,
+                help_text="Optional Brave Search API key.",
+            ),
+        ],
+        setup_hint=(
+            "Zero-config built-in Web Search & News bot (DuckDuckGo + Google News RSS). "
+            "Optionally supply SearXNG, Tavily, or Brave for higher rate limits."
+        ),
+    ),
+    ProviderPreset(
+        provider_id="rss_feeds",
+        name="RSS & Atom Feeds",
+        description=(
+            "Fetch RSS/Atom feeds, build multi-feed digests for Scouts & briefings, "
+            "and discover feed URLs (zero API key required)."
+        ),
+        icon="rss",
+        category="research",
+        trust_zone="untrusted_input",
+        auth_method="none",
+        optional=True,
+        default_display_label="RSS Feeds",
+        default_transport="stdio",
+        default_command=sys.executable,
+        default_args=["-m", "alberto.mcps.rss_mcp"],
+        config_fields=[
+            ProviderFieldSpec(
+                key="DEFAULT_FEEDS",
+                label="Default Feed URLs (Optional)",
+                placeholder="https://hnrss.org/frontpage, https://lobste.rs/rss",
+                required=False,
+                help_text=(
+                    "Comma- or newline-separated RSS/Atom URLs used automatically when "
+                    "requesting a digest without specifying URLs."
+                ),
+            ),
+        ],
+        setup_hint=(
+            "Zero-config built-in RSS & Atom reader — ideal for Scouts and morning briefings. "
+            "Add default feeds below or pass any feed URL in chat."
+        ),
+    ),
+    ProviderPreset(
+        provider_id="markets",
+        name="Markets & FX",
+        description=(
+            "Live currency conversion (Frankfurter ECB), crypto quotes (CoinGecko), "
+            "and stock/ETF quotes & history (Yahoo Finance) — zero API key required."
+        ),
+        icon="trending-up",
+        category="finance",
+        trust_zone="trusted_local",
+        auth_method="none",
+        optional=True,
+        default_display_label="Markets",
+        default_transport="stdio",
+        default_command=sys.executable,
+        default_args=["-m", "alberto.mcps.markets_mcp"],
+        config_fields=[
+            ProviderFieldSpec(
+                key="DEFAULT_CURRENCY",
+                label="Default Currency (Optional)",
+                placeholder="USD",
+                required=False,
+                help_text="3-letter ISO currency code (e.g. USD, INR, EUR, GBP). Defaults to USD.",
+            ),
+        ],
+        setup_hint=(
+            "Zero-config built-in FX, Crypto, and Stock/ETF quote bot powered by Frankfurter, "
+            "CoinGecko, and Yahoo Finance — completely free with no API key."
+        ),
+    ),
+    ProviderPreset(
         provider_id="wealthfam",
         name="WealthFam (Personal Finance)",
         description=(

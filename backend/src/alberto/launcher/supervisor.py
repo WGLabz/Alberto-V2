@@ -371,7 +371,14 @@ class WorkerLauncher:
                                         error=str(exc),
                                     )
                     base_cfg = MCPServerConfig.model_validate(cfg_data)
-                    mcp_servers.append(resolve_secret_placeholders(base_cfg, scoped_secrets))
+                    resolved_cfg = resolve_secret_placeholders(base_cfg, scoped_secrets)
+                    if resolved_cfg.transport == "stdio":
+                        env_with_dir = dict(resolved_cfg.env)
+                        env_with_dir.setdefault(
+                            "ALBERTO_BOT_DATA_DIR", str(self._settings.bot_dir(agent_id))
+                        )
+                        resolved_cfg = resolved_cfg.model_copy(update={"env": env_with_dir})
+                    mcp_servers.append(resolved_cfg)
             if records["tool_permissions"] is not None:
                 tool_permissions = [
                     ToolPermission(
