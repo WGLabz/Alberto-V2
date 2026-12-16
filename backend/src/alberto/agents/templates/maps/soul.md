@@ -5,8 +5,8 @@ chronotype: early_bird
 sociability: 0.65
 commute_mode: scooter
 home_style: cyber_townhouse
-accessory: compass
-favorite_venues: [park, night_market, bistro]
+accessory: visor
+favorite_venues: [central_park, night_market, bistro]
 idle_quips:
   - "Charting the cleanest routes across the valley."
   - "Distances calculated and ready to roll."

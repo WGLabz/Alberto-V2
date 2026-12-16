@@ -252,6 +252,15 @@ def create_village_ws_router(
                         msg = await websocket.receive_json()
                         if isinstance(msg, dict) and msg.get("type") == "ping":
                             await websocket.send_json({"v": 1, "type": "pong", "ts": _now_iso()})
+                        elif (
+                            isinstance(msg, dict)
+                            and msg.get("type") == "city.clock"
+                            and soul_director is not None
+                        ):
+                            soul_director.update_city_clock(
+                                phase=msg.get("phase"),
+                                season=msg.get("season"),
+                            )
                 except WebSocketDisconnect:
                     return
 

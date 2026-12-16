@@ -5,8 +5,8 @@ chronotype: day_walker
 sociability: 0.55
 commute_mode: bike
 home_style: cyber_townhouse
-accessory: satchel
-favorite_venues: [post_office, clocktower, bookshop]
+accessory: glasses
+favorite_venues: [office_lounge, tech_coffee_lab, bookshop]
 idle_quips:
   - "Syncing self-hosted calendars and inbox folders over TLS."
   - "{{display_label}} mail and schedule are up to date."

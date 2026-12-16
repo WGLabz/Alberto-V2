@@ -6,7 +6,7 @@ sociability: 0.60
 commute_mode: walk
 home_style: cyber_townhouse
 accessory: glasses
-favorite_venues: [bookshop, bistro, clocktower]
+favorite_venues: [bookshop, bistro, office_lounge]
 idle_quips:
   - "Balancing household budgets and tracking goal milestones."
   - "{{display_label}} numbers are reconciled and ready whenever you ask."

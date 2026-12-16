@@ -336,3 +336,80 @@ async def test_usage_callback_accumulates_turn_totals(tmp_path: Path) -> None:
     assert cb.turn_totals["total_tokens"] == 300
     assert cb.turn_totals["llm_calls"] == 2
     assert cb.turn_totals["ttft_ms"] is not None
+
+
+def test_all_shipped_soul_md_templates_have_valid_enums_and_venues() -> None:
+    import re
+
+    import yaml
+
+    from alberto.models.soul import KNOWN_VENUES, parse_soul_md
+
+    agents_root = Path(__file__).resolve().parents[2] / "backend" / "src" / "alberto" / "agents"
+    soul_files = sorted(agents_root.rglob("soul.md"))
+    assert len(soul_files) >= 13
+
+    allowed = {
+        "chronotype": {"early_bird", "day_walker", "night_owl"},
+        "commute_mode": {"walk", "bike", "scooter", "car"},
+        "home_style": {"cyber_townhouse", "neon_loft", "archivist_cottage", "minimal_pod"},
+        "accessory": {"none", "monocle", "visor", "shades", "glasses", "headphones", "antenna"},
+    }
+    for sf in soul_files:
+        raw = sf.read_text(encoding="utf-8")
+        m = re.match(r"^\s*---\s*\r?\n(.*?)\r?\n---", raw, re.DOTALL)
+        assert m is not None, f"{sf} missing YAML frontmatter"
+        fm = yaml.safe_load(m.group(1))
+        assert isinstance(fm, dict), f"{sf} frontmatter must be a mapping"
+        for field, valid_set in allowed.items():
+            if field in fm and fm[field] is not None:
+                assert fm[field] in valid_set, f"{sf}: invalid {field}={fm[field]!r}"
+        for venue in fm.get("favorite_venues") or []:
+            assert str(venue).lower() in KNOWN_VENUES, f"{sf}: unknown venue {venue!r}"
+        parsed = parse_soul_md(raw)
+        assert parsed.traits.archetype == fm.get("archetype")
+
+
+def test_parse_soul_md_coerces_single_bad_enum_without_wiping_valid_fields() -> None:
+    from alberto.models.soul import parse_soul_md
+
+    raw = (
+        "---\n"
+        "archetype: navigator\n"
+        'accent_color: "#8B5CF6"\n'
+        "chronotype: night_owl\n"
+        "commute_mode: hoverboard\n"
+        "home_style: neon_loft\n"
+        "accessory: magic_wand\n"
+        "favorite_venues: [zoo, nonexistent_spot, bistro]\n"
+        "idle_quips:\n"
+        '  - "Keeping the routes crisp."\n'
+        "---\n"
+        "# Navigator\n"
+    )
+    doc = parse_soul_md(raw)
+    assert doc.traits.archetype == "navigator"
+    assert doc.traits.accent_color == "#8B5CF6"
+    assert doc.traits.chronotype == "night_owl"
+    assert doc.traits.home_style == "neon_loft"
+    assert doc.traits.commute_mode == "walk"  # coerced fallback
+    assert doc.traits.accessory == "none"  # coerced fallback
+    assert doc.traits.favorite_venues == ["zoo", "bistro"]
+    assert doc.traits.idle_quips == ["Keeping the routes crisp."]
+
+
+def test_soul_director_client_clock_sync(tmp_path: Path) -> None:
+    from alberto.api.v1.village_ws import VillageEventBus
+    from alberto.core.config import Settings
+    from alberto.hub.soul_director import SoulDirector
+
+    director = SoulDirector(
+        settings=Settings(data_dir=tmp_path / "data", backup_dir=tmp_path / "backups"),
+        village_bus=VillageEventBus(),
+    )
+    director.update_city_clock(phase="night", season="winter")
+    assert director._resolve_city_phase_and_season() == ("night", "winter")
+
+    director.update_city_clock(phase="day", season="summer")
+    assert director._resolve_city_phase_and_season() == ("day", "summer")
+

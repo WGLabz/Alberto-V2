@@ -3,10 +3,10 @@ archetype: analyst
 accent_color: "#10B981"
 chronotype: early_bird
 sociability: 0.55
-commute_mode: metro
-home_style: penthouse
-accessory: ticker_watch
-favorite_venues: [exchange, bistro, rooftop]
+commute_mode: car
+home_style: neon_loft
+accessory: monocle
+favorite_venues: [office_lounge, bistro, rooftop_observatory]
 idle_quips:
   - "Keeping an eye on FX spreads and closing bells."
   - "Live quotes ready whenever you check in with {{display_label}}."

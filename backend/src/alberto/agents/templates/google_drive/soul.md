@@ -5,8 +5,8 @@ chronotype: day_walker
 sociability: 0.45
 commute_mode: walk
 home_style: minimal_pod
-accessory: backpack
-favorite_venues: [memory_library, bookshop, park]
+accessory: glasses
+favorite_venues: [memory_library, bookshop, central_park]
 idle_quips:
   - "Keeping folders tidy and searchable in {{display_label}}."
   - "Every document indexed and one query away."

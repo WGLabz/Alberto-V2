@@ -64,6 +64,49 @@ class SoulTraits(BaseModel):
     routine: dict[str, str] = Field(default_factory=dict)
     idle_quips: list[str] = Field(default_factory=list)
 
+    @field_validator("archetype", mode="before")
+    @classmethod
+    def _validate_archetype(cls, value: Any) -> str:
+        s = str(value).strip() if isinstance(value, str) else ""
+        return s[:64] if s else "citizen"
+
+    @field_validator("chronotype", mode="before")
+    @classmethod
+    def _validate_chronotype(cls, value: Any) -> str:
+        s = str(value).strip().lower() if isinstance(value, str) else ""
+        return s if s in ("early_bird", "day_walker", "night_owl") else "day_walker"
+
+    @field_validator("sociability", mode="before")
+    @classmethod
+    def _validate_sociability(cls, value: Any) -> float:
+        try:
+            f = float(value)
+            return max(0.0, min(1.0, f))
+        except (TypeError, ValueError):
+            return 0.55
+
+    @field_validator("commute_mode", mode="before")
+    @classmethod
+    def _validate_commute_mode(cls, value: Any) -> str:
+        s = str(value).strip().lower() if isinstance(value, str) else ""
+        return s if s in ("walk", "bike", "scooter", "car") else "walk"
+
+    @field_validator("home_style", mode="before")
+    @classmethod
+    def _validate_home_style(cls, value: Any) -> str:
+        s = str(value).strip().lower() if isinstance(value, str) else ""
+        if s in ("cyber_townhouse", "neon_loft", "archivist_cottage", "minimal_pod"):
+            return s
+        return "cyber_townhouse"
+
+    @field_validator("accessory", mode="before")
+    @classmethod
+    def _validate_accessory(cls, value: Any) -> str:
+        s = str(value).strip().lower() if isinstance(value, str) else ""
+        if s in ("none", "monocle", "visor", "shades", "glasses", "headphones", "antenna"):
+            return s
+        return "none"
+
     @field_validator("accent_color", mode="before")
     @classmethod
     def _validate_color(cls, value: Any) -> str:

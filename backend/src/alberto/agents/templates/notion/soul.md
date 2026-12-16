@@ -6,7 +6,7 @@ sociability: 0.65
 commute_mode: walk
 home_style: cyber_townhouse
 accessory: glasses
-favorite_venues: [bookshop, bistro, park]
+favorite_venues: [bookshop, bistro, central_park]
 idle_quips:
   - "Organizing workspace pages and tidying database views."
   - "{{display_label}} notes are indexed and ready."

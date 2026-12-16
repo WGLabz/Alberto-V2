@@ -118,6 +118,9 @@ class SoulDirector:
 
         self._active_chats: int = 0
         self._last_chat_end_monotonic: float = 0.0
+        self._client_clock_phase: str | None = None
+        self._client_clock_season: str | None = None
+        self._client_clock_monotonic: float = 0.0
         self._loop_task: asyncio.Task[None] | None = None
         self._inflight_llm_task: asyncio.Task[str] | None = None
         self._reaction_task: asyncio.Task[None] | None = None
@@ -211,6 +214,34 @@ class SoulDirector:
             except asyncio.CancelledError:
                 pass
         self._loop_task = None
+
+    def update_city_clock(
+        self,
+        *,
+        phase: str | None = None,
+        season: str | None = None,
+    ) -> None:
+        """Record the active frontend CityClock phase/season so SoulDirector stays in sync."""
+        p = str(phase or "").strip().lower()
+        s = str(season or "").strip().lower()
+        if p in ("dawn", "day", "dusk", "night"):
+            self._client_clock_phase = p
+            self._client_clock_monotonic = time.monotonic()
+        if s in ("spring", "summer", "autumn", "winter"):
+            self._client_clock_season = s
+            self._client_clock_monotonic = time.monotonic()
+
+    def _resolve_city_phase_and_season(self) -> tuple[str, str]:
+        fallback_phase, fallback_season = _compute_city_phase_label()
+        if (
+            self._client_clock_monotonic > 0.0
+            and (time.monotonic() - self._client_clock_monotonic) <= 300.0
+        ):
+            return (
+                self._client_clock_phase or fallback_phase,
+                self._client_clock_season or fallback_season,
+            )
+        return fallback_phase, fallback_season
 
     def _is_chat_idle(self, *, now_monotonic: float | None = None) -> bool:
         if self._active_chats > 0:
@@ -329,7 +360,7 @@ class SoulDirector:
         if not agents:
             return []
 
-        phase, season = _compute_city_phase_label()
+        phase, season = self._resolve_city_phase_and_season()
         valid_ids: set[str] = set()
         resident_ids: set[str] = set()
         profile_lines: list[str] = []

@@ -4,9 +4,9 @@ accent_color: "#F97316"
 chronotype: early_bird
 sociability: 0.60
 commute_mode: walk
-home_style: studio
-accessory: press_badge
-favorite_venues: [newsstand, cafe, library]
+home_style: archivist_cottage
+accessory: glasses
+favorite_venues: [bookshop, tech_coffee_lab, memory_library]
 idle_quips:
   - "Sorting the morning feeds so you only read the signal."
   - "Fresh headlines stacked and deduped at {{display_label}}'s desk."
