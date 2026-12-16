@@ -6,6 +6,7 @@ import { decodeJwtExpMs, isTokenExpiringSoon, useAuthStore } from '@/stores/auth
 import { useNotificationsStore } from '@/stores/notifications';
 import { useUiStore } from '@/stores/ui';
 import { PROACTIVE_REFRESH_SKEW_MS, useApi } from '@/composables/useApi';
+import { useNotificationsWs } from '@/composables/useNotificationsWs';
 import { useVillageWs } from '@/composables/useVillageWs';
 
 const route = useRoute();
@@ -15,6 +16,7 @@ const notifications = useNotificationsStore();
 const ui = useUiStore();
 const { request, tryRefresh } = useApi();
 const ws = useVillageWs();
+const notifWs = useNotificationsWs();
 
 async function hydrateAttentionCount() {
   if (!auth.isAuthenticated) return;
@@ -65,6 +67,7 @@ onMounted(() => {
   if (auth.isAuthenticated) {
     scheduleProactiveRefresh(auth.accessToken);
     void ws.connect();
+    void notifWs.connect();
     void hydrateAttentionCount();
   }
   document.addEventListener('visibilitychange', refreshIfReturningStale);
@@ -73,9 +76,17 @@ onMounted(() => {
 
 onUnmounted(() => {
   clearRefreshTimer();
+  notifWs.disconnect();
   document.removeEventListener('visibilitychange', refreshIfReturningStale);
   window.removeEventListener('focus', refreshIfReturningStale);
 });
+
+watch(
+  () => notifWs.unreadDelta.value,
+  () => {
+    void hydrateAttentionCount();
+  },
+);
 
 watch(
   () => auth.accessToken,
@@ -90,9 +101,11 @@ watch(
     if (loggedIn) {
       scheduleProactiveRefresh(auth.accessToken);
       void ws.connect();
+      void notifWs.connect();
       void hydrateAttentionCount();
     } else {
       clearRefreshTimer();
+      notifWs.disconnect();
       ws.disconnect();
       if (!route.meta.public && !route.meta.embed) {
         void router.replace({ name: 'login' });

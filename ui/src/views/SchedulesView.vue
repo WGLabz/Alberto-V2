@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref } from 'vue';
 import {
   AlertTriangle,
   Clock,
@@ -25,8 +25,10 @@ interface ScheduleRow {
   id: string;
   title: string;
   schedule_kind: string;
+  target_agent_id?: string | null;
   cron_expr?: string;
   run_at?: string;
+  next_run_at?: string;
   timezone: string;
   status: string;
   prompt_or_message: string;
@@ -377,7 +379,9 @@ async function loadSchedules() {
   loadingSchedules.value = true;
   try {
     const res = await request<{ items: ScheduleRow[] }>('/api/v1/schedules');
-    schedules.value = res.items ?? [];
+    schedules.value = (res.items ?? []).filter(
+      (s) => !(s.target_agent_id ?? '').startsWith('scout_'),
+    );
   } catch (err) {
     ui.showToast((err as Error).message, 'danger');
   } finally {
@@ -555,30 +559,114 @@ async function openHistory(scout: ScoutRow) {
   }
 }
 
-async function createSchedule() {
-  if (!schedTitle.value.trim() || !schedMessage.value.trim()) {
-    ui.showToast('Title and prompt/notification are required', 'danger');
-    return;
-  }
+const schedMode = ref<'timer' | 'once' | 'cron'>('timer');
+const schedDurationMins = ref<number>(10);
+const schedRunAtLocal = ref('');
+const nowTickMs = ref(Date.now());
+let countdownTimer: ReturnType<typeof setInterval> | null = null;
+
+function formatCountdown(iso?: string): string {
+  if (!iso) return '';
+  const diffSec = Math.floor((new Date(iso).getTime() - nowTickMs.value) / 1000);
+  if (diffSec <= 0) return 'due now';
+  const hrs = Math.floor(diffSec / 3600);
+  const mins = Math.floor((diffSec % 3600) / 60);
+  const secs = diffSec % 60;
+  if (hrs > 0) return `${hrs}h ${mins}m ${secs}s`;
+  if (mins > 0) return `${mins}m ${secs}s`;
+  return `${secs}s`;
+}
+
+async function quickStartTimer(label: string, minutes: number) {
   savingSchedule.value = true;
   try {
     await request('/api/v1/schedules', {
       method: 'POST',
       idempotent: true,
       body: JSON.stringify({
-        title: schedTitle.value.trim(),
-        schedule_kind: 'cron',
-        cron_expr: schedCron.value.trim(),
+        title: `Timer: ${label}`,
+        schedule_kind: 'once',
+        delay_seconds: Math.max(1, Math.round(minutes * 60)),
         timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
         action_mode: 'deterministic_notify',
-        prompt_or_message: schedMessage.value.trim(),
+        prompt_or_message: `${label} timer (${minutes}m) finished.`,
       }),
+    });
+    ui.showToast(`Timer started (${minutes}m)`, 'success');
+    await loadSchedules();
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    savingSchedule.value = false;
+  }
+}
+
+async function snoozeSchedule(s: ScheduleRow, delaySeconds = 300) {
+  try {
+    await request(`/api/v1/schedules/${encodeURIComponent(s.id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ delay_seconds: delaySeconds, status: 'active' }),
+    });
+    ui.showToast(`Snoozed "${s.title}" by ${Math.round(delaySeconds / 60)}m`, 'info');
+    await loadSchedules();
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  }
+}
+
+async function toggleSchedulePause(s: ScheduleRow) {
+  const nextStatus = s.status === 'paused' ? 'active' : 'paused';
+  try {
+    await request(`/api/v1/schedules/${encodeURIComponent(s.id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status: nextStatus }),
+    });
+    await loadSchedules();
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  }
+}
+
+async function createSchedule() {
+  const title = schedTitle.value.trim();
+  const msg = schedMessage.value.trim() || title;
+  if (!title) {
+    ui.showToast('Title is required', 'danger');
+    return;
+  }
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const payload: Record<string, unknown> = {
+    title: schedMode.value === 'timer' && !title.toLowerCase().startsWith('timer:') ? `Timer: ${title}` : title,
+    schedule_kind: schedMode.value === 'cron' ? 'cron' : 'once',
+    timezone: tz,
+    action_mode: 'deterministic_notify',
+    prompt_or_message: msg,
+  };
+  if (schedMode.value === 'timer') {
+    payload.delay_seconds = Math.max(1, Math.round(Number(schedDurationMins.value || 5) * 60));
+  } else if (schedMode.value === 'once') {
+    if (!schedRunAtLocal.value) {
+      ui.showToast('Pick a date and time for the reminder', 'danger');
+      return;
+    }
+    payload.run_at = new Date(schedRunAtLocal.value).toISOString();
+  } else {
+    payload.cron_expr = schedCron.value.trim();
+  }
+
+  savingSchedule.value = true;
+  try {
+    await request('/api/v1/schedules', {
+      method: 'POST',
+      idempotent: true,
+      body: JSON.stringify(payload),
     });
     schedTitle.value = '';
     schedCron.value = '0 9 * * *';
+    schedRunAtLocal.value = '';
     schedMessage.value = '';
     createScheduleOpen.value = false;
-    ui.showToast('Schedule created', 'success');
+    ui.showToast(schedMode.value === 'timer' ? 'Timer started' : 'Reminder created', 'success');
     await loadSchedules();
   } catch (err) {
     ui.showToast((err as Error).message, 'danger');
@@ -600,7 +688,19 @@ async function confirmDeleteSchedule() {
   }
 }
 
-onMounted(() => void loadAll());
+onMounted(() => {
+  void loadAll();
+  countdownTimer = setInterval(() => {
+    nowTickMs.value = Date.now();
+  }, 1000);
+});
+
+onUnmounted(() => {
+  if (countdownTimer) {
+    clearInterval(countdownTimer);
+    countdownTimer = null;
+  }
+});
 </script>
 
 <template>
@@ -608,12 +708,12 @@ onMounted(() => void loadAll());
     <div class="page-header">
       <div>
         <div class="row">
-          <h1 class="page-header-title">Scouts &amp; Schedules</h1>
+          <h1 class="page-header-title">Scouts &amp; Reminders</h1>
           <BaseBadge tone="working">{{ scouts.length }} Scouts</BaseBadge>
-          <BaseBadge tone="neutral">{{ schedules.length }} Jobs</BaseBadge>
+          <BaseBadge tone="neutral">{{ schedules.length }} Reminders</BaseBadge>
         </div>
         <p class="page-header-sub">
-          Non-chat periodic Scouts (living in Scout Town) and zero-token cron triggers.
+          Non-chat periodic Scouts (living in Scout Town) and zero-token timers &amp; reminders.
         </p>
       </div>
       <div class="row">
@@ -637,7 +737,7 @@ onMounted(() => void loadAll());
           @click="createScheduleOpen = true"
         >
           <Plus :size="14" />
-          New Schedule
+          New Reminder
         </BaseButton>
       </div>
     </div>
@@ -657,7 +757,7 @@ onMounted(() => void loadAll());
         @click="activeTab = 'schedules'"
       >
         <Clock :size="13" />
-        Cron Jobs ({{ schedules.length }})
+        Reminders ({{ schedules.length }})
       </button>
     </div>
 
@@ -742,8 +842,27 @@ onMounted(() => void loadAll());
       </div>
     </template>
 
-    <!-- SCHEDULES TAB -->
+    <!-- REMINDERS TAB -->
     <template v-else>
+      <div class="quick-timer-bar">
+        <span class="quick-timer-label">
+          <Clock :size="13" />
+          Quick timer
+        </span>
+        <div class="preset-row">
+          <button
+            v-for="mins in [5, 10, 15, 30, 60]"
+            :key="mins"
+            type="button"
+            class="preset-chip"
+            :disabled="savingSchedule"
+            @click="quickStartTimer(`${mins}m`, mins)"
+          >
+            {{ mins === 60 ? '1h' : `${mins}m` }}
+          </button>
+        </div>
+      </div>
+
       <div v-if="loadingSchedules && schedules.length === 0" class="grid-auto">
         <div v-for="i in 3" :key="i" class="skeleton" style="height: 120px" />
       </div>
@@ -751,9 +870,9 @@ onMounted(() => void loadAll());
       <BaseCard v-else-if="schedules.length === 0" padding="lg">
         <div class="empty-state">
           <Clock :size="28" />
-          <div class="empty-title">No scheduled jobs</div>
+          <div class="empty-title">No timers or reminders yet</div>
           <p class="empty-sub">
-            Create a cron schedule for recurring reminders or automated checks.
+            Start a quick timer above or click New Reminder to schedule a one-shot or recurring reminder.
           </p>
         </div>
       </BaseCard>
@@ -763,21 +882,51 @@ onMounted(() => void loadAll());
           <div class="sched-card">
             <div class="row-between">
               <span class="sched-title">{{ s.title }}</span>
-              <BaseBadge :tone="s.status === 'active' ? 'online' : 'neutral'">
-                {{ s.status }}
-              </BaseBadge>
+              <div class="row">
+                <BaseBadge
+                  v-if="s.schedule_kind === 'once' && s.status === 'active' && (s.next_run_at || s.run_at)"
+                  tone="working"
+                  class="countdown-pill"
+                >
+                  {{ formatCountdown(s.next_run_at || s.run_at) }}
+                </BaseBadge>
+                <BaseBadge :tone="s.status === 'active' ? 'online' : 'neutral'">
+                  {{ s.status }}
+                </BaseBadge>
+              </div>
             </div>
             <div class="sched-meta">
-              <code class="mono">{{ s.cron_expr || s.run_at || s.schedule_kind }}</code>
+              <code class="mono">{{ s.cron_expr || (s.next_run_at || s.run_at ? new Date(s.next_run_at || s.run_at || '').toLocaleString() : s.schedule_kind) }}</code>
               <span>· {{ s.timezone }}</span>
             </div>
-            <p class="sched-msg">{{ s.prompt_or_message }}</p>
-            <div class="row-between">
-              <span class="mono id-label">{{ s.id }}</span>
-              <BaseButton size="sm" variant="ghost" @click="deleteScheduleTarget = s">
-                <Trash2 :size="13" />
-                Delete
-              </BaseButton>
+            <p v-if="s.prompt_or_message && s.prompt_or_message !== s.title" class="sched-msg">
+              {{ s.prompt_or_message }}
+            </p>
+            <div class="sched-footer">
+              <span class="sched-kind-tag">
+                {{ s.schedule_kind === 'cron' ? 'Recurring' : s.title.toLowerCase().startsWith('timer:') ? 'Timer' : 'One-Shot' }}
+              </span>
+              <div class="row">
+                <BaseButton
+                  v-if="s.schedule_kind === 'once'"
+                  size="sm"
+                  variant="ghost"
+                  @click="snoozeSchedule(s, 300)"
+                >
+                  +5m
+                </BaseButton>
+                <BaseButton size="sm" variant="ghost" @click="toggleSchedulePause(s)">
+                  {{ s.status === 'paused' ? 'Resume' : 'Pause' }}
+                </BaseButton>
+                <BaseButton
+                  size="sm"
+                  variant="ghost"
+                  aria-label="Delete reminder"
+                  @click="deleteScheduleTarget = s"
+                >
+                  <Trash2 :size="13" />
+                </BaseButton>
+              </div>
             </div>
           </div>
         </BaseCard>
@@ -1130,20 +1279,93 @@ onMounted(() => void loadAll());
       </template>
     </BaseModal>
 
-    <!-- CREATE SCHEDULE MODAL -->
+    <!-- CREATE TIMER / REMINDER MODAL -->
     <BaseModal
       :open="createScheduleOpen"
-      title="New Cron Schedule"
+      title="New Reminder"
       @close="createScheduleOpen = false"
     >
       <form class="stack" @submit.prevent="createSchedule">
-        <BaseInput v-model="schedTitle" label="Title" placeholder="Morning briefing" required />
-        <BaseInput v-model="schedCron" label="Cron Expression" placeholder="0 9 * * *" required />
+        <div class="segmented" style="width: 100%">
+          <button
+            v-for="m in (['timer', 'once', 'cron'] as const)"
+            :key="m"
+            type="button"
+            class="segmented-btn"
+            style="flex: 1"
+            :class="{ active: schedMode === m }"
+            @click="schedMode = m"
+          >
+            {{ m === 'timer' ? 'Timer' : m === 'once' ? 'One-Shot' : 'Recurring' }}
+          </button>
+        </div>
+        <BaseInput
+          v-model="schedTitle"
+          :label="schedMode === 'timer' ? 'Timer Label' : 'Title'"
+          :placeholder="schedMode === 'timer' ? 'Pasta' : 'Take evening meds'"
+          required
+        />
+        <div v-if="schedMode === 'timer'" class="field">
+          <div class="row-between">
+            <label class="field-label">Duration (minutes)</label>
+            <div class="preset-row">
+              <button
+                v-for="mins in [5, 10, 15, 30, 60]"
+                :key="mins"
+                type="button"
+                class="preset-chip"
+                :class="{ active: schedDurationMins === mins }"
+                @click="schedDurationMins = mins"
+              >
+                {{ mins === 60 ? '1h' : `${mins}m` }}
+              </button>
+            </div>
+          </div>
+          <input
+            v-model.number="schedDurationMins"
+            type="number"
+            min="1"
+            max="10080"
+            class="field-input mono"
+            required
+          />
+        </div>
+        <div v-else-if="schedMode === 'once'" class="field">
+          <label class="field-label">Date &amp; Time</label>
+          <input
+            v-model="schedRunAtLocal"
+            type="datetime-local"
+            class="field-input mono"
+            required
+          />
+        </div>
+        <div v-else class="field">
+          <div class="row-between">
+            <label class="field-label">Cron Expression</label>
+            <div class="preset-row">
+              <button
+                v-for="p in cronPresets"
+                :key="p.expr"
+                type="button"
+                class="preset-chip"
+                :class="{ active: schedCron === p.expr }"
+                @click="schedCron = p.expr"
+              >
+                {{ p.label }}
+              </button>
+            </div>
+          </div>
+          <input
+            v-model="schedCron"
+            class="field-input mono"
+            placeholder="0 9 * * *"
+            required
+          />
+        </div>
         <BaseInput
           v-model="schedMessage"
-          label="Prompt / Notification"
-          placeholder="Summarize today's calendar and open tasks"
-          required
+          label="Note (optional)"
+          placeholder="Details shown when it fires"
         />
       </form>
       <template #footer>
@@ -1154,10 +1376,10 @@ onMounted(() => void loadAll());
       </template>
     </BaseModal>
 
-    <!-- DELETE SCHEDULE MODAL -->
+    <!-- DELETE REMINDER MODAL -->
     <BaseModal
       :open="deleteScheduleTarget !== null"
-      title="Delete Schedule"
+      title="Delete Reminder"
       @close="deleteScheduleTarget = null"
     >
       <p class="empty-sub">
@@ -1397,6 +1619,48 @@ select.field-input {
 
 .spin {
   animation: spin 1s linear infinite;
+}
+
+.quick-timer-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.quick-timer-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.countdown-pill {
+  font-variant-numeric: tabular-nums;
+}
+
+.sched-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  margin-top: 2px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.sched-kind-tag {
+  font-size: var(--text-2xs);
+  font-weight: 500;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
 }
 
 @keyframes spin {
