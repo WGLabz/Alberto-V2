@@ -40,9 +40,19 @@ def build_clock_mcp_server(
         time_hhmm: str,
         repeat_days: str = "",
         spoken_message: str = "",
+        date_iso: str = "",
         timezone: str = "Asia/Kolkata",
     ) -> str:
-        """Set a one-time or recurring alarm (time_hhmm='HH:MM', repeat_days='daily'|'weekdays')."""
+        """Set a one-time or recurring ALARM. Always use this for alarms (never create_reminder).
+
+        Args:
+            label: Short alarm name (e.g. 'Wake up', 'Morning Alarm').
+            time_hhmm: 24-hour 'HH:MM' (e.g. '07:00' for 7:00 AM, '18:30' for 6:30 PM).
+            repeat_days: '' for one-time (today/tomorrow), or 'daily', 'weekdays', 'weekends'.
+            spoken_message: Optional text spoken aloud in a loop on mobile when the alarm rings.
+            date_iso: Optional 'YYYY-MM-DD' for a specific one-time date (e.g. tomorrow).
+            timezone: IANA timezone (default 'Asia/Kolkata').
+        """
         base = _require_hub()
         parts = time_hhmm.strip().split(":")
         if len(parts) != 2:
@@ -68,9 +78,13 @@ def build_clock_mcp_server(
         else:
             tz = ZoneInfo(tz_name)
             now_local = datetime.now(tz)
-            target_local = now_local.replace(hour=hh, minute=mm, second=0, microsecond=0)
-            if target_local <= now_local:
-                target_local = target_local + timedelta(days=1)
+            if date_iso.strip():
+                d = datetime.strptime(date_iso.strip()[:10], "%Y-%m-%d")
+                target_local = datetime(d.year, d.month, d.day, hh, mm, tzinfo=tz)
+            else:
+                target_local = now_local.replace(hour=hh, minute=mm, second=0, microsecond=0)
+                if target_local <= now_local:
+                    target_local = target_local + timedelta(days=1)
             payload["schedule_kind"] = "once"
             payload["run_at"] = target_local.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
@@ -117,7 +131,7 @@ def build_clock_mcp_server(
         cron_expr: str = "",
         timezone: str = "Asia/Kolkata",
     ) -> str:
-        """Create a one-shot reminder (run_at_iso) or recurring reminder (5-field cron_expr)."""
+        """Create a REMINDER only (never for alarms -> use set_alarm, or timers -> set_timer)."""
         base = _require_hub()
         is_cron = bool(cron_expr.strip())
         payload: dict[str, Any] = {
@@ -140,14 +154,17 @@ def build_clock_mcp_server(
             return json.dumps(resp.json())
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False))
-    async def list_reminders(include_completed: bool = False) -> str:
-        """List upcoming alarms, timers, and reminders."""
+    async def list_reminders(kind: str = "", include_completed: bool = False) -> str:
+        """List alarms, timers, and reminders (optional kind: 'alarm'|'timer'|'reminder')."""
         base = _require_hub()
+        params: dict[str, str] = {"include_completed": str(include_completed).lower()}
+        if kind.strip() in ("alarm", "timer", "reminder"):
+            params["kind"] = kind.strip()
         async with httpx.AsyncClient(timeout=10.0) as cli:
             resp = await cli.get(
                 f"{base}/internal/clock",
                 headers=headers,
-                params={"include_completed": str(include_completed).lower()},
+                params=params,
             )
             resp.raise_for_status()
             return json.dumps(resp.json())
