@@ -244,7 +244,11 @@ async def test_e2e_openmeteo_provisioning_template_update_and_multi_preset_isola
             (
                 "home_assistant",
                 "Living Room HA",
-                {"HA_LONG_LIVED_TOKEN": "ha_secret_isolation_test"},
+                {
+                    "HA_MCP_URL": (
+                        "http://homeassistant.local:8123/api/webhook/ha_secret_isolation_test"
+                    )
+                },
                 "trusted_local",
             ),
             (
@@ -368,3 +372,30 @@ async def test_deferred_tool_search_and_result_truncation_cap() -> None:
     err_payload = json.loads(err_json)
     assert err_payload["tool_name"] == "tool_00"
     assert "Server returned an error response" in err_payload["error"]
+
+    # Verify direct calls to deferred tools are transparently routed through invoke_tool
+    from langchain.agents.middleware import ModelResponse
+    from langchain_core.messages import AIMessage
+
+    from alberto.worker.adapters import _rewrite_deferred_tool_calls
+
+    direct_ai = AIMessage(
+        content="",
+        tool_calls=[
+            {"name": "tool_05", "args": {"id": "abc"}, "id": "call_1", "type": "tool_call"}
+        ],
+    )
+    rewritten = _rewrite_deferred_tool_calls(
+        SimpleNamespace(tools=lc_tools),  # type: ignore[arg-type]
+        ModelResponse(result=[direct_ai]),
+    )
+    out_msg = rewritten.result[0]
+    assert isinstance(out_msg, AIMessage)
+    assert out_msg.tool_calls == [
+        {
+            "name": "invoke_tool",
+            "args": {"tool_name": "tool_05", "arguments": {"id": "abc"}},
+            "id": "call_1",
+            "type": "tool_call",
+        }
+    ]

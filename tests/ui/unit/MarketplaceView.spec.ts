@@ -54,32 +54,32 @@ const CATALOG_FIXTURE = {
     {
       provider_id: 'home_assistant',
       name: 'Home Assistant',
-      description: 'Optional smart-home specialist.',
+      description: 'Smart-home specialist via ha-mcp.',
       icon: 'home',
       category: 'smart_home',
       trust_zone: 'trusted_local',
-      auth_method: 'bearer',
+      auth_method: 'none',
       optional: true,
       multi_instance: true,
       default_display_label: 'Home Assistant',
       default_transport: 'http',
-      default_url: 'http://homeassistant.local:8123/mcp_server/sse',
+      default_url: '${HA_MCP_URL}',
       default_command: null,
       default_args: [],
-      default_headers: { Authorization: 'Bearer ${HA_LONG_LIVED_TOKEN}' },
+      default_headers: {},
       default_env: {},
       config_fields: [],
       secret_fields: [
         {
-          key: 'HA_LONG_LIVED_TOKEN',
-          label: 'Long-Lived Access Token',
-          placeholder: 'eyJ...',
-          required: true,
+          key: 'HA_MCP_URL',
+          label: 'HA-MCP Secret URL',
+          placeholder: 'http://homeassistant.local:8123/api/webhook/...',
+          required: false,
           secret: true,
           help_text: '',
         },
       ],
-      setup_hint: 'Enable built-in MCP server.',
+      setup_hint: 'Connects via ha-mcp (Streamable HTTP).',
     },
   ],
 };
@@ -128,7 +128,7 @@ describe('MarketplaceView (BKL-01 Provider Presets)', () => {
     expect(wrapper.text()).toContain('Configure Home Assistant');
     const secretInput = wrapper.find('input[type="password"]');
     expect(secretInput.exists()).toBe(true);
-    await secretInput.setValue('ha-long-lived-secret');
+    await secretInput.setValue('http://homeassistant.local:8123/api/webhook/ha_secret_123');
 
     // Submit provisioning wizard
     const submitBtn = wrapper
@@ -145,8 +145,10 @@ describe('MarketplaceView (BKL-01 Provider Presets)', () => {
     const sentBody = JSON.parse(postCall![1].body as string);
     expect(sentBody.provider_id).toBe('home_assistant');
     expect(sentBody.display_label).toBe('Home Assistant');
-    expect(sentBody.url_override).toBe('http://homeassistant.local:8123/mcp_server/sse');
-    expect(sentBody.secrets).toEqual({ HA_LONG_LIVED_TOKEN: 'ha-long-lived-secret' });
+    expect(sentBody.url_override).toBeUndefined();
+    expect(sentBody.secrets).toEqual({
+      HA_MCP_URL: 'http://homeassistant.local:8123/api/webhook/ha_secret_123',
+    });
 
     // Drawer closes cleanly after successful submit
     expect(wrapper.find('input[type="password"]').exists()).toBe(false);
