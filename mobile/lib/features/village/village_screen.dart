@@ -128,10 +128,29 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused || state == AppLifecycleState.inactive) {
       unawaited(_stopVoice(clearCaptions: false));
+      if (_controller != null) {
+        unawaited(_controller!.runJavaScript('window.__albertoSetPaused?.(true);').catchError((_) {}));
+      }
     } else if (state == AppLifecycleState.resumed &&
         ref.read(villageShow3dProvider) &&
         _controller != null) {
-      _controller!.reload();
+      // Resume RAF loop in place; fall back to full reload only if OS killed WebGL context
+      unawaited(
+        _controller!
+            .runJavaScriptReturningResult('Boolean(window.__albertoIsContextLost?.())')
+            .then((res) {
+          final lost = res == true || res.toString() == 'true';
+          if (lost) {
+            _controller?.reload();
+          } else {
+            unawaited(
+              _controller?.runJavaScript('window.__albertoSetPaused?.(false);').catchError((_) {}),
+            );
+          }
+        }).catchError((_) {
+          _controller?.reload();
+        }),
+      );
     }
   }
 
