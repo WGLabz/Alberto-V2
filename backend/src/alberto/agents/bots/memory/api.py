@@ -228,3 +228,205 @@ class MemoryAPI:
             "target_kind": target_kind,
             "purged": purged,
         }
+
+    def list_places(
+        self,
+        token: CallerScopeToken,
+        *,
+        include_unpinned: bool = True,
+    ) -> list[dict[str, Any]]:
+        """List Graph Place entities visible to caller's authorized scopes."""
+        return self._graph.list_places(
+            authorized_scope_keys=set(token.authorized_scope_keys),
+            include_unpinned=include_unpinned,
+        )
+
+    def get_place(
+        self,
+        token: CallerScopeToken,
+        entity_id: str,
+    ) -> dict[str, Any] | None:
+        """Fetch a single Graph Place entity visible to caller's authorized scopes."""
+        return self._graph.get_place(
+            entity_id,
+            authorized_scope_keys=set(token.authorized_scope_keys),
+        )
+
+    async def upsert_place(
+        self,
+        token: CallerScopeToken,
+        *,
+        name: str,
+        scope: str,
+        owner_id: str,
+        lat: float | None = None,
+        lon: float | None = None,
+        entity_id: str | None = None,
+        aliases: list[str] | None = None,
+        address: str = "",
+        category: str = "other",
+        is_default_origin: bool = False,
+        pin_source: str = "map_pin",
+    ) -> dict[str, Any]:
+        """Create or update a Graph Place entity through MemoryAPI ACL + SecretScrubber."""
+        scope_key = f"{scope}:{owner_id}"
+        if scope_key not in token.authorized_scope_keys:
+            raise MemoryAccessDeniedError(f"Scope '{scope_key}' not authorized for caller")
+
+        clean_name = " ".join(name.strip().split())
+        if not clean_name:
+            raise ValueError("Place name cannot be empty")
+        scrub_name = self._scrubber.scrub(clean_name)
+        if scrub_name.blocked_entirely:
+            raise SecretBlockedError("Place name blocked: contains credentials/secrets")
+
+        clean_addr = address.strip()
+        if clean_addr:
+            scrub_addr = self._scrubber.scrub(clean_addr)
+            if scrub_addr.blocked_entirely:
+                raise SecretBlockedError("Place address blocked: contains credentials/secrets")
+            clean_addr = scrub_addr.scrubbed_text
+
+        clean_aliases: list[str] = []
+        seen_aliases: set[str] = set()
+        for raw_alias in aliases or []:
+            a = " ".join(str(raw_alias).strip().split())
+            if not a:
+                continue
+            sa = self._scrubber.scrub(a)
+            if sa.blocked_entirely:
+                continue
+            low = sa.scrubbed_text.lower()
+            if low != scrub_name.scrubbed_text.lower() and low not in seen_aliases:
+                seen_aliases.add(low)
+                clean_aliases.append(sa.scrubbed_text)
+
+        if (lat is None) != (lon is None):
+            raise ValueError("Both lat and lon must be provided together")
+        if lat is not None and lon is not None:
+            if not (-90.0 <= float(lat) <= 90.0 and -180.0 <= float(lon) <= 180.0):
+                raise ValueError("Coordinates out of range (lat -90..90, lon -180..180)")
+
+        if entity_id is None:
+            slug = "-".join(scrub_name.scrubbed_text.lower().split())
+            existing_same = self._graph.find_entity_by_normalized_key(
+                f"place:{slug}", scope=scope, owner_id=owner_id
+            )
+            if existing_same is not None:
+                entity_id = str(existing_same["id"])
+
+        if entity_id and await is_tombstoned(self._settings, target_id=entity_id):
+            raise MemoryAccessDeniedError(f"Record '{entity_id}' is permanently tombstoned")
+
+        existing_props = self._graph.get_entity_properties(entity_id) if entity_id else {}
+        props = dict(existing_props)
+        if lat is not None and lon is not None:
+            props["lat"] = round(float(lat), 6)
+            props["lon"] = round(float(lon), 6)
+            props["pin_source"] = pin_source or "map_pin"
+        elif "lat" not in props:
+            props["pin_source"] = pin_source or "graph"
+        props["address"] = clean_addr
+        props["category"] = (category or "other").strip().lower() or "other"
+        props["is_default_origin"] = bool(is_default_origin)
+
+        summary = clean_addr or (
+            f"{props['lat']:.5f}, {props['lon']:.5f}" if "lat" in props and "lon" in props else ""
+        )
+        eid = await self._graph.upsert_entity(
+            entity_id=entity_id,
+            entity_type="Place",
+            canonical_name=scrub_name.scrubbed_text,
+            scope=scope,
+            owner_id=owner_id,
+            aliases=clean_aliases,
+            summary=summary,
+            properties=props,
+        )
+        if is_default_origin:
+            self._graph.clear_default_origin(scope=scope, owner_id=owner_id, exclude_id=eid)
+
+        await record_operation(
+            self._settings,
+            op_type="place_upserted",
+            target_id=eid,
+            scope=scope,
+            owner_id=owner_id,
+            actor=token.caller_agent_id,
+            metadata={
+                "name": scrub_name.scrubbed_text,
+                "pinned": "lat" in props and "lon" in props,
+                "is_default_origin": bool(is_default_origin),
+            },
+        )
+        place = self._graph.get_place(eid, authorized_scope_keys=set(token.authorized_scope_keys))
+        if place is None:
+            raise RuntimeError(f"Failed to reload upserted place '{eid}'")
+        return place
+
+    async def delete_place(
+        self,
+        token: CallerScopeToken,
+        *,
+        entity_id: str,
+    ) -> dict[str, Any]:
+        """Tombstone-delete a Graph Place entity via MemoryAPI."""
+        place = self.get_place(token, entity_id)
+        if place is None:
+            raise KeyError(f"Place '{entity_id}' not found")
+        return await self.delete_memory(
+            token,
+            target_id=entity_id,
+            target_kind="entity",
+            scope=place["scope"],
+            owner_id=place["owner_id"],
+            reason="place_deleted",
+        )
+
+    def default_origin_place(self, token: CallerScopeToken) -> dict[str, Any] | None:
+        """Return default origin pinned place (personal default > household default > Home)."""
+        pinned = self.list_places(token, include_unpinned=False)
+        for p in pinned:
+            if p["is_default_origin"] and p["scope"] == "user":
+                return p
+        for p in pinned:
+            if p["is_default_origin"]:
+                return p
+        for p in pinned:
+            if p["name"].lower() == "home" or any(a.lower() == "home" for a in p["aliases"]):
+                return p
+        return pinned[0] if pinned else None
+
+    def format_places_context(
+        self,
+        token: CallerScopeToken,
+        *,
+        client_location: dict[str, float] | None = None,
+    ) -> str:
+        """Build a compact [Saved Places] block for Maps Bot turn injection."""
+        pinned = self.list_places(token, include_unpinned=False)
+        lines: list[str] = []
+        has_gps = (
+            isinstance(client_location, dict)
+            and isinstance(client_location.get("lat"), (int, float))
+            and isinstance(client_location.get("lon"), (int, float))
+        )
+        if has_gps and client_location is not None:
+            lines.append(
+                f"- Current GPS (default origin): "
+                f"{float(client_location['lat']):.5f}, {float(client_location['lon']):.5f}"
+            )
+        default_place = self.default_origin_place(token)
+        default_id = default_place["id"] if default_place else None
+        for p in pinned[:25]:
+            tags: list[str] = []
+            if not has_gps and p["id"] == default_id:
+                tags.append("default origin")
+            if p["aliases"]:
+                tags.append(f"aliases: {', '.join(p['aliases'][:5])}")
+            tag_str = f" ({'; '.join(tags)})" if tags else ""
+            addr_str = f" — {p['address']}" if p["address"] else ""
+            lines.append(f"- {p['name']}{tag_str}: {p['lat']:.5f}, {p['lon']:.5f}{addr_str}")
+        if not lines:
+            return ""
+        return "[Saved Places]\n" + "\n".join(lines)

@@ -10,12 +10,19 @@ from alberto.models.domain.llm import LLMProviderType
 from alberto.models.domain.mcp import MCPServerConfig
 
 
+class ClientLocation(BaseModel):
+    lat: float = Field(..., ge=-90.0, le=90.0)
+    lon: float = Field(..., ge=-180.0, le=180.0)
+    accuracy_m: float | None = Field(default=None, ge=0.0)
+
+
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1)
     session_id: str | None = None
     attachment_ids: list[str] = Field(default_factory=list)
     enable_thinking: bool = True
     enable_subagent_thinking: bool = False
+    client_location: ClientLocation | None = None
 
 
 class LLMEndpointCreate(BaseModel):

@@ -17,6 +17,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from alberto.agents.bots.memory import (
+    MemoryAPI,
     RetrievalEngine,
     scope_token_for_user,
 )
@@ -139,6 +140,7 @@ def create_core_v1_router(
     http_client: httpx.AsyncClient | None = None,
     village_bus: VillageEventBus | None = None,
     retrieval: RetrievalEngine | None = None,
+    memory_api: MemoryAPI | None = None,
     graph_minion: GraphMinionService | None = None,
     minions: dict[str, Any] | None = None,
     event_bus: AgentEventBus | None = None,
@@ -398,6 +400,31 @@ def create_core_v1_router(
             elif agent_id == "master":
                 speaker_hdr = _build_speaker_block()
                 outbound_text = f"{speaker_hdr}\n\n[User Message]\n{body.message}"
+            elif memory_api is not None and agent_id.lower().startswith("openrouteservice"):
+                try:
+                    all_uids = (
+                        [u.id for u in await auth.list_users()]
+                        if viewer.role in ("owner", "adult")
+                        else [viewer.id]
+                    )
+                    place_tok = scope_token_for_user(
+                        viewer.id,
+                        role=viewer.role,
+                        caller_agent_id="master",
+                        all_user_ids=all_uids,
+                    )
+                    loc_dict = (
+                        {"lat": body.client_location.lat, "lon": body.client_location.lon}
+                        if body.client_location is not None
+                        else None
+                    )
+                    places_block = memory_api.format_places_context(
+                        place_tok, client_location=loc_dict
+                    )
+                    if places_block:
+                        outbound_text = f"{places_block}\n\n{body.message}"
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("maps_saved_places_inject_failed", error=type(exc).__name__)
 
             payload = {
                 "jsonrpc": "2.0",
@@ -589,12 +616,19 @@ def create_core_v1_router(
                     )
 
         hub.set_active_speaker(session_id, viewer)
+        if body.client_location is not None:
+            hub.set_active_location(
+                session_id,
+                {"lat": body.client_location.lat, "lon": body.client_location.lon},
+                user_id=viewer.id,
+            )
         bg_task = asyncio.create_task(_execute_worker_turn())
         bg_tasks[task_id] = (bg_task, viewer.id)
 
         def _cleanup_done(_t: asyncio.Task[Any]) -> None:
             bg_tasks.pop(task_id, None)
             hub.clear_active_speaker(session_id)
+            hub.clear_active_location(session_id)
 
         bg_task.add_done_callback(_cleanup_done)
 

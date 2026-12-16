@@ -267,11 +267,35 @@ def create_internal_router(
                     status_code=403,
                     detail=f"Agent '{target}' is not accessible to child speaker",
                 )
+
+        # Inject speaker-scoped [Saved Places] ONLY for Maps (openrouteservice) bots via MemoryAPI
+        effective_instruction = instruction
+        if memory_api is not None and target.lower().startswith("openrouteservice"):
+            with suppress(Exception):
+                if speaker is not None:
+                    place_tok = scope_token_for_user(
+                        str(getattr(speaker, "id", "usr_primary")),
+                        role=str(getattr(speaker, "role", "owner")),
+                        caller_agent_id="master",
+                    )
+                else:
+                    place_tok = default_owner_scope_token("master")
+                ctx_id = body.arguments.get("context_id")
+                speaker_uid = (
+                    (str(getattr(speaker, "id", "")) or None) if speaker is not None else None
+                )
+                places_block = memory_api.format_places_context(
+                    place_tok,
+                    client_location=hub.get_active_location(ctx_id, user_id=speaker_uid),
+                )
+                if places_block:
+                    effective_instruction = f"{places_block}\n\n{instruction}"
+
         try:
             raw_think = body.arguments.get("enable_thinking")
             result = await hub.ask_bot(
                 target_agent_id=target,
-                instruction=instruction,
+                instruction=effective_instruction,
                 caller_agent_id=caller.agent_id,
                 caller_role=caller.role,
                 hop_count=body.hop_count,

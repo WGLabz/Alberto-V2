@@ -298,6 +298,8 @@ class GraphRepository:
                     ELSE Entity.summary
                 END,
                 properties_json = excluded.properties_json,
+                scope = excluded.scope,
+                owner_id = excluded.owner_id,
                 updated_at = excluded.updated_at
             """,
             (
@@ -943,3 +945,135 @@ class GraphRepository:
             "facts": filtered_facts,
             "timeline_points": sorted(timeline_set),
         }
+
+    @staticmethod
+    def _row_to_place(row: sqlite3.Row) -> dict[str, Any]:
+        try:
+            aliases = json.loads(str(row["aliases_json"] or "[]"))
+            if not isinstance(aliases, list):
+                aliases = []
+        except Exception:
+            aliases = []
+        try:
+            props = json.loads(str(row["properties_json"] or "{}"))
+            if not isinstance(props, dict):
+                props = {}
+        except Exception:
+            props = {}
+        raw_lat = props.get("lat")
+        raw_lon = props.get("lon")
+        lat: float | None = None
+        lon: float | None = None
+        if isinstance(raw_lat, (int, float)) and isinstance(raw_lon, (int, float)):
+            lat = float(raw_lat)
+            lon = float(raw_lon)
+        return {
+            "id": str(row["id"]),
+            "name": str(row["canonical_name"]),
+            "aliases": [str(a).strip() for a in aliases if str(a).strip()],
+            "lat": lat,
+            "lon": lon,
+            "pinned": lat is not None and lon is not None,
+            "address": str(props.get("address") or ""),
+            "category": str(props.get("category") or "other"),
+            "is_default_origin": bool(props.get("is_default_origin", False)),
+            "pin_source": str(
+                props.get("pin_source") or ("map_pin" if lat is not None else "graph")
+            ),
+            "scope": str(row["scope"]),
+            "owner_id": str(row["owner_id"]),
+            "summary": str(row["summary"] or ""),
+            "updated_at": str(row["updated_at"]),
+        }
+
+    def list_places(
+        self,
+        *,
+        authorized_scope_keys: set[str],
+        include_unpinned: bool = True,
+    ) -> list[dict[str, Any]]:
+        """List active Place entities visible to authorized_scope_keys."""
+        rows = self._conn.execute(
+            "SELECT * FROM Entity WHERE entity_type = 'Place' AND status = 'active' "
+            "ORDER BY updated_at DESC"
+        ).fetchall()
+        places: list[dict[str, Any]] = []
+        for row in rows:
+            if f"{row['scope']}:{row['owner_id']}" not in authorized_scope_keys:
+                continue
+            item = self._row_to_place(row)
+            if not include_unpinned and not item["pinned"]:
+                continue
+            places.append(item)
+        places.sort(
+            key=lambda p: (
+                not p["is_default_origin"],
+                not p["pinned"],
+                p["name"].lower(),
+            )
+        )
+        return places
+
+    def get_place(
+        self,
+        entity_id: str,
+        *,
+        authorized_scope_keys: set[str],
+    ) -> dict[str, Any] | None:
+        """Fetch a single active Place entity if within authorized_scope_keys."""
+        row = self._conn.execute(
+            "SELECT * FROM Entity WHERE id = ? AND entity_type = 'Place' AND status = 'active'",
+            (entity_id,),
+        ).fetchone()
+        if row is None:
+            return None
+        if f"{row['scope']}:{row['owner_id']}" not in authorized_scope_keys:
+            return None
+        return self._row_to_place(row)
+
+    def get_entity_properties(self, entity_id: str) -> dict[str, Any]:
+        """Return parsed properties_json dict for an Entity row (empty dict if missing)."""
+        row = self._conn.execute(
+            "SELECT properties_json FROM Entity WHERE id = ?",
+            (entity_id,),
+        ).fetchone()
+        if row is None:
+            return {}
+        try:
+            parsed = json.loads(str(row["properties_json"] or "{}"))
+            return parsed if isinstance(parsed, dict) else {}
+        except Exception:
+            return {}
+
+    def clear_default_origin(
+        self,
+        *,
+        scope: str,
+        owner_id: str,
+        exclude_id: str | None = None,
+    ) -> None:
+        """Unset is_default_origin on other Place entities in the same (scope, owner_id)."""
+        rows = self._conn.execute(
+            "SELECT id, properties_json FROM Entity "
+            "WHERE entity_type = 'Place' AND status = 'active' AND scope = ? AND owner_id = ?",
+            (scope, owner_id),
+        ).fetchall()
+        now = _iso_now()
+        changed = False
+        for row in rows:
+            eid = str(row["id"])
+            if exclude_id and eid == exclude_id:
+                continue
+            try:
+                props = json.loads(str(row["properties_json"] or "{}"))
+            except json.JSONDecodeError:
+                continue
+            if isinstance(props, dict) and props.get("is_default_origin"):
+                props["is_default_origin"] = False
+                self._conn.execute(
+                    "UPDATE Entity SET properties_json = ?, updated_at = ? WHERE id = ?",
+                    (json.dumps(props, sort_keys=True), now, eid),
+                )
+                changed = True
+        if changed:
+            self._conn.commit()

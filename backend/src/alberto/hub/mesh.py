@@ -64,12 +64,48 @@ class MeshHub:
         self._wake_worker = wake_worker
         self._workers: dict[str, RegisteredWorker] = {}
         self._active_speakers: dict[str, Any] = {}
+        self._active_locations: dict[str, tuple[str | None, dict[str, float]]] = {}
 
     def set_active_speaker(self, session_id: str, user: Any) -> None:
         self._active_speakers[session_id] = user
 
     def clear_active_speaker(self, session_id: str) -> None:
         self._active_speakers.pop(session_id, None)
+
+    def set_active_location(
+        self,
+        session_id: str,
+        location: dict[str, float] | None,
+        *,
+        user_id: str | None = None,
+    ) -> None:
+        if location is None:
+            self._active_locations.pop(session_id, None)
+        else:
+            self._active_locations[session_id] = (user_id, location)
+
+    def clear_active_location(self, session_id: str) -> None:
+        self._active_locations.pop(session_id, None)
+
+    def get_active_location(
+        self,
+        session_id: str | None = None,
+        *,
+        user_id: str | None = None,
+    ) -> dict[str, float] | None:
+        if session_id and session_id in self._active_locations:
+            loc_uid, loc = self._active_locations[session_id]
+            if user_id is None or loc_uid is None or loc_uid == user_id:
+                return loc
+            return None
+        if user_id is not None:
+            for loc_uid, loc in self._active_locations.values():
+                if loc_uid == user_id:
+                    return loc
+            return None
+        if len(self._active_locations) == 1 and len(self._active_speakers) <= 1:
+            return next(iter(self._active_locations.values()))[1]
+        return None
 
     def get_active_speaker(self, session_id: str | None = None) -> Any | None:
         if session_id and session_id in self._active_speakers:

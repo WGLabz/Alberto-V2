@@ -55,6 +55,7 @@ from alberto.api.v1.helpers import create_helpers_v1_router
 from alberto.api.v1.idempotency import IdempotencyMiddleware
 from alberto.api.v1.memory import create_memory_v1_router
 from alberto.api.v1.oauth import create_oauth_router
+from alberto.api.v1.places import create_places_v1_router
 from alberto.api.v1.scouts import create_scouts_v1_router
 from alberto.api.v1.souls import create_souls_v1_router
 from alberto.api.v1.village_ws import VillageEventBus, create_village_ws_router
@@ -963,6 +964,7 @@ def create_hub_app(
             http_client=http_client,
             village_bus=village_bus,
             retrieval=retrieval,
+            memory_api=memory_api,
             graph_minion=graph_minion,
             minions=minions_map,
             event_bus=event_bus,
@@ -999,6 +1001,14 @@ def create_hub_app(
             retrieval=retrieval,
             synthesizer=synthesizer,
             reranker=reranker,
+        )
+    )
+    app.include_router(
+        create_places_v1_router(
+            settings=cfg,
+            auth=auth,
+            memory_api=memory_api,
+            vault=vault,
         )
     )
     app.include_router(

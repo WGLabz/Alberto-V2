@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from typing import Any
+from urllib.parse import quote_plus
 
 import httpx
 from mcp.server.mcpserver import MCPServer
@@ -43,16 +44,23 @@ def _parse_lat_lon(query: str) -> tuple[float, float, str] | None:
     return lon, lat, label
 
 
-async def _geocode_one(client: httpx.AsyncClient, query: str) -> tuple[float, float, str]:
+async def _geocode_one(
+    client: httpx.AsyncClient,
+    query: str,
+    *,
+    focus_lat: float | None = None,
+    focus_lon: float | None = None,
+) -> tuple[float, float, str]:
     """Resolve 'lat,lon' (or 'Place, lat, lon') or a place name into (lon, lat, label)."""
     parsed = _parse_lat_lon(query)
     if parsed is not None:
         return parsed
 
-    resp = await client.get(
-        _GEOCODE_URL,
-        params={"api_key": _api_key(), "text": query, "size": 1},
-    )
+    params: dict[str, Any] = {"api_key": _api_key(), "text": query, "size": 1}
+    if focus_lat is not None and focus_lon is not None:
+        params["focus.point.lat"] = float(focus_lat)
+        params["focus.point.lon"] = float(focus_lon)
+    resp = await client.get(_GEOCODE_URL, params=params)
     resp.raise_for_status()
     features = resp.json().get("features", [])
     if not features:
@@ -63,14 +71,27 @@ async def _geocode_one(client: httpx.AsyncClient, query: str) -> tuple[float, fl
 
 
 @mcp.tool(annotations=_READ_ONLY)
-async def geocode_place(query: str, limit: int = 3) -> dict[str, Any]:
-    """Search for a place or address and return matching coordinates (lat, lon) and labels."""
+async def geocode_place(
+    query: str,
+    limit: int = 3,
+    focus_lat: float | None = None,
+    focus_lon: float | None = None,
+) -> dict[str, Any]:
+    """Search for a place or address and return matching coordinates (lat, lon) and labels.
+
+    Optional focus_lat/focus_lon biases results near a reference point (e.g. Home).
+    """
     try:
         async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.get(
-                _GEOCODE_URL,
-                params={"api_key": _api_key(), "text": query, "size": max(1, min(limit, 5))},
-            )
+            params: dict[str, Any] = {
+                "api_key": _api_key(),
+                "text": query,
+                "size": max(1, min(limit, 5)),
+            }
+            if focus_lat is not None and focus_lon is not None:
+                params["focus.point.lat"] = float(focus_lat)
+                params["focus.point.lon"] = float(focus_lon)
+            resp = await client.get(_GEOCODE_URL, params=params)
             resp.raise_for_status()
             features = resp.json().get("features", [])
             return {
@@ -81,6 +102,11 @@ async def geocode_place(query: str, limit: int = 3) -> dict[str, Any]:
                         "lat": f["geometry"]["coordinates"][1],
                         "lon": f["geometry"]["coordinates"][0],
                         "country": f.get("properties", {}).get("country", ""),
+                        "map_url": (
+                            f"/map?lat={float(f['geometry']['coordinates'][1]):.6f}"
+                            f"&lon={float(f['geometry']['coordinates'][0]):.6f}"
+                            f"&label={quote_plus(str(f.get('properties', {}).get('label', query)))}"
+                        ),
                     }
                     for f in features
                 ],
@@ -96,18 +122,28 @@ async def get_route(
     origin: str,
     destination: str,
     profile: str = "driving-car",
+    focus_lat: float | None = None,
+    focus_lon: float | None = None,
 ) -> dict[str, Any]:
     """Get route distance (km), estimated travel time (minutes), and top steps between two places.
 
-    origin/destination: Place name/address OR 'lat,lon' coordinates (e.g. '18.6041, 73.8174').
+    origin/destination: Place name/address OR 'lat,lon' / 'Place Name, lat, lon'.
     profile: driving-car | foot-walking | cycling-regular | driving-hgv
+    focus_lat/focus_lon: Optional reference coords (e.g. Home) to bias free-text geocoding locally.
     """
     valid_profiles = {"driving-car", "foot-walking", "cycling-regular", "driving-hgv"}
     prof = profile if profile in valid_profiles else "driving-car"
     try:
         async with httpx.AsyncClient(timeout=20.0) as client:
-            o_lon, o_lat, o_label = await _geocode_one(client, origin)
-            d_lon, d_lat, d_label = await _geocode_one(client, destination)
+            o_lon, o_lat, o_label = await _geocode_one(
+                client, origin, focus_lat=focus_lat, focus_lon=focus_lon
+            )
+            d_lon, d_lat, d_label = await _geocode_one(
+                client,
+                destination,
+                focus_lat=focus_lat if focus_lat is not None else o_lat,
+                focus_lon=focus_lon if focus_lon is not None else o_lon,
+            )
             resp = await client.post(
                 f"{_DIRECTIONS_BASE_URL}/{prof}",
                 headers={"Authorization": _api_key(), "Content-Type": "application/json"},
@@ -133,6 +169,10 @@ async def get_route(
                 "distance_km": dist_km,
                 "duration_minutes": dur_min,
                 "key_steps": steps[:8],
+                "map_url": (
+                    f"/map?o_lat={o_lat:.6f}&o_lon={o_lon:.6f}"
+                    f"&d_lat={d_lat:.6f}&d_lon={d_lon:.6f}&profile={prof}"
+                ),
             }
     except httpx.HTTPStatusError as exc:
         detail = exc.response.text[:200] if exc.response is not None else str(exc)
