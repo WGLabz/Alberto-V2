@@ -39,6 +39,7 @@ EXPECTED_CONTROL_TABLES: dict[str, set[str]] = {
         "scout_runs",
         "attention_items",
     },
+    "clock": {"clock_items"},
     "runtime_state": {"worker_instances", "event_bus_dlq"},
     "audit_logs": {"activity_log"},
 }
@@ -48,6 +49,7 @@ EXPECTED_CONTROL_VERSIONS: dict[str, int] = {
     "vault": 1,
     "auth": 5,
     "automation": 5,
+    "clock": 1,
     "runtime_state": 2,
     "audit_logs": 1,
 }
@@ -85,7 +87,7 @@ async def test_migrate_all_six_control_dbs_and_idempotency(tmp_path: Path) -> No
                 assert row is not None and int(row[0]) == 1
             assert await get_user_version(conn) == EXPECTED_CONTROL_VERSIONS[db_name]
 
-    assert total_tables == 24
+    assert total_tables == 25
 
     # Second run must be a clean no-op
     versions_again = await migrate_control_databases(cfg)

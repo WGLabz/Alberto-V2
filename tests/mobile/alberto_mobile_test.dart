@@ -10,6 +10,8 @@ import 'package:alberto_mobile/features/memory/memory_graph_view.dart';
 import 'package:alberto_mobile/features/village/village_screen.dart';
 import 'package:alberto_mobile/features/voice/voice_picker_sheet.dart';
 import 'package:alberto_mobile/features/voice/voice_service.dart';
+import 'package:alberto_mobile/shared/notifications/alarm_ring_service.dart';
+import 'package:alberto_mobile/shared/notifications/local_notification_service.dart';
 import 'package:alberto_mobile/shared/providers/session_provider.dart';
 import 'package:alberto_mobile/shared/theme.dart';
 import 'package:alberto_mobile/shared/widgets/status_badge.dart';
@@ -553,6 +555,57 @@ void main() {
       expect(item.severity, 'urgent');
       expect(item.detailsHtml, contains('<h3>Weather</h3>'));
       expect(item.queriedBots, ['gmail-bot', 'weather-bot']);
+    });
+
+    test('AlertToneOption and resolveAlertChannelSpec map alarm vs reminder channels', () async {
+      final storage = InMemoryAuthStorage();
+      await storage.saveAlertTone('bell');
+      expect(await storage.readAlertTone(), 'bell');
+      expect(AlertToneOption.normalize('unknown'), 'pulse');
+
+      final timerPulse = resolveAlertChannelSpec(tone: 'pulse', isTimer: true);
+      expect(timerPulse.channelId, 'alberto_timer_pulse');
+      expect(timerPulse.useAlarmStream, isTrue);
+      expect(timerPulse.playSound, isTrue);
+      expect(timerPulse.rawSoundName, 'pulse');
+
+      final remChime = resolveAlertChannelSpec(tone: 'chime', isTimer: false);
+      expect(remChime.channelId, 'alberto_reminder_chime');
+      expect(remChime.useAlarmStream, isFalse);
+      expect(remChime.rawSoundName, 'chime');
+
+      final silent = resolveAlertChannelSpec(tone: 'silent', isTimer: true);
+      expect(silent.playSound, isFalse);
+      expect(silent.enableVibration, isFalse);
+
+      final vibrate = resolveAlertChannelSpec(tone: 'vibrate', isTimer: false);
+      expect(vibrate.playSound, isFalse);
+      expect(vibrate.enableVibration, isTrue);
+    });
+
+    test('AlarmRingService loops spoken message until stop() is called', () async {
+      final spoken = <String>[];
+      final svc = AlarmRingService(
+        speakFn: (text) async {
+          spoken.add(text);
+        },
+      );
+      await svc.startRinging(
+        title: 'Alarm: Gym',
+        spokenText: 'Good morning, time for gym',
+        initialDelay: Duration.zero,
+        repeatPause: const Duration(milliseconds: 15),
+      );
+      expect(svc.isRinging, isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      await svc.stop();
+      expect(svc.isRinging, isFalse);
+      final countAtStop = spoken.length;
+      expect(countAtStop, greaterThanOrEqualTo(2));
+      expect(spoken.every((s) => s == 'Good morning, time for gym'), isTrue);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(spoken.length, countAtStop);
+      svc.dispose();
     });
   });
 }
