@@ -967,6 +967,205 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
     };
   }
 
+  void _showStatusGroupSheet(
+    BuildContext context, {
+    required String label,
+    required Color dotColor,
+    required List<AgentSummary> agents,
+  }) {
+    final c = context.albertoColors;
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AlbertoSpacing.s4,
+            0,
+            AlbertoSpacing.s4,
+            AlbertoSpacing.s4,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '${agents.length} $label',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: c.textPrimary,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AlbertoSpacing.s3),
+              ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.45,
+                ),
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: agents.length,
+                  separatorBuilder: (_, __) => Divider(height: 1, color: c.borderSubtle),
+                  itemBuilder: (_, idx) {
+                    final a = agents[idx];
+                    final tag = a.category.isNotEmpty ? a.category : a.role;
+                    return ListTile(
+                      dense: true,
+                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                      leading: Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: _statusColor(a.status, c),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      title: Text(
+                        a.name.isNotEmpty ? a.name : a.id,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                          color: c.textPrimary,
+                        ),
+                      ),
+                      trailing: Text(
+                        tag,
+                        style: AlbertoTypography.mono(fontSize: 11, color: c.textSecondary),
+                      ),
+                      onTap: a.isMinion
+                          ? null
+                          : () {
+                              Navigator.of(sheetCtx).pop();
+                              ref.read(chatControllerProvider.notifier).selectAgent(a.id);
+                              _toast('Active agent: ${a.name}');
+                            },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatusTelemetryStrip(
+    BuildContext context,
+    AlbertoColors c,
+    List<AgentSummary> allAgents,
+    Set<String> pendingAgentIds,
+  ) {
+    final online = <AgentSummary>[];
+    final working = <AgentSummary>[];
+    final sleeping = <AgentSummary>[];
+    final offline = <AgentSummary>[];
+    final hitl = <AgentSummary>[];
+    for (final a in allAgents) {
+      if (a.status == 'online') {
+        online.add(a);
+      } else if (a.status == 'working') {
+        working.add(a);
+      } else if (a.status == 'sleeping') {
+        sleeping.add(a);
+      } else {
+        offline.add(a);
+      }
+      if (pendingAgentIds.contains(a.id)) hitl.add(a);
+    }
+    int byName(AgentSummary x, AgentSummary y) =>
+        (x.name.isNotEmpty ? x.name : x.id).compareTo(y.name.isNotEmpty ? y.name : y.id);
+    online.sort(byName);
+    working.sort(byName);
+    sleeping.sort(byName);
+    offline.sort(byName);
+    hitl.sort(byName);
+
+    final chips = <(String label, Color dot, List<AgentSummary> list)>[
+      ('online', c.statusOnline, online),
+      if (working.isNotEmpty) ('office', c.statusWorking, working),
+      if (hitl.isNotEmpty) ('HITL', c.statusApproval, hitl),
+      if (sleeping.isNotEmpty) ('sleeping', c.statusOffline, sleeping),
+      if (offline.isNotEmpty) ('offline', c.statusOffline, offline),
+    ];
+
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: _FloatingPill(
+        height: 26,
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var i = 0; i < chips.length; i++) ...[
+                if (i > 0)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    child: Text(
+                      '·',
+                      style: TextStyle(fontSize: 11, color: c.textSecondary),
+                    ),
+                  ),
+                InkWell(
+                  borderRadius: BorderRadius.circular(AlbertoSpacing.radiusSm),
+                  onTap: chips[i].$3.isEmpty
+                      ? null
+                      : () => _showStatusGroupSheet(
+                            context,
+                            label: chips[i].$1,
+                            dotColor: chips[i].$2,
+                            agents: chips[i].$3,
+                          ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 6,
+                          height: 6,
+                          decoration: BoxDecoration(
+                            color: chips[i].$2,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          '${chips[i].$3.length} ',
+                          style: AlbertoTypography.mono(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: c.textPrimary,
+                          ),
+                        ),
+                        Text(
+                          chips[i].$1,
+                          style: TextStyle(fontSize: 11, color: c.textSecondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final show3d = ref.watch(villageShow3dProvider);
@@ -1240,9 +1439,23 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
                 ),
               ),
 
+              // Layer 2.2: Compact City Status Telemetry Strip (tap any count to see who)
+              if (!chatExpanded && session.agents.isNotEmpty)
+                Positioned(
+                  top: 52,
+                  left: 12,
+                  right: 12,
+                  child: _buildStatusTelemetryStrip(
+                    context,
+                    c,
+                    session.agents,
+                    {for (final p in session.pendingApprovals) p.agentId},
+                  ),
+                ),
+
               // Layer 2.5: Top-anchored toast pill (never obscured by floating bottom chat bar)
               Positioned(
-                top: 54,
+                top: 84,
                 left: 16,
                 right: 16,
                 child: IgnorePointer(
