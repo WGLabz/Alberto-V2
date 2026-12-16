@@ -536,7 +536,7 @@ class WorkerLauncher:
         )
 
     async def _wait_for_worker_ready(
-        self, worker: ManagedWorker, timeout_sec: float = 20.0
+        self, worker: ManagedWorker, timeout_sec: float = 45.0
     ) -> None:
         deadline = time.perf_counter() + timeout_sec
         url = f"{worker.base_url}/health"
@@ -575,7 +575,7 @@ class WorkerLauncher:
         agent_id: str,
         *,
         wait_ready: bool = True,
-        ready_timeout_sec: float = 20.0,
+        ready_timeout_sec: float = 45.0,
     ) -> ManagedWorker:
         """Allocate port + ephemeral 256-bit tokens and spawn an isolated worker process."""
         if agent_id in self._workers and self._workers[agent_id].proc.poll() is None:
@@ -658,7 +658,7 @@ class WorkerLauncher:
         await self._upsert_runtime_state(worker)
 
     async def hot_reload_worker(
-        self, agent_id: str, *, ready_timeout_sec: float = 20.0
+        self, agent_id: str, *, ready_timeout_sec: float = 45.0
     ) -> ManagedWorker:
         """Restart only agent_id with fresh config & tokens; sibling workers stay untouched."""
         await self.stop_worker(agent_id)
