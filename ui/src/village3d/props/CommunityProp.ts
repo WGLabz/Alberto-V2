@@ -1545,9 +1545,11 @@ export class CommunityProp implements VillageProp {
 
     // 2 parallel East-West Bot Avenues (local z = -4.6 -> world 26.2, local z = +4.6 -> world 35.4) + central N-S spine
     const aveMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+    const aveNGeo = new THREE.BoxGeometry(cw - 0.5, 0.04, 1.9);
     const aveGeo = new THREE.BoxGeometry(cw - 1.4, 0.04, 1.9);
-    const aveN = new THREE.Mesh(aveGeo, aveMat);
-    aveN.position.set(0, 0.085, -4.6);
+    const aveN = new THREE.Mesh(aveNGeo, aveMat);
+    // Extend Bot Avenue 1 flush to the East River Bridge approach (x = 67.7..68.0)
+    aveN.position.set(0.45, 0.085, -4.6);
     const aveS = new THREE.Mesh(aveGeo, aveMat);
     aveS.position.set(0, 0.085, 4.6);
     const spineGeo = new THREE.BoxGeometry(2.3, 0.04, cd - 1.2);
@@ -1565,6 +1567,13 @@ export class CommunityProp implements VillageProp {
     const sideLenN = hw - 1.85;
     const railNWGeo = new THREE.BoxGeometry(sideLenN, 0.07, 0.07);
     const railVGeo = new THREE.BoxGeometry(0.07, 0.07, cd);
+    // Split East rail around local z ∈ [-5.85, -3.05] (world z ∈ [24.95, 27.75]) for East River Bridge approach
+    const eastGapMinZ = -5.85;
+    const eastGapMaxZ = -3.05;
+    const railENLen = eastGapMinZ - -hd;
+    const railESLen = hd - eastGapMaxZ;
+    const railENGeo = new THREE.BoxGeometry(0.07, 0.07, railENLen);
+    const railESGeo = new THREE.BoxGeometry(0.07, 0.07, railESLen);
     const postGeo = new THREE.BoxGeometry(0.16, 0.72, 0.16);
     const lampGeo = new THREE.SphereGeometry(0.12, 7, 7);
 
@@ -1574,14 +1583,16 @@ export class CommunityProp implements VillageProp {
     rNE.position.set(1.85 + sideLenN / 2, 0.48, -hd);
     const rW = new THREE.Mesh(railVGeo, trimMat);
     rW.position.set(-hw, 0.48, 0);
-    const rE = new THREE.Mesh(railVGeo, trimMat);
-    rE.position.set(hw, 0.48, 0);
+    const rEN = new THREE.Mesh(railENGeo, trimMat);
+    rEN.position.set(hw, 0.48, (-hd + eastGapMinZ) * 0.5);
+    const rES = new THREE.Mesh(railESGeo, trimMat);
+    rES.position.set(hw, 0.48, (eastGapMaxZ + hd) * 0.5);
     // Split south rail to leave a clean south expansion gate for >24 bots
     const rSW = new THREE.Mesh(railNWGeo, trimMat);
     rSW.position.set(-(1.85 + sideLenN / 2), 0.48, hd);
     const rSE = new THREE.Mesh(railNWGeo, trimMat);
     rSE.position.set(1.85 + sideLenN / 2, 0.48, hd);
-    bc.add(rNW, rNE, rW, rE, rSW, rSE);
+    bc.add(rNW, rNE, rW, rEN, rES, rSW, rSE);
 
     for (const [px, pz] of [
       [-hw, -hd],
@@ -1589,7 +1600,8 @@ export class CommunityProp implements VillageProp {
       [-hw, hd],
       [hw, hd],
       [-hw, -4.0],
-      [hw, -4.0],
+      [hw, eastGapMinZ],
+      [hw, eastGapMaxZ],
       [-hw, 4.0],
       [hw, 4.0],
     ]) {
@@ -1670,12 +1682,15 @@ export class CommunityProp implements VillageProp {
       glowGeo,
       glowMat,
       aveMat,
+      aveNGeo,
       aveGeo,
       spineGeo,
       trimMat,
       postMat,
       railNWGeo,
       railVGeo,
+      railENGeo,
+      railESGeo,
       postGeo,
       lampGeo,
       gatePillarGeo,
