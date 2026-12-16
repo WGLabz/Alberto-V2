@@ -324,27 +324,42 @@ class WorkerLauncher:
                         "integration_instance", str(int_id)
                     )
                     if scoped_secrets.get("OAUTH_REFRESH_TOKEN"):
-                        preset = get_provider_preset(str(int_row.get("provider_id") or ""))
-                        if preset and preset.oauth_token_url:
+                        pid = str(int_row.get("provider_id") or "")
+                        preset = get_provider_preset(pid)
+                        token_url = (
+                            (preset.oauth_token_url if preset and preset.oauth_token_url else "")
+                            or str(scoped_secrets.get("OAUTH_TOKEN_URL") or "").strip()
+                        )
+                        if token_url:
+                            is_google = bool(preset and preset.oauth_token_url)
                             cid = (
                                 str(cfg_data.get("env", {}).get("OAUTH_CLIENT_ID") or "").strip()
-                                or os.environ.get("ALBERTO_GOOGLE_OAUTH_CLIENT_ID", "").strip()
+                                or str(scoped_secrets.get("OAUTH_CLIENT_ID") or "").strip()
+                                or (
+                                    os.environ.get("ALBERTO_GOOGLE_OAUTH_CLIENT_ID", "").strip()
+                                    if is_google
+                                    else ""
+                                )
                             )
-                            csec = (
-                                str(scoped_secrets.get("OAUTH_CLIENT_SECRET") or "").strip()
-                                or os.environ.get("ALBERTO_GOOGLE_OAUTH_CLIENT_SECRET", "").strip()
+                            csec = str(scoped_secrets.get("OAUTH_CLIENT_SECRET") or "").strip() or (
+                                os.environ.get("ALBERTO_GOOGLE_OAUTH_CLIENT_SECRET", "").strip()
+                                if is_google
+                                else ""
                             )
                             if cid:
                                 try:
                                     oauth_svc = OAuth2PKCEService(self._vault)
                                     fresh_token = await oauth_svc.rotate_refresh_token(
                                         provider=OAuthProviderEndpoints(
-                                            provider_id=preset.provider_id,
-                                            authorize_url=preset.oauth_authorize_url or "",
-                                            token_url=preset.oauth_token_url,
+                                            provider_id=pid,
+                                            authorize_url=(
+                                                preset.oauth_authorize_url or "" if preset else ""
+                                            ),
+                                            token_url=token_url,
                                             client_id=cid,
-                                            scopes=tuple(preset.oauth_scopes),
+                                            scopes=tuple(preset.oauth_scopes) if preset else (),
                                             client_secret=csec,
+                                            include_offline_prompt=is_google,
                                         ),
                                         integration_instance_id=str(int_id),
                                     )
@@ -497,6 +512,16 @@ class WorkerLauncher:
 
         role: AgentRole = agent["role"]
         rt_type: WorkerRuntimeType = rt["runtime_type"]
+        # Guard against legacy bloated Layer 2 manifests (> 6,000 chars) on local LLMs
+        if len(layer2) > 6000:
+            compact_lines: list[str] = []
+            for raw_line in layer2.splitlines():
+                stripped = raw_line.strip()
+                if stripped.startswith("- `") or not compact_lines:
+                    compact_lines.append(stripped[:160])
+                elif len(compact_lines) < 3 and stripped:
+                    compact_lines.append(stripped[:160])
+            layer2 = "\n".join(compact_lines)[:4000]
         base_prompt = (
             assemble_three_layer_prompt(layer2, layer3)
             if role == "specialist"

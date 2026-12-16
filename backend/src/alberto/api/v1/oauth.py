@@ -15,12 +15,19 @@ from alberto.core.config import Settings
 from alberto.core.vault import CredentialVault
 from alberto.hub.auth import AuthService
 from alberto.provisioning.catalog import get_provider_preset
-from alberto.provisioning.oauth import OAuth2PKCEService, OAuthProviderEndpoints, OAuthStateError
+from alberto.provisioning.oauth import (
+    OAuth2PKCEService,
+    OAuthDiscoveryError,
+    OAuthProviderEndpoints,
+    OAuthStateError,
+    discover_mcp_oauth_endpoints,
+)
 
 
 class OAuthStartRequest(BaseModel):
     provider_id: str = Field(..., min_length=1)
     integration_instance_id: str = Field(..., min_length=1)
+    mcp_url: str | None = None
     client_id: str | None = None
     client_secret: str | None = None
     redirect_uri: str | None = None
@@ -43,46 +50,63 @@ def create_oauth_router(
         _: dict[str, Any] = Depends(require_auth),  # noqa: B008
     ) -> dict[str, Any]:
         preset = get_provider_preset(body.provider_id)
-        if preset is None:
-            raise HTTPException(status_code=404, detail=f"Unknown provider '{body.provider_id}'")
-        if not preset.oauth_authorize_url or not preset.oauth_token_url:
-            raise HTTPException(
-                status_code=400,
-                detail=f"Provider '{body.provider_id}' does not support OAuth 2.1 PKCE",
-            )
+        redirect_uri = (body.redirect_uri or settings.public_callback_url).strip()
 
-        client_id = (body.client_id or "").strip() or os.environ.get(
-            "ALBERTO_GOOGLE_OAUTH_CLIENT_ID", ""
-        ).strip()
-        client_secret = (body.client_secret or "").strip() or os.environ.get(
-            "ALBERTO_GOOGLE_OAUTH_CLIENT_SECRET", ""
-        ).strip()
-        if not client_id:
+        if preset is not None and preset.oauth_authorize_url and preset.oauth_token_url:
+            client_id = (body.client_id or "").strip() or os.environ.get(
+                "ALBERTO_GOOGLE_OAUTH_CLIENT_ID", ""
+            ).strip()
+            client_secret = (body.client_secret or "").strip() or os.environ.get(
+                "ALBERTO_GOOGLE_OAUTH_CLIENT_SECRET", ""
+            ).strip()
+            if not client_id:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "Missing Google OAuth Client ID. Enter it in the Marketplace form or set "
+                        "ALBERTO_GOOGLE_OAUTH_CLIENT_ID in .env."
+                    ),
+                )
+            endpoints = OAuthProviderEndpoints(
+                provider_id=preset.provider_id,
+                authorize_url=preset.oauth_authorize_url,
+                token_url=preset.oauth_token_url,
+                client_id=client_id,
+                scopes=tuple(preset.oauth_scopes),
+                client_secret=client_secret,
+            )
+        elif (body.mcp_url or "").strip():
+            try:
+                endpoints = await discover_mcp_oauth_endpoints(
+                    mcp_url=str(body.mcp_url).strip(),
+                    provider_id=body.provider_id,
+                    redirect_uri=redirect_uri,
+                    client_id=(body.client_id or "").strip() or None,
+                    client_secret=(body.client_secret or "").strip() or None,
+                    http_client=svc._http,  # noqa: SLF001
+                )
+            except OAuthDiscoveryError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        else:
+            if preset is None:
+                raise HTTPException(
+                    status_code=404, detail=f"Unknown provider '{body.provider_id}'"
+                )
             raise HTTPException(
                 status_code=400,
                 detail=(
-                    "Missing Google OAuth Client ID. Enter it in the Marketplace form or set "
-                    "ALBERTO_GOOGLE_OAUTH_CLIENT_ID in .env."
+                    f"Provider '{body.provider_id}' requires 'mcp_url' for MCP OAuth 2.1 discovery"
                 ),
             )
 
-        if client_secret:
+        if endpoints.client_secret:
             await vault.put_secret(
                 "integration_instance",
                 body.integration_instance_id,
                 "OAUTH_CLIENT_SECRET",
-                client_secret,
+                endpoints.client_secret,
             )
 
-        redirect_uri = (body.redirect_uri or settings.public_callback_url).strip()
-        endpoints = OAuthProviderEndpoints(
-            provider_id=preset.provider_id,
-            authorize_url=preset.oauth_authorize_url,
-            token_url=preset.oauth_token_url,
-            client_id=client_id,
-            scopes=tuple(preset.oauth_scopes),
-            client_secret=client_secret,
-        )
         authorization_url, state = svc.start_authorization(
             provider=endpoints,
             integration_instance_id=body.integration_instance_id,

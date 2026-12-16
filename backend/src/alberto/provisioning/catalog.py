@@ -422,29 +422,34 @@ BUILTIN_PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
         provider_id="home_assistant",
         name="Home Assistant",
         description=(
-            "Optional smart-home specialist for lights, climate, sensors, scenes, and automations."
+            "Smart-home specialist for lights, climate, sensors, scenes, automations, "
+            "dashboards, and diagnostics via ha-mcp."
         ),
         icon="home",
         category="smart_home",
         trust_zone="trusted_local",
-        auth_method="bearer",
+        auth_method="none",
         optional=True,
         default_display_label="Home Assistant",
         default_transport="http",
-        default_url="http://homeassistant.local:8123/mcp_server/sse",
-        default_headers={"Authorization": "Bearer ${HA_LONG_LIVED_TOKEN}"},
+        default_url="${HA_MCP_URL}",
+        default_headers={},
         secret_fields=[
             ProviderFieldSpec(
-                key="HA_LONG_LIVED_TOKEN",
-                label="Long-Lived Access Token",
-                placeholder="eyJhbGciOi...",
-                required=True,
+                key="HA_MCP_URL",
+                label="HA-MCP Secret URL",
+                placeholder="http://homeassistant.local:8123/api/webhook/...",
+                required=False,
                 secret=True,
-                help_text="Home Assistant Profile -> Security -> Long-Lived Access Tokens.",
+                help_text=(
+                    "Copy from Home Assistant -> HA-MCP Server -> Configure "
+                    "(or http://<host>:9583/private_...). Stored encrypted in vault.db."
+                ),
             ),
         ],
         setup_hint=(
-            "Enable the built-in MCP Server integration in Home Assistant or point to ha-mcp."
+            "Connects via ha-mcp (Streamable HTTP) using a Secret URL "
+            "(Custom Component / Add-on) or OAuth 2.1 (ha-mcp-oauth)."
         ),
     ),
     ProviderPreset(

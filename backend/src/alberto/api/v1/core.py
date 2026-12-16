@@ -954,7 +954,13 @@ def create_core_v1_router(
         merged_secrets = dict(body.secrets or {})
         oauth_staging_id = (body.config_values or {}).get("OAUTH_STAGING_ID", "").strip()
         if oauth_staging_id and vault is not None:
-            for secret_key in ("OAUTH_ACCESS_TOKEN", "OAUTH_REFRESH_TOKEN", "OAUTH_CLIENT_SECRET"):
+            for secret_key in (
+                "OAUTH_ACCESS_TOKEN",
+                "OAUTH_REFRESH_TOKEN",
+                "OAUTH_CLIENT_SECRET",
+                "OAUTH_CLIENT_ID",
+                "OAUTH_TOKEN_URL",
+            ):
                 if not merged_secrets.get(secret_key):
                     val = await vault.get_secret(
                         "integration_instance", oauth_staging_id, secret_key
@@ -962,14 +968,60 @@ def create_core_v1_router(
                     if val:
                         merged_secrets[secret_key] = val
 
+        resolved_auth_method: str | None = None
+        if merged_secrets.get("OAUTH_ACCESS_TOKEN"):
+            resolved_auth_method = "oauth2_pkce"
+            has_auth_hdr = any(k.lower() == "authorization" for k in server_cfg.headers)
+            if server_cfg.transport == "http" and not has_auth_hdr:
+                server_cfg = server_cfg.model_copy(
+                    update={
+                        "headers": {
+                            **server_cfg.headers,
+                            "Authorization": "Bearer ${OAUTH_ACCESS_TOKEN}",
+                        }
+                    }
+                )
+
+        if (
+            server_cfg.transport == "http"
+            and server_cfg.url
+            and "${" in server_cfg.url
+            and not any(f"${{{k}}}" in server_cfg.url for k in merged_secrets)
+        ):
+            raise _api_error(
+                422,
+                "INVALID_INTEGRATION_CONFIG",
+                "Missing required secret URL or MCP Endpoint URL for this integration.",
+            )
+
         target_owner_id = (body.config_values or {}).get("OWNER_USER_ID", "").strip() or viewer.id
+
+        resolved_endpoint_id = body.llm_endpoint_id
+        resolved_model_name = body.model_name
+        if not resolved_endpoint_id or not resolved_model_name:
+            ep = (
+                await get_llm_endpoint(resolved_endpoint_id, settings)
+                if resolved_endpoint_id
+                else next(
+                    (
+                        e
+                        for e in await repo_list_llm_endpoints(settings)
+                        if e.get("enabled") and e.get("is_default_specialist")
+                    ),
+                    None,
+                )
+            )
+            if ep is not None:
+                resolved_endpoint_id = resolved_endpoint_id or str(ep["id"])
+                resolved_model_name = resolved_model_name or str(ep.get("default_model") or "")
 
         result = await provisioning.provision_mcp_integration(
             provider_id=body.provider_id,
             display_label=body.display_label,
             server_cfg=server_cfg,
-            llm_endpoint_id=body.llm_endpoint_id or settings.default_llm_endpoint_id,
-            model_name=body.model_name or settings.default_llm_model,
+            llm_endpoint_id=resolved_endpoint_id or settings.default_llm_endpoint_id,
+            model_name=resolved_model_name or settings.default_llm_model,
+            auth_method=resolved_auth_method,
             secrets=merged_secrets,
             vault=vault,
             owner_user_id=target_owner_id,
