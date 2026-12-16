@@ -1,4 +1,4 @@
-"""Unit & API tests for P4-03 Push Notifications (ntfy/FCM) and /api/v1/audio (STT/TTS)."""
+"""Unit & API tests for Push Notifications (FCM / disabled) and /api/v1/audio (STT/TTS)."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ def _make_settings(tmp_path: Path, **overrides: Any) -> Settings:
 
 
 @pytest.mark.asyncio
-async def test_push_service_ntfy_fcm_and_disabled(tmp_path: Path) -> None:
+async def test_push_service_fcm_and_disabled(tmp_path: Path) -> None:
     captured: list[httpx.Request] = []
 
     def _handler(request: httpx.Request) -> httpx.Response:
@@ -39,31 +39,10 @@ async def test_push_service_ntfy_fcm_and_disabled(tmp_path: Path) -> None:
     # Disabled by default -> safe no-op
     disabled = PushNotificationService(_make_settings(tmp_path), http_client=mock_http)
     assert disabled.enabled is False
+    assert disabled.status_dict()["ws_push_enabled"] is True
     res_off = await disabled.send(title="Hi", body="Test")
     assert res_off["delivered"] is False
     assert len(captured) == 0
-
-    # ntfy delivery
-    ntfy_cfg = _make_settings(
-        tmp_path,
-        push_provider="ntfy",
-        ntfy_base_url="https://ntfy.example.local",
-        ntfy_topic="alberto-alerts",
-        ntfy_token=SecretStr("tk_ntfy_123"),
-    )
-    ntfy = PushNotificationService(ntfy_cfg, http_client=mock_http)
-    assert ntfy.enabled is True
-    res_ntfy = await ntfy.send(
-        title="Approval Needed",
-        body="Delete issue #42",
-        priority="high",
-        tags=["warning"],
-    )
-    assert res_ntfy["delivered"] is True
-    assert str(captured[-1].url) == "https://ntfy.example.local/alberto-alerts"
-    assert captured[-1].headers["Title"] == "Approval Needed"
-    assert captured[-1].headers["Priority"] == "4"
-    assert captured[-1].headers["Authorization"] == "Bearer tk_ntfy_123"
 
     # FCM HTTP v1 delivery
     fcm_cfg = _make_settings(
@@ -93,15 +72,15 @@ async def test_audio_stt_tts_and_push_v1_endpoints(tmp_path: Path) -> None:
             return httpx.Response(
                 200, content=b"FAKE_MP3_BYTES", headers={"content-type": "audio/mpeg"}
             )
-        if request.url.path.endswith("/alberto-test"):
+        if request.url.path.endswith("/messages:send"):
             return httpx.Response(200, json={"ok": True})
         return httpx.Response(404)
 
     settings = _make_settings(
         tmp_path,
-        push_provider="ntfy",
-        ntfy_base_url="http://ntfy.test",
-        ntfy_topic="alberto-test",
+        push_provider="fcm",
+        fcm_server_url="http://fcm.test/messages:send",
+        fcm_device_token=SecretStr("dev_tok_1"),
         audio_base_url="http://audio.test/v1",
         audio_stt_model="whisper-large-v3-turbo",
         audio_tts_model="kokoro",
@@ -152,7 +131,7 @@ async def test_audio_stt_tts_and_push_v1_endpoints(tmp_path: Path) -> None:
         pt = await client.post(
             "/api/v1/push/test",
             headers=headers,
-            json={"title": "Ping", "body": "Testing ntfy"},
+            json={"title": "Ping", "body": "Testing FCM"},
         )
         assert pt.status_code == 200
         assert pt.json()["delivered"] is True
