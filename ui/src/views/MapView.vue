@@ -52,8 +52,12 @@ interface RoutePreview {
   origin: { label: string; lat: number; lon: number };
   destination: { label: string; lat: number; lon: number };
   profile: string;
+  provider?: string;
+  live_traffic?: boolean;
   distance_km: number;
   duration_minutes: number;
+  no_traffic_minutes?: number;
+  traffic_delay_minutes?: number;
   geometry: [number, number][];
   key_steps: string[];
 }
@@ -829,6 +833,13 @@ onUnmounted(() => {
           <span class="route-stat">
             <strong>{{ routePreview.distance_km }} km</strong> ·
             <strong>{{ routePreview.duration_minutes }} min</strong>
+            <span v-if="routePreview.live_traffic" class="traffic-pill">
+              {{
+                (routePreview.traffic_delay_minutes ?? 0) > 0
+                  ? `+${routePreview.traffic_delay_minutes}m traffic`
+                  : 'live traffic'
+              }}
+            </span>
             ({{ routePreview.origin.label }} → {{ routePreview.destination.label }})
           </span>
           <button
@@ -1304,6 +1315,17 @@ onUnmounted(() => {
   justify-content: space-between;
   font-size: var(--text-xs);
   color: var(--text-primary);
+}
+
+.traffic-pill {
+  display: inline-block;
+  margin: 0 5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-primary);
+  font-size: var(--text-2xs);
+  font-weight: 600;
 }
 
 .steps-toggle {

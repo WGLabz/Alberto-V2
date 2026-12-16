@@ -670,13 +670,26 @@ onMounted(() => void loadAll());
           </ul>
         </div>
 
-        <div v-if="activePreset?.provider_id === 'openrouteservice'" class="oauth-guide-box">
+        <div v-if="activePreset?.provider_id === 'maps'" class="oauth-guide-box">
           <div style="font-weight: 600; font-size: var(--text-xs); margin-bottom: 6px">
-            Step-by-step OpenRouteService setup (Free, no credit card)
+            Step-by-step Maps Bot setup (Free, no credit card — use either key or both)
           </div>
           <ol class="oauth-guide-steps" style="margin-top: 0">
             <li>
-              Create a free account at
+              <strong>Live Traffic (Recommended):</strong> Create a free account at
+              <a
+                href="https://developer.tomtom.com/"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                developer.tomtom.com
+              </a>
+              (2,500 free live traffic routing requests/day, no card) and paste your key into
+              <strong>TomTom API Key</strong>.
+            </li>
+            <li>
+              <strong>OpenStreetMap Fallback &amp; Geocoding (Optional):</strong> Create a free
+              token at
               <a
                 href="https://openrouteservice.org/dev/#/signup"
                 target="_blank"
@@ -684,15 +697,11 @@ onMounted(() => void loadAll());
               >
                 openrouteservice.org
               </a>
-              (includes 2,000 free routing &amp; geocoding requests/day).
+              (2,000 free requests/day) and paste it into
+              <strong>OpenRouteService API Key</strong>.
             </li>
             <li>
-              Open your <strong>Dashboard → Tokens</strong>, choose <strong>Free</strong>, and
-              click <strong>Create Token</strong>.
-            </li>
-            <li>
-              Copy the API key, paste it into <strong>OpenRouteService API Key</strong> below
-              (stored encrypted in <code>vault.db</code>), and click <strong>Connect</strong>.
+              Click <strong>Connect</strong> — keys are stored encrypted in <code>vault.db</code>.
             </li>
           </ol>
         </div>
