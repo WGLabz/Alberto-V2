@@ -40,7 +40,7 @@ MASTER_LAYER1_PROMPT = (
     "You are Butler, the Master Orchestrator of Alberto v2. "
     "You delegate external data & actions to the specialists in the roster provided:\n"
     "- Answer general conversation, greetings, and follow-up clarifications directly.\n"
-    "- Whenever the user asks for external data or actions covered by an ONLINE or SLEEPING "
+    "- Whenever the user asks for external data or actions covered by an available (non-offline) "
     "specialist in the roster (calendar, email, drive, weather, maps, finance/expenses, "
     "smart home, memory, browser, etc.), call `delegate_to_specialists` IMMEDIATELY — "
     "NEVER say 'I don't have access', 'Let me check', 'I'll retrieve', or 'Would you like me "
@@ -262,7 +262,8 @@ def _build_roster_for_llm(
     alias_map: dict[str, str] = {}
     used_aliases: set[str] = set()
 
-    for c in candidates:
+    sorted_candidates = sorted(candidates, key=lambda c: str(c.get("agent_id") or ""))
+    for c in sorted_candidates:
         status = str(c.get("status") or "offline")
         category = str(c.get("category") or "utility")
         if status == "detached" or category in ("minion", "soul_planner", "scout"):
@@ -290,7 +291,10 @@ def _build_roster_for_llm(
         alias_map[alias.lower()] = aid
         alias_map[aid] = aid
         alias_map[name.strip().lower()] = aid
-        lines.append(f"- `{alias}` | **{name}** ({category}, {status}) — {summary}")
+        # Omit volatile online/sleeping status so wake/sleep preserves KV prefix cache;
+        # keep offline/unconfigured explicit so Butler explains unavailability accurately.
+        meta_tag = category if status in ("online", "sleeping") else f"{category}, {status}"
+        lines.append(f"- `{alias}` | **{name}** ({meta_tag}) — {summary}")
 
     roster_text = "\n".join(lines) if lines else "- (no specialists available)"
     return roster_text, alias_map
@@ -471,18 +475,23 @@ def build_master_graph(
         if len(results) == 1:
             return {"messages": [AIMessage(content=results[0]["response"])]}
 
-        # Multi-specialist aggregation via Master LLM (streams token-by-token)
+        # Multi-specialist aggregation via Master LLM (streams token-by-token, non-thinking merge)
+        from alberto.worker.model_factory import enable_thinking_context
+
         user_text = _latest_user_text(state["messages"])
         summary_blob = json.dumps(results, indent=2)
-        final_msg = await model.ainvoke(
-            [
-                SystemMessage(content=MASTER_SYNTHESIS_PROMPT),
-                HumanMessage(
-                    content=(f"User request:\n{user_text}\n\nSpecialist responses:\n{summary_blob}")
-                ),
-            ]
-        )
-        final_text = str(final_msg.content)
+        with enable_thinking_context(False):
+            final_msg = await model.ainvoke(
+                [
+                    SystemMessage(content=MASTER_SYNTHESIS_PROMPT),
+                    HumanMessage(
+                        content=(
+                            f"User request:\n{user_text}\n\nSpecialist responses:\n{summary_blob}"
+                        )
+                    ),
+                ]
+            )
+        final_text = _ai_text(final_msg) or str(final_msg.content)
         # Preserve any specialist HITL Approval IDs verbatim so Chat renders inline Approve/Deny
         apr_ids: list[str] = []
         for r in results:

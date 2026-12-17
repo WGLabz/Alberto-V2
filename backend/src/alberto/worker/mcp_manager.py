@@ -24,6 +24,7 @@ from alberto.models.domain.mcp import (
     ToolPermission,
     canonical_args_hash,
 )
+from alberto.worker.tool_cache import ReadOnlyToolCache
 
 _JSON_TYPE_MAP: dict[str, type[Any]] = {
     "string": str,
@@ -184,12 +185,18 @@ class MCPClientManager:
         permissions: Sequence[ToolPermission] | None = None,
         *,
         tool_timeout_sec: float = 30.0,
+        read_cache_ttl_sec: float = 15.0,
+        read_cache_max_entries: int = 64,
     ) -> None:
         self._servers = list(servers)
         self._permissions: dict[str, ToolPermission] | None = (
             {p.tool_name: p for p in permissions} if permissions is not None else None
         )
         self._tool_timeout_sec = tool_timeout_sec
+        self._read_cache = ReadOnlyToolCache(
+            ttl_sec=read_cache_ttl_sec,
+            max_entries=read_cache_max_entries,
+        )
         self._stack: AsyncExitStack | None = None
         self._sessions: dict[str, ClientSession] = {}
         self._discovered: dict[str, DiscoveredMCPTool] = {}
@@ -217,12 +224,14 @@ class MCPClientManager:
             await stack.aclose()
             self._sessions.clear()
             self._discovered.clear()
+            self._read_cache.invalidate()
             raise
 
     async def close(self) -> None:
         """Cleanly close all MCP client sessions and child stdio processes."""
         self._sessions.clear()
         self._discovered.clear()
+        self._read_cache.invalidate()
         if self._stack is not None:
             stack = self._stack
             self._stack = None
@@ -279,6 +288,7 @@ class MCPClientManager:
                     idempotent_hint=ann.idempotent_hint if ann is not None else None,
                 )
         self._discovered = dict(sorted(discovered.items(), key=lambda kv: kv[0]))
+        self._read_cache.invalidate()
         return list(self._discovered.values())
 
     def discovered_tools(self) -> list[DiscoveredMCPTool]:
@@ -303,6 +313,17 @@ class MCPClientManager:
             raise KeyError(f"Unknown MCP tool: {tool_name}")
         session = self._sessions[meta.server_id]
         clean_args = {k: v for k, v in args.items() if v is not None}
+        is_read_only = meta.read_only_hint is True
+        cache_key: tuple[str, str] | None = None
+        if is_read_only and self._read_cache.enabled:
+            cache_key = self._read_cache.make_key(tool_name, clean_args)
+            cached = self._read_cache.get(cache_key)
+            if cached is not None:
+                return cached
+        elif not is_read_only:
+            self._read_cache.invalidate()
+
+        read_epoch = self._read_cache.epoch
         try:
             result = await asyncio.wait_for(
                 session.call_tool(tool_name, arguments=clean_args),
@@ -324,7 +345,17 @@ class MCPClientManager:
                 },
                 ensure_ascii=False,
             )
-        return _format_mcp_result(result)
+        finally:
+            if not is_read_only:
+                self._read_cache.invalidate()
+
+        is_tool_error = bool(
+            getattr(result, "is_error", False) or getattr(result, "isError", False)
+        )
+        formatted = _format_mcp_result(result)
+        if cache_key is not None and not is_tool_error:
+            self._read_cache.set(cache_key, formatted, expected_epoch=read_epoch)
+        return formatted
 
     def build_langchain_tools(
         self,
