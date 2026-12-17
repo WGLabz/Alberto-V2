@@ -31,12 +31,17 @@ def test_openai_compatible_enables_thinking_by_default_and_honors_context() -> N
     with enable_thinking_context(False):
         assert is_thinking_enabled() is False
         payload_off = model._get_request_payload([{"role": "user", "content": "hi"}])  # type: ignore[attr-defined]
-        assert payload_off["extra_body"]["chat_template_kwargs"]["enable_thinking"] is False
+        assert (
+            payload_off["extra_body"]["chat_template_kwargs"]["enable_thinking"]
+            is False
+        )
 
     # Context cleanly resets back to True
     assert is_thinking_enabled() is True
     payload_after = model._get_request_payload([{"role": "user", "content": "hi"}])  # type: ignore[attr-defined]
-    assert payload_after["extra_body"]["chat_template_kwargs"]["enable_thinking"] is True
+    assert (
+        payload_after["extra_body"]["chat_template_kwargs"]["enable_thinking"] is True
+    )
 
 
 def test_cloud_openai_does_not_inject_chat_template_kwargs() -> None:
@@ -54,8 +59,12 @@ def test_cloud_openai_does_not_inject_chat_template_kwargs() -> None:
 def test_coalesce_subtasks_merges_same_agent_but_preserves_multi_agent_plans() -> None:
     # Two subtasks for the same specialist merge into one combined instruction
     same_bot = [
-        DelegationSubtask(agent_id="agt_wx", instruction="Get current weather in Bengaluru"),
-        DelegationSubtask(agent_id="agt_wx", instruction="Get air quality in Bengaluru"),
+        DelegationSubtask(
+            agent_id="agt_wx", instruction="Get current weather in Bengaluru"
+        ),
+        DelegationSubtask(
+            agent_id="agt_wx", instruction="Get air quality in Bengaluru"
+        ),
     ]
     merged = _coalesce_subtasks(same_bot)
     assert len(merged) == 1
@@ -76,7 +85,9 @@ def test_coalesce_subtasks_merges_same_agent_but_preserves_multi_agent_plans() -
     assert mixed[1].instruction == "Check calendar"
 
 
-def test_compact_prior_tool_messages_elides_old_turns_and_preserves_current_turn() -> None:
+def test_compact_prior_tool_messages_elides_old_turns_and_preserves_current_turn() -> (
+    None
+):
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
     from alberto.worker.adapters import compact_prior_tool_messages
@@ -85,11 +96,17 @@ def test_compact_prior_tool_messages_elides_old_turns_and_preserves_current_turn
     big_cur = "y" * 2_500
     msgs = [
         HumanMessage(content="Budget check"),
-        AIMessage(content="", tool_calls=[{"id": "c1", "name": "get_budget_status", "args": {}}]),
+        AIMessage(
+            content="",
+            tool_calls=[{"id": "c1", "name": "get_budget_status", "args": {}}],
+        ),
         ToolMessage(content=big_old, tool_call_id="c1", name="get_budget_status"),
         AIMessage(content="Summary of turn 1"),
         HumanMessage(content="What about today?"),
-        AIMessage(content="", tool_calls=[{"id": "c2", "name": "search_transactions", "args": {}}]),
+        AIMessage(
+            content="",
+            tool_calls=[{"id": "c2", "name": "search_transactions", "args": {}}],
+        ),
         ToolMessage(content=big_cur, tool_call_id="c2", name="search_transactions"),
     ]
     out = compact_prior_tool_messages(msgs, max_prior_tool_chars=400)
@@ -138,11 +155,16 @@ def test_build_roster_for_llm_maps_opaque_ulids_to_readable_aliases() -> None:
     assert alias_map["wealthfam"] == "agt_01M9QAVA9SX8FEAQ22K1H2J956"
     assert alias_map["weather"] == "agt_01M9Q65XS0QBX2WKECATJCWCA9"
     # Raw IDs also remain resolvable
-    assert alias_map["agt_01M9QAVA9SX8FEAQ22K1H2J956"] == "agt_01M9QAVA9SX8FEAQ22K1H2J956"
+    assert (
+        alias_map["agt_01M9QAVA9SX8FEAQ22K1H2J956"] == "agt_01M9QAVA9SX8FEAQ22K1H2J956"
+    )
 
 
 def test_merge_delegation_results_resets_each_turn_and_appends_within_turn() -> None:
-    from alberto.agents.butler.master_graph import DelegationResult, _merge_delegation_results
+    from alberto.agents.butler.master_graph import (
+        DelegationResult,
+        _merge_delegation_results,
+    )
 
     r1: DelegationResult = {"agent_id": "cal", "status": "ok", "response": "Turn 1"}
     r2: DelegationResult = {
@@ -173,7 +195,9 @@ def test_subagent_thinking_defaults_false_and_scopes_cleanly() -> None:
     assert is_subagent_thinking_enabled() is False
 
 
-def test_compact_mcp_json_schema_drops_deprecated_and_trims_verbose_descriptions() -> None:
+def test_compact_mcp_json_schema_drops_deprecated_and_trims_verbose_descriptions() -> (
+    None
+):
     from alberto.worker.mcp_manager import _compact_json_schema
 
     raw = {
@@ -201,7 +225,9 @@ def test_compact_mcp_json_schema_drops_deprecated_and_trims_verbose_descriptions
     assert compact["required"] == ["startTime"]
     assert "eventTypeFilter" not in compact["properties"]
     assert compact["properties"]["calendarId"]["type"] == "string"
-    assert not compact["properties"]["calendarId"]["description"].startswith("Optional.")
+    assert not compact["properties"]["calendarId"]["description"].startswith(
+        "Optional."
+    )
     assert len(compact["properties"]["startTime"]["description"]) <= 220
     assert "ISO-8601" in compact["properties"]["startTime"]["description"]
     assert "anyOf" not in str(compact)
@@ -214,7 +240,10 @@ def test_build_langchain_tools_switches_to_deferred_on_schema_byte_budget() -> N
     mgr = MCPClientManager(servers=[])
     # Only 4 tools (< 16 count threshold), but huge total schema payload (> byte budget)
     big_props = {
-        f"field_{i}": {"type": "string", "description": f"Field {i} value in ISO format."}
+        f"field_{i}": {
+            "type": "string",
+            "description": f"Field {i} value in ISO format.",
+        }
         for i in range(40)
     }
     for idx in range(4):
@@ -225,7 +254,9 @@ def test_build_langchain_tools_switches_to_deferred_on_schema_byte_budget() -> N
             description="Heavy tool",
             input_schema={"type": "object", "properties": big_props},
         )
-    tools = mgr.build_langchain_tools(deferred_threshold=16, deferred_schema_bytes=2_000)
+    tools = mgr.build_langchain_tools(
+        deferred_threshold=16, deferred_schema_bytes=2_000
+    )
     assert [t.name for t in tools] == ["search_tools", "invoke_tool"]
 
 
@@ -314,12 +345,16 @@ def test_duplicate_active_tool_call_guard_breaks_identical_loops_only() -> None:
         HumanMessage(content="Check today and tomorrow"),
         AIMessage(
             content="",
-            tool_calls=[{"id": "c1", "name": "list_events", "args": {"startTime": "2026-12-13"}}],
+            tool_calls=[
+                {"id": "c1", "name": "list_events", "args": {"startTime": "2026-12-13"}}
+            ],
         ),
         ToolMessage(content="{}", tool_call_id="c1", name="list_events"),
         AIMessage(
             content="",
-            tool_calls=[{"id": "c2", "name": "list_events", "args": {"startTime": "2026-12-14"}}],
+            tool_calls=[
+                {"id": "c2", "name": "list_events", "args": {"startTime": "2026-12-14"}}
+            ],
         ),
         ToolMessage(content="{}", tool_call_id="c2", name="list_events"),
     ]
@@ -338,7 +373,11 @@ def test_duplicate_active_tool_call_guard_breaks_identical_loops_only() -> None:
                 }
             ],
         ),
-        ToolMessage(content='{"summary":"user@gmail.com"}', tool_call_id="c1", name="list_events"),
+        ToolMessage(
+            content='{"summary":"user@gmail.com"}',
+            tool_call_id="c1",
+            name="list_events",
+        ),
         AIMessage(
             content="",
             tool_calls=[
@@ -349,7 +388,11 @@ def test_duplicate_active_tool_call_guard_breaks_identical_loops_only() -> None:
                 }
             ],
         ),
-        ToolMessage(content='{"summary":"user@gmail.com"}', tool_call_id="c2", name="list_events"),
+        ToolMessage(
+            content='{"summary":"user@gmail.com"}',
+            tool_call_id="c2",
+            name="list_events",
+        ),
     ]
     assert detect_duplicate_active_tool_call(repeated) == "list_events"
 
@@ -368,12 +411,18 @@ def test_duplicate_active_tool_call_guard_breaks_identical_loops_only() -> None:
                 }
             ],
         ),
-        ToolMessage(content='{"summary":"user@gmail.com"}', tool_call_id="c3", name="list_events"),
+        ToolMessage(
+            content='{"summary":"user@gmail.com"}',
+            tool_call_id="c3",
+            name="list_events",
+        ),
     ]
     assert detect_duplicate_active_tool_call(fresh_turn) is None
 
 
-def test_extract_delegation_subtasks_handles_stringified_and_flat_local_model_args() -> None:
+def test_extract_delegation_subtasks_handles_stringified_and_flat_local_model_args() -> (
+    None
+):
     from langchain_core.messages import AIMessage
 
     from alberto.agents.butler.master_graph import (
@@ -392,7 +441,9 @@ def test_extract_delegation_subtasks_handles_stringified_and_flat_local_model_ar
             {
                 "id": "c1",
                 "name": "delegate_to_specialists",
-                "args": {"subtasks": '[{"agent_id": "calendar", "instruction": "Check today"}]'},
+                "args": {
+                    "subtasks": '[{"agent_id": "calendar", "instruction": "Check today"}]'
+                },
             }
         ],
     )
@@ -418,7 +469,10 @@ def test_content_to_text_never_leaks_reasoning_content() -> None:
     from alberto.worker.server import _content_to_text
 
     assert _content_to_text("", {"reasoning_content": "secret internal thought"}) == ""
-    assert _content_to_text("Final answer", {"reasoning_content": "thought"}) == "Final answer"
+    assert (
+        _content_to_text("Final answer", {"reasoning_content": "thought"})
+        == "Final answer"
+    )
 
 
 def test_worker_resume_preserves_paused_turn_thinking_mode() -> None:
@@ -432,7 +486,10 @@ def test_worker_resume_preserves_paused_turn_thinking_mode() -> None:
 
     from alberto.models.domain.llm import LLMEndpointConfig, ModelRuntimeSpec
     from alberto.models.domain.worker import WorkerBootBundle
-    from alberto.worker.model_factory import is_subagent_thinking_enabled, is_thinking_enabled
+    from alberto.worker.model_factory import (
+        is_subagent_thinking_enabled,
+        is_thinking_enabled,
+    )
     from alberto.worker.server import create_worker_app
 
     observed: list[tuple[bool, bool]] = []
@@ -443,7 +500,9 @@ def test_worker_resume_preserves_paused_turn_thinking_mode() -> None:
         async def aget_state(self, _cfg: dict[str, object]) -> object:
             return SimpleNamespace(next=("tools",))
 
-        async def ainvoke(self, _inp: object, config: object = None) -> dict[str, object]:
+        async def ainvoke(
+            self, _inp: object, config: object = None
+        ) -> dict[str, object]:
             _ = config
             observed.append((is_thinking_enabled(), is_subagent_thinking_enabled()))
             return {"messages": [AIMessage(content="resumed ok")]}
@@ -471,13 +530,21 @@ def test_worker_resume_preserves_paused_turn_thinking_mode() -> None:
                 worker_host="127.0.0.1",
                 worker_port=9998,
             )
-            app = create_worker_app(bundle, bearer_token="tok", graph_override=_PausedGraph())
+            app = create_worker_app(
+                bundle, bearer_token="tok", graph_override=_PausedGraph()
+            )
             async with app.router.lifespan_context(app):
                 transport = httpx.ASGITransport(app=app)
-                async with httpx.AsyncClient(transport=transport, base_url="http://test") as cli:
+                async with httpx.AsyncClient(
+                    transport=transport, base_url="http://test"
+                ) as cli:
                     headers = {"Authorization": "Bearer tok"}
-                    await app.state.butler_executor._sessions.ensure_session("th_cold", title="t")
-                    await app.state.butler_executor._sessions.ensure_session("th_deep", title="t")
+                    await app.state.butler_executor._sessions.ensure_session(
+                        "th_cold", title="t"
+                    )
+                    await app.state.butler_executor._sessions.ensure_session(
+                        "th_deep", title="t"
+                    )
                     # Case 1: No recorded turn on specialist -> defaults to fast (False, False)
                     r1 = await cli.post(
                         "/internal/resume/th_cold",
@@ -487,7 +554,10 @@ def test_worker_resume_preserves_paused_turn_thinking_mode() -> None:
                     assert r1.status_code == 200
 
                     # Case 2: Recorded Deep turn (True, False) -> preserved on resume
-                    app.state.butler_executor.last_turn_thinking["th_deep"] = (True, False)
+                    app.state.butler_executor.last_turn_thinking["th_deep"] = (
+                        True,
+                        False,
+                    )
                     r2 = await cli.post(
                         "/internal/resume/th_deep",
                         json={"approved": True},
@@ -526,7 +596,9 @@ def test_graph_minion_runs_llm_extraction_with_thinking_disabled(tmp_path) -> No
             return GraphExtractionBatch(entities=[], facts=[])
 
     class _FakeModel:
-        def with_structured_output(self, *_args: object, **_kwargs: object) -> _FakeStructured:
+        def with_structured_output(
+            self, *_args: object, **_kwargs: object
+        ) -> _FakeStructured:
             return _FakeStructured()
 
     settings = Settings(data_dir=tmp_path)
@@ -558,3 +630,226 @@ def test_graph_minion_runs_llm_extraction_with_thinking_disabled(tmp_path) -> No
 
     asyncio.run(_run())
     assert observed == [False]
+
+
+def test_build_roster_for_llm_is_kv_prefix_stable_across_wake_sleep_and_order() -> None:
+    from alberto.agents.butler.master_graph import _build_roster_for_llm
+
+    a = {
+        "agent_id": "agt_01A",
+        "name": "Calendar Agent",
+        "category": "calendar",
+        "status": "sleeping",
+        "summary": "Events and schedules.",
+    }
+    b = {
+        "agent_id": "agt_01B",
+        "name": "Weather Agent",
+        "category": "weather",
+        "status": "online",
+        "summary": "Forecasts.",
+    }
+    c_off = {
+        "agent_id": "agt_01C",
+        "name": "Broken Agent",
+        "category": "utility",
+        "status": "offline",
+        "summary": "Unavailable.",
+    }
+    d_unconf = {
+        "agent_id": "agt_01D",
+        "name": "Pending Agent",
+        "category": "email",
+        "status": "unconfigured",
+        "summary": "Needs setup.",
+    }
+
+    md1, _ = _build_roster_for_llm([b, a, c_off, d_unconf])
+    md2, _ = _build_roster_for_llm(
+        [{**a, "status": "online"}, {**b, "status": "sleeping"}, c_off, d_unconf]
+    )
+    assert md1 == md2
+    assert "(calendar)" in md1
+    assert "(weather)" in md1
+    assert "(utility, offline)" in md1
+    assert "(email, unconfigured)" in md1
+
+
+def test_master_graph_synthesize_disables_thinking_for_multi_specialist_merge() -> None:
+    import asyncio
+    from typing import Any
+
+    from langchain_core.messages import AIMessage, HumanMessage
+
+    from alberto.agents.butler.master_graph import build_master_graph
+    from alberto.models.domain.worker import CandidateAgentMeta
+
+    observed_thinking: list[bool] = []
+
+    class _FakeModel:
+        def bind_tools(self, _tools: Any) -> _FakeModel:
+            return self
+
+        async def ainvoke(self, msgs: Any) -> AIMessage:
+            # First call is route_and_plan -> delegate to two bots
+            if len(observed_thinking) == 0:
+                observed_thinking.append(is_thinking_enabled())
+                return AIMessage(
+                    content="",
+                    tool_calls=[
+                        {
+                            "id": "tc1",
+                            "name": "delegate_to_specialists",
+                            "args": {
+                                "subtasks": [
+                                    {"agent_id": "bot-a", "instruction": "Check A"},
+                                    {"agent_id": "bot-b", "instruction": "Check B"},
+                                ]
+                            },
+                        }
+                    ],
+                )
+            # Second call is synthesize -> must run with thinking disabled
+            observed_thinking.append(is_thinking_enabled())
+            return AIMessage(content="Combined A and B.")
+
+    async def _discover() -> list[CandidateAgentMeta]:
+        return [
+            CandidateAgentMeta(
+                agent_id="bot-a", name="Bot A", category="utility", status="online"
+            ),
+            CandidateAgentMeta(
+                agent_id="bot-b", name="Bot B", category="utility", status="online"
+            ),
+        ]
+
+    async def _ask(aid: str, _instr: str) -> str:
+        return f"Result from {aid}"
+
+    graph = build_master_graph(
+        model=_FakeModel(),  # type: ignore[arg-type]
+        discover_agents=_discover,
+        ask_bot=_ask,
+    )
+    out = asyncio.run(
+        graph.ainvoke({"messages": [HumanMessage(content="Check A and B")]})
+    )
+    assert out["messages"][-1].content == "Combined A and B."
+    assert observed_thinking == [True, False]
+
+
+def test_mcp_client_manager_read_only_ttl_cache_and_write_invalidation() -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    from alberto.models.domain.mcp import DiscoveredMCPTool
+    from alberto.worker.mcp_manager import MCPClientManager
+
+    calls: list[tuple[str, dict[str, object]]] = []
+    fail_next = {"flag": False}
+
+    class _FakeSession:
+        async def call_tool(self, name: str, arguments: dict[str, object]) -> object:
+            calls.append((name, dict(arguments)))
+            is_err = fail_next["flag"]
+            fail_next["flag"] = False
+            return SimpleNamespace(
+                is_error=is_err,
+                content=[SimpleNamespace(text=f"{name}:{len(calls)}")],
+            )
+
+    mgr = MCPClientManager(servers=[], read_cache_ttl_sec=60.0)
+    mgr._sessions["srv"] = _FakeSession()  # type: ignore[assignment]
+    mgr._discovered["get_weather"] = DiscoveredMCPTool(
+        server_id="srv",
+        tool_name="get_weather",
+        description="Read weather",
+        input_schema={},
+        read_only_hint=True,
+    )
+    mgr._discovered["set_light"] = DiscoveredMCPTool(
+        server_id="srv",
+        tool_name="set_light",
+        description="Toggle light",
+        input_schema={},
+        read_only_hint=False,
+    )
+
+    async def _run() -> None:
+        r1 = await mgr.call_tool("get_weather", {"city": "BLR", "units": "c"})
+        r2 = await mgr.call_tool("get_weather", {"units": "c", "city": "BLR"})
+        assert r1 == r2 == "get_weather:1"
+        assert len(calls) == 1
+
+        # Write tool clears read cache
+        await mgr.call_tool("set_light", {"on": True})
+        assert len(calls) == 2
+
+        # Tool errors (is_error=True) must never be cached
+        fail_next["flag"] = True
+        r_err = await mgr.call_tool("get_weather", {"city": "BLR", "units": "c"})
+        assert r_err == "get_weather:3"
+        r3 = await mgr.call_tool("get_weather", {"city": "BLR", "units": "c"})
+        assert r3 == "get_weather:4"
+        assert len(calls) == 4
+
+        # Concurrent read completing while a write is in flight must not poison cache
+        write_started = asyncio.Event()
+        release_write = asyncio.Event()
+        orig_call = mgr._sessions["srv"].call_tool
+
+        async def _slow_write(name: str, arguments: dict[str, object]) -> object:
+            if name == "set_light":
+                write_started.set()
+                await release_write.wait()
+            return await orig_call(name, arguments)
+
+        mgr._sessions["srv"].call_tool = _slow_write  # type: ignore[method-assign]
+        write_task = asyncio.create_task(mgr.call_tool("set_light", {"on": False}))
+        await write_started.wait()
+        # Read runs while write is mid-flight -> returns result, but write's finally invalidates it
+        r_during = await mgr.call_tool("get_weather", {"city": "DEL"})
+        assert r_during == "get_weather:5"
+        release_write.set()
+        await write_task
+        # Subsequent read must NOT hit the stale value from during the write
+        r_after = await mgr.call_tool("get_weather", {"city": "DEL"})
+        assert r_after == "get_weather:7"
+
+    asyncio.run(_run())
+
+
+def test_read_only_tool_cache_ttl_expiry_lru_eviction_and_disabled() -> None:
+    from unittest.mock import patch
+
+    from alberto.worker.tool_cache import ReadOnlyToolCache
+
+    now = [100.0]
+
+    with patch("alberto.worker.tool_cache.time.monotonic", side_effect=lambda: now[0]):
+        cache = ReadOnlyToolCache(ttl_sec=10.0, max_entries=2)
+        k1 = cache.make_key("t", {"a": 1})
+        k2 = cache.make_key("t", {"a": 2})
+        k3 = cache.make_key("t", {"a": 3})
+
+        ep = cache.epoch
+        cache.set(k1, "v1", expected_epoch=ep)
+        cache.set(k2, "v2", expected_epoch=ep)
+        # Touch k1 so k2 becomes least-recently-used
+        assert cache.get(k1) == "v1"
+        cache.set(k3, "v3", expected_epoch=ep)
+        assert cache.get(k2) is None
+        assert cache.get(k1) == "v1"
+        assert cache.get(k3) == "v3"
+
+        # TTL expiry
+        now[0] = 111.0
+        assert cache.get(k1) is None
+        assert cache.get(k3) is None
+
+    # Disabled cache never stores or returns entries
+    disabled = ReadOnlyToolCache(ttl_sec=0.0, max_entries=64)
+    assert disabled.enabled is False
+    dk = disabled.make_key("t", {})
+    disabled.set(dk, "v", expected_epoch=disabled.epoch)
+    assert disabled.get(dk) is None
