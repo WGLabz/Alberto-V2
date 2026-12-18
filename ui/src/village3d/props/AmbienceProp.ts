@@ -26,10 +26,12 @@ export class AmbienceProp implements VillageProp {
   private skyTex: THREE.CanvasTexture | null = null;
   private celestialMesh: THREE.Mesh | null = null;
   private celestialMat: THREE.MeshBasicMaterial | null = null;
+  private celestialHalo: THREE.Sprite | null = null;
+  private celestialHaloMat: THREE.SpriteMaterial | null = null;
   private starMat: THREE.PointsMaterial | null = null;
-  private cloudMat: THREE.MeshLambertMaterial | null = null;
+  private cloudMat: THREE.MeshStandardMaterial | null = null;
   private clouds: THREE.Group[] = [];
-  private bulbMat: THREE.MeshLambertMaterial | null = null;
+  private bulbMat: THREE.MeshStandardMaterial | null = null;
   private coneMat: THREE.MeshBasicMaterial | null = null;
   private haloMat: THREE.MeshBasicMaterial | null = null;
   private fireflyMat: THREE.PointsMaterial | null = null;
@@ -66,67 +68,106 @@ export class AmbienceProp implements VillageProp {
     this.group.add(skyMesh);
     this.disposables.push(skyGeo, this.skyMat);
 
-    // 2. Celestial Sun / Moon Orb (smooth sphere so it never looks like a jagged polygon from any angle)
-    const celGeo = new THREE.SphereGeometry(3.6, 24, 16);
+    // 2. Celestial Sun / Moon Orb + Soft Atmospheric Corona Halo
+    const celGeo = new THREE.SphereGeometry(3.8, 24, 16);
     this.celestialMat = new THREE.MeshBasicMaterial({
       color: ctx.phase === 'night' ? 0xe2e8f0 : ctx.phase === 'dusk' ? 0xff8c5a : 0xfff3b0,
       fog: false,
     });
     this.celestialMesh = new THREE.Mesh(celGeo, this.celestialMat);
     this.celestialMesh.userData.noShadowCast = true;
-    this.celestialMesh.position.copy(sunPositionForHour(ctx.hour));
+    const sunPos = sunPositionForHour(ctx.hour);
+    this.celestialMesh.position.copy(sunPos);
     this.group.add(this.celestialMesh);
-    this.disposables.push(celGeo, this.celestialMat);
 
-    // 3. Starfield
-    const STAR_COUNT = 95;
+    this.celestialHaloMat = new THREE.SpriteMaterial({
+      map: getRadialGlowTexture('rgba(255, 236, 179, 0.72)'),
+      color: ctx.phase === 'night' ? 0x93c5fd : ctx.phase === 'dusk' ? 0xff9466 : 0xfff5d6,
+      transparent: true,
+      opacity: ctx.phase === 'night' ? 0.42 : 0.72,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      fog: false,
+    });
+    this.celestialHalo = new THREE.Sprite(this.celestialHaloMat);
+    this.celestialHalo.scale.set(28, 28, 1);
+    this.celestialHalo.position.copy(sunPos);
+    this.group.add(this.celestialHalo);
+    this.disposables.push(celGeo, this.celestialMat, this.celestialHaloMat);
+
+    // 3. Starfield (radius 315 — cleanly outside East Bank x=190 & inside 340 sky dome)
+    const STAR_COUNT = 160;
     const starPos = new Float32Array(STAR_COUNT * 3);
     for (let i = 0; i < STAR_COUNT; i++) {
-      const theta = ((i * 137.5) % 360) * (Math.PI / 180);
-      const phi = 0.2 + ((i * 29) % 55) * 0.018;
-      const r = 96;
+      const theta = ((i * 137.508) % 360) * (Math.PI / 180);
+      const phi = 0.16 + ((i * 29) % 62) * 0.017;
+      const r = 315;
       starPos[i * 3] = r * Math.sin(phi) * Math.cos(theta);
-      starPos[i * 3 + 1] = Math.abs(r * Math.cos(phi)) + 6;
+      starPos[i * 3 + 1] = Math.abs(r * Math.cos(phi)) + 18;
       starPos[i * 3 + 2] = r * Math.sin(phi) * Math.sin(theta);
     }
     const starGeo = new THREE.BufferGeometry();
     starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
     this.starMat = new THREE.PointsMaterial({
       color: 0xe2e8f0,
-      size: 0.36,
+      map: getRadialGlowTexture('rgba(241, 245, 249, 0.95)'),
+      size: 2.1,
       transparent: true,
       opacity: palette.starOpacity,
       depthWrite: false,
+      blending: THREE.AdditiveBlending,
       fog: false,
     });
-    this.group.add(new THREE.Points(starGeo, this.starMat));
+    const stars = new THREE.Points(starGeo, this.starMat);
+    stars.frustumCulled = false;
+    this.group.add(stars);
     this.disposables.push(starGeo, this.starMat);
 
-    // 4. Drifting Low-Poly Clouds
-    const puffGeo = new THREE.IcosahedronGeometry(1.1, 0);
-    this.cloudMat = new THREE.MeshLambertMaterial({
+    // 4. Soft Layered Drifting Clouds across the full Valley
+    const puffGeo = new THREE.SphereGeometry(1.15, 14, 10);
+    this.cloudMat = new THREE.MeshStandardMaterial({
       color: palette.cloudColor,
+      roughness: 0.95,
+      metalness: 0.0,
       transparent: true,
       opacity: palette.cloudOpacity,
+      depthWrite: false,
     });
     const cloudConfigs: Array<[number, number, number, number]> = [
-      [-32, 29.5, -22, 1.35],
-      [18, 32.0, -18, 1.15],
-      [-28, 27.5, 16, 1.1],
-      [44, 30.2, 14, 1.25],
+      [-86, 36.0, -34, 2.2],
+      [-52, 33.5, 22, 1.8],
+      [-32, 35.5, -24, 1.95],
+      [-8, 38.0, 28, 2.1],
+      [18, 36.5, -20, 1.75],
+      [44, 34.2, 18, 1.9],
+      [68, 39.0, -30, 2.3],
+      [96, 35.0, 26, 1.85],
+      [124, 37.5, -18, 2.1],
+      [154, 34.8, 20, 1.95],
+      [182, 38.5, -26, 2.2],
+      [10, 41.0, -48, 2.5],
+      [110, 42.0, -45, 2.4],
+      [-65, 40.0, -42, 2.3],
     ];
-    for (const [cx, cy, cz, scale] of cloudConfigs) {
+    for (let idx = 0; idx < cloudConfigs.length; idx++) {
+      const [cx, cy, cz, scale] = cloudConfigs[idx];
       const cg = new THREE.Group();
       cg.position.set(cx, cy, cz);
-      cg.scale.setScalar(scale);
-      const p1 = new THREE.Mesh(puffGeo, this.cloudMat);
-      const p2 = new THREE.Mesh(puffGeo, this.cloudMat);
-      p2.position.set(1.1, -0.15, 0.2);
-      p2.scale.setScalar(0.78);
-      const p3 = new THREE.Mesh(puffGeo, this.cloudMat);
-      p3.position.set(-1.0, -0.2, -0.15);
-      p3.scale.setScalar(0.72);
-      cg.add(p1, p2, p3);
+      cg.scale.set(scale * 1.4, scale * 0.58, scale * 0.95);
+      const puffs: Array<[number, number, number, number]> = [
+        [0, 0.12, 0, 1.05],
+        [1.15, -0.08, 0.18, 0.84],
+        [-1.08, -0.1, -0.14, 0.80],
+        [0.52, 0.28, -0.22, 0.72],
+        [-0.48, 0.22, 0.24, 0.68],
+      ];
+      for (const [px, py, pz, ps] of puffs) {
+        const pm = new THREE.Mesh(puffGeo, this.cloudMat);
+        pm.position.set(px, py, pz);
+        pm.scale.setScalar(ps);
+        pm.userData.noShadowCast = true;
+        cg.add(pm);
+      }
       this.group.add(cg);
       this.clouds.push(cg);
     }
@@ -141,8 +182,8 @@ export class AmbienceProp implements VillageProp {
       [-62.0, -2.66, 0],            // West outer boulevard (clear of Artisan Quarter connector at x=-54)
       [-46.0, -2.66, 0],
       [-37.5, -2.66, 0],
-      [-84.0, 2.66, Math.PI],
-      [-72.0, 2.66, Math.PI],
+      [-89.2, 2.66, Math.PI],
+      [-66.8, 2.66, Math.PI],
       [-62.0, 2.66, Math.PI],
       [-46.0, 2.66, Math.PI],
       [-37.5, 2.66, Math.PI],
@@ -150,12 +191,12 @@ export class AmbienceProp implements VillageProp {
       [-25.0, -2.66, 0],            // Far West Forest Highway lamp
       [-15.6, -2.66, 0],            // Clear of Cinema bike racks & bench
       [-12.5, -2.66, 0],            // North footpath outer edge -> overhangs South (+Z)
-      [-6.8, -2.66, 0],
-      [6.8, -2.66, 0],
+      [-9.2, -2.66, 0],
+      [9.2, -2.66, 0],
       [11.6, -2.66, 0],             // Clear of East Cross Street asphalt
       [18.0, -2.66, 0],             // East Outskirts North footpath (lights Clocktower & Pool road)
       [29.2, -2.66, 0],             // East Highway lamp (clear of Office Campus driveway at x=24.5)
-      [-25.0, 2.66, Math.PI],
+      [-23.2, 2.66, Math.PI],
       [-18.0, 2.66, Math.PI],       // West Outskirts South footpath
       [-10.2, 2.66, Math.PI],       // South footpath outer edge -> overhangs North (-Z), clear of Bookshop path
       [-6.8, 2.66, Math.PI],
@@ -210,7 +251,7 @@ export class AmbienceProp implements VillageProp {
       [120.0, -2.66, 0],
       [137.0, -2.66, 0],
       [104.0, 2.66, Math.PI],
-      [114.0, 2.66, Math.PI],
+      [108.5, 2.66, Math.PI],
       [124.0, 2.66, Math.PI],
       [137.0, 2.66, Math.PI],
       [116.0, -5.3, 0],
@@ -234,29 +275,35 @@ export class AmbienceProp implements VillageProp {
       [178.0, 2.66, Math.PI],
       [190.0, 2.66, Math.PI],
       [160.0, 12.8, 0],
-      [171.0, 12.8, 0],
+      [168.4, 12.8, 0],
       [182.0, 12.8, 0],
     ];
 
-    const ironMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
-    const plinthGeo = new THREE.CylinderGeometry(0.1, 0.16, 0.32, 6);
-    const poleGeo = new THREE.CylinderGeometry(0.045, 0.075, 2.25, 6);
+    const ironMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.42,
+      metalness: 0.65,
+    });
+    const plinthGeo = new THREE.CylinderGeometry(0.1, 0.16, 0.32, 8);
+    const poleGeo = new THREE.CylinderGeometry(0.045, 0.075, 2.25, 8);
     const armGeo = new THREE.BoxGeometry(0.06, 0.06, 0.62);
-    const capGeo = new THREE.ConeGeometry(0.22, 0.16, 6);
-    const lanternGeo = new THREE.CylinderGeometry(0.13, 0.09, 0.28, 6);
+    const capGeo = new THREE.ConeGeometry(0.22, 0.16, 8);
+    const lanternGeo = new THREE.CylinderGeometry(0.13, 0.09, 0.28, 8);
 
-    this.bulbMat = new THREE.MeshLambertMaterial({
+    this.bulbMat = new THREE.MeshStandardMaterial({
       color: 0xffd97d,
       emissive: 0xffc857,
       emissiveIntensity: palette.lampEmissiveIntensity,
+      roughness: 0.2,
+      metalness: 0.0,
     });
 
     // Subtle volumetric warm light cone beneath lantern at Dusk/Night
-    const coneGeo = new THREE.ConeGeometry(0.95, 1.85, 12, 1, true);
+    const coneGeo = new THREE.ConeGeometry(0.78, 1.75, 12, 1, true);
     this.coneMat = new THREE.MeshBasicMaterial({
       color: 0xffd166,
       transparent: true,
-      opacity: palette.lampHaloOpacity * 0.22,
+      opacity: palette.lampHaloOpacity * 0.1,
       side: THREE.DoubleSide,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
@@ -332,6 +379,7 @@ export class AmbienceProp implements VillageProp {
 
     for (const m of [plinths, poles, arms, caps, lanterns, cones, halos]) {
       m.instanceMatrix.needsUpdate = true;
+      m.computeBoundingSphere();
       this.group.add(m);
     }
     this.disposables.push(
@@ -385,14 +433,16 @@ export class AmbienceProp implements VillageProp {
     const ffGeo = new THREE.BufferGeometry();
     ffGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
     this.fireflyMat = new THREE.PointsMaterial({
-      color: 0x7dd3fc,
-      size: 0.22,
+      color: 0xfde68a,
+      map: getRadialGlowTexture('rgba(253, 230, 138, 0.95)'),
+      size: 0.42,
       transparent: true,
       opacity: palette.fireflyOpacity,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
     this.fireflies = new THREE.Points(ffGeo, this.fireflyMat);
+    this.fireflies.frustumCulled = false;
     this.group.add(this.fireflies);
     this.disposables.push(ffGeo, this.fireflyMat);
 
@@ -410,8 +460,14 @@ export class AmbienceProp implements VillageProp {
       this.skyMat.needsUpdate = true;
     }
     if (this.celestialMesh && this.celestialMat) {
-      this.celestialMesh.position.copy(sunPositionForHour(hour, clock.sunriseHour, clock.sunsetHour));
+      const sunPos = sunPositionForHour(hour, clock.sunriseHour, clock.sunsetHour);
+      this.celestialMesh.position.copy(sunPos);
       this.celestialMat.color.setHex(palette.sunColor);
+      if (this.celestialHalo && this.celestialHaloMat) {
+        this.celestialHalo.position.copy(sunPos);
+        this.celestialHaloMat.color.setHex(palette.sunColor);
+        this.celestialHaloMat.opacity = phase === 'night' ? 0.38 : phase === 'dusk' || phase === 'dawn' ? 0.82 : 0.68;
+      }
     }
     if (this.starMat) this.starMat.opacity = palette.starOpacity;
     if (this.cloudMat) {
@@ -419,7 +475,7 @@ export class AmbienceProp implements VillageProp {
       this.cloudMat.opacity = palette.cloudOpacity;
     }
     if (this.bulbMat) this.bulbMat.emissiveIntensity = palette.lampEmissiveIntensity;
-    if (this.coneMat) this.coneMat.opacity = palette.lampHaloOpacity * 0.22;
+    if (this.coneMat) this.coneMat.opacity = palette.lampHaloOpacity * 0.1;
     if (this.haloMat) this.haloMat.opacity = palette.lampHaloOpacity;
     if (this.fireflyMat) this.fireflyMat.opacity = palette.fireflyOpacity;
   }

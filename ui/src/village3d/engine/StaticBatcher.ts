@@ -19,8 +19,28 @@ export interface StaticBatchResult {
  * - Never touches meshes with children, multi-material arrays, hidden meshes, or existing InstancedMeshes.
  */
 function geometryBatchKey(geo: THREE.BufferGeometry): string {
+  // Never collapse vertex-colored or explicitly non-batchable geometries across distinct instances
+  if (geo.getAttribute('color') || geo.userData?.noBatch) {
+    return geo.uuid;
+  }
   if (geo instanceof THREE.BoxGeometry) {
     const p = geo.parameters;
+    // Detect in-place .rotateX() / .translate() mutations by verifying bounding box matches centered params
+    geo.computeBoundingBox();
+    const bb = geo.boundingBox;
+    if (bb) {
+      const eps = 1e-3;
+      if (
+        Math.abs(bb.max.x - p.width * 0.5) > eps ||
+        Math.abs(bb.min.x + p.width * 0.5) > eps ||
+        Math.abs(bb.max.y - p.height * 0.5) > eps ||
+        Math.abs(bb.min.y + p.height * 0.5) > eps ||
+        Math.abs(bb.max.z - p.depth * 0.5) > eps ||
+        Math.abs(bb.min.z + p.depth * 0.5) > eps
+      ) {
+        return geo.uuid;
+      }
+    }
     return `box:${p.width}:${p.height}:${p.depth}:${p.widthSegments}:${p.heightSegments}:${p.depthSegments}`;
   }
   if (geo instanceof THREE.CylinderGeometry) {
@@ -122,10 +142,14 @@ export function batchStaticMeshes(
       inst.userData.noShadowCast = true;
     }
 
+    const removedGeos = new Set<THREE.BufferGeometry>();
     for (let i = 0; i < bucket.meshes.length; i++) {
       const m = bucket.meshes[i];
       localMat.multiplyMatrices(rootInv, m.matrixWorld);
       inst.setMatrixAt(i, localMat);
+      if (m.geometry !== bucket.geometry) {
+        removedGeos.add(m.geometry);
+      }
       m.parent?.remove(m);
     }
     inst.instanceMatrix.needsUpdate = true;
@@ -136,6 +160,21 @@ export function batchStaticMeshes(
     root.add(inst);
     instancedMeshes.push(inst);
     batchedMeshes += bucket.meshes.length;
+
+    // Dispose unshared duplicate BufferGeometries that are no longer referenced in root
+    if (removedGeos.size > 0) {
+      const stillReferenced = new Set<THREE.BufferGeometry>();
+      root.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && obj.geometry) {
+          stillReferenced.add(obj.geometry);
+        }
+      });
+      for (const g of removedGeos) {
+        if (!stillReferenced.has(g)) {
+          g.dispose();
+        }
+      }
+    }
   }
 
   return {

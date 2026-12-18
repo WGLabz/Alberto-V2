@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { resolveCityClock } from '../engine/CityClock';
+import { getRadialGlowTexture } from '../engine/LightingTheme';
 import type {
   PropMountContext,
   TimeOfDayPhase,
@@ -33,27 +34,46 @@ export class WeatherProp implements VillageProp {
   readonly id = 'cyber-weather';
 
   private group = new THREE.Group();
-  private rainPoints: THREE.Points | null = null;
+  private rainLines: THREE.LineSegments | null = null;
   private snowPoints: THREE.Points | null = null;
-  private rainMat: THREE.PointsMaterial | null = null;
+  private rainMat: THREE.LineBasicMaterial | null = null;
   private snowMat: THREE.PointsMaterial | null = null;
   private activeWeather: ActiveWeather = 'clear';
   private lastWeatherCheckMs = 0;
   private lastWeatherMode: WeatherMode | undefined = undefined;
   private lastDramaticSeasons = false;
+  private focusX = 12;
+  private focusZ = 2;
   private disposables: Array<{ dispose(): void }> = [];
 
+  setFocusCenter(x: number, z: number): void {
+    this.focusX = x;
+    this.focusZ = z;
+  }
+
+  getActiveWeather(): ActiveWeather {
+    return this.activeWeather;
+  }
+
   mount(ctx: PropMountContext): void {
-    const COUNT = 420;
-    const rainPos = new Float32Array(COUNT * 3);
+    const COUNT = 760;
+    const SPAN = 76;
+    const HALF = SPAN * 0.5;
+    const RAIN_STREAK_DX = 0.14;
+    const RAIN_STREAK_DY = -1.45;
+    const rainPos = new Float32Array(COUNT * 6);
     const snowPos = new Float32Array(COUNT * 3);
     for (let i = 0; i < COUNT; i++) {
-      const rx = -105 + ((i * 73.1) % 315);
-      const ry = 1 + ((i * 29.7) % 34);
-      const rz = -48 + ((i * 59.3) % 112);
-      rainPos[i * 3] = rx;
-      rainPos[i * 3 + 1] = ry;
-      rainPos[i * 3 + 2] = rz;
+      const rx = -HALF + ((i * 73.13) % SPAN);
+      const ry = 0.5 + ((i * 29.71) % 34);
+      const rz = -HALF + ((i * 59.37) % SPAN);
+      const rIdx = i * 6;
+      rainPos[rIdx] = rx;
+      rainPos[rIdx + 1] = ry;
+      rainPos[rIdx + 2] = rz;
+      rainPos[rIdx + 3] = rx + RAIN_STREAK_DX;
+      rainPos[rIdx + 4] = ry + RAIN_STREAK_DY;
+      rainPos[rIdx + 5] = rz;
 
       snowPos[i * 3] = rx;
       snowPos[i * 3 + 1] = ry;
@@ -62,35 +82,46 @@ export class WeatherProp implements VillageProp {
 
     const rainGeo = new THREE.BufferGeometry();
     rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPos, 3));
-    this.rainMat = new THREE.PointsMaterial({
-      color: 0x7dd3fc,
-      size: 0.32,
+    this.rainMat = new THREE.LineBasicMaterial({
+      color: 0xcbd5e1,
       transparent: true,
-      opacity: 0.58,
+      opacity: 0.42,
       depthWrite: false,
     });
-    this.rainPoints = new THREE.Points(rainGeo, this.rainMat);
-    this.rainPoints.visible = false;
+    this.rainLines = new THREE.LineSegments(rainGeo, this.rainMat);
+    this.rainLines.frustumCulled = false;
+    this.rainLines.visible = false;
 
     const snowGeo = new THREE.BufferGeometry();
     snowGeo.setAttribute('position', new THREE.BufferAttribute(snowPos, 3));
     this.snowMat = new THREE.PointsMaterial({
       color: 0xf8fafc,
-      size: 0.44,
+      map: getRadialGlowTexture('rgba(248, 250, 252, 0.92)'),
+      size: 0.42,
       transparent: true,
-      opacity: 0.82,
+      opacity: 0.85,
       depthWrite: false,
     });
     this.snowPoints = new THREE.Points(snowGeo, this.snowMat);
+    this.snowPoints.frustumCulled = false;
     this.snowPoints.visible = false;
 
-    this.group.add(this.rainPoints, this.snowPoints);
+    this.group.add(this.rainLines, this.snowPoints);
     this.disposables.push(rainGeo, this.rainMat, snowGeo, this.snowMat);
     ctx.root.add(this.group);
   }
 
-  onEnvironment(_phase: TimeOfDayPhase, _hour: number): void {
-    // Rain/snow tint stays crisp across day & night
+  onEnvironment(phase: TimeOfDayPhase, _hour: number): void {
+    const isNight = phase === 'night';
+    const isTwilight = phase === 'dusk' || phase === 'dawn';
+    if (this.rainMat) {
+      this.rainMat.color.setHex(isNight ? 0x64748b : isTwilight ? 0xa8b5c8 : 0xcbd5e1);
+      this.rainMat.opacity = isNight ? 0.32 : 0.44;
+    }
+    if (this.snowMat) {
+      this.snowMat.color.setHex(isNight ? 0x94a3b8 : isTwilight ? 0xe2d4cc : 0xf8fafc);
+      this.snowMat.opacity = isNight ? 0.65 : 0.86;
+    }
   }
 
   update(dt: number, elapsed: number, snapshot: VillageWorldSnapshot): void {
@@ -106,20 +137,29 @@ export class WeatherProp implements VillageProp {
       this.lastWeatherCheckMs = nowMs;
       this.activeWeather = resolveActiveWeather(snapshot.weatherMode, new Date(nowMs), dramatic);
     }
-    if (this.rainPoints) this.rainPoints.visible = this.activeWeather === 'rain';
+    if (this.rainLines) this.rainLines.visible = this.activeWeather === 'rain';
     if (this.snowPoints) this.snowPoints.visible = this.activeWeather === 'snow';
 
+    this.group.position.set(this.focusX, 0, this.focusZ);
+    const SPAN = 76;
+    const HALF = SPAN * 0.5;
     const stepDt = Math.min(dt, 0.1);
-    if (this.activeWeather === 'rain' && this.rainPoints) {
-      const attr = this.rainPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+    if (this.activeWeather === 'rain' && this.rainLines) {
+      const attr = this.rainLines.geometry.getAttribute('position') as THREE.BufferAttribute;
       const arr = attr.array as Float32Array;
-      for (let i = 0; i < arr.length; i += 3) {
-        arr[i] += stepDt * 2.4;
-        arr[i + 1] -= stepDt * 24.0;
+      const dx = stepDt * 2.4;
+      const dy = stepDt * 24.0;
+      for (let i = 0; i < arr.length; i += 6) {
+        arr[i] += dx;
+        arr[i + 1] -= dy;
+        if (arr[i] > HALF) arr[i] -= SPAN;
         if (arr[i + 1] < 0.2) {
-          arr[i + 1] = 33.0;
-          arr[i] = -105 + ((i * 24.7 + elapsed * 11) % 315);
+          arr[i + 1] = 33.5;
+          arr[i] = -HALF + ((i * 12.35 + elapsed * 11) % SPAN);
         }
+        arr[i + 3] = arr[i] + 0.14;
+        arr[i + 4] = arr[i + 1] - 1.45;
+        arr[i + 5] = arr[i + 2];
       }
       attr.needsUpdate = true;
     } else if (this.activeWeather === 'snow' && this.snowPoints) {
@@ -127,9 +167,9 @@ export class WeatherProp implements VillageProp {
       const arr = attr.array as Float32Array;
       for (let i = 0; i < arr.length; i += 3) {
         arr[i] += Math.sin(elapsed * 0.9 + i) * stepDt * 1.1;
-        arr[i + 1] -= stepDt * 3.2;
+        arr[i + 1] -= stepDt * 3.0;
         if (arr[i + 1] < 0.2) {
-          arr[i + 1] = 33.0;
+          arr[i + 1] = 33.5;
         }
       }
       attr.needsUpdate = true;

@@ -1,8 +1,13 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import {
   disposeSharedTextures,
   ENVIRONMENT_PALETTES,
+  getSkyGradientTexture,
   resolveBlendedEnvironment,
   resolveTimeOfDay,
   sunPositionForHour,
@@ -102,9 +107,9 @@ export interface VillageEngineCallbacks {
   onMinimapUpdate?: (state: MinimapState) => void;
 }
 
-// Default & Reset: elevated panoramic vantage framing Office Campus HQ + Pool + East/Central Town & Mountains
-const DEFAULT_CAM_POS = new THREE.Vector3(OFFICE_CENTER.x - 3.5, 18.5, OFFICE_CENTER.z + 26.0);
-const DEFAULT_CAM_TARGET = new THREE.Vector3(OFFICE_CENTER.x - 7.0, 0.8, OFFICE_CENTER.z + 1.5);
+// Default & Reset: balanced hero vantage framing Central HQ + Approvals Beacon + Hub Spire + Tool Shed & Star-Topology Conduits
+const DEFAULT_CAM_POS = new THREE.Vector3(OFFICE_CENTER.x - 1.5, 18.5, OFFICE_CENTER.z + 28.0);
+const DEFAULT_CAM_TARGET = new THREE.Vector3(OFFICE_CENTER.x - 3.5, 1.8, OFFICE_CENTER.z + 0.5);
 const OFFICE_CLOSE_POS = new THREE.Vector3(OFFICE_CENTER.x + 9.5, 12.2, OFFICE_CENTER.z + 17.5);
 const OFFICE_CLOSE_TARGET = new THREE.Vector3(OFFICE_CENTER.x, 4.4, OFFICE_CENTER.z);
 const CITY_OVERVIEW_POS = new THREE.Vector3(14.0, 56.0, 84.0);
@@ -147,7 +152,7 @@ function applyShadowFlags(root: THREE.Object3D, cast: boolean, receive: boolean)
         !Array.isArray(mat) && Boolean((mat as THREE.Material).transparent);
       const skipCast = Boolean(obj.userData?.noShadowCast);
       obj.castShadow = cast && !isTransparent && !skipCast;
-      obj.receiveShadow = receive && !skipCast;
+      obj.receiveShadow = receive && !isTransparent;
     }
   });
 }
@@ -167,6 +172,17 @@ export class VillageEngine {
   private controls: OrbitControls;
   private hemiLight: THREE.HemisphereLight;
   private sunLight: THREE.DirectionalLight;
+  private nightPlazaLights: THREE.PointLight[] = [];
+  private envRT: THREE.WebGLRenderTarget | null = null;
+  private envPhase: TimeOfDayPhase | null = null;
+  private composer: EffectComposer | null = null;
+  private bloomPass: UnrealBloomPass | null = null;
+  private readonly sunOffsetVec = new THREE.Vector3();
+  private readonly shadowRightVec = new THREE.Vector3();
+  private readonly shadowUpVec = new THREE.Vector3();
+  private readonly shadowDirVec = new THREE.Vector3();
+  private shadowHalfExtent = 55;
+  private weatherProp = new WeatherProp();
 
   private worldRoot = new THREE.Group();
   private homesRoot = new THREE.Group();
@@ -365,10 +381,39 @@ export class VillageEngine {
     this.renderer.setSize(width, height);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.04 - palette.starOpacity * 0.13;
+    this.renderer.toneMappingExposure = palette.isDarkSky ? 0.92 : 0.94;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
+
+    // 3b. Sky-synced PMREM IBL environment map for natural outdoor glass/water/metal reflections
+    this.rebuildSkyEnvironment(this.currentPhase);
+
+    // 3c. Half-Float HDR selective bloom with 4x MSAA target so emissives > 1.05 genuinely glow
+    try {
+      const rt = new THREE.WebGLRenderTarget(width, height, {
+        type: THREE.HalfFloatType,
+        samples: 4,
+      });
+      const composer = new EffectComposer(this.renderer, rt);
+      composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      composer.setSize(width, height);
+      composer.addPass(new RenderPass(this.scene, this.camera));
+      const bloom = new UnrealBloomPass(
+        new THREE.Vector2(width, height),
+        palette.isDarkSky ? 0.30 : 0.0,
+        0.42,
+        1.08,
+      );
+      bloom.enabled = palette.lampHaloOpacity > 0.05;
+      composer.addPass(bloom);
+      composer.addPass(new OutputPass());
+      this.composer = composer;
+      this.bloomPass = bloom;
+    } catch {
+      this.composer = null;
+      this.bloomPass = null;
+    }
 
     // 4. OrbitControls (full interactive ground-plane pan, orbit, zoom anywhere in town!)
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
@@ -378,35 +423,49 @@ export class VillageEngine {
     this.controls.screenSpacePanning = false;
     this.controls.panSpeed = 1.2;
     this.controls.zoomSpeed = 1.15;
-    this.controls.maxPolarAngle = Math.PI * 0.46;
+    this.controls.maxPolarAngle = Math.PI * 0.435;
     this.controls.minPolarAngle = 0.2;
-    this.controls.minDistance = 4.5;
-    this.controls.maxDistance = 210;
+    this.controls.minDistance = 5.5;
+    this.controls.maxDistance = 155;
     this.controls.addEventListener('start', this.onOrbitStart);
     this.controls.addEventListener('change', this.onOrbitChange);
     this.controls.update();
 
-    // 5. Exactly 2 scene lights synced to real-time Sun/Moon position
+    // 5. Scene lighting synced to real-time Sun/Moon + 4 warm civic plaza night PointLights
     this.hemiLight = new THREE.HemisphereLight(
       palette.hemiSky,
       palette.hemiGround,
       palette.hemiIntensity,
     );
     this.sunLight = new THREE.DirectionalLight(palette.sunColor, palette.sunIntensity);
-    this.sunLight.position.copy(sunPositionForHour(this.currentHour));
+    this.sunOffsetVec.copy(sunPositionForHour(this.currentHour));
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 2;
-    this.sunLight.shadow.camera.far = 360;
-    const d = 165;
+    this.sunLight.shadow.camera.far = 340;
+    const d = this.shadowHalfExtent;
     this.sunLight.shadow.camera.left = -d;
     this.sunLight.shadow.camera.right = d;
     this.sunLight.shadow.camera.top = d;
     this.sunLight.shadow.camera.bottom = -d;
-    this.sunLight.target.position.set(35, 0, 10);
-    this.sunLight.shadow.bias = -0.0006;
-    this.sunLight.shadow.normalBias = 0.045;
+    this.sunLight.shadow.bias = -0.0004;
+    this.sunLight.shadow.normalBias = 0.018;
     this.scene.add(this.hemiLight, this.sunLight, this.sunLight.target);
+
+    const plazaLightCoords: Array<[number, number, number, number]> = [
+      [OFFICE_CENTER.x, 4.5, OFFICE_CENTER.z + 2.4, 0xffd79a],
+      [0, 4.2, 0.5, 0xffd166],
+      [-33.2, 3.8, -6.5, 0xffb76b],
+      [78.0, 4.5, 0.0, 0x93c5fd],
+    ];
+    const nightGlow = Math.max(0, palette.lampHaloOpacity);
+    for (const [lx, ly, lz, col] of plazaLightCoords) {
+      const pl = new THREE.PointLight(col, nightGlow * 2.2, 22, 1.8);
+      pl.position.set(lx, ly, lz);
+      this.scene.add(pl);
+      this.nightPlazaLights.push(pl);
+    }
+    this.updateShadowFrustum();
 
     // 6. Tactile ground hover ring
     this.hoverRingGeo = new THREE.RingGeometry(0.95, 1.15, 28);
@@ -472,7 +531,7 @@ export class VillageEngine {
     this.propRegistry.register(new CyberCityLandmarksProp());
     this.propRegistry.register(new SoulVenuesProp());
     this.propRegistry.register(this.zooAndRiverProp);
-    this.propRegistry.register(new WeatherProp());
+    this.propRegistry.register(this.weatherProp);
     this.propRegistry.register(new HelperCommuterProp());
     this.propRegistry.register(new NatureProp());
     this.propRegistry.register(this.residentsProp);
@@ -758,13 +817,13 @@ export class VillageEngine {
   }
 
   focusMemoryLibrary() {
-    this.flyTo(new THREE.Vector3(-78.0, 14.0, 23.5), new THREE.Vector3(-78.0, 2.2, 6.5));
+    this.flyTo(new THREE.Vector3(-78.0, 16.5, 29.0), new THREE.Vector3(-78.0, 2.2, 6.5));
   }
 
   focusPostOffice() {
     this.flyTo(
-      new THREE.Vector3(POST_OFFICE_POS.x, 8.5, POST_OFFICE_POS.z + 9.7),
-      new THREE.Vector3(POST_OFFICE_POS.x, 1.4, POST_OFFICE_POS.z),
+      new THREE.Vector3(POST_OFFICE_POS.x + 4.5, 8.2, POST_OFFICE_POS.z - 9.8),
+      new THREE.Vector3(POST_OFFICE_POS.x, 1.6, POST_OFFICE_POS.z - 0.5),
     );
   }
 
@@ -782,6 +841,10 @@ export class VillageEngine {
 
   focusArtisanQuarter() {
     this.flyTo(new THREE.Vector3(-54.0, 15.0, 10.0), new THREE.Vector3(-54.0, 1.0, -8.5));
+  }
+
+  focusToolShed() {
+    this.flyTo(new THREE.Vector3(5.6, 7.6, -4.8), new THREE.Vector3(5.6, 1.2, 4.5));
   }
 
   focusRiversideBots() {
@@ -895,6 +958,11 @@ export class VillageEngine {
       envMeta.sunriseHour,
       envMeta.sunsetHour,
     );
+    const activeWeather = this.weatherProp.getActiveWeather();
+    const isOvercast = activeWeather !== 'clear';
+    const fogDensity = activeWeather === 'rain' ? 0.0072 : activeWeather === 'snow' ? 0.0068 : 0.0044;
+    const sunWeatherScale = activeWeather === 'rain' ? 0.62 : activeWeather === 'snow' ? 0.72 : 1.0;
+
     if (this.scene.background instanceof THREE.Color) {
       this.scene.background.setHex(p.sky);
     } else {
@@ -902,17 +970,36 @@ export class VillageEngine {
     }
     if (this.scene.fog instanceof THREE.FogExp2) {
       this.scene.fog.color.setHex(p.fog);
-      this.scene.fog.density = 0.0046;
+      if (isOvercast) {
+        this.scene.fog.color.lerp(new THREE.Color(p.isDarkSky ? 0x1e293b : 0x94a3b8), 0.35);
+      }
+      this.scene.fog.density = fogDensity;
     } else if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.color.setHex(p.fog);
     }
-    this.renderer.toneMappingExposure = 1.04 - p.starOpacity * 0.13;
+    this.renderer.toneMappingExposure = p.isDarkSky ? 0.94 : 0.96;
+    if (phaseChanged) {
+      this.rebuildSkyEnvironment(phase);
+    }
+    if (this.envRT) {
+      this.scene.environmentIntensity =
+        phase === 'day' ? 0.62 : phase === 'night' ? 0.28 : 0.44;
+    }
+    if (this.bloomPass) {
+      const bloomWeight = Math.min(1, Math.max(0, p.lampHaloOpacity / 0.74));
+      this.bloomPass.enabled = bloomWeight > 0.05;
+      this.bloomPass.strength = 0.32 * bloomWeight;
+    }
+    for (const pl of this.nightPlazaLights) {
+      pl.intensity = Math.max(0, p.lampHaloOpacity) * 2.2;
+    }
     this.hemiLight.color.setHex(p.hemiSky);
     this.hemiLight.groundColor.setHex(p.hemiGround);
-    this.hemiLight.intensity = p.hemiIntensity;
+    this.hemiLight.intensity = p.hemiIntensity * (isOvercast ? 0.92 : 1.0);
     this.sunLight.color.setHex(p.sunColor);
-    this.sunLight.intensity = p.sunIntensity;
-    this.sunLight.position.copy(sunPositionForHour(hour, envMeta.sunriseHour, envMeta.sunsetHour));
+    this.sunLight.intensity = p.sunIntensity * sunWeatherScale;
+    this.sunOffsetVec.copy(sunPositionForHour(hour, envMeta.sunriseHour, envMeta.sunsetHour));
+    this.updateShadowFrustum();
 
     if (phaseChanged) {
       this.terrain.setEnvironment(phase);
@@ -1249,23 +1336,27 @@ export class VillageEngine {
 
     let anyPlayingAtPlayground = false;
     this.dustSpawnCooldown = Math.max(0, this.dustSpawnCooldown - dt);
+    const visibleLabeledActors: AgentActor[] = [];
     for (const actor of this.actors.values()) {
       actor.setRaining(isRaining);
       actor.update(dt, this.elapsed);
       if (actor.mesh.group.visible) {
-        const isPriority =
+        const isPinned =
           actor.id === this.followingAgentId ||
           actor.id === this.lastHoveredHit?.id ||
-          this.snapshot.pendingAgentIds.has(actor.id) ||
+          this.snapshot.pendingAgentIds.has(actor.id);
+        const isActive =
           actor.currentMode === 'working_office' ||
           actor.currentMode === 'commuting_to_office';
-        if (isPriority) {
-          actor.mesh.setNameplateOpacity(1);
-        } else {
+        let alpha = 1;
+        if (!isPinned) {
           const camDist = this.camera.position.distanceTo(actor.currentPosition);
-          const alpha = camDist <= 28 ? 1 : camDist >= 48 ? 0 : 1 - (camDist - 28) / 20;
-          actor.mesh.setNameplateOpacity(alpha);
+          const near = isActive ? 42 : 20;
+          const far = isActive ? 72 : 34;
+          alpha = camDist <= near ? 1 : camDist >= far ? 0 : 1 - (camDist - near) / (far - near);
         }
+        actor.mesh.setNameplateOpacity(alpha);
+        if (alpha > 0.1) visibleLabeledActors.push(actor);
       }
       if (actor.isPlayingAtPlayground) anyPlayingAtPlayground = true;
       if (
@@ -1277,6 +1368,21 @@ export class VillageEngine {
         this.spawnDustPuff(actor.currentPosition);
         this.dustSpawnCooldown = 0.085;
       }
+    }
+    // Smoothly stagger vertical nameplate offset when visible agents are close together
+    for (let i = 0; i < visibleLabeledActors.length; i++) {
+      const a = visibleLabeledActors[i];
+      let stackTier = 0;
+      for (let j = 0; j < i; j++) {
+        const b = visibleLabeledActors[j];
+        const dx = a.currentPosition.x - b.currentPosition.x;
+        const dz = a.currentPosition.z - b.currentPosition.z;
+        const dy = Math.abs(a.currentPosition.y - b.currentPosition.y);
+        if (dy < 1.2 && dx * dx + dz * dz < 5.76) {
+          stackTier++;
+        }
+      }
+      a.mesh.setNameplateOffsetY(stackTier * 0.56);
     }
     this.updateDustPuffs(dt);
     // Unified crowd separation: agents, human residents, and ambient townspeople/NPCs all avoid each other
@@ -1361,6 +1467,7 @@ export class VillageEngine {
       this.packetTrails.hasActivePackets,
       activeLiftY,
     );
+    this.weatherProp.setFocusCenter(this.controls.target.x, this.controls.target.z);
     this.propRegistry.update(dt, this.elapsed, this.snapshot);
 
     if (this.minimapVisible && now - this.lastMinimapTs > 250) {
@@ -1368,8 +1475,92 @@ export class VillageEngine {
       this.emitMinimapState();
     }
 
-    this.renderer.render(this.scene, this.camera);
+    this.updateShadowFrustum();
+    this.renderFrame();
   };
+
+  /** Generates a lightweight sky-synced PMREM environment map for natural outdoor PBR reflections. */
+  private rebuildSkyEnvironment(phase: TimeOfDayPhase) {
+    if (this.envPhase === phase && this.envRT) return;
+    try {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const envScene = new THREE.Scene();
+      const skyDomeGeo = new THREE.SphereGeometry(20, 16, 12);
+      const skyDomeMat = new THREE.MeshBasicMaterial({
+        map: getSkyGradientTexture(phase),
+        side: THREE.BackSide,
+      });
+      envScene.add(new THREE.Mesh(skyDomeGeo, skyDomeMat));
+      const p = ENVIRONMENT_PALETTES[phase];
+      const groundGeo = new THREE.SphereGeometry(19.5, 12, 8, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5);
+      const groundMat = new THREE.MeshBasicMaterial({ color: p.hemiGround, side: THREE.BackSide });
+      envScene.add(new THREE.Mesh(groundGeo, groundMat));
+
+      const nextRT = pmrem.fromScene(envScene, 0.04);
+      if (this.envRT) this.envRT.dispose();
+      this.envRT = nextRT;
+      this.envPhase = phase;
+      this.scene.environment = nextRT.texture;
+      this.scene.environmentIntensity =
+        phase === 'day' ? 0.62 : phase === 'night' ? 0.28 : 0.44;
+      skyDomeGeo.dispose();
+      skyDomeMat.dispose();
+      groundGeo.dispose();
+      groundMat.dispose();
+      pmrem.dispose();
+    } catch {
+      this.envRT = null;
+    }
+  }
+
+  /** Anchors the shadow frustum to camera target with light-view-space texel snapping to eliminate shimmer. */
+  private updateShadowFrustum() {
+    const camDist = this.camera.position.distanceTo(this.controls.target);
+    const nextExtent = Math.min(92, Math.max(46, Math.round(camDist * 0.85)));
+    if (Math.abs(nextExtent - this.shadowHalfExtent) >= 6) {
+      this.shadowHalfExtent = nextExtent;
+      const sc = this.sunLight.shadow.camera;
+      sc.left = -nextExtent;
+      sc.right = nextExtent;
+      sc.top = nextExtent;
+      sc.bottom = -nextExtent;
+      sc.updateProjectionMatrix();
+    }
+    const texelSize = (this.shadowHalfExtent * 2) / 2048;
+    // Project camera target onto the light's orthonormal basis and snap in light-view space
+    this.shadowDirVec.copy(this.sunOffsetVec).normalize();
+    this.shadowRightVec.set(0, 1, 0).cross(this.shadowDirVec);
+    if (this.shadowRightVec.lengthSq() < 1e-4) this.shadowRightVec.set(1, 0, 0);
+    this.shadowRightVec.normalize();
+    this.shadowUpVec.crossVectors(this.shadowDirVec, this.shadowRightVec).normalize();
+
+    const tx = this.controls.target.x;
+    const tz = this.controls.target.z;
+    const u = tx * this.shadowRightVec.x + tz * this.shadowRightVec.z;
+    const v = tx * this.shadowUpVec.x + tz * this.shadowUpVec.z;
+    const su = Math.round(u / texelSize) * texelSize;
+    const sv = Math.round(v / texelSize) * texelSize;
+    const du = su - u;
+    const dv = sv - v;
+    const snapX = tx + this.shadowRightVec.x * du + this.shadowUpVec.x * dv;
+    const snapZ = tz + this.shadowRightVec.z * du + this.shadowUpVec.z * dv;
+
+    this.sunLight.target.position.set(snapX, 0, snapZ);
+    this.sunLight.position.set(
+      snapX + this.sunOffsetVec.x,
+      this.sunOffsetVec.y,
+      snapZ + this.sunOffsetVec.z,
+    );
+    this.sunLight.target.updateMatrixWorld();
+  }
+
+  private renderFrame() {
+    if (this.composer && this.bloomPass?.enabled) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
+  }
 
   private emitMinimapState() {
     if (!this.callbacks.onMinimapUpdate) return;
@@ -1397,7 +1588,8 @@ export class VillageEngine {
 
   private renderSingleFrame() {
     if (this.disposed || this.contextLost) return;
-    this.renderer.render(this.scene, this.camera);
+    this.updateShadowFrustum();
+    this.renderFrame();
   }
 
   private onResize = () => {
@@ -1407,6 +1599,8 @@ export class VillageEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    this.composer?.setSize(w, h);
+    this.bloomPass?.resolution.set(w, h);
     this.renderSingleFrame();
   };
 
@@ -1732,6 +1926,15 @@ export class VillageEngine {
     disposeActivityBubbleTextures();
     disposeSharedTextures();
 
+    this.bloomPass?.dispose();
+    this.bloomPass = null;
+    this.composer?.dispose();
+    this.composer = null;
+    if (this.envRT) {
+      this.scene.environment = null;
+      this.envRT.dispose();
+      this.envRT = null;
+    }
     this.renderer.dispose();
     dom.remove();
   }

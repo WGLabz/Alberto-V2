@@ -32,15 +32,15 @@ export interface EnvironmentColors {
 export const ENVIRONMENT_PALETTES: Record<TimeOfDayPhase, EnvironmentColors> = {
   dawn: {
     sky: 0x3b3556,
-    skyTop: '#24294f',
-    skyHorizon: '#f4a27e',
-    fog: 0x5c4b66,
-    ground: 0x468857,
-    groundRim: 0x2f5f3c,
-    plaza: 0x737e91,
-    road: 0x5a6578,
+    skyTop: '#1e2545',
+    skyHorizon: '#e89e7c',
+    fog: 0xe29f82,
+    ground: 0x3e6850,
+    groundRim: 0x2b4b39,
+    plaza: 0x7c8798,
+    road: 0x4b5566,
     hemiSky: 0xffc7a6,
-    hemiGround: 0x2c344a,
+    hemiGround: 0x2a3346,
     hemiIntensity: 0.68,
     sunColor: 0xffb380,
     sunIntensity: 0.95,
@@ -53,85 +53,85 @@ export const ENVIRONMENT_PALETTES: Record<TimeOfDayPhase, EnvironmentColors> = {
     starOpacity: 0.25,
     cloudColor: 0xffd7ba,
     cloudOpacity: 0.72,
-    treeColor: 0x246b50,
+    treeColor: 0x24614b,
     isDarkSky: false,
   },
   day: {
-    sky: 0xb8dcfa,
-    skyTop: '#3b82d6',
-    skyHorizon: '#e4f1fe',
-    fog: 0xd6eafc,
-    ground: 0x52a15a,
-    groundRim: 0x3b7a42,
-    plaza: 0xd8e0ea,
-    road: 0xb4c0d0,
-    hemiSky: 0xf8fbff,
-    hemiGround: 0x7d9b8b,
-    hemiIntensity: 1.05,
-    sunColor: 0xfff4df,
-    sunIntensity: 1.45,
-    lampEmissiveIntensity: 0.12,
+    sky: 0xb8d8f4,
+    skyTop: '#3574c4',
+    skyHorizon: '#e2eefb',
+    fog: 0xe2eefb,
+    ground: 0x4d7c5f,
+    groundRim: 0x365b45,
+    plaza: 0xd4dce6,
+    road: 0x64748b,
+    hemiSky: 0xf4f8ff,
+    hemiGround: 0x6b7f78,
+    hemiIntensity: 0.86,
+    sunColor: 0xfff5e4,
+    sunIntensity: 1.25,
+    lampEmissiveIntensity: 0.0,
     lampHaloOpacity: 0,
     windowOnEmissive: 0xffc857,
-    windowOnIntensity: 0.85,
-    windowOffColor: 0x475569,
+    windowOnIntensity: 0.18,
+    windowOffColor: 0x334155,
     fireflyOpacity: 0.08,
     starOpacity: 0,
     cloudColor: 0xffffff,
     cloudOpacity: 0.88,
-    treeColor: 0x2d8a5e,
+    treeColor: 0x2b6e52,
     isDarkSky: false,
   },
   dusk: {
-    sky: 0x3b3159,
-    skyTop: '#1f254d',
-    skyHorizon: '#e88b6b',
-    fog: 0x4c3b5e,
-    ground: 0x3d7353,
-    groundRim: 0x2a523c,
-    plaza: 0x647088,
-    road: 0x535e74,
+    sky: 0x2e2a4a,
+    skyTop: '#161d3d',
+    skyHorizon: '#df8568',
+    fog: 0xc97b68,
+    ground: 0x355c4a,
+    groundRim: 0x244235,
+    plaza: 0x5c6980,
+    road: 0x414d61,
     hemiSky: 0xffb085,
-    hemiGround: 0x3a425e,
-    hemiIntensity: 0.84,
+    hemiGround: 0x303a52,
+    hemiIntensity: 0.82,
     sunColor: 0xff9466,
-    sunIntensity: 1.12,
+    sunIntensity: 1.10,
     lampEmissiveIntensity: 2.10,
     lampHaloOpacity: 0.58,
     windowOnEmissive: 0xffd166,
     windowOnIntensity: 1.95,
-    windowOffColor: 0x2a3548,
+    windowOffColor: 0x243044,
     fireflyOpacity: 0.68,
     starOpacity: 0.42,
     cloudColor: 0xf4a261,
     cloudOpacity: 0.62,
-    treeColor: 0x266b54,
+    treeColor: 0x225a48,
     isDarkSky: true,
   },
   night: {
-    sky: 0x14203d,
-    skyTop: '#0b1429',
-    skyHorizon: '#243b63',
-    fog: 0x1b2a4a,
-    ground: 0x2f5e48,
-    groundRim: 0x224635,
-    plaza: 0x4c5f7a,
-    road: 0x52657d,
-    hemiSky: 0x5b7db1,
-    hemiGround: 0x25324d,
-    hemiIntensity: 0.64,
-    sunColor: 0xa5c4f0,
-    sunIntensity: 0.68,
+    sky: 0x0f1a33,
+    skyTop: '#081022',
+    skyHorizon: '#1c3154',
+    fog: 0x1c3154,
+    ground: 0x243b35,
+    groundRim: 0x192b27,
+    plaza: 0x3f5068,
+    road: 0x37465c,
+    hemiSky: 0x5274a8,
+    hemiGround: 0x1e2a42,
+    hemiIntensity: 0.44,
+    sunColor: 0x9bbce8,
+    sunIntensity: 0.48,
     lampEmissiveIntensity: 2.75,
     lampHaloOpacity: 0.74,
     windowOnEmissive: 0xffd166,
-    windowOnIntensity: 0.85,
-    windowOffColor: 0x2d3c54,
+    windowOnIntensity: 1.45,
+    windowOffColor: 0x233147,
     fireflyOpacity: 0.95,
     starOpacity: 0.92,
-    cloudColor: 0x475569,
-    cloudOpacity: 0.38,
-    treeColor: 0x24634e,
+    cloudColor: 0x3e4c63,
+    cloudOpacity: 0.36,
+    treeColor: 0x1e4b3f,
     isDarkSky: true,
   },
 };
@@ -460,10 +460,11 @@ export function createNameplateTexture(
   dark: boolean,
 ): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 320;
-  canvas.height = 88;
+  canvas.width = 480;
+  canvas.height = 132;
   const ctx = canvas.getContext('2d');
   if (ctx) {
+    ctx.scale(1.5, 1.5);
     ctx.clearRect(0, 0, 320, 88);
     const x = 10;
     const y = 8;
@@ -670,10 +671,10 @@ export function getGrassTexture(phase: TimeOfDayPhase): THREE.CanvasTexture {
       const cy = hash(i * 3 + 2) * size;
       const rad = 26 + hash(i * 3 + 3) * 58;
       const tone = hash(i * 7 + 5);
-      const dr = tone < 0.35 ? -14 : tone < 0.72 ? 12 : 18;
-      const dg = tone < 0.35 ? -10 : tone < 0.72 ? 18 : 8;
-      const db = tone < 0.35 ? -12 : tone < 0.72 ? -6 : -14;
-      const alpha = 0.14 + hash(i * 5 + 4) * 0.14;
+      const dr = tone < 0.35 ? -18 : tone < 0.72 ? 15 : 22;
+      const dg = tone < 0.35 ? -13 : tone < 0.72 ? 22 : 10;
+      const db = tone < 0.35 ? -15 : tone < 0.72 ? -8 : -16;
+      const alpha = 0.2 + hash(i * 5 + 4) * 0.16;
 
       // Wrap across all 9 tile neighbors so edges are 100% seamless
       for (const ox of [-size, 0, size]) {
@@ -890,6 +891,202 @@ export function getSurfaceTexture(kind: SurfaceTextureKind): THREE.CanvasTexture
   return tex;
 }
 
+/**
+ * Unified Neo-Civic high-DPI signage generator shared across HQ, Landmarks,
+ * Soul Venues, and District Totems for consistent typography and visual grammar.
+ */
+export function createCivicSignTexture(
+  title: string,
+  subtitle: string,
+  accentHex = '#38BDF8',
+  opts?: { bgHex?: string; titleHex?: string; width?: number; height?: number },
+): THREE.CanvasTexture {
+  const width = opts?.width ?? 512;
+  const height = opts?.height ?? 128;
+  const bgHex = opts?.bgHex ?? '#0F172A';
+  const titleHex = opts?.titleHex ?? '#F8FAFC';
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    // Sleek matte dark-slate architectural backing with subtle vertical gradient
+    const grad = ctx.createLinearGradient(0, 0, 0, height);
+    grad.addColorStop(0, bgHex);
+    grad.addColorStop(1, '#090E1A');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, width, height);
+
+    // Subtle hairline architectural frame
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(4, 4, width - 8, height - 8);
+
+    // Left telemetry accent bar
+    ctx.fillStyle = accentHex;
+    ctx.fillRect(10, 14, 10, height - 28);
+
+    // Top-right subtle accent rule
+    ctx.fillStyle = accentHex;
+    ctx.globalAlpha = 0.55;
+    ctx.fillRect(28, 14, width - 44, 3);
+    ctx.globalAlpha = 1;
+
+    // Title
+    const hasSub = subtitle.trim().length > 0;
+    ctx.fillStyle = titleHex;
+    ctx.font = `700 ${hasSub ? 40 : 48}px "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(title, width * 0.52, hasSub ? height * 0.41 : height * 0.52, width - 56);
+
+    // Telemetry subtitle
+    if (hasSub) {
+      ctx.fillStyle = accentHex;
+      ctx.font = '600 22px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.fillText(subtitle, width * 0.52, height * 0.76, width - 56);
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.minFilter = THREE.LinearFilter;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+const bumpTexCache = new Map<string, THREE.CanvasTexture>();
+let waterNormalCache: THREE.CanvasTexture | null = null;
+
+/**
+ * Generates a tileable grayscale micro-relief bump/roughness map for PBR materials
+ * (asphalt aggregate, architectural concrete/plaster, stone pavers, or brickwork).
+ */
+export function getSurfaceBumpTexture(kind: 'asphalt' | 'stucco' | 'stone' | 'wood'): THREE.CanvasTexture {
+  const cached = bumpTexCache.get(kind);
+  if (cached) return cached;
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#808080';
+    ctx.fillRect(0, 0, size, size);
+    let s = kind.charCodeAt(0) * 9137 + 17;
+    const rand = () => {
+      s = (s * 1664525 + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+    if (kind === 'asphalt') {
+      for (let i = 0; i < 4200; i++) {
+        const v = Math.floor(88 + rand() * 96);
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect(rand() * size, rand() * size, 1.8, 1.8);
+      }
+    } else if (kind === 'stone') {
+      const tile = 32;
+      for (let y = 0; y < size; y += tile) {
+        const off = ((y / tile) % 2) * (tile / 2);
+        for (let x = -tile; x < size + tile; x += tile) {
+          const v = Math.floor(138 + rand() * 36);
+          ctx.fillStyle = `rgb(${v},${v},${v})`;
+          ctx.fillRect(x + off + 2, y + 2, tile - 4, tile - 4);
+        }
+      }
+      ctx.strokeStyle = '#383838';
+      ctx.lineWidth = 2;
+      for (let y = 0; y < size; y += tile) {
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(size, y);
+        ctx.stroke();
+      }
+    } else if (kind === 'wood') {
+      for (let y = 0; y < size; y += 2) {
+        const v = Math.floor(110 + Math.sin(y * 0.25) * 18 + rand() * 20);
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect(0, y, size, 2);
+      }
+    } else {
+      for (let i = 0; i < 2400; i++) {
+        const v = Math.floor(108 + rand() * 44);
+        ctx.fillStyle = `rgb(${v},${v},${v})`;
+        ctx.fillRect(rand() * size, rand() * size, 2.5, 2.5);
+      }
+    }
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(kind === 'asphalt' ? 4 : 2, kind === 'asphalt' ? 4 : 2);
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  bumpTexCache.set(kind, tex);
+  return tex;
+}
+
+/**
+ * Seamless tileable tangent-space normal map for animated river/pond water ripples.
+ */
+export function getWaterNormalTexture(): THREE.CanvasTexture {
+  if (waterNormalCache) return waterNormalCache;
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const img = ctx.createImageData(size, size);
+    const data = img.data;
+    const TWO_PI = Math.PI * 2;
+    for (let y = 0; y < size; y++) {
+      const v = y / size;
+      for (let x = 0; x < size; x++) {
+        const u = x / size;
+        // Layered periodic Gerstner-like wave derivatives (tileable seamlessly)
+        const dHx =
+          Math.cos(TWO_PI * (u * 3 + v * 1)) * 0.45 +
+          Math.cos(TWO_PI * (u * 5 - v * 3)) * 0.30 +
+          Math.cos(TWO_PI * (u * 9 + v * 7)) * 0.15;
+        const dHy =
+          Math.cos(TWO_PI * (v * 4 - u * 2)) * 0.45 +
+          Math.cos(TWO_PI * (v * 6 + u * 3)) * 0.30 +
+          Math.cos(TWO_PI * (v * 11 - u * 5)) * 0.15;
+        const nx = -dHx * 0.38;
+        const ny = -dHy * 0.38;
+        const nz = Math.sqrt(Math.max(0.01, 1 - nx * nx - ny * ny));
+        const idx = (y * size + x) * 4;
+        data[idx] = Math.round((nx * 0.5 + 0.5) * 255);
+        data[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
+        data[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
+        data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(16, 4);
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  waterNormalCache = tex;
+  return tex;
+}
+
+/**
+ * Returns a 6-material array for BoxGeometry signage so the sign graphic only renders
+ * on front (+Z) and back (-Z) faces while side/top/bottom edges use a clean architectural frame.
+ */
+export function createFramedSignMaterials(
+  faceMat: THREE.Material,
+  frameMat: THREE.Material,
+): THREE.Material[] {
+  return [frameMat, frameMat, frameMat, frameMat, faceMat, faceMat];
+}
+
 export function disposeSharedTextures() {
   for (const tex of glowCache.values()) tex.dispose();
   glowCache.clear();
@@ -903,6 +1100,10 @@ export function disposeSharedTextures() {
   grassTexCache.clear();
   for (const tex of surfaceTexCache.values()) tex.dispose();
   surfaceTexCache.clear();
+  for (const tex of bumpTexCache.values()) tex.dispose();
+  bumpTexCache.clear();
+  waterNormalCache?.dispose();
+  waterNormalCache = null;
   zzzCache?.dispose();
   zzzCache = null;
   plazaSealCache?.dispose();
