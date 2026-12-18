@@ -1,7 +1,12 @@
 import * as THREE from 'three';
 import { resolveCityClock } from '../engine/CityClock';
 import { batchStaticMeshes } from '../engine/StaticBatcher';
-import { resolveBlendedEnvironment } from '../engine/LightingTheme';
+import {
+  createFramedSignMaterials,
+  getSurfaceBumpTexture,
+  getWaterNormalTexture,
+  resolveBlendedEnvironment,
+} from '../engine/LightingTheme';
 import {
   RIVER_EAST_X,
   RIVER_SOUTH_Z,
@@ -72,20 +77,39 @@ function makeFlowingWaterTexture(): THREE.CanvasTexture {
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, 128, 256);
 
-    // Subtle organic current ripples & shoreline foam wisps
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.32)';
-    for (let i = 0; i < 28; i++) {
-      const x = 10 + ((i * 37) % 108);
+    // Soft smooth current streaks & gentle shoreline foam (no hard boxy bars)
+    for (let i = 0; i < 24; i++) {
+      const x = 12 + ((i * 37) % 104);
       const y = (i * 43) % 240;
-      const w = 2 + (i % 4);
-      const h = 14 + (i % 5) * 9;
-      ctx.fillRect(x, y, w, h);
+      const rx = 2.5 + (i % 4) * 1.2;
+      const ry = 14 + (i % 5) * 7;
+      const sg = ctx.createRadialGradient(x, y, 0, x, y, ry);
+      sg.addColorStop(0.0, 'rgba(255, 255, 255, 0.22)');
+      sg.addColorStop(0.55, 'rgba(224, 247, 255, 0.10)');
+      sg.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(rx / ry, 1);
+      ctx.fillStyle = sg;
+      ctx.beginPath();
+      ctx.arc(0, 0, ry, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
-    for (let i = 0; i < 16; i++) {
-      const x = i % 2 === 0 ? 4 + (i % 5) : 118 - (i % 5);
+    for (let i = 0; i < 14; i++) {
+      const x = i % 2 === 0 ? 6 + (i % 5) : 122 - (i % 5);
       const y = (i * 59) % 240;
-      ctx.fillRect(x, y, 3, 22);
+      const fg = ctx.createRadialGradient(x, y, 0, x, y, 16);
+      fg.addColorStop(0.0, 'rgba(255, 255, 255, 0.30)');
+      fg.addColorStop(1.0, 'rgba(255, 255, 255, 0.0)');
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(0.28, 1);
+      ctx.fillStyle = fg;
+      ctx.beginPath();
+      ctx.arc(0, 0, 16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
   }
   const tex = new THREE.CanvasTexture(canvas);
@@ -137,6 +161,7 @@ export class ZooAndRiverProp implements VillageProp {
   private animals: AnimatedAnimal[] = [];
   private waterMats: THREE.MeshStandardMaterial[] = [];
   private riverTex: THREE.CanvasTexture | null = null;
+  private waterNormalTex: THREE.CanvasTexture | null = null;
   private riverCurve: THREE.CatmullRomCurve3 | null = null;
   private riverVessels: Array<{
     group: THREE.Group;
@@ -200,6 +225,7 @@ export class ZooAndRiverProp implements VillageProp {
   private farmSheep: Array<{ group: THREE.Group; baseX: number; baseZ: number; phase: number }> = [];
   private glowMats: THREE.MeshStandardMaterial[] = [];
   private textures: THREE.Texture[] = [];
+  private disposables: Array<{ dispose(): void }> = [];
   private artisanSignMat: THREE.MeshStandardMaterial | null = null;
   private artisanHit: RaycastHit | null = null;
   private lastArtisanCountKey = '';
@@ -228,7 +254,7 @@ export class ZooAndRiverProp implements VillageProp {
     this.buildRiverFarmlands();
     this.buildWanderingNpcs();
     this.onEnvironment(ctx.phase, ctx.hour);
-    batchStaticMeshes(this.group, [
+    const batched = batchStaticMeshes(this.group, [
       ...this.riverVessels.map((v) => v.group),
       ...this.riverFish.map((f) => f.group),
       ...this.riverCrocs.map((c) => c.group),
@@ -242,6 +268,7 @@ export class ZooAndRiverProp implements VillageProp {
       ...this.farmSheep.map((s) => s.group),
       ...this.animals.map((a) => a.group),
     ]);
+    this.disposables.push(...batched.instancedMeshes);
     ctx.root.add(this.group);
   }
 
@@ -643,24 +670,30 @@ export class ZooAndRiverProp implements VillageProp {
     const bedGeo = buildSteppedRiverbedGeometry(420);
     const bedMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
+      bumpMap: getSurfaceBumpTexture('stone'),
+      bumpScale: 0.04,
       roughness: 0.92,
       metalness: 0.02,
     });
     const bedMesh = new THREE.Mesh(bedGeo, bedMat);
     this.group.add(bedMesh);
 
-    // 2. Translucent variable-width water surface recessed at WATER_SURFACE_Y so stepped shallow shoals & deeper thalweg show through!
+    // 2. Translucent variable-width water surface recessed at WATER_SURFACE_Y with scrolling PBR normal ripples
     const waterGeo = buildVariableWaterGeometry(320);
+    const waterNormalTex = getWaterNormalTexture();
+    this.waterNormalTex = waterNormalTex;
     const waterMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       vertexColors: true,
       map: flowTex,
+      normalMap: waterNormalTex,
+      normalScale: new THREE.Vector2(0.55, 0.55),
       emissive: 0x0369a1,
-      emissiveIntensity: 0.18,
-      roughness: 0.14,
+      emissiveIntensity: 0.14,
+      roughness: 0.10,
       metalness: 0.22,
       transparent: true,
-      opacity: 0.74,
+      opacity: 0.76,
       depthWrite: false,
     });
     this.waterMats.push(waterMat);
@@ -674,19 +707,24 @@ export class ZooAndRiverProp implements VillageProp {
       this.group.add(tribBed, tribWater);
     }
 
-    // 3. Arched stone & cyber-neon bridges with bank abutments and riverbed piers
+    // 3. Arched stone bridges with restrained warm-slate architectural trim, bank abutments & riverbed piers
     const bridgeDeckMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.55 });
-    const bridgeStoneMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.78 });
-    const railNeonMat = new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x38bdf8,
-      emissiveIntensity: 0.65,
-      roughness: 0.25,
+    const bridgeStoneMat = new THREE.MeshStandardMaterial({
+      color: 0x64748b,
+      roughness: 0.78,
+      bumpMap: getSurfaceBumpTexture('stone'),
+      bumpScale: 0.03,
     });
-    this.glowMats.push(railNeonMat);
+    const railTrimMat = new THREE.MeshStandardMaterial({
+      color: 0xcbd5e1,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.16,
+      roughness: 0.38,
+      metalness: 0.45,
+    });
 
     for (const spec of getRiverBridgeCrossings()) {
-      this.group.add(this.buildArchedBridge(spec, bridgeDeckMat, bridgeStoneMat, railNeonMat));
+      this.group.add(this.buildArchedBridge(spec, bridgeDeckMat, bridgeStoneMat, railTrimMat));
     }
 
     this.buildHydroDam();
@@ -734,17 +772,24 @@ export class ZooAndRiverProp implements VillageProp {
     wall.userData.hit = hit;
     dam.add(wall);
 
-    // Top maintenance roadway walkway & cyber-neon parapet rails
+    // Top maintenance roadway walkway & restrained slate/warm-amber architectural parapet rails
     const crest = new THREE.Mesh(new THREE.BoxGeometry(w + 0.6, 0.24, 2.7), darkSteelMat);
     crest.position.set(0, 1.24, 0);
     crest.userData.hit = hit;
     dam.add(crest);
+    const parapetTrimMat = new THREE.MeshStandardMaterial({
+      color: 0x94a3b8,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.14,
+      roughness: 0.42,
+      metalness: 0.52,
+    });
     for (const rz of [-1.22, 1.22]) {
       const rail = new THREE.Mesh(new THREE.BoxGeometry(w + 0.4, 0.42, 0.12), darkSteelMat);
       rail.position.set(0, 1.56, rz);
-      const glow = new THREE.Mesh(new THREE.BoxGeometry(w, 0.08, 0.08), powerCyanMat);
-      glow.position.set(0, 1.78, rz);
-      dam.add(rail, glow);
+      const trim = new THREE.Mesh(new THREE.BoxGeometry(w, 0.06, 0.08), parapetTrimMat);
+      trim.position.set(0, 1.78, rz);
+      dam.add(rail, trim);
     }
 
     // Heavy sloped buttress piers framing the 3 central spillway sluice gates
@@ -800,9 +845,10 @@ export class ZooAndRiverProp implements VillageProp {
       }
     }
 
-    // Elevated calm upstream reservoir surface right behind the dam wall
-    const reservoir = new THREE.Mesh(new THREE.BoxGeometry(w - 2.4, 0.12, 4.8), spillwayMat);
-    reservoir.position.set(0, 0.55, -3.4);
+    // Smoothly sloped upstream reservoir surface blending cleanly into the river elevation behind the dam
+    const reservoir = new THREE.Mesh(new THREE.BoxGeometry(w - 2.4, 0.08, 4.6), spillwayMat);
+    reservoir.position.set(0, WATER_SURFACE_Y + 0.16, -3.2);
+    reservoir.rotation.x = 0.08;
     dam.add(reservoir);
 
     // Cyber Hydro Powerhouse Turbine Station on the spacious East abutment terrace
@@ -847,9 +893,12 @@ export class ZooAndRiverProp implements VillageProp {
       this.damPowerBars.push(bar);
     }
 
-    // Visible Spinning Generator Turbine Rotor on powerhouse roof
+    // Grounded turbine pedestal + Visible Spinning Generator Turbine Rotor on powerhouse roof
+    const rotorPedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.58, 0.68, 0.28, 8), darkSteelMat);
+    rotorPedestal.position.set(houseX, 3.38, 0.2);
+    dam.add(rotorPedestal);
     const rotorHub = new THREE.Group();
-    rotorHub.position.set(houseX, 3.7, 0.2);
+    rotorHub.position.set(houseX, 3.72, 0.2);
     const core = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.48, 0.65, 8), powerCyanMat);
     rotorHub.add(core);
     for (let b = 0; b < 4; b++) {
@@ -860,7 +909,17 @@ export class ZooAndRiverProp implements VillageProp {
     this.damSpinners.push(rotorHub);
     dam.add(rotorHub);
 
-    // Illuminated HYDRO POWER PLANT signboard high & clear facing the city
+    // Stepped concrete access staircase linking East Courtyard (y = 0.04) up to Dam Crest walkway (y = 1.24)
+    const damStepCount = 6;
+    for (let s = 0; s < damStepCount; s++) {
+      const frac = (s + 0.5) / damStepCount;
+      const stepH = 1.2 / damStepCount;
+      const step = new THREE.Mesh(new THREE.BoxGeometry(1.2, stepH * (s + 1), 0.36), concreteMat);
+      step.position.set(houseX - 2.25, 0.04 + (stepH * (s + 1)) * 0.5, 2.75 - frac * 1.9);
+      dam.add(step);
+    }
+
+    // Illuminated HYDRO POWER PLANT signboard anchored on twin steel stanchions (framed edges, zero hover)
     const signTex = makeBannerTexture('HYDRO POWER PLANT', 'CLEAN RIVER ENERGY', '#082F49', '#22D3EE');
     this.textures.push(signTex);
     const signMat = new THREE.MeshStandardMaterial({
@@ -870,21 +929,29 @@ export class ZooAndRiverProp implements VillageProp {
       emissiveIntensity: 0.75,
       roughness: 0.3,
     });
+    const signFrameMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.55, metalness: 0.45 });
     this.glowMats.push(signMat);
-    const sign = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.05, 0.16), signMat);
-    sign.position.set(0, 2.55, 1.25);
+    const sign = new THREE.Mesh(
+      new THREE.BoxGeometry(4.2, 1.05, 0.16),
+      createFramedSignMaterials(signMat, signFrameMat),
+    );
+    sign.position.set(0, 2.42, 1.22);
     sign.userData.hit = hit;
+    for (const sx of [-1.65, 1.65]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.1, 0.14), darkSteelMat);
+      post.position.set(sx, 1.82, 1.22);
+      dam.add(post);
+    }
     dam.add(sign);
 
-    // Twin High-Voltage Transmission Pylons + Glowing Power Lines carrying electricity toward the city
+    // Twin High-Voltage Transmission Pylons + realistic weathered steel conductors carrying power toward the city
     const pylonX1 = houseX + 2.6;
     const pylonX2 = houseX + 5.8;
     const wireMat = new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x0ea5e9,
-      emissiveIntensity: 0.65,
+      color: 0x334155,
+      roughness: 0.55,
+      metalness: 0.72,
     });
-    this.glowMats.push(wireMat);
 
     for (const [px, pz, ph] of [[pylonX1, -1.2, 5.4], [pylonX2, 5.8, 5.6]] as Array<[number, number, number]>) {
       const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.22, ph, 6), darkSteelMat);
@@ -1149,7 +1216,7 @@ export class ZooAndRiverProp implements VillageProp {
     const southPoles = [
       eastBankJunction,
       addUtilityPole(96.2, 12.5, 4.15, 0.72, 'x'),
-      addUtilityPole(96.2, 25.0, 4.15, 0.72, 'x'),
+      addUtilityPole(90.5, 25.0, 4.15, 0.72, 'x'),
       addUtilityPole(91.5, 42.0, 4.05, 0.72, 'x'),
     ];
     for (let i = 0; i < southPoles.length - 1; i++) {
@@ -1964,8 +2031,8 @@ export class ZooAndRiverProp implements VillageProp {
     const park = new THREE.Group();
     park.position.set(CENTRAL_PARK_POS.x, 0, CENTRAL_PARK_POS.z);
 
-    // Lush manicured park lawn pad + stone walkways
-    const lawnMat = new THREE.MeshLambertMaterial({ color: 0x3fa35b });
+    // Lush manicured park lawn pad + stone walkways (deepened for natural night harmony)
+    const lawnMat = new THREE.MeshLambertMaterial({ color: 0x2f7543 });
     const pathMat = new THREE.MeshLambertMaterial({ color: 0xcbd5e1 });
     const pad = new THREE.Mesh(new THREE.BoxGeometry(20, 0.08, 10.5), lawnMat);
     pad.position.y = 0.02;
@@ -2034,8 +2101,8 @@ export class ZooAndRiverProp implements VillageProp {
     const zoo = new THREE.Group();
     zoo.position.set(ZOO_POS.x, 0, ZOO_POS.z);
 
-    // Main Zoo ground & central promenade
-    const groundMat = new THREE.MeshLambertMaterial({ color: 0x4d9954 });
+    // Main Zoo ground & central promenade (deepened for natural night harmony)
+    const groundMat = new THREE.MeshLambertMaterial({ color: 0x326e3f });
     const pathMat = new THREE.MeshLambertMaterial({ color: 0xd6d3d1 });
     const fenceMat = new THREE.MeshLambertMaterial({ color: 0x78350f });
 
@@ -2049,7 +2116,7 @@ export class ZooAndRiverProp implements VillageProp {
     crossWalk.position.y = 0.034;
     zoo.add(centralWalk, crossWalk);
 
-    // Perimeter wooden fence posts & rails
+    // Perimeter wooden fence posts & rails (grounded vertical posts so rails never float)
     const addFence = (x: number, z: number, len: number, horizontal: boolean) => {
       const rail = new THREE.Mesh(
         new THREE.BoxGeometry(horizontal ? len : 0.12, 0.12, horizontal ? 0.12 : len),
@@ -2060,6 +2127,14 @@ export class ZooAndRiverProp implements VillageProp {
       const railLow = rail.clone();
       railLow.position.y = 0.35;
       zoo.add(railLow);
+
+      const postCount = Math.max(2, Math.round(len / 2.2) + 1);
+      for (let i = 0; i < postCount; i++) {
+        const offset = -len * 0.5 + (i / (postCount - 1)) * len;
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.84, 0.14), fenceMat);
+        post.position.set(horizontal ? x + offset : x, 0.42, horizontal ? z : z + offset);
+        zoo.add(post);
+      }
     };
     addFence(-7.5, -8.4, 12.5, true);
     addFence(7.5, -8.4, 12.5, true);
@@ -2069,19 +2144,53 @@ export class ZooAndRiverProp implements VillageProp {
     addFence(-13.9, 0, 17, false);
     addFence(13.9, 0, 17, false);
 
-    // Grand Zoo Entrance Archway (at z = -8.4 -> world z = 25.1)
-    const archMat = new THREE.MeshLambertMaterial({ color: 0x92400e });
+    // Grand Ecology Bio-Dome Entrance Archway (at z = -8.4 -> world z = 25.1)
+    const archMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.42, metalness: 0.55 });
     const pillarL = new THREE.Mesh(new THREE.BoxGeometry(0.5, 3.2, 0.5), archMat);
     pillarL.position.set(-2.1, 1.6, -8.4);
     const pillarR = pillarL.clone();
     pillarR.position.x = 2.1;
     zoo.add(pillarL, pillarR);
 
-    const bannerTex = makeBannerTexture('CYBER CITY ZOO', 'WILDLIFE SANCTUARY', '#14532D', '#4ADE80');
+    // Compact Neo-Civic geodesic conservatory dome centered in the crossroads plaza (clear of all 4 open-air habitats)
+    const domeGlassMat = new THREE.MeshStandardMaterial({
+      color: 0xa7f3d0,
+      transparent: true,
+      opacity: 0.18,
+      roughness: 0.12,
+      metalness: 0.25,
+      depthWrite: false,
+    });
+    const domeFrameMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      transparent: true,
+      opacity: 0.42,
+      roughness: 0.35,
+      metalness: 0.6,
+      wireframe: true,
+    });
+    const bioDome = new THREE.Mesh(
+      new THREE.SphereGeometry(3.3, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.48),
+      domeGlassMat,
+    );
+    bioDome.position.set(0, 0.14, 0);
+    bioDome.userData.noShadowCast = true;
+    const bioDomeFrame = new THREE.Mesh(
+      new THREE.SphereGeometry(3.34, 12, 6, 0, Math.PI * 2, 0, Math.PI * 0.48),
+      domeFrameMat,
+    );
+    bioDomeFrame.position.set(0, 0.14, 0);
+    bioDomeFrame.userData.noShadowCast = true;
+    const domeCurb = new THREE.Mesh(new THREE.TorusGeometry(3.32, 0.14, 6, 24), archMat);
+    domeCurb.rotation.x = Math.PI / 2;
+    domeCurb.position.set(0, 0.14, 0);
+    zoo.add(bioDome, bioDomeFrame, domeCurb);
+
+    const bannerTex = makeBannerTexture('ECOLOGY BIO-DOME', 'SANCTUARY · HABITATS', '#0F172A', '#10B981');
     this.textures.push(bannerTex);
     const bannerMat = new THREE.MeshStandardMaterial({
       map: bannerTex,
-      emissive: 0x4ade80,
+      emissive: 0x10b981,
       emissiveMap: bannerTex,
       emissiveIntensity: 0.45,
       roughness: 0.35,
@@ -2090,10 +2199,13 @@ export class ZooAndRiverProp implements VillageProp {
     const zooHit: RaycastHit = {
       type: 'zoo',
       id: 'city-zoo',
-      label: 'Cyber City Zoo · Wildlife Sanctuary',
-      subtitle: 'Click to focus Giraffes, Elephants, Pandas & Lion Rock',
+      label: 'Ecology Bio-Dome · Sanctuary',
+      subtitle: 'Click to focus Solarpunk Wildlife Habitats',
     };
-    const banner = new THREE.Mesh(new THREE.BoxGeometry(4.8, 1.1, 0.2), bannerMat);
+    const banner = new THREE.Mesh(
+      new THREE.BoxGeometry(4.8, 1.1, 0.2),
+      createFramedSignMaterials(bannerMat, archMat),
+    );
     banner.position.set(0, 3.3, -8.4);
     banner.userData.hit = zooHit;
     zoo.add(banner);
@@ -2265,6 +2377,18 @@ export class ZooAndRiverProp implements VillageProp {
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.55, 1.15), coat);
     body.position.y = 1.15;
     g.add(body);
+    // Distinct dark brown giraffe spot patches along body flanks
+    for (const [sx, sy, sz, sw, sh, sd] of [
+      [-0.36, 1.22, -0.22, 0.03, 0.22, 0.24],
+      [-0.36, 1.08, 0.24, 0.03, 0.20, 0.22],
+      [0.36, 1.24, 0.14, 0.03, 0.22, 0.24],
+      [0.36, 1.08, -0.26, 0.03, 0.20, 0.22],
+      [0, 1.43, -0.1, 0.28, 0.03, 0.28],
+    ] as Array<[number, number, number, number, number, number]>) {
+      const patch = new THREE.Mesh(new THREE.BoxGeometry(sw, sh, sd), spot);
+      patch.position.set(sx, sy, sz);
+      g.add(patch);
+    }
     for (const [ox, oz] of [[-0.22, -0.4], [0.22, -0.4], [-0.22, 0.4], [0.22, 0.4]]) {
       const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.05, 0.14), coat);
       leg.position.set(ox, 0.52, oz);
@@ -2274,8 +2398,18 @@ export class ZooAndRiverProp implements VillageProp {
     neckPivot.position.set(0, 1.35, 0.45);
     const neck = new THREE.Mesh(new THREE.BoxGeometry(0.22, 1.45, 0.24), coat);
     neck.position.y = 0.7;
-    const head = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.24, 0.44), spot);
+    for (const [nx, ny, nz] of [[-0.12, 0.42, 0.02], [0.12, 0.78, -0.02], [-0.12, 1.08, 0.02]] as Array<[number, number, number]>) {
+      const nSpot = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.18, 0.14), spot);
+      nSpot.position.set(nx, ny, nz);
+      neckPivot.add(nSpot);
+    }
+    const head = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.24, 0.44), coat);
     head.position.set(0, 1.45, 0.12);
+    for (const hx of [-0.07, 0.07]) {
+      const horn = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.14, 0.04), spot);
+      horn.position.set(hx, 1.62, 0.04);
+      neckPivot.add(horn);
+    }
     neckPivot.add(neck, head);
     g.add(neckPivot);
     parent.add(g);
@@ -2315,16 +2449,21 @@ export class ZooAndRiverProp implements VillageProp {
     g.position.set(lx, 0.08, lz);
     const white = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
     const black = new THREE.MeshLambertMaterial({ color: 0x0f172a });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.55, 0.8), white);
-    body.position.y = 0.45;
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.52, 0.8), white);
+    body.position.y = 0.50;
+    for (const [ox, oz] of [[-0.20, -0.26], [0.20, -0.26], [-0.20, 0.26], [0.20, 0.26]]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.30, 0.17), black);
+      leg.position.set(ox, 0.15, oz);
+      g.add(leg);
+    }
     const head = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.42, 0.44), white);
-    head.position.set(0, 0.78, 0.42);
+    head.position.set(0, 0.82, 0.42);
     const earL = new THREE.Mesh(new THREE.SphereGeometry(0.1, 6, 6), black);
-    earL.position.set(-0.18, 1.0, 0.4);
+    earL.position.set(-0.18, 1.04, 0.4);
     const earR = earL.clone();
     earR.position.x = 0.18;
     const band = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.22, 0.28), black);
-    band.position.set(0, 0.48, 0.15);
+    band.position.set(0, 0.54, 0.15);
     g.add(body, head, earL, earR, band);
     parent.add(g);
     this.animals.push({ group: g, kind: 'panda', baseX: lx, baseZ: lz, phase, neckOrHead: head });
@@ -2334,16 +2473,33 @@ export class ZooAndRiverProp implements VillageProp {
     const g = new THREE.Group();
     g.position.set(lx, 0.1, lz);
     const pink = new THREE.MeshLambertMaterial({ color: 0xf472b6 });
-    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.55, 5), pink);
-    leg.position.y = 0.28;
+    const beakMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.56, 5), pink);
+    leg.position.set(-0.04, 0.28, 0);
+    const tuckedLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.32, 5), pink);
+    tuckedLeg.position.set(0.04, 0.40, -0.04);
+    tuckedLeg.rotation.x = 0.55;
     const body = new THREE.Mesh(new THREE.SphereGeometry(0.18, 8, 6), pink);
     body.scale.set(0.9, 0.75, 1.35);
     body.position.y = 0.6;
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.04, 0.42, 5), pink);
-    neck.position.set(0, 0.82, 0.12);
-    g.add(leg, body, neck);
+    // Curved S-neck + head + downward-hooked beak
+    const neckGroup = new THREE.Group();
+    neckGroup.position.set(0, 0.66, 0.14);
+    const lowerNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.038, 0.24, 5), pink);
+    lowerNeck.position.set(0, 0.10, 0.06);
+    lowerNeck.rotation.x = 0.42;
+    const upperNeck = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.032, 0.26, 5), pink);
+    upperNeck.position.set(0, 0.30, 0.08);
+    upperNeck.rotation.x = -0.22;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.075, 7, 6), pink);
+    head.position.set(0, 0.43, 0.09);
+    const beak = new THREE.Mesh(new THREE.ConeGeometry(0.032, 0.13, 5), beakMat);
+    beak.position.set(0, 0.39, 0.17);
+    beak.rotation.x = Math.PI * 0.72;
+    neckGroup.add(lowerNeck, upperNeck, head, beak);
+    g.add(leg, tuckedLeg, body, neckGroup);
     parent.add(g);
-    this.animals.push({ group: g, kind: 'flamingo', baseX: lx, baseZ: lz, phase, neckOrHead: neck });
+    this.animals.push({ group: g, kind: 'flamingo', baseX: lx, baseZ: lz, phase, neckOrHead: neckGroup });
   }
 
   private addLion(parent: THREE.Group, lx: number, lz: number, phase: number): void {
@@ -2351,11 +2507,21 @@ export class ZooAndRiverProp implements VillageProp {
     g.position.set(lx, 1.05, lz);
     const gold = new THREE.MeshLambertMaterial({ color: 0xd97706 });
     const mane = new THREE.MeshLambertMaterial({ color: 0x78350f });
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.45, 0.95), gold);
-    body.position.y = 0.35;
+    const body = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.42, 0.95), gold);
+    body.position.y = 0.46;
+    for (const [ox, oz] of [[-0.18, -0.32], [0.18, -0.32], [-0.18, 0.32], [0.18, 0.32]]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.34, 0.14), gold);
+      leg.position.set(ox, 0.17, oz);
+      g.add(leg);
+    }
+    const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.03, 0.42, 5), gold);
+    tail.position.set(0, 0.46, -0.58);
+    tail.rotation.x = -0.75;
+    const tuft = new THREE.Mesh(new THREE.SphereGeometry(0.06, 6, 5), mane);
+    tuft.position.set(0, 0.60, -0.72);
     const head = new THREE.Mesh(new THREE.DodecahedronGeometry(0.32, 0), mane);
-    head.position.set(0, 0.58, 0.48);
-    g.add(body, head);
+    head.position.set(0, 0.66, 0.48);
+    g.add(body, head, tail, tuft);
     parent.add(g);
     this.animals.push({ group: g, kind: 'lion', baseX: lx, baseZ: lz, phase, neckOrHead: head });
   }
@@ -2528,7 +2694,10 @@ export class ZooAndRiverProp implements VillageProp {
     });
     this.glowMats.push(signMat);
     this.artisanSignMat = signMat;
-    const sign = new THREE.Mesh(new THREE.BoxGeometry(4.8, 1.05, 0.18), signMat);
+    const sign = new THREE.Mesh(
+      new THREE.BoxGeometry(4.8, 1.05, 0.18),
+      createFramedSignMaterials(signMat, steelMat),
+    );
     sign.position.set(0, 2.78, signZ);
     sign.userData.hit = hit;
     cluster.add(sign);
@@ -2711,7 +2880,10 @@ export class ZooAndRiverProp implements VillageProp {
       roughness: 0.3,
     });
     this.glowMats.push(signMat);
-    const sign = new THREE.Mesh(new THREE.BoxGeometry(4.4, 1.0, 0.16), signMat);
+    const sign = new THREE.Mesh(
+      new THREE.BoxGeometry(4.4, 1.0, 0.16),
+      createFramedSignMaterials(signMat, postMat),
+    );
     sign.position.set(0, 2.85, signZ);
     sign.userData.hit = hit;
     cluster.add(sign);
@@ -2763,8 +2935,14 @@ export class ZooAndRiverProp implements VillageProp {
       roof.position.y = bodyH + roofH * 0.48;
       roof.userData.hit = hit;
       const win = new THREE.Mesh(new THREE.BoxGeometry(bodyW * 0.42, 0.55, 0.1), winMat);
-      win.position.set(0, bodyH * 0.54, row === 0 ? bodyD * 0.5 + 0.02 : -(bodyD * 0.5 + 0.02));
-      h.add(body, roof, win);
+      const faceDir = row === 0 ? 1 : -1;
+      win.position.set(bodyW * 0.18, bodyH * 0.58, faceDir * (bodyD * 0.5 + 0.02));
+      const doorMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.72 });
+      const door = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.85, 0.08), doorMat);
+      door.position.set(-bodyW * 0.24, 0.43, faceDir * (bodyD * 0.5 + 0.02));
+      const cornice = new THREE.Mesh(new THREE.BoxGeometry(bodyW + 0.16, 0.1, bodyD + 0.16), chimneyMat);
+      cornice.position.y = bodyH + 0.02;
+      h.add(body, roof, win, door, cornice);
 
       // Subtle architectural touches: chimneys & front garden shrubs on select cottages
       if (i % 2 === 0) {
@@ -2972,7 +3150,7 @@ export class ZooAndRiverProp implements VillageProp {
     this.farmSpinners.push({ obj: bladeHub, axis: 'z', speed: 0.52 });
     farmstead.add(millTower, millRoof, bladeHub);
 
-    // Farm Signboard
+    // Farm Signboard with framed edges & twin timber mounting posts grounded to terrain
     const signTex = makeBannerTexture('RIVERSIDE FARMS', 'SOUTH VALLEY', '#14532D', '#FACC15');
     this.textures.push(signTex);
     const signMat = new THREE.MeshStandardMaterial({
@@ -2983,9 +3161,17 @@ export class ZooAndRiverProp implements VillageProp {
       roughness: 0.35,
     });
     this.glowMats.push(signMat);
-    const farmSign = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.9, 0.14), signMat);
+    const farmSign = new THREE.Mesh(
+      new THREE.BoxGeometry(3.8, 0.9, 0.14),
+      createFramedSignMaterials(signMat, fenceMat),
+    );
     farmSign.position.set(0, 2.2, -3.4);
     farmSign.userData.hit = hit;
+    for (const px of [-1.55, 1.55]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.3, 0.16), fenceMat);
+      post.position.set(px, 1.15, -3.4);
+      farmstead.add(post);
+    }
     farmstead.add(farmSign);
 
     farms.add(farmstead);
@@ -3226,14 +3412,19 @@ export class ZooAndRiverProp implements VillageProp {
       });
     }
 
-    // Grazing Sheep on East Pasture
+    // Grazing Sheep on East Pasture (with 4 grounded legs)
     for (let s = 0; s < 4; s++) {
       const sg = new THREE.Group();
       const wool = new THREE.Mesh(new THREE.SphereGeometry(0.36, 8, 6), whiteMat);
       wool.scale.set(1.2, 0.9, 0.95);
-      wool.position.y = 0.42;
+      wool.position.y = 0.48;
       const head = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.22, 0.22), roofDarkMat);
-      head.position.set(0.38, 0.52, 0);
+      head.position.set(0.38, 0.56, 0);
+      for (const [lx, lz] of [[-0.20, -0.14], [0.20, -0.14], [-0.20, 0.14], [0.20, 0.14]]) {
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.28, 0.08), roofDarkMat);
+        leg.position.set(lx, 0.14, lz);
+        sg.add(leg);
+      }
       sg.add(wool, head);
       const bx = 104.5 + (s % 2) * 3.2;
       const bz = 53.0 + Math.floor(s / 2) * 2.6;
@@ -3258,9 +3449,13 @@ export class ZooAndRiverProp implements VillageProp {
   }
 
   update(dt: number, elapsed: number, _snapshot: VillageWorldSnapshot): void {
-    // Scroll river ripple texture smoothly downstream along the spline UVs
+    // Scroll river ripple texture & PBR normal map smoothly downstream along the spline UVs
     if (this.riverTex) {
       this.riverTex.offset.y = (this.riverTex.offset.y - dt * 0.42) % 1;
+    }
+    if (this.waterNormalTex) {
+      this.waterNormalTex.offset.y = (this.waterNormalTex.offset.y - dt * 0.26) % 1;
+      this.waterNormalTex.offset.x = (this.waterNormalTex.offset.x + dt * 0.03) % 1;
     }
     // Glide boats, ducks, fish & crocodiles smoothly along the main river and feeding tributaries
     if (this.riverCurve) {
@@ -3480,6 +3675,8 @@ export class ZooAndRiverProp implements VillageProp {
   dispose(): void {
     for (const t of this.textures) t.dispose();
     this.textures = [];
+    for (const d of this.disposables) d.dispose();
+    this.disposables = [];
     const geos = new Set<THREE.BufferGeometry>();
     const mats = new Set<THREE.Material>();
     this.group.traverse((obj) => {

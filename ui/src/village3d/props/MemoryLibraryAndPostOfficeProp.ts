@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createCivicSignTexture, createFramedSignMaterials } from '../engine/LightingTheme';
 import {
   buildRoadRoute,
   clampOutOfSolids,
@@ -55,55 +56,40 @@ export type CourierPhase =
   | 'delivering_reply_to_post';
 
 function makeBannerTex(title: string, subtitle: string, bg: string, border: string, fg = '#f8fafc'): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 320;
-  canvas.height = 84;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.fillStyle = bg;
-    ctx.beginPath();
-    ctx.roundRect(4, 4, 312, 76, 10);
-    ctx.fill();
-    ctx.strokeStyle = border;
-    ctx.lineWidth = 3.5;
-    ctx.stroke();
-
-    ctx.fillStyle = fg;
-    ctx.font = 'bold 24px sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(title, 160, 30, 290);
-
-    ctx.fillStyle = border;
-    ctx.font = '600 15px monospace';
-    ctx.fillText(subtitle, 160, 58, 290);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.needsUpdate = true;
-  return tex;
+  return createCivicSignTexture(title, subtitle, border, { bgHex: bg, titleHex: fg });
 }
 
-/** Creates a crisp double-sided signboard that reads left-to-right from BOTH sides (never mirrored). */
+/** Creates a crisp double-sided framed signboard that responds to lighting and reads left-to-right from BOTH sides. */
 function createDoubleSidedSign(
   width: number,
   height: number,
   tex: THREE.Texture,
   depthWrite = true,
+  glowList?: THREE.MeshStandardMaterial[],
 ): THREE.Group {
   const g = new THREE.Group();
-  const geo = new THREE.PlaneGeometry(width, height);
-  const mat = new THREE.MeshBasicMaterial({
+  const faceMat = new THREE.MeshStandardMaterial({
     map: tex,
-    transparent: true,
+    emissive: new THREE.Color(0xffffff),
+    emissiveMap: tex,
+    emissiveIntensity: 0.45,
+    roughness: 0.38,
+    metalness: 0.1,
+    transparent: !depthWrite,
     depthWrite,
     side: THREE.FrontSide,
   });
-  const front = new THREE.Mesh(geo, mat);
-  front.position.z = 0.015;
-  const back = new THREE.Mesh(geo, mat);
-  back.position.z = -0.015;
-  back.rotation.y = Math.PI;
-  g.add(front, back);
+  if (glowList) glowList.push(faceMat);
+  const frameMat = new THREE.MeshStandardMaterial({
+    color: 0x0f172a,
+    roughness: 0.5,
+    metalness: 0.48,
+  });
+  const box = new THREE.Mesh(
+    new THREE.BoxGeometry(width, height, 0.08),
+    createFramedSignMaterials(faceMat, frameMat),
+  );
+  g.add(box);
   return g;
 }
 
@@ -157,6 +143,9 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
   private graphConstellation = new THREE.Group();
   private vectorBars: THREE.Mesh[] = [];
   private graphGlowMats: THREE.MeshStandardMaterial[] = [];
+  private signGlowMats: THREE.MeshStandardMaterial[] = [];
+  private accentGlowMats: THREE.MeshStandardMaterial[] = [];
+  private envGlowScale = 1.0;
   private bookStacksGroup = new THREE.Group();
   private libraryStatsCanvas!: HTMLCanvasElement;
   private libraryStatsTex!: THREE.CanvasTexture;
@@ -212,6 +201,7 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
     this.root.add(this.libraryGroup);
     this.root.add(this.postGroup);
     this.root.add(this.courierGroup);
+    this.onEnvironment(ctx.phase, ctx.hour);
     ctx.root.add(this.root);
   }
 
@@ -320,6 +310,7 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
       emissiveIntensity: 0.85,
       roughness: 0.2,
     });
+    this.accentGlowMats.push(barMat);
     for (let row = 0; row < 2; row++) {
       for (let col = 0; col < 4; col++) {
         const bar = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1.5, 0.35), barMat);
@@ -346,41 +337,69 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
       const shelf = new THREE.Mesh(new THREE.BoxGeometry(0.32, 2.2, 3.4), shelfWood);
       shelf.position.set(sx, 1.45, 0.2);
       g.add(shelf);
+      const stripeMat = new THREE.MeshStandardMaterial({
+        color: bookColors[s % bookColors.length],
+        emissive: bookColors[s % bookColors.length],
+        emissiveIntensity: 0.35,
+      });
+      this.accentGlowMats.push(stripeMat);
       const stripe = new THREE.Mesh(
         new THREE.BoxGeometry(0.36, 0.25, 3.2),
-        new THREE.MeshStandardMaterial({
-          color: bookColors[s % bookColors.length],
-          emissive: bookColors[s % bookColors.length],
-          emissiveIntensity: 0.35,
-        }),
+        stripeMat,
       );
       stripe.position.set(sx, 1.9, 0.2);
       g.add(stripe);
     }
 
-    // Signage for Grand Library & its 3 Wings (back-to-back FrontSide planes, never mirrored)
+    // Signage for Grand Library & its 3 Wings (framed double-sided signs with vertical steel support struts)
+    const signStrutMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.42,
+      metalness: 0.55,
+    });
     const mainSign = createDoubleSidedSign(
       5.2,
       1.15,
       makeBannerTex('GRAND MEMORY LIBRARY', 'GRAPH · VECTOR · MARKDOWN', '#0f172a', '#a855f7'),
+      true,
+      this.signGlowMats,
     );
     mainSign.position.set(0, 6.2, 3.6);
+    for (const sx of [-2.0, 2.0]) {
+      const mainStrut = new THREE.Mesh(new THREE.BoxGeometry(0.14, 5.34, 0.14), signStrutMat);
+      mainStrut.position.set(sx, 3.0, 3.6);
+      g.add(mainStrut);
+    }
     g.add(mainSign);
 
     const vecSign = createDoubleSidedSign(
       3.2,
       0.72,
       makeBannerTex('VECTOR DB', 'CHROMA EMBEDDINGS', '#064e3b', '#34d399'),
+      true,
+      this.signGlowMats,
     );
-    vecSign.position.set(-6.2, 4.25, 2.8);
+    vecSign.position.set(-6.2, 4.25, 2.75);
+    for (const sx of [-7.35, -5.05]) {
+      const vecStrut = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.38, 0.1), signStrutMat);
+      vecStrut.position.set(sx, 3.76, 2.72);
+      g.add(vecStrut);
+    }
     g.add(vecSign);
 
     const mdSign = createDoubleSidedSign(
       3.2,
       0.72,
       makeBannerTex('MARKDOWN VAULT', 'NARRATIVE & TOMBSTONES', '#451a03', '#fbbf24'),
+      true,
+      this.signGlowMats,
     );
-    mdSign.position.set(6.2, 4.25, 2.8);
+    mdSign.position.set(6.2, 4.25, 2.75);
+    for (const sx of [5.05, 7.35]) {
+      const mdStrut = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.38, 0.1), signStrutMat);
+      mdStrut.position.set(sx, 3.76, 2.72);
+      g.add(mdStrut);
+    }
     g.add(mdSign);
 
     // Dynamic 3D Book Stacks container (grows as Memory docs & facts increase!)
@@ -392,7 +411,7 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
     this.libraryStatsCanvas.width = 440;
     this.libraryStatsCanvas.height = 76;
     this.libraryStatsTex = new THREE.CanvasTexture(this.libraryStatsCanvas);
-    const statsBoard = createDoubleSidedSign(5.6, 0.96, this.libraryStatsTex, false);
+    const statsBoard = createDoubleSidedSign(5.6, 0.96, this.libraryStatsTex, false, this.signGlowMats);
     statsBoard.position.set(0, 1.45, 5.15);
     const standMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.4, metalness: 0.5 });
     for (const sx of [-2.2, 2.2]) {
@@ -505,6 +524,20 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
     door.position.set(0, 0.93, -1.82);
     g.add(door);
 
+    // Rear panoramic window + blue accent band so the south facade looks finished too
+    const rearWinMat = new THREE.MeshStandardMaterial({
+      color: '#bae6fd',
+      emissive: '#0ea5e9',
+      emissiveIntensity: 0.28,
+      roughness: 0.2,
+    });
+    this.accentGlowMats.push(rearWinMat);
+    const rearWin = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.05, 0.08), rearWinMat);
+    rearWin.position.set(0, 1.45, 1.82);
+    const rearBand = new THREE.Mesh(new THREE.BoxGeometry(4.42, 0.22, 0.06), postBlue);
+    rearBand.position.set(0, 2.38, 1.82);
+    g.add(rearWin, rearBand);
+
     // Iconic Blue Pillar Mailbox right outside the Post Office
     const mailbox = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.26, 1.05, 12), postBlue);
     mailbox.position.set(-1.95, 0.52, -2.15);
@@ -514,27 +547,32 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
     mailCap.position.set(-1.95, 1.04, -2.15);
     g.add(mailCap);
 
-    // Glowing Telegram Beacon on roof (pulses brightly when a message is being delivered!)
+    // Glowing Telegram Beacon mounted on roof pedestal (pulses brightly when a message is being delivered!)
+    const beaconPedestal = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 0.42, 8), trimMat);
+    beaconPedestal.position.set(0, 2.95, 0);
+    g.add(beaconPedestal);
     this.postBeaconMat = new THREE.MeshStandardMaterial({
       color: '#38bdf8',
       emissive: '#0ea5e9',
       emissiveIntensity: 0.6,
     });
-    const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.38, 0), this.postBeaconMat);
-    beacon.position.set(0, 3.65, 0);
+    const beacon = new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 0), this.postBeaconMat);
+    beacon.position.set(0, 3.45, 0);
     g.add(beacon);
 
-    // Marquee sign (back-to-back FrontSide planes, supported by twin steel struts)
+    // Marquee sign (framed double-sided box, supported from below by twin steel struts — zero text poke-through)
     const sign = createDoubleSidedSign(
       4.2,
       0.92,
       makeBannerTex('TELEGRAM POST OFFICE', 'COURIER DISPATCH TO BUTLER', '#0c4a6e', '#38bdf8'),
+      true,
+      this.signGlowMats,
     );
     sign.position.set(0, 3.55, -1.9);
     const postStandMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.5 });
     for (const sx of [-1.75, 1.75]) {
-      const strut = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.55, 0.12), postStandMat);
-      strut.position.set(sx, 2.95, -1.9);
+      const strut = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.68, 0.12), postStandMat);
+      strut.position.set(sx, 2.75, -1.9);
       g.add(strut);
     }
     g.add(sign);
@@ -543,13 +581,13 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
     this.mailStacksGroup.name = 'post-office-mail-stacks';
     g.add(this.mailStacksGroup);
 
-    // Live Post Office IN / OUT Chat Stats Ticker
+    // Live Post Office IN / OUT Chat Stats Ticker mounted cleanly on the front wall between awning (y=2.17) and roof fascia (y=2.68)
     this.postStatsCanvas = document.createElement('canvas');
     this.postStatsCanvas.width = 360;
     this.postStatsCanvas.height = 68;
     this.postStatsTex = new THREE.CanvasTexture(this.postStatsCanvas);
-    const postBoard = createDoubleSidedSign(3.8, 0.72, this.postStatsTex, false);
-    postBoard.position.set(0, 2.52, -2.02);
+    const postBoard = createDoubleSidedSign(3.0, 0.48, this.postStatsTex, false, this.signGlowMats);
+    postBoard.position.set(0, 2.42, -1.86);
     g.add(postBoard);
     this.renderPostStats({ inbound: 0, outbound: 0 });
   }
@@ -811,8 +849,34 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
     }
   }
 
-  onEnvironment(_phase: TimeOfDayPhase, _hour: number): void {
-    // Library & Post Office glow continuously
+  onEnvironment(phase: TimeOfDayPhase, hour: number): void {
+    // Dim emissive signage & architectural accents during bright daylight so they never blow out at noon
+    const noonDip = phase === 'day' ? Math.max(0, 1 - Math.abs(hour - 12.5) / 5.5) : 0;
+    const signIntensity =
+      phase === 'day'
+        ? 0.22 - noonDip * 0.08
+        : phase === 'dawn'
+          ? 0.52
+          : phase === 'dusk'
+            ? 0.86
+            : 0.96;
+    const accentIntensity =
+      phase === 'day'
+        ? 0.2 - noonDip * 0.06
+        : phase === 'dawn'
+          ? 0.48
+          : phase === 'dusk'
+            ? 0.85
+            : 0.95;
+    this.envGlowScale =
+      phase === 'day' ? 0.32 : phase === 'dawn' ? 0.65 : phase === 'dusk' ? 1.0 : 1.1;
+
+    for (const mat of this.signGlowMats) {
+      mat.emissiveIntensity = signIntensity;
+    }
+    for (const mat of this.accentGlowMats) {
+      mat.emissiveIntensity = accentIntensity;
+    }
   }
 
   update(dt: number, elapsed: number, _snapshot: VillageWorldSnapshot): void {
@@ -824,7 +888,7 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
     this.graphConstellation.rotation.y += safeDt * (pulsing ? 1.8 : 0.45);
     this.graphConstellation.position.y = 2.4 + Math.sin(elapsed * 1.5) * 0.15;
     for (const mat of this.graphGlowMats) {
-      mat.emissiveIntensity = pulsing ? 2.0 : 0.85;
+      mat.emissiveIntensity = (pulsing ? 2.0 : 0.85) * this.envGlowScale;
     }
     this.vectorBars.forEach((bar, i) => {
       const s = 0.75 + Math.sin(elapsed * 2.2 + i * 0.7) * 0.35;
@@ -834,12 +898,13 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
 
     // 2. Animate Telegram Post Office Beacon & Live Courier Delivery (real events only)
     if (this.postBeaconMat) {
-      this.postBeaconMat.emissiveIntensity =
+      const baseBeacon =
         this.courierPhase === 'delivering_to_master' ||
         this.courierPhase === 'fetching_reply' ||
         this.courierPhase === 'delivering_reply_to_post'
           ? 1.6 + Math.sin(elapsed * 10) * 0.4
           : 0.5 + Math.sin(elapsed * 2.5) * 0.2;
+      this.postBeaconMat.emissiveIntensity = baseBeacon * this.envGlowScale;
     }
 
     let moving = false;
@@ -944,6 +1009,8 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
     this.root.removeFromParent();
     this.vectorBars = [];
     this.graphGlowMats = [];
+    this.signGlowMats = [];
+    this.accentGlowMats = [];
     this.seenTelegramPackets.clear();
   }
 }

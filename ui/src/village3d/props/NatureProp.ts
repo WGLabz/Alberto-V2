@@ -1,5 +1,10 @@
 import * as THREE from 'three';
-import { ENVIRONMENT_PALETTES, getSurfaceTexture } from '../engine/LightingTheme';
+import {
+  ENVIRONMENT_PALETTES,
+  getSurfaceBumpTexture,
+  getSurfaceTexture,
+  getWaterNormalTexture,
+} from '../engine/LightingTheme';
 import { sampleTerrainHeight } from '../world/RiverAndTerrain';
 import type { PropMountContext, TimeOfDayPhase, VillageProp } from '../types';
 
@@ -47,7 +52,8 @@ function createNaturalMountainGeometry(
   // Per-vertex natural alpine coloring (grassy foothill -> granite rock -> jagged snowline)
   const gPos = geo.attributes.position;
   const colors = new Float32Array(gPos.count * 3);
-  const cFoot = new THREE.Color(0x4b6b4f);
+  const cFoot = new THREE.Color(0x34583c);
+  const cMoss = new THREE.Color(0x4a664b);
   const cRockDark = new THREE.Color(0x526071);
   const cRockLight = new THREE.Color(0x6e7d8f);
   const cSnow = new THREE.Color(0xf1f5f9);
@@ -61,11 +67,14 @@ function createNaturalMountainGeometry(
     const hNorm = Math.max(0, Math.min(1, cy / height));
     const ang = Math.atan2(cz, cx);
     const snowLine = 0.66 + Math.sin(ang * 4 + seed) * 0.08 + Math.cos(ang * 2 - seed) * 0.05;
+    const treeLine = 0.48 + Math.sin(ang * 3 + seed * 1.3) * 0.07;
 
     if (hasSnow && hNorm >= snowLine) {
       tmp.copy(cSnow);
-    } else if (hNorm < 0.24) {
-      tmp.copy(cFoot).lerp(cRockDark, hNorm / 0.24);
+    } else if (hNorm < treeLine * 0.6) {
+      tmp.copy(cFoot).lerp(cMoss, hNorm / (treeLine * 0.6));
+    } else if (hNorm < treeLine) {
+      tmp.copy(cMoss).lerp(cRockDark, (hNorm - treeLine * 0.6) / (treeLine * 0.4));
     } else {
       const rockMix = ((Math.sin(ang * 3 + cy * 0.5 + seed) + 1) * 0.5) * 0.7;
       tmp.copy(cRockDark).lerp(cRockLight, rockMix);
@@ -93,16 +102,21 @@ export class NatureProp implements VillageProp {
   readonly id = 'village-nature';
   private group = new THREE.Group();
   private spireCrystal: THREE.Mesh | null = null;
-  private duckGroup: THREE.Group | null = null;
-  private oakLeafMat: THREE.MeshLambertMaterial | null = null;
-  private pineLeafMat: THREE.MeshLambertMaterial | null = null;
-  private bushMat: THREE.MeshLambertMaterial | null = null;
-  private grassTuftMat: THREE.MeshLambertMaterial | null = null;
+  private basinFountainArcs: THREE.Mesh[] = [];
+  private basinFountainCrown: THREE.Mesh | null = null;
+  private oakPuffsMesh: THREE.InstancedMesh | null = null;
+  private pineTierMeshes: THREE.InstancedMesh[] = [];
+  private oakLeafMat: THREE.MeshStandardMaterial | null = null;
+  private pineLeafMat: THREE.MeshStandardMaterial | null = null;
+  private bushMat: THREE.MeshStandardMaterial | null = null;
+  private grassTuftMat: THREE.MeshStandardMaterial | null = null;
   private mountainMat: THREE.MeshLambertMaterial | null = null;
   private hillMat: THREE.MeshLambertMaterial | null = null;
   private tunnelLampMat: THREE.MeshLambertMaterial | null = null;
-  private poolLightMat: THREE.MeshLambertMaterial | null = null;
+  private poolLightMat: THREE.MeshStandardMaterial | null = null;
   private poolGlowMat: THREE.MeshBasicMaterial | null = null;
+  private fountainWaterMat: THREE.MeshStandardMaterial | null = null;
+  private fountainCrystalMat: THREE.MeshStandardMaterial | null = null;
   private birdsGroup: THREE.Group | null = null;
   private birds: Array<{
     group: THREE.Group;
@@ -234,7 +248,6 @@ export class NatureProp implements VillageProp {
       if (x > 30.0 && x < 66.0 && z > 56.0 && z < 69.0) return true; // South-East Riverbend Farmstead
       if (x > 85.0 && x < 116.0 && z > 38.0 && z < 58.0) return true; // East Bank Pastures & Orchard
       if (x > -36.0 && x < -8.0 && z > 56.0 && z < 69.0) return true; // South-West Valley Crop Fields
-      if (z < -21.5 && z > -39.5 && x > -64 && x < 112) return true; // Tall Uptown Cyber Skyline
       if (x > 152.0 && x < 192.0 && z > 1.7 && z < 64.0) return true; // Scout Town (East Gate District)
       if (x > 158.0 && x < 184.0 && z > -11.5 && z < -1.5) return true; // Town Planning Office & soul-agent home
       // Option A Outer-District Souls Director Venues & New Road Corridors
@@ -262,7 +275,7 @@ export class NatureProp implements VillageProp {
       if (x > -37.2 && x < -29.2 && z > -7.2 && z < -1.0) return true; // Night Market & Ramen Bar
       if (x > -29.4 && x < -23.0 && z > -7.2 && z < -1.2) return true; // West Terrace Lofts
       if (z < -1.2 && z > -7.2 && (Math.abs(x + 18.2) < 3.5 || Math.abs(x - 17.2) < 3.2)) return true; // Cinema & Clocktower
-      if (x > 18.0 && x < 24.4 && z > 1.5 && z < 7.8) return true; // East Pool
+      if (x > 23.3 && x < 29.7 && z > 13.0 && z < 19.0) return true; // Central Park Reflecting Basin
       if (x > 26.8 && x < 33.2 && z > 2.0 && z < 7.6) return true; // Lakeside Inn
       if (x > -23.8 && x < -16.8 && z > 1.5 && z < 8.0) return true; // West Playground
       if (x > -4.4 && x < 2.0 && z > 1.6 && z < 5.6) return true; // Mobility Dock & Farmer's Market
@@ -389,19 +402,32 @@ export class NatureProp implements VillageProp {
     const outerRockCoords: Array<[number, number, number]> = [];
     const fallenLogCoords: Array<[number, number, number, number]> = [];
 
-    // Urban greenbelt & neighborhood oaks filling open city lawns, hills & pocket parks
-    for (let i = 0; i < 880; i++) {
-      const ux = -126.0 + hash01(i * 11 + 3) * 348.0;
-      const uz = -44.0 + hash01(i * 11 + 7) * 124.0;
-      if (isInsideCityClearance(ux, uz)) continue;
-      if (sampleTerrainHeight(ux, uz) < -0.15) continue;
-      const scale = 0.85 + hash01(i * 11 + 9) * 0.56;
-      oakCoords.push([ux, uz, scale]);
-      if (i % 3 === 0) {
-        const bx = ux + (hash01(i * 13 + 1) - 0.5) * 1.9;
-        const bz = uz + (hash01(i * 13 + 2) - 0.5) * 1.9;
-        if (!isInsideCityClearance(bx, bz) && sampleTerrainHeight(bx, bz) >= -0.15) {
-          outerBushCoords.push([bx, bz, 0.45 + hash01(i * 13 + 3) * 0.38]);
+    // True dense inter-district forest canopy (jittered 2.8x2.6 grid filling ALL empty greenbelts between districts)
+    const interDistrictPines: Array<[number, number, number, number]> = [];
+    let gridIdx = 0;
+    for (let gx = -122.0; gx <= 214.0; gx += 2.8) {
+      for (let gz = -44.0; gz <= 70.0; gz += 2.6) {
+        gridIdx++;
+        const ux = gx + (hash01(gridIdx * 11 + 3) - 0.5) * 2.1;
+        const uz = gz + (hash01(gridIdx * 11 + 7) - 0.5) * 1.9;
+        if (isInsideCityClearance(ux, uz)) continue;
+        const uy = sampleTerrainHeight(ux, uz);
+        if (uy < -0.15) continue;
+        // Leave only tiny natural clearings (<10% of cells) so inter-district land reads as lush continuous forest
+        if (hash01(gridIdx * 19 + 5) < 0.08) continue;
+        const isPine = hash01(gridIdx * 23 + 11) < 0.48 || uz < -14.0;
+        const scale = 0.88 + hash01(gridIdx * 11 + 9) * 0.68;
+        if (isPine) {
+          interDistrictPines.push([ux, Math.max(0, uy - 0.08), uz, scale]);
+        } else {
+          oakCoords.push([ux, uz, scale]);
+        }
+        if (gridIdx % 2 === 0) {
+          const bx = ux + (hash01(gridIdx * 13 + 1) - 0.5) * 1.8;
+          const bz = uz + (hash01(gridIdx * 13 + 2) - 0.5) * 1.8;
+          if (!isInsideCityClearance(bx, bz) && sampleTerrainHeight(bx, bz) >= -0.15) {
+            outerBushCoords.push([bx, bz, 0.52 + hash01(gridIdx * 13 + 3) * 0.45]);
+          }
         }
       }
     }
@@ -436,40 +462,58 @@ export class NatureProp implements VillageProp {
     }
 
     const oakTrunkGeo = new THREE.CylinderGeometry(0.11, 0.22, 1.25, 7);
-    const trunkMat = new THREE.MeshLambertMaterial({ color: 0x5b4030 });
+    const trunkMat = new THREE.MeshStandardMaterial({
+      color: 0x5b4030,
+      roughness: 0.92,
+      metalness: 0.02,
+      bumpMap: getSurfaceBumpTexture('wood'),
+      bumpScale: 0.03,
+    });
     const puffGeo = new THREE.IcosahedronGeometry(0.82, 1);
-    this.oakLeafMat = new THREE.MeshLambertMaterial({ color: palette.treeColor });
+    this.oakLeafMat = new THREE.MeshStandardMaterial({
+      color: palette.treeColor,
+      roughness: 0.88,
+      metalness: 0.02,
+    });
 
     const oakTrunks = new THREE.InstancedMesh(oakTrunkGeo, trunkMat, oakCoords.length);
-    const oakPuffs = new THREE.InstancedMesh(puffGeo, this.oakLeafMat, oakCoords.length * 3);
+    const oakPuffs = new THREE.InstancedMesh(puffGeo, this.oakLeafMat, oakCoords.length * 4);
+    this.oakPuffsMesh = oakPuffs;
 
     oakCoords.forEach(([x, z, s], i) => {
       const baseY = Math.max(0, sampleTerrainHeight(x, z) - 0.08);
       const tiltX = ((i % 3) - 1) * 0.06;
       const tiltZ = (((i + 1) % 3) - 1) * 0.06;
+      const yaw = hash01(i * 17 + 3) * Math.PI * 2;
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
       dummy.position.set(x, baseY + 0.62 * s, z);
-      dummy.rotation.set(tiltX, i * 1.1, tiltZ);
+      dummy.rotation.set(tiltX, yaw, tiltZ);
       dummy.scale.set(s, s, s);
       dummy.updateMatrix();
       oakTrunks.setMatrixAt(i, dummy.matrix);
 
-      // 3 overlapping asymmetric foliage clusters per oak
-      const offsets: Array<[number, number, number, number]> = [
-        [0, 1.75, 0, 1.0],
-        [0.48, 1.48, 0.25, 0.78],
-        [-0.44, 1.52, -0.28, 0.74],
+      // 4 overlapping asymmetric foliage clusters per oak with vertical shade gradient & organic yaw/scale jitter
+      const offsets: Array<[number, number, number, number, number]> = [
+        [0.04, 1.88, -0.03, 0.96, 1.08], // Sunlit upper crown
+        [0.48, 1.50, 0.26, 0.80, 0.94],  // Mid-east shoulder
+        [-0.46, 1.54, -0.24, 0.76, 0.92], // Mid-west shoulder
+        [-0.12, 1.36, 0.44, 0.68, 0.84], // Lower shaded skirt puff
       ];
-      offsets.forEach(([ox, oy, oz, ps], j) => {
-        const idx = i * 3 + j;
-        dummy.position.set(x + ox * s, baseY + oy * s, z + oz * s);
-        dummy.rotation.set(j * 0.5, i * 1.3 + j, j * 0.3);
-        dummy.scale.set(s * ps, s * ps * 0.85, s * ps);
+      offsets.forEach(([ox, oy, oz, ps, vertShade], j) => {
+        const idx = i * 4 + j;
+        const jitter = 0.90 + hash01(idx * 19 + 5) * 0.22;
+        const rx = ox * cosY - oz * sinY;
+        const rz = ox * sinY + oz * cosY;
+        dummy.position.set(x + rx * s, baseY + oy * s, z + rz * s);
+        dummy.rotation.set(j * 0.45, yaw + j * 1.15, (j % 2 === 0 ? 1 : -1) * 0.25);
+        dummy.scale.set(s * ps * jitter, s * ps * (0.82 + hash01(idx * 7) * 0.14), s * ps * jitter);
         dummy.updateMatrix();
         oakPuffs.setMatrixAt(idx, dummy.matrix);
 
-        // Subtle per-cluster sunlit / shaded green variation
-        const luma = 0.86 + ((i * 7 + j * 13) % 5) * 0.07;
-        color.setRGB(luma, Math.min(1.12, luma * 1.05), luma * 0.92);
+        // Subtle per-cluster sunlit top / shaded underside green variation
+        const luma = (0.84 + hash01(idx * 13 + 2) * 0.20) * vertShade;
+        color.setRGB(luma * 0.96, Math.min(1.16, luma * 1.06), luma * 0.90);
         oakPuffs.setColorAt(idx, color);
       });
     });
@@ -498,15 +542,9 @@ export class NatureProp implements VillageProp {
       .filter(([x, z]) => !isInsideCityClearance(x, z))
       .map(([x, z, s]) => [x, Math.max(0, sampleTerrainHeight(x, z) - 0.08), z, s] as [number, number, number, number]);
 
-    // Urban evergreen pines filling open city greenbelts, pocket parks & sculpted berms
-    for (let i = 0; i < 480; i++) {
-      const px = -126.0 + hash01(i * 17 + 5) * 348.0;
-      const pz = -46.0 + hash01(i * 17 + 11) * 126.0;
-      if (isInsideCityClearance(px, pz)) continue;
-      const py = sampleTerrainHeight(px, pz);
-      if (py < -0.15) continue;
-      const scale = 0.88 + hash01(i * 17 + 13) * 0.62;
-      pineCoords.push([px, Math.max(0, py - 0.08), pz, scale]);
+    // Append dense inter-district evergreen pines collected from the jittered forest grid
+    for (const p of interDistrictPines) {
+      pineCoords.push(p);
     }
 
     // Procedurally extend dense alpine pine forest across outer foothills & northern ridges (r = 42..164)
@@ -533,17 +571,16 @@ export class NatureProp implements VillageProp {
       }
     }
 
-    // 2b. Natural Alpine Pine Timberline Forests climbing the slopes of all 18 mountains!
+    // 2b. Dense Natural Alpine Pine Timberline Forests climbing the slopes of all 18 mountains!
     for (let mIdx = 0; mIdx < mountainSpecs.length; mIdx++) {
       const [mx, mz, rad, h] = mountainSpecs[mIdx];
       const seed = mIdx + 1.3;
-      const treesOnPeak = 24;
+      const treesOnPeak = Math.round(52 + rad * 1.4);
       for (let t = 0; t < treesOnPeak; t++) {
-        const k = mIdx * 41 + t * 7;
-        // Favor south/front-facing & flank slopes (where the camera sees them best) with natural wrap-around
+        const k = mIdx * 97 + t * 7;
         const angle = hash01(k + 1) * Math.PI * 2;
-        // Climb from foothill base (4% height) up to alpine timberline (42% height, cleanly below 66% snowline)
-        const hNorm = 0.04 + Math.pow(hash01(k + 2), 1.15) * 0.38;
+        // Climb organically from foothill base (3% height) up to jagged alpine timberline (56% height, below snowline)
+        const hNorm = 0.03 + Math.pow(hash01(k + 2), 1.25) * 0.53;
         const baseR = rad * (1 - hNorm);
         const radialScale =
           1 +
@@ -557,20 +594,20 @@ export class NatureProp implements VillageProp {
         const rawY = hNorm * h;
         const dispY = rawY + Math.sin(angle * 4 + hNorm * 6 + seed) * h * 0.045;
         // Root firmly into the sloped mountain surface so trunks never float
-        const ty = Math.max(0, dispY - 0.45);
-        // Taller pines at the base, smaller hardy spruce near the upper timberline
-        const scale = (1.35 - hNorm * 1.35) * (0.85 + hash01(k + 3) * 0.45);
+        const ty = Math.max(0, dispY - 0.5);
+        // Tall lush pines on lower flanks tapering to hardy smaller spruce near rocky timberline
+        const scale = (1.45 - hNorm * 1.25) * (0.82 + hash01(k + 3) * 0.48);
         pineCoords.push([tx, ty, tz, scale]);
       }
     }
 
-    // 2c. Soft forest groves on the outer rolling foothills (elevation-matched to each dome)
+    // 2c. Dense forest groves on the outer rolling foothills (elevation-matched to each dome)
     for (let hIdx = 0; hIdx < hillSpecs.length; hIdx++) {
       const [hx, hz, rad, bh, stretch] = hillSpecs[hIdx];
       const rotY = hIdx * 0.8;
       const cosR = Math.cos(rotY);
       const sinR = Math.sin(rotY);
-      for (let t = 0; t < 10; t++) {
+      for (let t = 0; t < 24; t++) {
         const k = 900 + hIdx * 29 + t * 5;
         const rFrac = 0.15 + hash01(k + 1) * 0.72;
         const ang = hash01(k + 2) * Math.PI * 2;
@@ -589,43 +626,55 @@ export class NatureProp implements VillageProp {
     const tier1Geo = new THREE.ConeGeometry(0.95, 1.15, 7);
     const tier2Geo = new THREE.ConeGeometry(0.74, 1.05, 7);
     const tier3Geo = new THREE.ConeGeometry(0.5, 0.95, 7);
-    this.pineLeafMat = new THREE.MeshLambertMaterial({ color: palette.treeColor });
+    this.pineLeafMat = new THREE.MeshStandardMaterial({
+      color: palette.treeColor,
+      roughness: 0.90,
+      metalness: 0.02,
+    });
 
     const pTrunks = new THREE.InstancedMesh(pineTrunkGeo, trunkMat, pineCoords.length);
     const t1 = new THREE.InstancedMesh(tier1Geo, this.pineLeafMat, pineCoords.length);
     const t2 = new THREE.InstancedMesh(tier2Geo, this.pineLeafMat, pineCoords.length);
     const t3 = new THREE.InstancedMesh(tier3Geo, this.pineLeafMat, pineCoords.length);
+    this.pineTierMeshes = [t1, t2, t3];
 
     pineCoords.forEach(([x, baseY, z, s], i) => {
       const leanX = ((i % 5) - 2) * 0.022;
       const leanZ = (((i + 2) % 5) - 2) * 0.022;
+      const yaw = hash01(i * 29 + 1) * Math.PI * 2;
+      const wJitter = 0.90 + hash01(i * 29 + 4) * 0.22;
       dummy.position.set(x, baseY + 0.48 * s, z);
-      dummy.rotation.set(leanX, i * 0.8, leanZ);
+      dummy.rotation.set(leanX, yaw, leanZ);
       dummy.scale.set(s, s, s);
       dummy.updateMatrix();
       pTrunks.setMatrixAt(i, dummy.matrix);
 
-      // Slightly darker evergreen spruce tint for higher-altitude mountain pines
+      // Slightly darker evergreen spruce tint for higher-altitude mountain pines + vertical canopy shade gradient
       const altDarken = baseY > 1.5 ? 0.86 : 1.0;
-      const shade = (0.82 + (i % 4) * 0.06) * altDarken;
-      color.setRGB(shade * 0.88, shade, shade * 0.94);
+      const baseShade = (0.80 + hash01(i * 29 + 7) * 0.18) * altDarken;
 
       dummy.position.set(x, baseY + 1.25 * s, z);
-      dummy.rotation.set(0, i * 0.9, 0);
+      dummy.rotation.set(leanX * 0.6, yaw, leanZ * 0.6);
+      dummy.scale.set(s * wJitter, s, s * wJitter);
       dummy.updateMatrix();
       t1.setMatrixAt(i, dummy.matrix);
+      color.setRGB(baseShade * 0.80, baseShade * 0.92, baseShade * 0.86);
       t1.setColorAt(i, color);
 
       dummy.position.set(x, baseY + 1.92 * s, z);
-      dummy.rotation.set(0, i * 0.9 + 0.55, 0);
+      dummy.rotation.set(leanX * 0.8, yaw + 0.62, leanZ * 0.8);
+      dummy.scale.set(s * (0.94 + hash01(i * 29 + 11) * 0.16), s, s * (0.94 + hash01(i * 29 + 13) * 0.16));
       dummy.updateMatrix();
       t2.setMatrixAt(i, dummy.matrix);
+      color.setRGB(baseShade * 0.88, baseShade * 1.01, baseShade * 0.94);
       t2.setColorAt(i, color);
 
       dummy.position.set(x, baseY + 2.52 * s, z);
-      dummy.rotation.set(0, i * 0.9 + 1.1, 0);
+      dummy.rotation.set(leanX, yaw + 1.24, leanZ);
+      dummy.scale.set(s, s * (0.94 + hash01(i * 29 + 17) * 0.16), s);
       dummy.updateMatrix();
       t3.setMatrixAt(i, dummy.matrix);
+      color.setRGB(baseShade * 0.96, Math.min(1.14, baseShade * 1.10), baseShade * 1.00);
       t3.setColorAt(i, color);
     });
     for (const m of [pTrunks, t1, t2, t3]) {
@@ -652,7 +701,11 @@ export class NatureProp implements VillageProp {
       ] as Array<[number, number, number]>
     ).filter(([x, z]) => !isInsideCityClearance(x, z));
     const bushGeo = new THREE.DodecahedronGeometry(0.55, 0);
-    this.bushMat = new THREE.MeshLambertMaterial({ color: palette.treeColor });
+    this.bushMat = new THREE.MeshStandardMaterial({
+      color: palette.treeColor,
+      roughness: 0.88,
+      metalness: 0.02,
+    });
     const bushes = new THREE.InstancedMesh(bushGeo, this.bushMat, bushCoords.length);
     bushCoords.forEach(([x, z, s], i) => {
       const baseY = Math.max(0, sampleTerrainHeight(x, z) - 0.06);
@@ -681,7 +734,13 @@ export class NatureProp implements VillageProp {
       ] as Array<[number, number, number]>
     ).filter(([x, z]) => !isInsideCityClearance(x, z));
     const rockGeo = new THREE.DodecahedronGeometry(0.45, 0);
-    const rockMat = new THREE.MeshLambertMaterial({ color: 0x64748b });
+    const rockMat = new THREE.MeshStandardMaterial({
+      color: 0x64748b,
+      roughness: 0.92,
+      metalness: 0.02,
+      bumpMap: getSurfaceBumpTexture('stone'),
+      bumpScale: 0.03,
+    });
     const rocks = new THREE.InstancedMesh(rockGeo, rockMat, rockCoords.length);
     rockCoords.forEach(([x, z, s], i) => {
       const baseY = Math.max(0, sampleTerrainHeight(x, z) - 0.05);
@@ -712,17 +771,22 @@ export class NatureProp implements VillageProp {
       this.disposables.push(logGeo, logs);
     }
 
-    // 3b. Instanced 3D Green Grass Tufts scattered across the valley lawn (1 draw call!)
+    // 3b. Instanced 3D Green Grass Tufts scattered across the wider valley lawn (1 draw call!)
     const tuftGeo = new THREE.ConeGeometry(0.11, 0.34, 4);
-    this.grassTuftMat = new THREE.MeshLambertMaterial({ color: palette.ground });
+    this.grassTuftMat = new THREE.MeshStandardMaterial({
+      color: palette.ground,
+      roughness: 0.90,
+      metalness: 0.02,
+    });
     const tuftPositions: Array<[number, number, number]> = [];
-    for (let i = 0; i < 340 && tuftPositions.length < 180; i++) {
-      const gx = -24.5 + ((i * 73) % 490) * 0.1;
-      const gz = -16.5 + ((i * 119) % 290) * 0.1;
+    for (let i = 0; i < 1200 && tuftPositions.length < 520; i++) {
+      const gx = -76.0 + hash01(i * 41 + 3) * 212.0;
+      const gz = -30.0 + hash01(i * 41 + 7) * 88.0;
       // Skip all roads, plazas, fountains, pools, playgrounds, colonies, and civic/venue footprints
       if (isInsideCityClearance(gx, gz)) continue;
+      if (sampleTerrainHeight(gx, gz) < -0.1) continue;
       if (gx > -7.1 && gx < -4.1 && gz > -4.9 && gz < -1.9) continue; // Fountain clearance
-      tuftPositions.push([gx, gz, 0.75 + (i % 5) * 0.14]);
+      tuftPositions.push([gx, gz, 0.72 + hash01(i * 41 + 11) * 0.62]);
     }
     const grassTufts = new THREE.InstancedMesh(tuftGeo, this.grassTuftMat, tuftPositions.length);
     grassTufts.userData.noShadowCast = true;
@@ -778,27 +842,41 @@ export class NatureProp implements VillageProp {
     fountain.position.set(-6.1, 0, -4.1);
 
     const basinGeo = new THREE.CylinderGeometry(1.05, 1.2, 0.35, 12);
-    const basinMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
+    const basinMat = new THREE.MeshStandardMaterial({
+      color: 0x475569,
+      roughness: 0.85,
+      metalness: 0.04,
+      bumpMap: getSurfaceBumpTexture('stone'),
+      bumpScale: 0.025,
+    });
     const basin = new THREE.Mesh(basinGeo, basinMat);
     basin.position.y = 0.18;
     fountain.add(basin);
 
     const waterGeo = new THREE.CylinderGeometry(0.88, 0.88, 0.08, 12);
-    const waterMat = new THREE.MeshLambertMaterial({
+    const waterMat = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x0284c7,
-      emissiveIntensity: 0.55,
+      emissiveIntensity: palette.isDarkSky ? 0.45 : 0.06,
+      roughness: 0.14,
+      metalness: 0.18,
+      normalMap: getWaterNormalTexture(),
+      normalScale: new THREE.Vector2(0.35, 0.35),
     });
+    this.fountainWaterMat = waterMat;
     const water = new THREE.Mesh(waterGeo, waterMat);
     water.position.y = 0.36;
     fountain.add(water);
 
     const spireGeo = new THREE.OctahedronGeometry(0.35, 0);
-    const spireMat = new THREE.MeshLambertMaterial({
+    const spireMat = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x38bdf8,
-      emissiveIntensity: 0.95,
+      emissiveIntensity: palette.isDarkSky ? 0.95 : 0.14,
+      roughness: 0.22,
+      metalness: 0.25,
     });
+    this.fountainCrystalMat = spireMat;
     this.spireCrystal = new THREE.Mesh(spireGeo, spireMat);
     this.spireCrystal.position.y = 1.15;
     fountain.add(this.spireCrystal);
@@ -806,108 +884,151 @@ export class NatureProp implements VillageProp {
     this.group.add(fountain);
     this.disposables.push(basinGeo, basinMat, waterGeo, waterMat, spireGeo, spireMat);
 
-    // 5. Countryside Duck Pool (Outside city in East Outskirts at x = 21.2, z = 5.2, with wire safety fence & pool lights!)
+    // 5. Civic Reflecting Basin (Central Park East Lawn at x = 26.5, z = 16.0, architectural stone coping & dusk/night LEDs)
     const pond = new THREE.Group();
-    pond.position.set(21.2, 0, 5.2);
+    pond.position.set(26.5, 0, 16.0);
 
-    const pondRimGeo = new THREE.BoxGeometry(3.1, 0.22, 2.3);
+    const pondRimGeo = new THREE.BoxGeometry(3.4, 0.24, 2.6);
     const pondRim = new THREE.Mesh(pondRimGeo, basinMat);
-    pondRim.position.y = 0.09;
+    pondRim.position.y = 0.1;
     pond.add(pondRim);
 
-    const pondWaterGeo = new THREE.BoxGeometry(2.68, 0.14, 1.88);
+    const pondWaterGeo = new THREE.BoxGeometry(2.86, 0.14, 2.06);
     const pondWater = new THREE.Mesh(pondWaterGeo, waterMat);
-    pondWater.position.y = 0.14;
+    pondWater.position.y = 0.16;
     pond.add(pondWater);
 
-    // Underwater aqua LED strip lights + soft surface glow (brightens at dusk/night)
-    this.poolLightMat = new THREE.MeshLambertMaterial({
+    // Underwater aqua LED strip lights + soft surface glow (off/subtle in day, brightens at dusk/night)
+    this.poolLightMat = new THREE.MeshStandardMaterial({
       color: 0x7dd3fc,
       emissive: 0x38bdf8,
-      emissiveIntensity: palette.isDarkSky ? 1.5 : 0.65,
+      emissiveIntensity: palette.isDarkSky ? 1.35 : 0.08,
+      roughness: 0.28,
+      metalness: 0.12,
     });
-    const ledHGeo = new THREE.BoxGeometry(2.58, 0.05, 0.05);
+    const ledHGeo = new THREE.BoxGeometry(2.74, 0.05, 0.05);
     const ledN = new THREE.Mesh(ledHGeo, this.poolLightMat);
-    ledN.position.set(0, 0.19, -0.92);
+    ledN.position.set(0, 0.21, -0.98);
     const ledS = new THREE.Mesh(ledHGeo, this.poolLightMat);
-    ledS.position.set(0, 0.19, 0.92);
-    const ledVGeo = new THREE.BoxGeometry(0.05, 0.05, 1.78);
+    ledS.position.set(0, 0.21, 0.98);
+    const ledVGeo = new THREE.BoxGeometry(0.05, 0.05, 1.92);
     const ledW = new THREE.Mesh(ledVGeo, this.poolLightMat);
-    ledW.position.set(-1.32, 0.19, 0);
+    ledW.position.set(-1.38, 0.21, 0);
     const ledE = new THREE.Mesh(ledVGeo, this.poolLightMat);
-    ledE.position.set(1.32, 0.19, 0);
+    ledE.position.set(1.38, 0.21, 0);
     pond.add(ledN, ledS, ledW, ledE);
 
     const poolGlowGeo = new THREE.PlaneGeometry(4.2, 3.3);
     this.poolGlowMat = new THREE.MeshBasicMaterial({
       color: 0x38bdf8,
       transparent: true,
-      opacity: palette.isDarkSky ? 0.24 : 0.06,
+      opacity: palette.isDarkSky ? 0.2 : 0.0,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
     const poolGlow = new THREE.Mesh(poolGlowGeo, this.poolGlowMat);
     poolGlow.rotation.x = -Math.PI / 2;
-    poolGlow.position.y = 0.22;
+    poolGlow.position.y = 0.24;
     pond.add(poolGlow);
 
-    // Safety Wire Boundary Fence around the Pool + 4 Corner Pool Bollard Lights
-    const fencePostGeo = new THREE.CylinderGeometry(0.032, 0.036, 0.56, 6);
-    const fencePostMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
-    const wireMat = new THREE.MeshLambertMaterial({ color: 0x94a3b8 });
-    const cornerOrbGeo = new THREE.SphereGeometry(0.085, 8, 8);
+    // Sleek Neo-Civic stone & slate architectural corner bollards + low glass parapet
+    const fencePostGeo = new THREE.BoxGeometry(0.14, 0.46, 0.14);
+    const fencePostMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.45, metalness: 0.5 });
+    const wireMat = new THREE.MeshStandardMaterial({
+      color: 0x93c5fd,
+      transparent: true,
+      opacity: 0.28,
+      roughness: 0.12,
+      metalness: 0.25,
+    });
+    const cornerOrbGeo = new THREE.BoxGeometry(0.16, 0.06, 0.16);
     const fx = 1.72;
     const fz = 1.32;
     const postPositions: Array<[number, number, boolean]> = [
       [-fx, -fz, true],
-      [0, -fz, false],
       [fx, -fz, true],
       [-fx, fz, true],
-      [0, fz, false],
       [fx, fz, true],
-      [-fx, 0, false],
-      [fx, 0, false],
     ];
     for (const [px, pz, isCorner] of postPositions) {
       const post = new THREE.Mesh(fencePostGeo, fencePostMat);
-      post.position.set(px, 0.28, pz);
+      post.position.set(px, 0.23, pz);
       pond.add(post);
       if (isCorner) {
         const orb = new THREE.Mesh(cornerOrbGeo, this.poolLightMat);
-        orb.position.set(px, 0.6, pz);
+        orb.position.set(px, 0.49, pz);
         pond.add(orb);
       }
     }
-    const wireHGeo = new THREE.CylinderGeometry(0.012, 0.012, fx * 2, 5);
-    wireHGeo.rotateZ(Math.PI / 2);
-    const wireVGeo = new THREE.CylinderGeometry(0.012, 0.012, fz * 2, 5);
-    wireVGeo.rotateX(Math.PI / 2);
-    for (const wy of [0.24, 0.44]) {
-      const wN = new THREE.Mesh(wireHGeo, wireMat);
-      wN.position.set(0, wy, -fz);
-      const wS = new THREE.Mesh(wireHGeo, wireMat);
-      wS.position.set(0, wy, fz);
-      const wW = new THREE.Mesh(wireVGeo, wireMat);
-      wW.position.set(-fx, wy, 0);
-      const wE = new THREE.Mesh(wireVGeo, wireMat);
-      wE.position.set(fx, wy, 0);
-      pond.add(wN, wS, wW, wE);
-    }
+    const wireHGeo = new THREE.BoxGeometry(fx * 2, 0.28, 0.04);
+    const wireVGeo = new THREE.BoxGeometry(0.04, 0.28, fz * 2);
+    const wN = new THREE.Mesh(wireHGeo, wireMat);
+    wN.position.set(0, 0.3, -fz);
+    const wS = new THREE.Mesh(wireHGeo, wireMat);
+    wS.position.set(0, 0.3, fz);
+    const wW = new THREE.Mesh(wireVGeo, wireMat);
+    wW.position.set(-fx, 0.3, 0);
+    const wE = new THREE.Mesh(wireVGeo, wireMat);
+    wE.position.set(fx, 0.3, 0);
+    pond.add(wN, wS, wW, wE);
 
-    this.duckGroup = new THREE.Group();
-    this.duckGroup.position.set(0.3, 0.24, 0.1);
-    const duckBodyGeo = new THREE.BoxGeometry(0.34, 0.2, 0.42);
-    const duckMat = new THREE.MeshLambertMaterial({ color: 0xfacc15 });
-    const duckBody = new THREE.Mesh(duckBodyGeo, duckMat);
-    const duckHeadGeo = new THREE.BoxGeometry(0.22, 0.2, 0.22);
-    const duckHead = new THREE.Mesh(duckHeadGeo, duckMat);
-    duckHead.position.set(0, 0.17, 0.16);
-    const beakGeo = new THREE.BoxGeometry(0.12, 0.06, 0.12);
-    const beakMat = new THREE.MeshLambertMaterial({ color: 0xf97316 });
-    const beak = new THREE.Mesh(beakGeo, beakMat);
-    beak.position.set(0, 0.15, 0.3);
-    this.duckGroup.add(duckBody, duckHead, beak);
-    pond.add(this.duckGroup);
+    // Sculptural tiered stone & architectural bronze water fountain with gentle animated water arcs
+    const sculpture = new THREE.Group();
+    sculpture.position.set(0, 0.22, 0);
+    const bronzeMat = new THREE.MeshStandardMaterial({
+      color: 0x926c48,
+      roughness: 0.36,
+      metalness: 0.72,
+    });
+    const fountainStoneMat = new THREE.MeshStandardMaterial({
+      color: 0x64748b,
+      roughness: 0.86,
+      metalness: 0.04,
+      bumpMap: getSurfaceBumpTexture('stone'),
+      bumpScale: 0.025,
+    });
+    const arcWaterMat = new THREE.MeshStandardMaterial({
+      color: 0xbae6fd,
+      emissive: 0x38bdf8,
+      emissiveIntensity: palette.isDarkSky ? 0.55 : 0.10,
+      transparent: true,
+      opacity: 0.72,
+      roughness: 0.12,
+      metalness: 0.15,
+    });
+    const plinthGeo = new THREE.CylinderGeometry(0.46, 0.54, 0.18, 12);
+    const plinth = new THREE.Mesh(plinthGeo, fountainStoneMat);
+    plinth.position.y = 0.09;
+    const stemGeo = new THREE.CylinderGeometry(0.11, 0.16, 0.62, 10);
+    const stem = new THREE.Mesh(stemGeo, bronzeMat);
+    stem.position.y = 0.42;
+    const lowerBowlGeo = new THREE.CylinderGeometry(0.52, 0.24, 0.14, 14);
+    const lowerBowl = new THREE.Mesh(lowerBowlGeo, fountainStoneMat);
+    lowerBowl.position.y = 0.44;
+    const upperBowlGeo = new THREE.CylinderGeometry(0.30, 0.14, 0.11, 12);
+    const upperBowl = new THREE.Mesh(upperBowlGeo, bronzeMat);
+    upperBowl.position.y = 0.74;
+    const finialGeo = new THREE.SphereGeometry(0.08, 10, 8);
+    const finial = new THREE.Mesh(finialGeo, bronzeMat);
+    finial.position.y = 0.86;
+    const crownGeo = new THREE.CylinderGeometry(0.05, 0.025, 0.24, 8);
+    this.basinFountainCrown = new THREE.Mesh(crownGeo, arcWaterMat);
+    this.basinFountainCrown.position.y = 0.98;
+    sculpture.add(plinth, stem, lowerBowl, upperBowl, finial, this.basinFountainCrown);
+
+    // 4 graceful arching water jets radiating from the upper bowl into the reflecting pool
+    const arcGeo = new THREE.TorusGeometry(0.42, 0.022, 6, 14, Math.PI * 0.72);
+    this.basinFountainArcs = [];
+    for (let i = 0; i < 4; i++) {
+      const ang = (i * Math.PI) / 2 + Math.PI / 4;
+      const arc = new THREE.Mesh(arcGeo, arcWaterMat);
+      arc.position.set(Math.cos(ang) * 0.42, 0.56, Math.sin(ang) * 0.42);
+      arc.rotation.y = -ang;
+      arc.rotation.z = 0.18;
+      sculpture.add(arc);
+      this.basinFountainArcs.push(arc);
+    }
+    pond.add(sculpture);
 
     this.group.add(pond);
     this.disposables.push(
@@ -924,11 +1045,16 @@ export class NatureProp implements VillageProp {
       cornerOrbGeo,
       wireHGeo,
       wireVGeo,
-      duckBodyGeo,
-      duckMat,
-      duckHeadGeo,
-      beakGeo,
-      beakMat,
+      bronzeMat,
+      fountainStoneMat,
+      arcWaterMat,
+      plinthGeo,
+      stemGeo,
+      lowerBowlGeo,
+      upperBowlGeo,
+      finialGeo,
+      crownGeo,
+      arcGeo,
     );
 
     // 6. Cozy Dev Coffee Cart on Boulevard South-East corner (clear of Pool path & Workshop)
@@ -1372,10 +1498,16 @@ export class NatureProp implements VillageProp {
       this.tunnelLampMat.emissiveIntensity = p.isDarkSky ? 1.6 : 0.75;
     }
     if (this.poolLightMat) {
-      this.poolLightMat.emissiveIntensity = p.isDarkSky ? 1.5 : 0.65;
+      this.poolLightMat.emissiveIntensity = p.isDarkSky ? 1.35 : 0.08;
     }
     if (this.poolGlowMat) {
-      this.poolGlowMat.opacity = p.isDarkSky ? 0.24 : 0.06;
+      this.poolGlowMat.opacity = p.isDarkSky ? 0.2 : 0.0;
+    }
+    if (this.fountainWaterMat) {
+      this.fountainWaterMat.emissiveIntensity = p.isDarkSky ? 0.45 : 0.06;
+    }
+    if (this.fountainCrystalMat) {
+      this.fountainCrystalMat.emissiveIntensity = p.isDarkSky ? 0.95 : 0.14;
     }
     if (this.birdsGroup) {
       this.birdsGroup.visible = phase !== 'night';
@@ -1387,12 +1519,26 @@ export class NatureProp implements VillageProp {
       this.spireCrystal.rotation.y += dt * 1.1;
       this.spireCrystal.position.y = 1.15 + Math.sin(elapsed * 2.4) * 0.12;
     }
-    if (this.duckGroup) {
-      const angle = elapsed * 0.45;
-      this.duckGroup.position.x = Math.cos(angle) * 0.58;
-      this.duckGroup.position.z = Math.sin(angle) * 0.58;
-      this.duckGroup.position.y = 0.22 + Math.sin(elapsed * 3.0) * 0.035;
-      this.duckGroup.rotation.y = -angle;
+    if (this.basinFountainCrown) {
+      this.basinFountainCrown.scale.y = 0.88 + Math.sin(elapsed * 4.2) * 0.14;
+      this.basinFountainCrown.rotation.y += dt * 1.4;
+    }
+    for (let i = 0; i < this.basinFountainArcs.length; i++) {
+      const arc = this.basinFountainArcs[i];
+      const pulse = 0.94 + Math.sin(elapsed * 3.6 + i * 1.57) * 0.07;
+      arc.scale.set(1, pulse, 1);
+    }
+    // Gentle breeze sway across broadleaf oak canopies & tiered pine crowns
+    const breezeX = Math.sin(elapsed * 1.15) * 0.045;
+    const breezeZ = Math.cos(elapsed * 0.85) * 0.032;
+    if (this.oakPuffsMesh) {
+      this.oakPuffsMesh.position.x = breezeX;
+      this.oakPuffsMesh.position.z = breezeZ;
+    }
+    for (let i = 0; i < this.pineTierMeshes.length; i++) {
+      const factor = 0.55 + i * 0.45;
+      this.pineTierMeshes[i].position.x = breezeX * factor;
+      this.pineTierMeshes[i].position.z = breezeZ * factor;
     }
     if (this.birdsGroup && this.birdsGroup.visible) {
       for (const b of this.birds) {
@@ -1438,6 +1584,10 @@ export class NatureProp implements VillageProp {
     for (const d of this.disposables) d.dispose();
     this.disposables = [];
     this.critters = [];
+    this.basinFountainArcs = [];
+    this.basinFountainCrown = null;
+    this.oakPuffsMesh = null;
+    this.pineTierMeshes = [];
     this.group.removeFromParent();
   }
 }

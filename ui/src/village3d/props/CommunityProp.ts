@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import {
   ENVIRONMENT_PALETTES,
+  createFramedSignMaterials,
   getRadialGlowTexture,
+  getSurfaceBumpTexture,
   getSurfaceTexture,
   type SurfaceTextureKind,
 } from '../engine/LightingTheme';
@@ -55,11 +57,11 @@ export const PLAYGROUND_SPOTS: ReadonlyArray<VenueSpot> = [
   { x: -21.0, y: 0.14, z: 6.32, facingAngle: Math.PI / 2, sit: true, indoor: false },
 ];
 
-// East Outskirts Lakeside Pool Viewing Apron spots (outside wire fence, facing South toward pool & duck)
-export const POOL_POS = { x: 21.2, y: 0, z: 5.2 } as const;
+// Central Park East Lawn Reflecting Basin Viewing Spots (facing South toward water)
+export const POOL_POS = { x: 26.5, y: 0, z: 16.0 } as const;
 export const POOL_VIEW_SPOTS: ReadonlyArray<VenueSpot> = [
-  { x: 20.35, y: 0.02, z: 3.45, facingAngle: 0, sit: false, indoor: false },
-  { x: 22.05, y: 0.02, z: 3.45, facingAngle: 0, sit: false, indoor: false },
+  { x: 25.65, y: 0.02, z: 14.05, facingAngle: 0, sit: false, indoor: false },
+  { x: 27.35, y: 0.02, z: 14.05, facingAngle: 0, sit: false, indoor: false },
 ];
 
 // North-West Boulevard Grand Movie Theater & North-East Town Clocktower
@@ -154,6 +156,12 @@ export const ROADSIDE_BENCHES: ReadonlyArray<VenueSpot> = [
   { x: 58.1, y: 0.08, z: 34.3, facingAngle: 0, sit: true, indoor: false },
 ];
 
+function lerpAngle(current: number, target: number, alpha: number): number {
+  let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * alpha;
+}
+
 function createShopSignTexture(
   text: string,
   bgHex: string,
@@ -168,13 +176,15 @@ function createShopSignTexture(
     ctx.fillStyle = bgHex;
     ctx.fillRect(0, 0, 256, 64);
     ctx.strokeStyle = borderHex;
-    ctx.lineWidth = 4;
+    ctx.lineWidth = 3;
     ctx.strokeRect(4, 4, 248, 56);
+    ctx.fillStyle = borderHex;
+    ctx.fillRect(10, 12, 6, 40);
     ctx.fillStyle = textHex;
-    ctx.font = 'bold 26px Georgia, serif';
+    ctx.font = '700 24px "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(text, 128, 34, 230);
+    ctx.fillText(text, 132, 33, 218);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.minFilter = THREE.LinearFilter;
@@ -218,6 +228,10 @@ export class CommunityProp implements VillageProp {
   private group = new THREE.Group();
   private shopWinMats: THREE.MeshLambertMaterial[] = [];
   private shopSpillMats: THREE.MeshBasicMaterial[] = [];
+  private signFaceMats: THREE.MeshStandardMaterial[] = [];
+  private headLightMat: THREE.MeshLambertMaterial | null = null;
+  private tailLightMat: THREE.MeshLambertMaterial | null = null;
+  private isDarkSky = false;
   private fairyBulbMat: THREE.MeshLambertMaterial | null = null;
   private clockFaceMat: THREE.MeshLambertMaterial | null = null;
   private lastClockSec = -1;
@@ -276,11 +290,25 @@ export class CommunityProp implements VillageProp {
     x: number;
     dir: 1 | -1;
     speed: number;
+    currentSpeed: number;
+    yaw: number;
+    wheels: THREE.Object3D[];
+    wheelRadius: number;
+    brakeLightMat?: THREE.MeshStandardMaterial;
     minX: number;
     maxX: number;
     loopWaypoints?: ReadonlyArray<{ x: number; z: number }>;
     loopIdx?: number;
   }> = [];
+  private trafficSignalsGroup = new THREE.Group();
+  private signalMats: {
+    ewRed: THREE.MeshBasicMaterial;
+    ewYellow: THREE.MeshBasicMaterial;
+    ewGreen: THREE.MeshBasicMaterial;
+    nsRed: THREE.MeshBasicMaterial;
+    nsYellow: THREE.MeshBasicMaterial;
+    nsGreen: THREE.MeshBasicMaterial;
+  } | null = null;
   private disposables: Array<{ dispose(): void }> = [];
 
   setPlaygroundOccupied(occupied: boolean) {
@@ -338,8 +366,10 @@ export class CommunityProp implements VillageProp {
     this.mountCityBlocks(palette);
     this.mountFairyLights(palette);
     this.mountRoadsideBenches();
+    this.mountBoulevardFurniture();
     this.mountTownspeople();
     this.mountRoadTraffic();
+    this.mountTrafficSignals();
     this.onEnvironment(ctx.phase);
 
     const batched = batchStaticMeshes(this.group, [
@@ -348,6 +378,7 @@ export class CommunityProp implements VillageProp {
       this.swingLeft,
       this.swingRight,
       this.seesawBeam,
+      this.trafficSignalsGroup,
       ...this.securityBarriers.map((b) => b.pivot),
       ...this.fountainDrops.map((d) => d.mesh),
       ...this.townspeople.map((t) => t.group),
@@ -356,6 +387,55 @@ export class CommunityProp implements VillageProp {
     this.disposables.push(...batched.instancedMeshes);
 
     ctx.root.add(this.group);
+  }
+
+  private addFramedSignWithBrackets(
+    parent: THREE.Group,
+    text: string,
+    bgHex: string,
+    borderHex: string,
+    textHex: string,
+    w: number,
+    h: number,
+    pos: [number, number, number],
+    hit: RaycastHit,
+    supportTopY?: number,
+    spanHalf?: number,
+  ) {
+    const signTex = createShopSignTexture(text, bgHex, borderHex, textHex);
+    const faceMat = new THREE.MeshStandardMaterial({
+      map: signTex,
+      emissive: 0xffffff,
+      emissiveMap: signTex,
+      emissiveIntensity: 0.45,
+      roughness: 0.38,
+      metalness: 0.1,
+    });
+    const frameMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      roughness: 0.48,
+      metalness: 0.5,
+    });
+    this.signFaceMats.push(faceMat);
+    const signGeo = new THREE.BoxGeometry(w, h, 0.08);
+    const signMesh = new THREE.Mesh(signGeo, createFramedSignMaterials(faceMat, frameMat));
+    signMesh.position.set(pos[0], pos[1], pos[2]);
+    signMesh.userData.hit = hit;
+    parent.add(signMesh);
+    this.disposables.push(signTex, faceMat, frameMat, signGeo);
+
+    if (supportTopY !== undefined && spanHalf !== undefined) {
+      const signBottomY = pos[1] - h * 0.5;
+      const strutH = Math.max(0.14, signBottomY - supportTopY + 0.06);
+      const strutMidY = supportTopY + strutH * 0.5 - 0.03;
+      const bracketGeo = new THREE.BoxGeometry(0.07, strutH, 0.07);
+      for (const sx of [-spanHalf, spanHalf]) {
+        const bracket = new THREE.Mesh(bracketGeo, frameMat);
+        bracket.position.set(pos[0] + sx, strutMidY, pos[2]);
+        parent.add(bracket);
+      }
+      this.disposables.push(bracketGeo);
+    }
   }
 
   private mountBistro(palette: (typeof ENVIRONMENT_PALETTES)[TimeOfDayPhase]) {
@@ -499,14 +579,20 @@ export class CommunityProp implements VillageProp {
       bistro.add(s);
     }
 
-    // Illuminated "BISTRO" rooftop sign
-    const signTex = createShopSignTexture('BISTRO', '#2B1618', '#F59E0B', '#FEF3C7');
-    const signGeo = new THREE.PlaneGeometry(1.85, 0.46);
-    const signMat = new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide });
-    const sign = new THREE.Mesh(signGeo, signMat);
-    sign.position.set(0, 2.54, 1.18);
-    sign.userData.hit = hit;
-    bistro.add(sign);
+    // Framed PBR "BISTRO" rooftop sign with twin steel mounting brackets
+    this.addFramedSignWithBrackets(
+      bistro,
+      'BISTRO',
+      '#1C1917',
+      '#F59E0B',
+      '#FEF3C7',
+      1.85,
+      0.46,
+      [0, 2.54, 1.18],
+      hit,
+      2.26,
+      0.66,
+    );
 
     // Shared chair & table geometries (used for 2 indoor tables + 4 indoor chairs + 2 patio tables/chairs)
     const tableTopGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.05, 10);
@@ -580,9 +666,6 @@ export class CommunityProp implements VillageProp {
       redMat,
       creamMat,
       stripeGeo,
-      signTex,
-      signGeo,
-      signMat,
       tableTopGeo,
       tableLegGeo,
       chairSeatGeo,
@@ -750,18 +833,20 @@ export class CommunityProp implements VillageProp {
     bench.position.set(-0.52, 0.17, 1.55);
     shop.add(bench);
 
-    const signTex = createShopSignTexture(
+    // Framed PBR shop sign ("BAKERY" / "BOOKSHOP") with twin steel mounting brackets
+    this.addFramedSignWithBrackets(
+      shop,
       cfg.signText,
       cfg.signBg,
       cfg.signBorder,
       cfg.signTextHex,
+      1.75,
+      0.44,
+      [0, 2.46, 1.08],
+      hit,
+      2.18,
+      0.62,
     );
-    const signGeo = new THREE.PlaneGeometry(1.75, 0.44);
-    const signMat = new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide });
-    const sign = new THREE.Mesh(signGeo, signMat);
-    sign.position.set(0, 2.46, 1.08);
-    sign.userData.hit = hit;
-    shop.add(sign);
 
     this.group.add(shop);
     this.disposables.push(
@@ -790,9 +875,6 @@ export class CommunityProp implements VillageProp {
       winMat,
       benchGeo,
       benchMat,
-      signTex,
-      signGeo,
-      signMat,
     );
   }
 
@@ -828,10 +910,10 @@ export class CommunityProp implements VillageProp {
     bE.position.set(2.22, 0.07, 0);
     pg.add(bN, bS, bW, bE);
 
-    // 1. Colorful Slide (Left side)
-    const metalMat = new THREE.MeshLambertMaterial({ color: 0x38bdf8 });
-    const yellowMat = new THREE.MeshLambertMaterial({ color: 0xfacc15 });
-    const redMat = new THREE.MeshLambertMaterial({ color: 0xef4444 });
+    // 1. Architectural Slide (Left side — refined slate-teal, cedar ochre & muted terracotta)
+    const metalMat = new THREE.MeshStandardMaterial({ color: 0x3b7a8c, roughness: 0.45, metalness: 0.35 });
+    const yellowMat = new THREE.MeshStandardMaterial({ color: 0xc88a36, roughness: 0.55, metalness: 0.1 });
+    const redMat = new THREE.MeshStandardMaterial({ color: 0xa64b3c, roughness: 0.55, metalness: 0.15 });
 
     const slidePostGeo = new THREE.CylinderGeometry(0.04, 0.04, 1.35, 6);
     const sp1 = new THREE.Mesh(slidePostGeo, metalMat);
@@ -1025,14 +1107,20 @@ export class CommunityProp implements VillageProp {
       }
     });
 
-    // Hanging "MARKET" sign + soft warm lantern spill
-    const signTex = createShopSignTexture('MARKET', '#102A22', '#10B981', '#ECFDF5');
-    const signGeo = new THREE.PlaneGeometry(1.5, 0.38);
-    const signMat = new THREE.MeshBasicMaterial({ map: signTex, side: THREE.DoubleSide });
-    const sign = new THREE.Mesh(signGeo, signMat);
-    sign.position.set(0, 2.28, 0.65);
-    sign.userData.hit = hit;
-    stall.add(sign);
+    // Framed PBR "MARKET" sign with twin steel mounting brackets + soft warm lantern spill
+    this.addFramedSignWithBrackets(
+      stall,
+      'MARKET',
+      '#102A22',
+      '#10B981',
+      '#ECFDF5',
+      1.5,
+      0.38,
+      [0, 2.28, 0.65],
+      hit,
+      1.96,
+      0.54,
+    );
 
     const spillGeo = new THREE.PlaneGeometry(3.8, 3.2);
     const spillMat = new THREE.MeshBasicMaterial({
@@ -1060,9 +1148,6 @@ export class CommunityProp implements VillageProp {
       crateGeo,
       fruitGeo,
       ...fruitMats,
-      signTex,
-      signGeo,
-      signMat,
       spillGeo,
       spillMat,
     );
@@ -1150,18 +1235,18 @@ export class CommunityProp implements VillageProp {
       },
       {
         id: 'city-post',
-        label: 'Village Post Office',
-        subtitle: 'Mail · Parcels · Express',
+        label: 'Civic Transit Pavilion',
+        subtitle: 'Shuttle · Mobility · Info',
         x: -17.8,
         z: -11.6,
         w: 2.8,
         h: 2.0,
         d: 2.3,
         yaw: 0,
-        wallColor: 0x8c3b2b,
-        wallTex: 'brick',
-        roofColor: 0x334155,
-        pitched: true,
+        wallColor: 0x334155,
+        wallTex: 'metal_panel',
+        roofColor: 0x0f172a,
+        pitched: false,
       },
       {
         id: 'city-gallery',
@@ -1232,9 +1317,44 @@ export class CommunityProp implements VillageProp {
     });
     this.shopWinMats.push(winMat);
     const winGeo = new THREE.BoxGeometry(0.42, 0.44, 0.08);
-    const doorMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+    const winFrameGeo = new THREE.BoxGeometry(0.52, 0.54, 0.05);
+    const sideWinGeo = new THREE.BoxGeometry(0.08, 0.44, 0.42);
+    const sideWinFrameGeo = new THREE.BoxGeometry(0.05, 0.54, 0.52);
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.48, metalness: 0.4 });
+    const stepMat = new THREE.MeshStandardMaterial({
+      color: 0x94a3b8,
+      roughness: 0.85,
+      bumpMap: getSurfaceBumpTexture('stone'),
+      bumpScale: 0.02,
+    });
+    const hvacMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.45, metalness: 0.45 });
+    const hvacGrillMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.6 });
+    const doorMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.25 });
     const doorGeo = new THREE.BoxGeometry(0.58, 0.92, 0.08);
-    this.disposables.push(winMat, winGeo, doorMat, doorGeo);
+    const doorFrameGeo = new THREE.BoxGeometry(0.7, 1.0, 0.06);
+    const stepTopGeo = new THREE.BoxGeometry(0.92, 0.12, 0.32);
+    const stepBotGeo = new THREE.BoxGeometry(1.06, 0.07, 0.48);
+    const hvacBoxGeo = new THREE.BoxGeometry(0.68, 0.34, 0.56);
+    const hvacFanGeo = new THREE.CylinderGeometry(0.18, 0.18, 0.04, 10);
+    const stuccoBump = getSurfaceBumpTexture('stucco');
+    this.disposables.push(
+      winMat,
+      winGeo,
+      winFrameGeo,
+      sideWinGeo,
+      sideWinFrameGeo,
+      frameMat,
+      stepMat,
+      hvacMat,
+      hvacGrillMat,
+      doorMat,
+      doorGeo,
+      doorFrameGeo,
+      stepTopGeo,
+      stepBotGeo,
+      hvacBoxGeo,
+      hvacFanGeo,
+    );
 
     for (const b of buildings) {
       const g = new THREE.Group();
@@ -1249,18 +1369,24 @@ export class CommunityProp implements VillageProp {
       };
 
       const wallGeo = new THREE.BoxGeometry(b.w, b.h, b.d);
-      const wallMat = new THREE.MeshLambertMaterial({
+      const wallMat = new THREE.MeshStandardMaterial({
         color: b.wallColor,
         map: getSurfaceTexture(b.wallTex),
+        bumpMap: stuccoBump,
+        bumpScale: 0.03,
+        roughness: 0.78,
+        metalness: 0.05,
       });
       const walls = new THREE.Mesh(wallGeo, wallMat);
       walls.position.y = b.h * 0.5;
       walls.userData.hit = hit;
       g.add(walls);
 
-      const roofMat = new THREE.MeshLambertMaterial({
+      const roofMat = new THREE.MeshStandardMaterial({
         color: b.roofColor,
         map: getSurfaceTexture('shingles'),
+        roughness: 0.65,
+        metalness: 0.15,
       });
       let roofGeo: THREE.BufferGeometry;
       if (b.pitched) {
@@ -1269,27 +1395,75 @@ export class CommunityProp implements VillageProp {
         roof.position.y = b.h + 0.52;
         roof.rotation.y = Math.PI / 4;
         roof.userData.hit = hit;
-        g.add(roof);
+        // Eave fascia cornice band around roof base
+        const eaveGeo = new THREE.BoxGeometry(b.w + 0.24, 0.12, b.d + 0.24);
+        const eave = new THREE.Mesh(eaveGeo, frameMat);
+        eave.position.y = b.h + 0.04;
+        g.add(roof, eave);
+        this.disposables.push(eaveGeo);
       } else {
         roofGeo = new THREE.BoxGeometry(b.w + 0.2, 0.22, b.d + 0.2);
         const roof = new THREE.Mesh(roofGeo, roofMat);
         roof.position.y = b.h + 0.11;
         roof.userData.hit = hit;
         g.add(roof);
+
+        // Raised perimeter roof parapets
+        const pH = 0.22;
+        const pY = b.h + 0.22 + pH * 0.5;
+        const pFrontBackGeo = new THREE.BoxGeometry(b.w + 0.22, pH, 0.14);
+        const pSideGeo = new THREE.BoxGeometry(0.14, pH, b.d + 0.22);
+        const pN = new THREE.Mesh(pFrontBackGeo, frameMat);
+        pN.position.set(0, pY, -(b.d * 0.5 + 0.04));
+        const pS = new THREE.Mesh(pFrontBackGeo, frameMat);
+        pS.position.set(0, pY, b.d * 0.5 + 0.04);
+        const pW = new THREE.Mesh(pSideGeo, frameMat);
+        pW.position.set(-(b.w * 0.5 + 0.04), pY, 0);
+        const pE = new THREE.Mesh(pSideGeo, frameMat);
+        pE.position.set(b.w * 0.5 + 0.04, pY, 0);
+        g.add(pN, pS, pW, pE);
+        this.disposables.push(pFrontBackGeo, pSideGeo);
+
+        // Rooftop HVAC unit + top condenser fan grille
+        const hvac = new THREE.Mesh(hvacBoxGeo, hvacMat);
+        hvac.position.set(b.w * 0.22, b.h + 0.39, -b.d * 0.14);
+        const fan = new THREE.Mesh(hvacFanGeo, hvacGrillMat);
+        fan.position.set(b.w * 0.22, b.h + 0.57, -b.d * 0.14);
+        g.add(hvac, fan);
       }
 
       const frontZ = b.d * 0.5 + 0.02;
+      const doorFrame = new THREE.Mesh(doorFrameGeo, frameMat);
+      doorFrame.position.set(0, 0.5, frontZ - 0.01);
       const door = new THREE.Mesh(doorGeo, doorMat);
       door.position.set(0, 0.46, frontZ);
-      g.add(door);
+      const stepTop = new THREE.Mesh(stepTopGeo, stepMat);
+      stepTop.position.set(0, 0.06, frontZ + 0.14);
+      const stepBot = new THREE.Mesh(stepBotGeo, stepMat);
+      stepBot.position.set(0, 0.035, frontZ + 0.22);
+      g.add(doorFrame, door, stepTop, stepBot);
 
       const floors = b.h >= 2.6 ? 2 : 1;
       for (let f = 0; f < floors; f++) {
         const wy = f === 0 ? 1.15 : 2.25;
+        // Front framed windows
         for (const wx of [-b.w * 0.3, b.w * 0.3]) {
+          const wFrame = new THREE.Mesh(winFrameGeo, frameMat);
+          wFrame.position.set(wx, wy, frontZ - 0.015);
           const wMesh = new THREE.Mesh(winGeo, winMat);
           wMesh.position.set(wx, wy, frontZ);
-          g.add(wMesh);
+          g.add(wFrame, wMesh);
+        }
+        // Left & right side framed windows
+        for (const side of [-1, 1]) {
+          const sx = side * (b.w * 0.5 + 0.02);
+          for (const sz of [-b.d * 0.22, b.d * 0.22]) {
+            const swFrame = new THREE.Mesh(sideWinFrameGeo, frameMat);
+            swFrame.position.set(sx - side * 0.015, wy, sz);
+            const swMesh = new THREE.Mesh(sideWinGeo, winMat);
+            swMesh.position.set(sx, wy, sz);
+            g.add(swFrame, swMesh);
+          }
         }
       }
 
@@ -1354,32 +1528,34 @@ export class CommunityProp implements VillageProp {
     entry.position.set(0, 0.085, -0.6);
     mt.add(aveNorth, aveSouth, entry);
 
+    // Sleek dark architectural slate perimeter rails + warm-amber architectural lantern caps
+    const railMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.48, metalness: 0.45 });
     const trimMat = new THREE.MeshLambertMaterial({
-      color: 0xa855f7,
-      emissive: 0xa855f7,
-      emissiveIntensity: palette.isDarkSky ? 0.95 : 0.45,
+      color: 0xf59e0b,
+      emissive: 0xd97706,
+      emissiveIntensity: palette.isDarkSky ? 0.85 : 0.22,
     });
     const postMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
 
-    // Low glowing purple perimeter fence (North flanking wide entrance gate, East/West/South borders)
+    // Low architectural slate perimeter fence (North flanking wide entrance gate, East/West/South borders)
     const sideLenN = hw - 1.8;
     const railNWGeo = new THREE.BoxGeometry(sideLenN, 0.07, 0.07);
     const railVGeo = new THREE.BoxGeometry(0.07, 0.07, td);
     const postGeo = new THREE.BoxGeometry(0.16, 0.72, 0.16);
-    const lampGeo = new THREE.SphereGeometry(0.12, 7, 7);
+    const lampGeo = new THREE.SphereGeometry(0.11, 7, 7);
 
-    const rNW = new THREE.Mesh(railNWGeo, trimMat);
+    const rNW = new THREE.Mesh(railNWGeo, railMat);
     rNW.position.set(-(1.8 + sideLenN / 2), 0.48, -hd);
-    const rNE = new THREE.Mesh(railNWGeo, trimMat);
+    const rNE = new THREE.Mesh(railNWGeo, railMat);
     rNE.position.set(1.8 + sideLenN / 2, 0.48, -hd);
-    const rW = new THREE.Mesh(railVGeo, trimMat);
+    const rW = new THREE.Mesh(railVGeo, railMat);
     rW.position.set(-hw, 0.48, 0);
-    const rE = new THREE.Mesh(railVGeo, trimMat);
+    const rE = new THREE.Mesh(railVGeo, railMat);
     rE.position.set(hw, 0.48, 0);
     // Split south rail to leave a clean south expansion gate for >24 minions
-    const rSW = new THREE.Mesh(railNWGeo, trimMat);
+    const rSW = new THREE.Mesh(railNWGeo, railMat);
     rSW.position.set(-(1.8 + sideLenN / 2), 0.48, hd);
-    const rSE = new THREE.Mesh(railNWGeo, trimMat);
+    const rSE = new THREE.Mesh(railNWGeo, railMat);
     rSE.position.set(1.8 + sideLenN / 2, 0.48, hd);
     mt.add(rNW, rNE, rW, rE, rSW, rSE);
 
@@ -1408,20 +1584,22 @@ export class CommunityProp implements VillageProp {
     const gR = new THREE.Mesh(gatePillarGeo, postMat);
     gR.position.set(1.85, 1.28, -hd);
     const gateBeamGeo = new THREE.BoxGeometry(4.1, 0.2, 0.3);
-    const gTop = new THREE.Mesh(gateBeamGeo, trimMat);
+    const gTop = new THREE.Mesh(gateBeamGeo, railMat);
     gTop.position.set(0, 2.55, -hd);
-
-    const signTex = createShopSignTexture('MINION TOWNSHIP', '#1E1035', '#A855F7', '#F3E8FF');
-    const signGeo = new THREE.PlaneGeometry(3.1, 0.62);
-    const signMat = new THREE.MeshBasicMaterial({ map: signTex, side: THREE.FrontSide });
-    const sign = new THREE.Mesh(signGeo, signMat);
-    sign.position.set(0, 2.98, -hd + 0.015);
-    sign.userData.hit = hit;
-    const signBack = new THREE.Mesh(signGeo, signMat);
-    signBack.position.set(0, 2.98, -hd - 0.015);
-    signBack.rotation.y = Math.PI;
-    signBack.userData.hit = hit;
-    mt.add(gL, gR, gTop, sign, signBack);
+    mt.add(gL, gR, gTop);
+    this.addFramedSignWithBrackets(
+      mt,
+      'MINION TOWNSHIP',
+      '#131824',
+      '#F59E0B',
+      '#FEF3C7',
+      3.1,
+      0.62,
+      [0, 2.98, -hd],
+      hit,
+      2.62,
+      1.15,
+    );
     this.addColonySecurityGate(mt, hd, trimMat, postMat, 'minion', MINION_TOWNSHIP_POS.x, MINION_TOWNSHIP_POS.z - hd);
 
     // Minion Township South Plaza Animated Water Fountain (open cul-de-sac south of Ave 2, clear of all pods & roads)
@@ -1432,8 +1610,8 @@ export class CommunityProp implements VillageProp {
     const sandMat = new THREE.MeshLambertMaterial({ color: 0xd6b888 });
     const sand = new THREE.Mesh(sandGeo, sandMat);
     sand.position.set(1.35, 0.09, 0.25);
-    const slideMat = new THREE.MeshLambertMaterial({ color: 0xfacc15 });
-    const frameMat = new THREE.MeshLambertMaterial({ color: 0x38bdf8 });
+    const slideMat = new THREE.MeshLambertMaterial({ color: 0xc88a36 });
+    const frameMat = new THREE.MeshLambertMaterial({ color: 0x3b7a8c });
     const miniPostGeo = new THREE.CylinderGeometry(0.035, 0.035, 0.95, 6);
     const mp1 = new THREE.Mesh(miniPostGeo, frameMat);
     mp1.position.set(0.75, 0.56, -0.15);
@@ -1473,6 +1651,7 @@ export class CommunityProp implements VillageProp {
       aveMat,
       aveGeo,
       entryGeo,
+      railMat,
       trimMat,
       postMat,
       railNWGeo,
@@ -1481,9 +1660,6 @@ export class CommunityProp implements VillageProp {
       lampGeo,
       gatePillarGeo,
       gateBeamGeo,
-      signTex,
-      signGeo,
-      signMat,
       sandGeo,
       sandMat,
       slideMat,
@@ -1557,11 +1733,12 @@ export class CommunityProp implements VillageProp {
     spine.position.set(0, 0.085, -0.4);
     bc.add(aveN, aveS, spine);
 
-    // Sky-blue architectural perimeter trim + corner lantern posts
+    // Sleek dark-slate architectural perimeter rails + warm-amber lantern posts
+    const railMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.48, metalness: 0.45 });
     const trimMat = new THREE.MeshLambertMaterial({
-      color: 0x38bdf8,
-      emissive: 0x38bdf8,
-      emissiveIntensity: palette.isDarkSky ? 0.9 : 0.4,
+      color: 0xf59e0b,
+      emissive: 0xd97706,
+      emissiveIntensity: palette.isDarkSky ? 0.82 : 0.2,
     });
     const postMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
     const sideLenN = hw - 1.85;
@@ -1575,22 +1752,22 @@ export class CommunityProp implements VillageProp {
     const railENGeo = new THREE.BoxGeometry(0.07, 0.07, railENLen);
     const railESGeo = new THREE.BoxGeometry(0.07, 0.07, railESLen);
     const postGeo = new THREE.BoxGeometry(0.16, 0.72, 0.16);
-    const lampGeo = new THREE.SphereGeometry(0.12, 7, 7);
+    const lampGeo = new THREE.SphereGeometry(0.11, 7, 7);
 
-    const rNW = new THREE.Mesh(railNWGeo, trimMat);
+    const rNW = new THREE.Mesh(railNWGeo, railMat);
     rNW.position.set(-(1.85 + sideLenN / 2), 0.48, -hd);
-    const rNE = new THREE.Mesh(railNWGeo, trimMat);
+    const rNE = new THREE.Mesh(railNWGeo, railMat);
     rNE.position.set(1.85 + sideLenN / 2, 0.48, -hd);
-    const rW = new THREE.Mesh(railVGeo, trimMat);
+    const rW = new THREE.Mesh(railVGeo, railMat);
     rW.position.set(-hw, 0.48, 0);
-    const rEN = new THREE.Mesh(railENGeo, trimMat);
+    const rEN = new THREE.Mesh(railENGeo, railMat);
     rEN.position.set(hw, 0.48, (-hd + eastGapMinZ) * 0.5);
-    const rES = new THREE.Mesh(railESGeo, trimMat);
+    const rES = new THREE.Mesh(railESGeo, railMat);
     rES.position.set(hw, 0.48, (eastGapMaxZ + hd) * 0.5);
     // Split south rail to leave a clean south expansion gate for >24 bots
-    const rSW = new THREE.Mesh(railNWGeo, trimMat);
+    const rSW = new THREE.Mesh(railNWGeo, railMat);
     rSW.position.set(-(1.85 + sideLenN / 2), 0.48, hd);
-    const rSE = new THREE.Mesh(railNWGeo, trimMat);
+    const rSE = new THREE.Mesh(railNWGeo, railMat);
     rSE.position.set(1.85 + sideLenN / 2, 0.48, hd);
     bc.add(rNW, rNE, rW, rEN, rES, rSW, rSE);
 
@@ -1619,20 +1796,22 @@ export class CommunityProp implements VillageProp {
     const gR = new THREE.Mesh(gatePillarGeo, postMat);
     gR.position.set(1.85, 1.28, -hd);
     const gateBeamGeo = new THREE.BoxGeometry(4.1, 0.2, 0.3);
-    const gTop = new THREE.Mesh(gateBeamGeo, trimMat);
+    const gTop = new THREE.Mesh(gateBeamGeo, railMat);
     gTop.position.set(0, 2.55, -hd);
-
-    const signTex = createShopSignTexture('BOT COLONY', '#0B1F33', '#38BDF8', '#E0F2FE');
-    const signGeo = new THREE.PlaneGeometry(2.85, 0.6);
-    const signMat = new THREE.MeshBasicMaterial({ map: signTex, side: THREE.FrontSide });
-    const sign = new THREE.Mesh(signGeo, signMat);
-    sign.position.set(0, 2.98, -hd + 0.015);
-    sign.userData.hit = hit;
-    const signBack = new THREE.Mesh(signGeo, signMat);
-    signBack.position.set(0, 2.98, -hd - 0.015);
-    signBack.rotation.y = Math.PI;
-    signBack.userData.hit = hit;
-    bc.add(gL, gR, gTop, sign, signBack);
+    bc.add(gL, gR, gTop);
+    this.addFramedSignWithBrackets(
+      bc,
+      'BOT COLONY',
+      '#0B1F33',
+      '#38BDF8',
+      '#E0F2FE',
+      2.85,
+      0.6,
+      [0, 2.98, -hd],
+      hit,
+      2.62,
+      1.05,
+    );
     this.addColonySecurityGate(bc, hd, trimMat, postMat, 'bot', BOT_COLONY_POS.x, BOT_COLONY_POS.z - hd);
 
     // Bot Colony South Plaza Animated Water Fountain (open cul-de-sac south of Ave 2, clear of all cottages & roads)
@@ -1643,8 +1822,8 @@ export class CommunityProp implements VillageProp {
     const bSandMat = new THREE.MeshLambertMaterial({ color: 0xd6b888 });
     const bSand = new THREE.Mesh(bSandGeo, bSandMat);
     bSand.position.set(1.25, 0.09, 0.2);
-    const bSlideMat = new THREE.MeshLambertMaterial({ color: 0xfacc15 });
-    const bFrameMat = new THREE.MeshLambertMaterial({ color: 0x0ea5e9 });
+    const bSlideMat = new THREE.MeshLambertMaterial({ color: 0xc88a36 });
+    const bFrameMat = new THREE.MeshLambertMaterial({ color: 0x3b7a8c });
     const bPostGeo = new THREE.CylinderGeometry(0.035, 0.035, 0.95, 6);
     const bp1 = new THREE.Mesh(bPostGeo, bFrameMat);
     bp1.position.set(0.72, 0.56, -0.2);
@@ -1685,6 +1864,7 @@ export class CommunityProp implements VillageProp {
       aveNGeo,
       aveGeo,
       spineGeo,
+      railMat,
       trimMat,
       postMat,
       railNWGeo,
@@ -1695,9 +1875,6 @@ export class CommunityProp implements VillageProp {
       lampGeo,
       gatePillarGeo,
       gateBeamGeo,
-      signTex,
-      signGeo,
-      signMat,
       bSandGeo,
       bSandMat,
       bSlideMat,
@@ -1883,30 +2060,31 @@ export class CommunityProp implements VillageProp {
     spine.position.set(0, 0.085, 0);
     sc.add(ave, spine);
 
-    // Teal architectural perimeter trim + lantern posts (split at North & South expansion gates)
+    // Sleek dark-slate architectural perimeter rails + warm-amber lantern posts (split at North & South expansion gates)
+    const railMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.48, metalness: 0.45 });
     const trimMat = new THREE.MeshLambertMaterial({
-      color: 0x14b8a6,
-      emissive: 0x14b8a6,
-      emissiveIntensity: palette.isDarkSky ? 0.9 : 0.4,
+      color: 0xf59e0b,
+      emissive: 0xd97706,
+      emissiveIntensity: palette.isDarkSky ? 0.82 : 0.2,
     });
     const postMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
     const sideLenN = hw - 1.85;
     const railNWGeo = new THREE.BoxGeometry(sideLenN, 0.07, 0.07);
     const railVGeo = new THREE.BoxGeometry(0.07, 0.07, cd);
     const postGeo = new THREE.BoxGeometry(0.16, 0.72, 0.16);
-    const lampGeo = new THREE.SphereGeometry(0.12, 7, 7);
+    const lampGeo = new THREE.SphereGeometry(0.11, 7, 7);
 
-    const rNW = new THREE.Mesh(railNWGeo, trimMat);
+    const rNW = new THREE.Mesh(railNWGeo, railMat);
     rNW.position.set(-(1.85 + sideLenN / 2), 0.48, -hd);
-    const rNE = new THREE.Mesh(railNWGeo, trimMat);
+    const rNE = new THREE.Mesh(railNWGeo, railMat);
     rNE.position.set(1.85 + sideLenN / 2, 0.48, -hd);
-    const rW = new THREE.Mesh(railVGeo, trimMat);
+    const rW = new THREE.Mesh(railVGeo, railMat);
     rW.position.set(-hw, 0.48, 0);
-    const rE = new THREE.Mesh(railVGeo, trimMat);
+    const rE = new THREE.Mesh(railVGeo, railMat);
     rE.position.set(hw, 0.48, 0);
-    const rSW = new THREE.Mesh(railNWGeo, trimMat);
+    const rSW = new THREE.Mesh(railNWGeo, railMat);
     rSW.position.set(-(1.85 + sideLenN / 2), 0.48, hd);
-    const rSE = new THREE.Mesh(railNWGeo, trimMat);
+    const rSE = new THREE.Mesh(railNWGeo, railMat);
     rSE.position.set(1.85 + sideLenN / 2, 0.48, hd);
     sc.add(rNW, rNE, rW, rE, rSW, rSE);
 
@@ -1936,20 +2114,22 @@ export class CommunityProp implements VillageProp {
     const gR = new THREE.Mesh(gatePillarGeo, postMat);
     gR.position.set(1.85, 1.28, -hd);
     const gateBeamGeo = new THREE.BoxGeometry(4.1, 0.2, 0.3);
-    const gTop = new THREE.Mesh(gateBeamGeo, trimMat);
+    const gTop = new THREE.Mesh(gateBeamGeo, railMat);
     gTop.position.set(0, 2.55, -hd);
-
-    const signTex = createShopSignTexture('SCOUT COLONY', '#042F2E', '#14B8A6', '#CCFBF1');
-    const signGeo = new THREE.PlaneGeometry(3.05, 0.6);
-    const signMat = new THREE.MeshBasicMaterial({ map: signTex, side: THREE.FrontSide });
-    const sign = new THREE.Mesh(signGeo, signMat);
-    sign.position.set(0, 2.98, -hd + 0.015);
-    sign.userData.hit = hit;
-    const signBack = new THREE.Mesh(signGeo, signMat);
-    signBack.position.set(0, 2.98, -hd - 0.015);
-    signBack.rotation.y = Math.PI;
-    signBack.userData.hit = hit;
-    sc.add(gL, gR, gTop, sign, signBack);
+    sc.add(gL, gR, gTop);
+    this.addFramedSignWithBrackets(
+      sc,
+      'SCOUT COLONY',
+      '#042F2E',
+      '#14B8A6',
+      '#CCFBF1',
+      3.05,
+      0.6,
+      [0, 2.98, -hd],
+      hit,
+      2.62,
+      1.1,
+    );
     this.addColonySecurityGate(
       sc,
       hd,
@@ -1969,6 +2149,7 @@ export class CommunityProp implements VillageProp {
       aveMat,
       aveGeo,
       spineGeo,
+      railMat,
       trimMat,
       postMat,
       railNWGeo,
@@ -1977,9 +2158,6 @@ export class CommunityProp implements VillageProp {
       lampGeo,
       gatePillarGeo,
       gateBeamGeo,
-      signTex,
-      signGeo,
-      signMat,
     );
   }
 
@@ -2128,8 +2306,80 @@ export class CommunityProp implements VillageProp {
     this.disposables.push(woodMat, ironMat, seatGeo, backGeo, legGeo, seats, backs, legs);
   }
 
+  private mountBoulevardFurniture() {
+    // Civic architectural planters & dark-slate trash/recycling bins along Main Boulevard outer verge
+    // Positioned at z = ±2.86 strictly outside footpaths (|z| ∈ [1.72, 2.52]), benches, parking & crosswalks.
+    const slateMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      roughness: 0.55,
+      metalness: 0.35,
+    });
+    const soilMat = new THREE.MeshStandardMaterial({ color: 0x3b2f26, roughness: 0.92 });
+    const shrubMat = new THREE.MeshStandardMaterial({ color: 0x2d6a4f, roughness: 0.78 });
+    const recycleAccentMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.45 });
+    const lidMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.42, metalness: 0.45 });
+
+    const planterPositions: ReadonlyArray<[number, number]> = [
+      [-24.2, -2.86],
+      [-6.5, -2.86],
+      [6.5, -2.86],
+      [21.2, -2.86],
+      [-13.2, 2.86],
+      [5.2, 2.86],
+      [21.8, 2.86],
+    ];
+    const boxGeo = new THREE.BoxGeometry(0.76, 0.42, 0.56);
+    const soilGeo = new THREE.BoxGeometry(0.66, 0.06, 0.46);
+    const shrubGeo = new THREE.DodecahedronGeometry(0.28, 0);
+    for (const [px, pz] of planterPositions) {
+      const box = new THREE.Mesh(boxGeo, slateMat);
+      box.position.set(px, 0.21, pz);
+      const soil = new THREE.Mesh(soilGeo, soilMat);
+      soil.position.set(px, 0.41, pz);
+      const shrub = new THREE.Mesh(shrubGeo, shrubMat);
+      shrub.scale.set(1.25, 0.85, 0.92);
+      shrub.position.set(px, 0.58, pz);
+      this.group.add(box, soil, shrub);
+    }
+
+    const binPositions: ReadonlyArray<[number, number]> = [
+      [-20.8, -2.84],
+      [3.8, -2.84],
+      [16.6, -2.84],
+      [-14.8, 2.84],
+      [2.8, 2.84],
+      [23.8, 2.84],
+    ];
+    const binGeo = new THREE.BoxGeometry(0.38, 0.62, 0.3);
+    const lidGeo = new THREE.BoxGeometry(0.42, 0.08, 0.34);
+    const bandGeo = new THREE.BoxGeometry(0.18, 0.08, 0.32);
+    for (const [bx, bz] of binPositions) {
+      const body = new THREE.Mesh(binGeo, slateMat);
+      body.position.set(bx, 0.31, bz);
+      const lid = new THREE.Mesh(lidGeo, lidMat);
+      lid.position.set(bx, 0.65, bz);
+      const band = new THREE.Mesh(bandGeo, recycleAccentMat);
+      band.position.set(bx + 0.08, 0.52, bz);
+      this.group.add(body, lid, band);
+    }
+
+    this.disposables.push(
+      slateMat,
+      soilMat,
+      shrubMat,
+      recycleAccentMat,
+      lidMat,
+      boxGeo,
+      soilGeo,
+      shrubGeo,
+      binGeo,
+      lidGeo,
+      bandGeo,
+    );
+  }
+
   private mountCinema(palette: (typeof ENVIRONMENT_PALETTES)[TimeOfDayPhase]) {
-    // Art-Deco Village Movie Theater on North-West Boulevard (facing South toward Boulevard)
+    // Refined Neo-Civic Art-Deco Cinema on North-West Boulevard (facing South toward Boulevard)
     const cinema = new THREE.Group();
     cinema.position.set(CINEMA_POS.x, CINEMA_POS.y, CINEMA_POS.z);
 
@@ -2141,40 +2391,48 @@ export class CommunityProp implements VillageProp {
     };
 
     const wallGeo = new THREE.BoxGeometry(4.2, 2.8, 3.0);
-    const wallMat = new THREE.MeshLambertMaterial({
-      color: 0x3b1d36,
+    const wallMat = new THREE.MeshStandardMaterial({
+      color: 0x262b38,
       map: getSurfaceTexture('stone'),
+      bumpMap: getSurfaceBumpTexture('stucco'),
+      bumpScale: 0.03,
+      roughness: 0.72,
+      metalness: 0.08,
     });
     const walls = new THREE.Mesh(wallGeo, wallMat);
     walls.position.y = 1.4;
     walls.userData.hit = hit;
     cinema.add(walls);
 
-    // Stepped art-deco crown
+    // Stepped art-deco crown in brushed warm bronze
     const crownGeo = new THREE.BoxGeometry(2.6, 0.75, 0.5);
-    const crownMat = new THREE.MeshLambertMaterial({ color: 0xf59e0b });
+    const crownMat = new THREE.MeshStandardMaterial({ color: 0xc88a36, roughness: 0.42, metalness: 0.38 });
     const crown = new THREE.Mesh(crownGeo, crownMat);
     crown.position.set(0, 3.12, 1.32);
     cinema.add(crown);
 
-    // Protruding marquee canopy + glowing "CINEMA" sign
+    // Protruding marquee canopy in refined deep burgundy-slate + framed PBR "CINEMA" sign
     const canopyGeo = new THREE.BoxGeometry(3.2, 0.45, 1.0);
-    const canopyMat = new THREE.MeshLambertMaterial({ color: 0x991b1b });
+    const canopyMat = new THREE.MeshStandardMaterial({ color: 0x5c2630, roughness: 0.52, metalness: 0.2 });
     const canopy = new THREE.Mesh(canopyGeo, canopyMat);
     canopy.position.set(0, 1.95, 1.92);
     cinema.add(canopy);
 
-    const signTex = createShopSignTexture('CINEMA', '#1E0B1A', '#F59E0B', '#FEF08A');
-    const signGeo = new THREE.PlaneGeometry(2.4, 0.55);
-    const signMat = new THREE.MeshBasicMaterial({ map: signTex });
-    const sign = new THREE.Mesh(signGeo, signMat);
-    sign.position.set(0, 2.0, 2.44);
-    sign.userData.hit = hit;
-    cinema.add(sign);
+    this.addFramedSignWithBrackets(
+      cinema,
+      'CINEMA',
+      '#18181B',
+      '#D97706',
+      '#FEF3C7',
+      2.4,
+      0.55,
+      [0, 2.0, 2.44],
+      hit,
+    );
 
-    // Glowing red carpet + ticket foyer + twin movie poster lightboxes
+    // Muted architectural entry runner + ticket foyer + twin movie poster lightboxes
     const carpetGeo = new THREE.BoxGeometry(1.3, 0.04, 1.15);
-    const carpetMat = new THREE.MeshLambertMaterial({ color: 0xdc2626 });
+    const carpetMat = new THREE.MeshStandardMaterial({ color: 0x8c2d35, roughness: 0.85 });
     const carpet = new THREE.Mesh(carpetGeo, carpetMat);
     carpet.position.set(0, 0.03, 1.98);
     cinema.add(carpet);
@@ -2218,9 +2476,6 @@ export class CommunityProp implements VillageProp {
       crownMat,
       canopyGeo,
       canopyMat,
-      signTex,
-      signGeo,
-      signMat,
       carpetGeo,
       carpetMat,
       winMat,
@@ -2370,26 +2625,27 @@ export class CommunityProp implements VillageProp {
       scale: number;
       officeVisitor?: boolean;
     }> = [
-      { shirt: 0xe11d48, hair: 0x1e293b, laneZ: 2.12, minX: -36, maxX: 36, startX: -11, speed: 1.35, scale: 0.96 },
-      { shirt: 0x0d9488, hair: 0x78350f, laneZ: -2.12, minX: -36, maxX: 38, startX: 6, speed: 1.15, scale: 1.0 },
-      { shirt: 0xd97706, hair: 0x334155, laneZ: 2.12, minX: -32, maxX: 34, startX: 14, speed: 1.55, scale: 0.94 },
-      { shirt: 0x6366f1, hair: 0x451a03, laneZ: -2.12, minX: -34, maxX: 28, startX: -17, speed: 1.25, scale: 0.98 },
-      { shirt: 0x16a34a, hair: 0x111827, laneZ: 2.12, minX: -30, maxX: 22, startX: -3, speed: 1.65, scale: 0.82 },
+      // Ambient townspeople use muted urban palettes & slightly smaller scale so real AI Agents stand out
+      { shirt: 0x64748b, hair: 0x1e293b, laneZ: 2.12, minX: -36, maxX: 36, startX: -11, speed: 1.35, scale: 0.82 },
+      { shirt: 0x475569, hair: 0x78350f, laneZ: -2.12, minX: -36, maxX: 38, startX: 6, speed: 1.15, scale: 0.84 },
+      { shirt: 0x78716c, hair: 0x334155, laneZ: 2.12, minX: -32, maxX: 34, startX: 14, speed: 1.55, scale: 0.8 },
+      { shirt: 0x52525b, hair: 0x451a03, laneZ: -2.12, minX: -34, maxX: 28, startX: -17, speed: 1.25, scale: 0.83 },
+      { shirt: 0x4b5563, hair: 0x111827, laneZ: 2.12, minX: -30, maxX: 22, startX: -3, speed: 1.65, scale: 0.74 },
       // Far-West Grand Memory Library scholar strolling the south footpath
-      { shirt: 0x7c3aed, hair: 0x1e293b, laneZ: 2.12, minX: -86.0, maxX: -70.0, startX: -78.0, speed: 1.05, scale: 0.96 },
+      { shirt: 0x5b5b7a, hair: 0x1e293b, laneZ: 2.12, minX: -86.0, maxX: -70.0, startX: -78.0, speed: 1.05, scale: 0.82 },
       // East-Bank & Homevale Family City neighbors strolling along the Homevale south footpath
-      { shirt: 0xf59e0b, hair: 0x451a03, laneZ: 2.12, minX: 100.5, maxX: 126.0, startX: 108.0, speed: 1.15, scale: 0.96 },
-      { shirt: 0x0ea5e9, hair: 0x1e293b, laneZ: 2.12, minX: 102.0, maxX: 125.0, startX: 120.0, speed: 1.08, scale: 0.94 },
+      { shirt: 0x78716c, hair: 0x451a03, laneZ: 2.12, minX: 100.5, maxX: 126.0, startX: 108.0, speed: 1.15, scale: 0.82 },
+      { shirt: 0x4e657a, hair: 0x1e293b, laneZ: 2.12, minX: 102.0, maxX: 125.0, startX: 120.0, speed: 1.08, scale: 0.8 },
       // Minion Valley residents strolling Avenue 1 (z=28.0), Avenue 2 (z=36.2) & South Park Lane (z=7.35)
-      { shirt: 0xc084fc, hair: 0x1e293b, laneZ: 28.0, minX: -31.5, maxX: -8.5, startX: -24.5, speed: 1.15, scale: 0.92 },
-      { shirt: 0x38bdf8, hair: 0x78350f, laneZ: 36.2, minX: -31.0, maxX: -9.0, startX: -14.0, speed: 1.1, scale: 0.9 },
-      { shirt: 0x10b981, hair: 0x451a03, laneZ: 7.35, minX: -15.0, maxX: 12.0, startX: -2.0, speed: 1.25, scale: 0.96 },
+      { shirt: 0x6b6280, hair: 0x1e293b, laneZ: 28.0, minX: -31.5, maxX: -8.5, startX: -24.5, speed: 1.15, scale: 0.78 },
+      { shirt: 0x4f687a, hair: 0x78350f, laneZ: 36.2, minX: -31.0, maxX: -9.0, startX: -14.0, speed: 1.1, scale: 0.78 },
+      { shirt: 0x4d6b5d, hair: 0x451a03, laneZ: 7.35, minX: -15.0, maxX: 12.0, startX: -2.0, speed: 1.25, scale: 0.82 },
       // Bot Residential Heights residents strolling Bot Avenue 1 (z=26.2) & Bot Avenue 2 (z=35.4)
-      { shirt: 0x0ea5e9, hair: 0x1e293b, laneZ: 26.2, minX: 46.0, maxX: 66.0, startX: 50.5, speed: 1.2, scale: 0.96 },
-      { shirt: 0x14b8a6, hair: 0x78350f, laneZ: 35.4, minX: 46.0, maxX: 66.0, startX: 60.5, speed: 1.15, scale: 0.94 },
+      { shirt: 0x4a6578, hair: 0x1e293b, laneZ: 26.2, minX: 46.0, maxX: 66.0, startX: 50.5, speed: 1.2, scale: 0.82 },
+      { shirt: 0x4b6b6b, hair: 0x78350f, laneZ: 35.4, minX: 46.0, maxX: 66.0, startX: 60.5, speed: 1.15, scale: 0.8 },
       // 2 Office Campus visitors walking in & out of the Office Campus gate and saying Hi!
-      { shirt: 0x0284c7, hair: 0x1e293b, laneZ: OFFICE_DOOR_POS.z, minX: OFFICE_CENTER.x - 0.5, maxX: OFFICE_CENTER.x - 0.5, startX: OFFICE_CENTER.x - 0.5, speed: 1.25, scale: 0.98, officeVisitor: true },
-      { shirt: 0x9333ea, hair: 0x451a03, laneZ: OFFICE_DOOR_POS.z, minX: OFFICE_CENTER.x + 0.5, maxX: OFFICE_CENTER.x + 0.5, startX: OFFICE_CENTER.x + 0.5, speed: 1.15, scale: 0.96, officeVisitor: true },
+      { shirt: 0x475569, hair: 0x1e293b, laneZ: OFFICE_DOOR_POS.z, minX: OFFICE_CENTER.x - 0.5, maxX: OFFICE_CENTER.x - 0.5, startX: OFFICE_CENTER.x - 0.5, speed: 1.25, scale: 0.84, officeVisitor: true },
+      { shirt: 0x57534e, hair: 0x451a03, laneZ: OFFICE_DOOR_POS.z, minX: OFFICE_CENTER.x + 0.5, maxX: OFFICE_CENTER.x + 0.5, startX: OFFICE_CENTER.x + 0.5, speed: 1.15, scale: 0.82, officeVisitor: true },
     ];
 
     specs.forEach((s, idx) => {
@@ -2454,33 +2710,56 @@ export class CommunityProp implements VillageProp {
   }
 
   private mountRoadTraffic() {
-    // 3 Low-Poly City Cars + 2 Zippy Motorbikes cruising the Boulevard & Uptown Avenue lanes!
-    const wheelMat = new THREE.MeshLambertMaterial({ color: 0x111827 });
-    const glassMat = new THREE.MeshLambertMaterial({ color: 0x93c5fd });
+    // 6 Realistic 2.05m City Cars + 2 Motorbikes cruising Boulevard, City Loop & East-Bank Ave
+    const tireMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.85, metalness: 0.05 });
+    const hubMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.3, metalness: 0.72 });
+    const bumperMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55, metalness: 0.25 });
+    const wheelWellMat = new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.9 });
+    const carWindshieldMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.14, metalness: 0.48 });
     const headLightMat = new THREE.MeshLambertMaterial({
       color: 0xfef08a,
       emissive: 0xfef08a,
-      emissiveIntensity: 1.2,
+      emissiveIntensity: 0.15,
     });
     const tailLightMat = new THREE.MeshLambertMaterial({
       color: 0xef4444,
       emissive: 0xef4444,
-      emissiveIntensity: 1.1,
+      emissiveIntensity: 0.22,
     });
-    const carBodyGeo = new THREE.BoxGeometry(1.55, 0.42, 0.84);
-    const carCabinGeo = new THREE.BoxGeometry(0.86, 0.34, 0.74);
-    const wheelGeo = new THREE.CylinderGeometry(0.16, 0.16, 0.12, 8);
-    wheelGeo.rotateX(Math.PI / 2);
-    const lampGeo = new THREE.BoxGeometry(0.06, 0.12, 0.18);
+    this.headLightMat = headLightMat;
+    this.tailLightMat = tailLightMat;
+
+    // 2.05m realistic sedan proportions: lower body, hood/trunk deck, sloped cabin, bumpers, wheel wells, spinning wheels
+    const carBodyGeo = new THREE.BoxGeometry(2.05, 0.34, 0.94);
+    const carCabinGeo = new THREE.BoxGeometry(0.96, 0.34, 0.82);
+    const carRoofGeo = new THREE.BoxGeometry(0.92, 0.07, 0.78);
+    const windshieldGeo = new THREE.BoxGeometry(0.36, 0.06, 0.78);
+    const bumperGeo = new THREE.BoxGeometry(0.12, 0.15, 0.96);
+    const wheelWellGeo = new THREE.BoxGeometry(0.42, 0.2, 0.14);
+    const wheelRadius = 0.17;
+    const wheelTireGeo = new THREE.CylinderGeometry(wheelRadius, wheelRadius, 0.13, 12);
+    wheelTireGeo.rotateX(Math.PI / 2);
+    const wheelSpokeGeo = new THREE.BoxGeometry(0.22, 0.04, 0.145);
+    const headLampGeo = new THREE.BoxGeometry(0.06, 0.11, 0.2);
+    const tailLampGeo = new THREE.BoxGeometry(0.06, 0.11, 0.22);
     this.disposables.push(
-      wheelMat,
-      glassMat,
+      tireMat,
+      hubMat,
+      bumperMat,
+      wheelWellMat,
+      carWindshieldMat,
       headLightMat,
       tailLightMat,
       carBodyGeo,
       carCabinGeo,
-      wheelGeo,
-      lampGeo,
+      carRoofGeo,
+      windshieldGeo,
+      bumperGeo,
+      wheelWellGeo,
+      wheelTireGeo,
+      wheelSpokeGeo,
+      headLampGeo,
+      tailLampGeo,
     );
 
     // Boulevard cars enter & emerge cleanly inside the West/East Highway Tunnels (-104 .. +140);
@@ -2510,12 +2789,12 @@ export class CommunityProp implements VillageProp {
       loopWaypoints?: ReadonlyArray<{ x: number; z: number }>;
       loopIdx?: number;
     }> = [
-      { color: 0xef4444, laneZ: 0.65, startX: -68, dir: 1, speed: 7.4, minX: tunnelWestX, maxX: tunnelEastX },
-      { color: 0x10b981, laneZ: 0.65, startX: 46, dir: 1, speed: 6.8, minX: tunnelWestX, maxX: tunnelEastX },
-      { color: 0x3b82f6, laneZ: -0.65, startX: 92, dir: -1, speed: 7.6, minX: tunnelWestX, maxX: tunnelEastX },
+      { color: 0xb91c1c, laneZ: 0.65, startX: -68, dir: 1, speed: 7.4, minX: tunnelWestX, maxX: tunnelEastX },
+      { color: 0x0f766e, laneZ: 0.65, startX: 46, dir: 1, speed: 6.8, minX: tunnelWestX, maxX: tunnelEastX },
+      { color: 0x2563eb, laneZ: -0.65, startX: 92, dir: -1, speed: 7.6, minX: tunnelWestX, maxX: tunnelEastX },
       { color: 0xe2e8f0, laneZ: -0.65, startX: -24, dir: -1, speed: 7.0, minX: tunnelWestX, maxX: tunnelEastX },
       {
-        color: 0xf59e0b,
+        color: 0xd97706,
         laneZ: -8.2,
         startX: -12,
         dir: 1,
@@ -2526,7 +2805,7 @@ export class CommunityProp implements VillageProp {
         loopIdx: 0,
       },
       {
-        color: 0x06b6d4,
+        color: 0x0284c7,
         laneZ: 0,
         startX: 98.4,
         dir: 1,
@@ -2537,70 +2816,254 @@ export class CommunityProp implements VillageProp {
         loopIdx: 1,
       },
     ];
+
     for (const cfg of carConfigs) {
       const car = new THREE.Group();
-      const paintMat = new THREE.MeshLambertMaterial({ color: cfg.color });
-      this.disposables.push(paintMat);
+      const paintMat = new THREE.MeshStandardMaterial({ color: cfg.color, roughness: 0.28, metalness: 0.34 });
+      // Per-car brake-light material that brightens when slowing or stopped at red lights/traffic
+      const brakeLightMat = new THREE.MeshStandardMaterial({
+        color: 0xef4444,
+        emissive: 0xef4444,
+        emissiveIntensity: 0.22,
+        roughness: 0.25,
+      });
+      this.disposables.push(paintMat, brakeLightMat);
+
       const body = new THREE.Mesh(carBodyGeo, paintMat);
       body.position.y = 0.34;
-      const cabin = new THREE.Mesh(carCabinGeo, glassMat);
-      cabin.position.set(-0.08, 0.68, 0);
-      const hl = new THREE.Mesh(lampGeo, headLightMat);
-      hl.position.set(0.78, 0.36, 0);
-      const tl = new THREE.Mesh(lampGeo, tailLightMat);
-      tl.position.set(-0.78, 0.36, 0);
-      for (const [wx, wz] of [
-        [0.48, 0.42],
-        [0.48, -0.42],
-        [-0.48, 0.42],
-        [-0.48, -0.42],
-      ]) {
-        const w = new THREE.Mesh(wheelGeo, wheelMat);
-        w.position.set(wx, 0.16, wz);
-        car.add(w);
+      const cabin = new THREE.Mesh(carCabinGeo, carWindshieldMat);
+      cabin.position.set(-0.08, 0.66, 0);
+      const roofCap = new THREE.Mesh(carRoofGeo, paintMat);
+      roofCap.position.set(-0.08, 0.85, 0);
+      // Sloped front windshield & rear fastback window for realistic sedan silhouette
+      const frontGlass = new THREE.Mesh(windshieldGeo, carWindshieldMat);
+      frontGlass.position.set(0.49, 0.64, 0);
+      frontGlass.rotation.z = -0.74;
+      const rearGlass = new THREE.Mesh(windshieldGeo, carWindshieldMat);
+      rearGlass.position.set(-0.65, 0.64, 0);
+      rearGlass.rotation.z = 0.74;
+
+      // Front & rear dark graphite bumpers
+      const frontBumper = new THREE.Mesh(bumperGeo, bumperMat);
+      frontBumper.position.set(1.03, 0.22, 0);
+      const rearBumper = new THREE.Mesh(bumperGeo, bumperMat);
+      rearBumper.position.set(-1.03, 0.22, 0);
+
+      for (const lz of [-0.31, 0.31]) {
+        const hl = new THREE.Mesh(headLampGeo, headLightMat);
+        hl.position.set(1.03, 0.38, lz);
+        const tl = new THREE.Mesh(tailLampGeo, brakeLightMat);
+        tl.position.set(-1.03, 0.38, lz);
+        car.add(hl, tl);
       }
-      car.add(body, cabin, hl, tl);
-      car.position.set(cfg.startX, 0.05, cfg.laneZ);
-      car.rotation.y = cfg.dir > 0 ? 0 : Math.PI;
+
+      // Wheel wells + 4 spinning wheels with metallic hubcap spokes
+      const wheels: THREE.Object3D[] = [];
+      for (const [wx, wz] of [
+        [0.64, 0.45],
+        [0.64, -0.45],
+        [-0.64, 0.45],
+        [-0.64, -0.45],
+      ]) {
+        const well = new THREE.Mesh(wheelWellGeo, wheelWellMat);
+        well.position.set(wx, 0.22, wz * 0.94);
+        car.add(well);
+
+        const wheelPivot = new THREE.Group();
+        wheelPivot.position.set(wx, wheelRadius, wz);
+        const tire = new THREE.Mesh(wheelTireGeo, tireMat);
+        const spoke = new THREE.Mesh(wheelSpokeGeo, hubMat);
+        wheelPivot.add(tire, spoke);
+        car.add(wheelPivot);
+        wheels.push(wheelPivot);
+      }
+
+      car.add(body, cabin, roofCap, frontGlass, rearGlass, frontBumper, rearBumper);
+      const initYaw = cfg.dir > 0 ? 0 : Math.PI;
+      car.position.set(cfg.startX, 0.04, cfg.laneZ);
+      car.rotation.y = initYaw;
       this.group.add(car);
-      this.roadTraffic.push({ group: car, ...cfg, x: cfg.startX });
+      this.roadTraffic.push({
+        group: car,
+        ...cfg,
+        x: cfg.startX,
+        currentSpeed: cfg.speed,
+        yaw: initYaw,
+        wheels,
+        wheelRadius,
+        brakeLightMat,
+      });
     }
 
-    // 2 Zippy Motorbikes with rider helmets cruising Boulevard lanes
-    const motoBodyGeo = new THREE.BoxGeometry(0.95, 0.3, 0.24);
+    // 2 Zippy Motorbikes with rider helmets & spinning wheels cruising Boulevard lanes
+    const motoBodyGeo = new THREE.BoxGeometry(1.02, 0.3, 0.24);
     const motoRiderGeo = new THREE.BoxGeometry(0.28, 0.42, 0.24);
     const helmetGeo = new THREE.SphereGeometry(0.14, 7, 7);
     this.disposables.push(motoBodyGeo, motoRiderGeo, helmetGeo);
     const motoConfigs: Array<{ color: number; laneZ: number; startX: number; dir: 1 | -1; speed: number; minX: number; maxX: number }> = [
       { color: 0x10b981, laneZ: 0.68, startX: 12, dir: 1, speed: 8.8, minX: tunnelWestX, maxX: tunnelEastX },
-      { color: 0xa855f7, laneZ: -0.68, startX: -14, dir: -1, speed: 8.5, minX: tunnelWestX, maxX: tunnelEastX },
+      { color: 0x6366f1, laneZ: -0.68, startX: -14, dir: -1, speed: 8.5, minX: tunnelWestX, maxX: tunnelEastX },
     ];
     for (const mc of motoConfigs) {
       const moto = new THREE.Group();
-      const mMat = new THREE.MeshLambertMaterial({ color: mc.color });
-      this.disposables.push(mMat);
+      const mMat = new THREE.MeshStandardMaterial({ color: mc.color, roughness: 0.35, metalness: 0.28 });
+      const motoBrakeMat = new THREE.MeshStandardMaterial({
+        color: 0xef4444,
+        emissive: 0xef4444,
+        emissiveIntensity: 0.22,
+      });
+      this.disposables.push(mMat, motoBrakeMat);
       const body = new THREE.Mesh(motoBodyGeo, mMat);
       body.position.y = 0.28;
-      const wF = new THREE.Mesh(wheelGeo, wheelMat);
-      wF.position.set(0.38, 0.16, 0);
-      const wB = new THREE.Mesh(wheelGeo, wheelMat);
-      wB.position.set(-0.38, 0.16, 0);
-      const rider = new THREE.Mesh(motoRiderGeo, wheelMat);
+      const wF = new THREE.Group();
+      wF.position.set(0.4, wheelRadius, 0);
+      wF.add(new THREE.Mesh(wheelTireGeo, tireMat), new THREE.Mesh(wheelSpokeGeo, hubMat));
+      const wB = new THREE.Group();
+      wB.position.set(-0.4, wheelRadius, 0);
+      wB.add(new THREE.Mesh(wheelTireGeo, tireMat), new THREE.Mesh(wheelSpokeGeo, hubMat));
+      const rider = new THREE.Mesh(motoRiderGeo, tireMat);
       rider.position.set(-0.08, 0.56, 0);
       const helmet = new THREE.Mesh(helmetGeo, mMat);
       helmet.position.set(-0.04, 0.86, 0);
-      const hl = new THREE.Mesh(lampGeo, headLightMat);
-      hl.position.set(0.48, 0.38, 0);
-      moto.add(body, wF, wB, rider, helmet, hl);
-      moto.position.set(mc.startX, 0.05, mc.laneZ);
-      moto.rotation.y = mc.dir > 0 ? 0 : Math.PI;
+      const hl = new THREE.Mesh(headLampGeo, headLightMat);
+      hl.position.set(0.52, 0.38, 0);
+      const tl = new THREE.Mesh(tailLampGeo, motoBrakeMat);
+      tl.scale.set(0.8, 0.7, 0.6);
+      tl.position.set(-0.52, 0.34, 0);
+      moto.add(body, wF, wB, rider, helmet, hl, tl);
+      const initYaw = mc.dir > 0 ? 0 : Math.PI;
+      moto.position.set(mc.startX, 0.04, mc.laneZ);
+      moto.rotation.y = initYaw;
       this.group.add(moto);
-      this.roadTraffic.push({ group: moto, ...mc, x: mc.startX });
+      this.roadTraffic.push({
+        group: moto,
+        ...mc,
+        x: mc.startX,
+        currentSpeed: mc.speed,
+        yaw: initYaw,
+        wheels: [wF, wB],
+        wheelRadius,
+        brakeLightMat: motoBrakeMat,
+      });
     }
+  }
+
+  /** Synchronized 4-way Cyber Traffic Signals at Main Boulevard's 3 major cross-street intersections. */
+  private mountTrafficSignals() {
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.42, metalness: 0.55 });
+    const basePlateMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.48, metalness: 0.65 });
+    const housingMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5, metalness: 0.4 });
+    const ewRed = new THREE.MeshBasicMaterial({ color: 0x3b1111 });
+    const ewYellow = new THREE.MeshBasicMaterial({ color: 0x3b2d0d });
+    const ewGreen = new THREE.MeshBasicMaterial({ color: 0x22c55e });
+    const nsRed = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+    const nsYellow = new THREE.MeshBasicMaterial({ color: 0x3b2d0d });
+    const nsGreen = new THREE.MeshBasicMaterial({ color: 0x0f3b1e });
+    this.signalMats = { ewRed, ewYellow, ewGreen, nsRed, nsYellow, nsGreen };
+
+    const basePlateGeo = new THREE.BoxGeometry(0.36, 0.06, 0.36);
+    const baseCollarGeo = new THREE.CylinderGeometry(0.11, 0.14, 0.18, 8);
+    const poleGeo = new THREE.CylinderGeometry(0.06, 0.085, 3.25, 8);
+    const armGeo = new THREE.BoxGeometry(1.55, 0.075, 0.075);
+    const boxGeo = new THREE.BoxGeometry(0.24, 0.64, 0.24);
+    const lensGeo = new THREE.SphereGeometry(0.078, 8, 6);
+    const ewVisorGeo = new THREE.BoxGeometry(0.13, 0.025, 0.16);
+    const nsVisorGeo = new THREE.BoxGeometry(0.16, 0.025, 0.13);
+    this.disposables.push(
+      poleMat,
+      basePlateMat,
+      housingMat,
+      ewRed,
+      ewYellow,
+      ewGreen,
+      nsRed,
+      nsYellow,
+      nsGreen,
+      basePlateGeo,
+      baseCollarGeo,
+      poleGeo,
+      armGeo,
+      boxGeo,
+      lensGeo,
+      ewVisorGeo,
+      nsVisorGeo,
+    );
+
+    const intersectionXs = [-14.2, 13.2, 98.0];
+    this.trafficSignalsGroup.name = 'traffic-signals';
+    for (const ix of intersectionXs) {
+      // Diagonal NE & SW curb corners (cleanly outside boulevard z=±1.55 and cross-street x=ix±1.15)
+      const corners: Array<{ x: number; z: number; armDirX: number; armDirZ: number }> = [
+        { x: ix + 1.85, z: -2.25, armDirX: -1, armDirZ: 1 },
+        { x: ix - 1.85, z: 2.25, armDirX: 1, armDirZ: -1 },
+      ];
+      for (const c of corners) {
+        const mast = new THREE.Group();
+        mast.position.set(c.x, 0, c.z);
+
+        // Cast-iron bolted pole base plate + collar
+        const basePlate = new THREE.Mesh(basePlateGeo, basePlateMat);
+        basePlate.position.y = 0.03;
+        const baseCollar = new THREE.Mesh(baseCollarGeo, basePlateMat);
+        baseCollar.position.y = 0.14;
+        const pole = new THREE.Mesh(poleGeo, poleMat);
+        pole.position.y = 1.625;
+        mast.add(basePlate, baseCollar, pole);
+
+        // Overhanging arm extending inward over Main Boulevard lane
+        const arm = new THREE.Mesh(armGeo, poleMat);
+        arm.position.set(c.armDirX * 0.72, 3.12, 0);
+        mast.add(arm);
+
+        // E-W signal head (faces East/West boulevard traffic) with dark glare visors over each lens
+        const ewHead = new THREE.Mesh(boxGeo, housingMat);
+        ewHead.position.set(c.armDirX * 1.15, 2.86, 0);
+        mast.add(ewHead);
+        const ewLenses: Array<[number, THREE.MeshBasicMaterial]> = [
+          [0.19, ewRed],
+          [0, ewYellow],
+          [-0.19, ewGreen],
+        ];
+        for (const [ly, mat] of ewLenses) {
+          for (const sideX of [-0.11, 0.11]) {
+            const lens = new THREE.Mesh(lensGeo, mat);
+            lens.position.set(c.armDirX * 1.15 + sideX, 2.86 + ly, 0);
+            const visor = new THREE.Mesh(ewVisorGeo, housingMat);
+            visor.position.set(c.armDirX * 1.15 + sideX * 1.45, 2.86 + ly + 0.072, 0);
+            visor.rotation.z = sideX > 0 ? -0.18 : 0.18;
+            mast.add(lens, visor);
+          }
+        }
+
+        // N-S signal head (mounted on pole facing North/South cross-street traffic) with dark visors
+        const nsHead = new THREE.Mesh(boxGeo, housingMat);
+        nsHead.position.set(0, 2.65, c.armDirZ * 0.2);
+        mast.add(nsHead);
+        const nsLenses: Array<[number, THREE.MeshBasicMaterial]> = [
+          [0.19, nsRed],
+          [0, nsYellow],
+          [-0.19, nsGreen],
+        ];
+        for (const [ly, mat] of nsLenses) {
+          for (const sideZ of [-0.11, 0.11]) {
+            const lens = new THREE.Mesh(lensGeo, mat);
+            lens.position.set(0, 2.65 + ly, c.armDirZ * 0.2 + sideZ);
+            const visor = new THREE.Mesh(nsVisorGeo, housingMat);
+            visor.position.set(0, 2.65 + ly + 0.072, c.armDirZ * 0.2 + sideZ * 1.45);
+            visor.rotation.x = sideZ > 0 ? 0.18 : -0.18;
+            mast.add(lens, visor);
+          }
+        }
+
+        this.trafficSignalsGroup.add(mast);
+      }
+    }
+    this.group.add(this.trafficSignalsGroup);
   }
 
   onEnvironment(phase: TimeOfDayPhase) {
     const p = ENVIRONMENT_PALETTES[phase];
+    this.isDarkSky = p.isDarkSky;
     const isEvening = phase === 'dusk';
     const isNightClosed = phase === 'night';
     for (const m of this.shopWinMats) {
@@ -2616,7 +3079,17 @@ export class CommunityProp implements VillageProp {
       }
     }
     for (const s of this.shopSpillMats) {
-      s.opacity = isEvening ? 0.62 : isNightClosed ? 0.06 : 0.15;
+      s.opacity = isEvening ? 0.58 : isNightClosed ? 0.06 : 0.0;
+    }
+    const signEmissive = phase === 'day' ? 0.18 : phase === 'dawn' ? 0.45 : isEvening ? 0.85 : 0.72;
+    for (const sm of this.signFaceMats) {
+      sm.emissiveIntensity = signEmissive;
+    }
+    if (this.headLightMat) {
+      this.headLightMat.emissiveIntensity = p.isDarkSky ? 1.2 : 0.15;
+    }
+    if (this.tailLightMat) {
+      this.tailLightMat.emissiveIntensity = p.isDarkSky ? 1.0 : 0.22;
     }
     if (this.clockFaceMat) {
       this.clockFaceMat.emissive.setHex(p.windowOnEmissive);
@@ -2769,30 +3242,150 @@ export class CommunityProp implements VillageProp {
       }
     }
 
-    // Cruise city cars & motorbikes smoothly: Boulevard traffic wraps inside the dark Highway Tunnels,
-    // and the City Loop car follows the closed 4-road loop without ever vanishing!
+    // Synchronized 20s 4-way traffic signal cycle: 0..8s E-W Green, 8..10s E-W Yellow, 10..18s N-S Green, 18..20s N-S Yellow
+    const sigT = elapsed % 20;
+    const ewGreenOn = sigT < 8;
+    const ewYellowOn = sigT >= 8 && sigT < 10;
+    const nsGreenOn = sigT >= 10 && sigT < 18;
+    const nsYellowOn = sigT >= 18;
+    if (this.signalMats) {
+      this.signalMats.ewGreen.color.setHex(ewGreenOn ? 0x22c55e : 0x0f3b1e);
+      this.signalMats.ewYellow.color.setHex(ewYellowOn ? 0xfacc15 : 0x3b2d0d);
+      this.signalMats.ewRed.color.setHex(!ewGreenOn && !ewYellowOn ? 0xef4444 : 0x3b1111);
+      this.signalMats.nsGreen.color.setHex(nsGreenOn ? 0x22c55e : 0x0f3b1e);
+      this.signalMats.nsYellow.color.setHex(nsYellowOn ? 0xfacc15 : 0x3b2d0d);
+      this.signalMats.nsRed.color.setHex(!nsGreenOn && !nsYellowOn ? 0xef4444 : 0x3b1111);
+    }
+
+    // Cruise city cars & motorbikes smoothly with realistic accel/braking, smooth corner yaw, spinning wheels,
+    // per-car brake lights, and unified car-to-car spacing (including loopWaypoints vehicles!)
+    const signalXs = [-14.2, 13.2, 98.0];
+    const accelRate = 5.5;
+    const decelRate = 11.5;
+    const baseTailIntensity = this.isDarkSky ? 0.85 : 0.18;
+
+    const hasVehicleAhead = (
+      self: (typeof this.roadTraffic)[number],
+      fwdX: number,
+      fwdZ: number,
+    ): boolean => {
+      const px = self.group.position.x;
+      const pz = self.group.position.z;
+      for (const other of this.roadTraffic) {
+        if (other === self || !other.group.visible) continue;
+        const rx = other.group.position.x - px;
+        const rz = other.group.position.z - pz;
+        const forwardDist = rx * fwdX + rz * fwdZ;
+        if (forwardDist > 0.2 && forwardDist < 3.4) {
+          const lateralDist = Math.abs(-rx * fwdZ + rz * fwdX);
+          if (lateralDist < 1.05) return true;
+        }
+      }
+      return false;
+    };
+
     for (const v of this.roadTraffic) {
+      if (!v.group.visible) continue;
+
       if (v.loopWaypoints && v.loopIdx !== undefined) {
         const target = v.loopWaypoints[v.loopIdx];
         const dx = target.x - v.group.position.x;
         const dz = target.z - v.group.position.z;
         const dist = Math.hypot(dx, dz);
-        const step = v.speed * dt;
-        if (dist <= step + 0.05) {
-          v.group.position.x = target.x;
-          v.group.position.z = target.z;
-          v.loopIdx = (v.loopIdx + 1) % v.loopWaypoints.length;
+        const fwdX = dist > 0.001 ? dx / dist : Math.cos(v.yaw);
+        const fwdZ = dist > 0.001 ? dz / dist : -Math.sin(v.yaw);
+
+        // Hold behind crosswalk on red/yellow N-S light or if any other vehicle is right ahead
+        let hold = false;
+        if (!nsGreenOn && Math.abs(dz) > Math.abs(dx)) {
+          const nearSignalX = signalXs.some((sx) => Math.abs(v.group.position.x - sx) < 1.6);
+          if (nearSignalX) {
+            const zDir = Math.sign(dz);
+            const distToCross = -v.group.position.z * zDir;
+            if (distToCross > 2.2 && distToCross < 4.5) hold = true;
+          }
+        }
+        if (!hold && hasVehicleAhead(v, fwdX, fwdZ)) {
+          hold = true;
+        }
+
+        // Smooth acceleration & braking toward target speed
+        const targetSpeed = hold ? 0 : dist < 1.6 ? v.speed * 0.65 : v.speed;
+        const rate = targetSpeed < v.currentSpeed ? decelRate : accelRate;
+        const maxDelta = rate * dt;
+        if (Math.abs(targetSpeed - v.currentSpeed) <= maxDelta) {
+          v.currentSpeed = targetSpeed;
         } else {
-          v.group.position.x += (dx / dist) * step;
-          v.group.position.z += (dz / dist) * step;
-          // Car mesh nose points along +X in local space -> yaw = atan2(-dz, dx)
-          v.group.rotation.y = Math.atan2(-dz, dx);
+          v.currentSpeed += Math.sign(targetSpeed - v.currentSpeed) * maxDelta;
+        }
+
+        const step = v.currentSpeed * dt;
+        if (step > 0) {
+          if (dist <= step + 0.12) {
+            v.group.position.x = target.x;
+            v.group.position.z = target.z;
+            v.loopIdx = (v.loopIdx + 1) % v.loopWaypoints.length;
+          } else {
+            v.group.position.x += fwdX * step;
+            v.group.position.z += fwdZ * step;
+          }
+          v.x = v.group.position.x;
+          // Smooth shortest-angle yaw interpolation (no 90° instant corner snap!)
+          const desiredYaw = Math.atan2(-dz, dx);
+          v.yaw = lerpAngle(v.yaw, desiredYaw, Math.min(1, dt * 8.5));
+          v.group.rotation.y = v.yaw;
+        }
+
+        // Spin wheels & brighten per-car brake lights when slowing/stopped
+        const wheelDelta = step / v.wheelRadius;
+        for (const w of v.wheels) w.rotation.z -= wheelDelta;
+        if (v.brakeLightMat) {
+          const braking = hold || v.currentSpeed < v.speed * 0.6;
+          v.brakeLightMat.emissiveIntensity = braking ? 2.4 : baseTailIntensity;
         }
       } else {
-        v.x += v.dir * v.speed * dt;
-        if (v.dir > 0 && v.x > v.maxX) v.x = v.minX;
-        if (v.dir < 0 && v.x < v.minX) v.x = v.maxX;
-        v.group.position.x = v.x;
+        // Hold behind crosswalk on E-W red/yellow or if any vehicle (including loop cars!) is right ahead
+        let hold = false;
+        if (!ewGreenOn) {
+          for (const sx of signalXs) {
+            const distToCross = (sx - v.x) * v.dir;
+            if (distToCross > 2.2 && distToCross < 4.8) {
+              hold = true;
+              break;
+            }
+          }
+        }
+        if (!hold && hasVehicleAhead(v, v.dir, 0)) {
+          hold = true;
+        }
+
+        const targetSpeed = hold ? 0 : v.speed;
+        const rate = targetSpeed < v.currentSpeed ? decelRate : accelRate;
+        const maxDelta = rate * dt;
+        if (Math.abs(targetSpeed - v.currentSpeed) <= maxDelta) {
+          v.currentSpeed = targetSpeed;
+        } else {
+          v.currentSpeed += Math.sign(targetSpeed - v.currentSpeed) * maxDelta;
+        }
+
+        const step = v.currentSpeed * dt;
+        if (step > 0) {
+          v.x += v.dir * step;
+          if (v.dir > 0 && v.x > v.maxX) v.x = v.minX;
+          if (v.dir < 0 && v.x < v.minX) v.x = v.maxX;
+          v.group.position.x = v.x;
+        }
+
+        const desiredYaw = v.dir > 0 ? 0 : Math.PI;
+        v.yaw = lerpAngle(v.yaw, desiredYaw, Math.min(1, dt * 10));
+        v.group.rotation.y = v.yaw;
+
+        const wheelDelta = step / v.wheelRadius;
+        for (const w of v.wheels) w.rotation.z -= wheelDelta;
+        if (v.brakeLightMat) {
+          const braking = hold || v.currentSpeed < v.speed * 0.78;
+          v.brakeLightMat.emissiveIntensity = braking ? 2.4 : baseTailIntensity;
+        }
       }
     }
   }
@@ -2851,10 +3444,13 @@ export class CommunityProp implements VillageProp {
   dispose() {
     for (const d of this.disposables) d.dispose();
     this.disposables = [];
+    this.signFaceMats = [];
     this.securityBarriers = [];
     this.townspeople = [];
     this.roadTraffic = [];
     this.fountainDrops = [];
+    this.signalMats = null;
+    this.trafficSignalsGroup.clear();
     this.group.removeFromParent();
   }
 }

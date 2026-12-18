@@ -1,6 +1,11 @@
 import * as THREE from 'three';
 import { resolveCityClock } from '../engine/CityClock';
-import { resolveBlendedEnvironment } from '../engine/LightingTheme';
+import {
+  createCivicSignTexture,
+  createFramedSignMaterials,
+  getSurfaceBumpTexture,
+  resolveBlendedEnvironment,
+} from '../engine/LightingTheme';
 import { batchStaticMeshes } from '../engine/StaticBatcher';
 import type { VenueSpot } from './CommunityProp';
 import type {
@@ -83,29 +88,7 @@ export const ARTISAN_QUARTER_SPOTS: ReadonlyArray<VenueSpot> = [
 ];
 
 function makeVenueSignTexture(title: string, subtitle: string, bg: string, accent: string): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 88;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, 256, 88);
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 4;
-    ctx.strokeRect(4, 4, 248, 80);
-    ctx.fillStyle = accent;
-    ctx.font = 'bold 24px ui-sans-serif, system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(title, 128, 32, 232);
-    ctx.fillStyle = '#E2E8F0';
-    ctx.font = '600 14px ui-monospace, monospace';
-    ctx.fillText(subtitle, 128, 62, 232);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
+  return createCivicSignTexture(title, subtitle, accent, { bgHex: bg });
 }
 
 /**
@@ -127,6 +110,7 @@ export class SoulVenuesProp implements VillageProp {
   private observatoryDome: THREE.Group | null = null;
   private eqBars: THREE.Mesh[] = [];
   private koiFish: Array<{ mesh: THREE.Mesh; angle: number; radius: number }> = [];
+  private disposables: Array<{ dispose(): void }> = [];
   private dramaticSeasons = false;
 
   mount(ctx: PropMountContext): void {
@@ -137,11 +121,12 @@ export class SoulVenuesProp implements VillageProp {
     this.buildCyberGym();
     this.buildMusicPlaza();
     this.buildRiverPier();
-    batchStaticMeshes(this.group, [
+    const batched = batchStaticMeshes(this.group, [
       this.observatoryDome,
       ...this.eqBars,
       ...this.koiFish.map((k) => k.mesh),
     ]);
+    this.disposables.push(...batched.instancedMeshes);
     this.onEnvironment(ctx.phase, ctx.hour, this.dramaticSeasons);
     ctx.root.add(this.group);
   }
@@ -160,19 +145,52 @@ export class SoulVenuesProp implements VillageProp {
   ): void {
     const tex = makeVenueSignTexture(title, subtitle, bg, accent);
     this.textures.push(tex);
-    const mat = new THREE.MeshStandardMaterial({
+    const faceMat = new THREE.MeshStandardMaterial({
       map: tex,
       emissive: new THREE.Color(accent),
       emissiveMap: tex,
       emissiveIntensity: 0.65,
       roughness: 0.3,
     });
-    this.glowMats.push(mat);
-    const sign = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.12), mat);
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.55, metalness: 0.45 });
+    this.glowMats.push(faceMat);
+    const sign = new THREE.Mesh(
+      new THREE.BoxGeometry(w, h, 0.12),
+      createFramedSignMaterials(faceMat, frameMat),
+    );
     sign.position.set(pos[0], pos[1], pos[2]);
     sign.rotation.y = rotY;
     sign.userData.hit = hit;
     parent.add(sign);
+  }
+
+  private addSignBrackets(
+    parent: THREE.Group,
+    pos: [number, number, number],
+    signHeight: number,
+    supportTopY: number,
+    spanHalf: number,
+    rotY = 0,
+  ): void {
+    const signBottomY = pos[1] - signHeight * 0.5;
+    const strutH = Math.max(0.18, signBottomY - supportTopY + 0.08);
+    const strutMidY = supportTopY + strutH * 0.5 - 0.04;
+    const steelMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.42,
+      metalness: 0.58,
+    });
+    const strutGeo = new THREE.BoxGeometry(0.09, strutH, 0.09);
+    const cos = Math.cos(rotY);
+    const sin = Math.sin(rotY);
+    for (const side of [-1, 1]) {
+      const ox = side * spanHalf * cos;
+      const oz = -side * spanHalf * sin;
+      const strut = new THREE.Mesh(strutGeo, steelMat);
+      strut.position.set(pos[0] + ox, strutMidY, pos[2] + oz);
+      strut.rotation.y = rotY;
+      parent.add(strut);
+    }
   }
 
   private buildTechCoffeeLab(): void {
@@ -193,12 +211,22 @@ export class SoulVenuesProp implements VillageProp {
     pad.userData.hit = hit;
     g.add(pad);
 
-    const brickMat = new THREE.MeshStandardMaterial({ color: 0x7c3f2c, roughness: 0.72 });
+    const brickMat = new THREE.MeshStandardMaterial({
+      color: 0x7c3f2c,
+      roughness: 0.72,
+      bumpMap: getSurfaceBumpTexture('stucco'),
+      bumpScale: 0.03,
+    });
     const body = new THREE.Mesh(new THREE.BoxGeometry(5.2, 2.5, 3.0), brickMat);
     body.position.set(0, 1.35, -0.2);
     body.userData.hit = hit;
     g.add(body);
 
+    const mullionMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.42,
+      metalness: 0.5,
+    });
     const glassMat = new THREE.MeshStandardMaterial({
       color: 0xfef3c7,
       emissive: 0xf59e0b,
@@ -207,9 +235,34 @@ export class SoulVenuesProp implements VillageProp {
       opacity: 0.75,
     });
     this.glowMats.push(glassMat);
-    const windowPanel = new THREE.Mesh(new THREE.BoxGeometry(4.2, 1.4, 0.1), glassMat);
-    windowPanel.position.set(0, 1.3, 1.32);
-    g.add(windowPanel);
+    // Storefront display window with dark-steel perimeter frame & mullions (left/center)
+    const windowPanel = new THREE.Mesh(new THREE.BoxGeometry(3.0, 1.4, 0.08), glassMat);
+    windowPanel.position.set(-0.65, 1.35, 1.31);
+    const winFrame = new THREE.Mesh(new THREE.BoxGeometry(3.16, 1.54, 0.06), mullionMat);
+    winFrame.position.set(-0.65, 1.35, 1.29);
+    const winSill = new THREE.Mesh(new THREE.BoxGeometry(3.24, 0.09, 0.16), mullionMat);
+    winSill.position.set(-0.65, 0.6, 1.34);
+    g.add(winFrame, windowPanel, winSill);
+    for (const mx of [-1.4, -0.65, 0.1]) {
+      const vMullion = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.42, 0.11), mullionMat);
+      vMullion.position.set(mx, 1.35, 1.32);
+      g.add(vMullion);
+    }
+    const hMullion = new THREE.Mesh(new THREE.BoxGeometry(3.04, 0.06, 0.11), mullionMat);
+    hMullion.position.set(-0.65, 1.62, 1.32);
+    g.add(hMullion);
+
+    // Recessed architectural doorway on right flank of front facade
+    const doorRecess = new THREE.Mesh(new THREE.BoxGeometry(1.12, 1.92, 0.14), mullionMat);
+    doorRecess.position.set(1.68, 1.06, 1.26);
+    const doorLeaf = new THREE.Mesh(
+      new THREE.BoxGeometry(0.92, 1.78, 0.06),
+      new THREE.MeshStandardMaterial({ color: 0x3b2417, roughness: 0.65 }),
+    );
+    doorLeaf.position.set(1.68, 1.02, 1.31);
+    const doorStep = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.1, 0.34), mullionMat);
+    doorStep.position.set(1.68, 0.12, 1.42);
+    g.add(doorRecess, doorLeaf, doorStep);
 
     const roof = new THREE.Mesh(
       new THREE.BoxGeometry(5.6, 0.24, 3.5),
@@ -217,7 +270,15 @@ export class SoulVenuesProp implements VillageProp {
     );
     roof.position.set(0, 2.7, -0.15);
     roof.userData.hit = hit;
-    g.add(roof);
+    // Rooftop parapet trim + compact roaster flue vent
+    const roofTrim = new THREE.Mesh(
+      new THREE.BoxGeometry(5.72, 0.1, 3.62),
+      new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.4, metalness: 0.45 }),
+    );
+    roofTrim.position.set(0, 2.86, -0.15);
+    const roasterFlue = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.18, 0.62, 10), mullionMat);
+    roasterFlue.position.set(-1.7, 3.16, -0.8);
+    g.add(roof, roofTrim, roasterFlue);
 
     // Outdoor laptop counter + 3 stools aligned with TECH_COFFEE_LAB_SPOTS
     const woodMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.65 });
@@ -231,6 +292,7 @@ export class SoulVenuesProp implements VillageProp {
       g.add(stool);
     }
 
+    this.addSignBrackets(g, [0, 3.3, 1.45], 0.85, 2.82, 1.2);
     this.addSign(g, 'COFFEE LAB', 'ROASTERY · HACKERSPACE', '#1C1410', '#F59E0B', 3.4, 0.85, [0, 3.3, 1.45], hit);
     this.group.add(g);
   }
@@ -287,10 +349,12 @@ export class SoulVenuesProp implements VillageProp {
     water.position.set(2.8, 0.22, -0.3);
     g.add(rim, water);
 
-    // 3 animated orange/white koi fish circling inside the pond
+    // 3 animated tapered koi fish circling inside the pond
     const koiMat = new THREE.MeshLambertMaterial({ color: 0xf97316 });
+    const koiWhiteMat = new THREE.MeshLambertMaterial({ color: 0xfef3c7 });
     for (let k = 0; k < 3; k++) {
-      const koi = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.06, 0.34), koiMat);
+      const koi = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), k === 1 ? koiWhiteMat : koiMat);
+      koi.scale.set(0.65, 0.42, 1.55);
       koi.position.set(2.8, 0.3, -0.3);
       g.add(koi);
       this.koiFish.push({ mesh: koi, angle: k * 2.1, radius: 0.55 + k * 0.25 });
@@ -311,7 +375,13 @@ export class SoulVenuesProp implements VillageProp {
       g.add(post, orb);
     }
 
-    this.addSign(g, 'ZEN TEA GARDEN', 'KOI POND · MINDFULNESS', '#0B2421', '#34D399', 3.4, 0.82, [-2.0, 2.55, 1.15], hit);
+    // Mount sign cleanly in front of pagoda eaves on twin timber posts (zero roof clipping)
+    for (const sx of [-3.2, -0.8]) {
+      const sp = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.07, 1.85, 6), woodMat);
+      sp.position.set(sx, 1.0, 1.75);
+      g.add(sp);
+    }
+    this.addSign(g, 'ZEN TEA GARDEN', 'KOI POND · MINDFULNESS', '#0B2421', '#34D399', 3.4, 0.82, [-2.0, 2.22, 1.75], hit);
     this.group.add(g);
   }
 
@@ -363,6 +433,7 @@ export class SoulVenuesProp implements VillageProp {
     this.observatoryDome = domePivot;
     g.add(domePivot);
 
+    this.addSignBrackets(g, [0, 2.4, 2.85], 0.85, 0.3, 1.25);
     this.addSign(g, 'SKY OBSERVATORY', 'STARGAZING · ASTRO LAB', '#0B1120', '#38BDF8', 3.4, 0.85, [0, 2.4, 2.85], hit);
     this.group.add(g);
   }
@@ -387,38 +458,84 @@ export class SoulVenuesProp implements VillageProp {
 
     const body = new THREE.Mesh(
       new THREE.BoxGeometry(5.6, 2.6, 3.0),
-      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.45, metalness: 0.35 }),
+      new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        roughness: 0.48,
+        metalness: 0.32,
+        bumpMap: getSurfaceBumpTexture('stucco'),
+        bumpScale: 0.02,
+      }),
     );
     body.position.y = 1.4;
     body.userData.hit = hit;
     g.add(body);
 
-    const neonMat = new THREE.MeshStandardMaterial({
-      color: 0x22d3ee,
-      emissive: 0x06b6d4,
-      emissiveIntensity: 0.95,
+    const trimSteelMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      roughness: 0.42,
+      metalness: 0.52,
     });
-    this.daytimeGlowMats.push(neonMat);
-    const roofTrim = new THREE.Mesh(new THREE.BoxGeometry(5.9, 0.18, 3.3), neonMat);
-    roofTrim.position.y = 2.75;
-    g.add(roofTrim);
-
-    const gymGlassMat = new THREE.MeshStandardMaterial({
+    const accentMat = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
-      emissive: 0x0ea5e9,
-      emissiveIntensity: 0.4,
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.65,
+      roughness: 0.3,
+    });
+    this.daytimeGlowMats.push(accentMat);
+    // Stepped Neo-Civic rooftop cornice + subtle recessed cyan architectural light band
+    const roofBase = new THREE.Mesh(new THREE.BoxGeometry(5.92, 0.16, 3.32), trimSteelMat);
+    roofBase.position.y = 2.74;
+    const roofAccentBand = new THREE.Mesh(new THREE.BoxGeometry(5.98, 0.06, 3.38), accentMat);
+    roofAccentBand.position.y = 2.84;
+    const roofCap = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.14, 3.0), trimSteelMat);
+    roofCap.position.y = 2.93;
+
+    // Rear illuminated studio window with dark mullions so south view looks crisp
+    const rearGlassMat = new THREE.MeshStandardMaterial({
+      color: 0xbae6fd,
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.32,
+      roughness: 0.2,
+    });
+    this.daytimeGlowMats.push(rearGlassMat);
+    const rearGlass = new THREE.Mesh(new THREE.BoxGeometry(3.8, 1.35, 0.08), rearGlassMat);
+    rearGlass.position.set(0, 1.45, 1.52);
+    g.add(roofBase, roofAccentBand, roofCap, rearGlass);
+    for (const mx of [-1.25, 0, 1.25]) {
+      const rm = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.38, 0.11), trimSteelMat);
+      rm.position.set(mx, 1.45, 1.53);
+      g.add(rm);
+    }
+
+    // Front studio window with mullions + recessed architectural entry doorway (-Z face)
+    const gymGlassMat = new THREE.MeshStandardMaterial({
+      color: 0x7dd3fc,
+      emissive: 0x0284c7,
+      emissiveIntensity: 0.35,
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.52,
     });
     this.daytimeGlowMats.push(gymGlassMat);
-    const glassPanel = new THREE.Mesh(
-      new THREE.BoxGeometry(4.4, 1.5, 0.1),
-      gymGlassMat,
-    );
-    glassPanel.position.set(0, 1.3, -1.52);
-    g.add(glassPanel);
+    const glassPanel = new THREE.Mesh(new THREE.BoxGeometry(3.1, 1.45, 0.08), gymGlassMat);
+    glassPanel.position.set(-0.75, 1.38, -1.51);
+    const winFrame = new THREE.Mesh(new THREE.BoxGeometry(3.26, 1.58, 0.06), trimSteelMat);
+    winFrame.position.set(-0.75, 1.38, -1.49);
+    g.add(winFrame, glassPanel);
+    for (const mx of [-1.5, -0.75, 0]) {
+      const fm = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.48, 0.11), trimSteelMat);
+      fm.position.set(mx, 1.38, -1.52);
+      g.add(fm);
+    }
+    const doorRecess = new THREE.Mesh(new THREE.BoxGeometry(1.14, 1.92, 0.14), trimSteelMat);
+    doorRecess.position.set(1.65, 1.06, -1.46);
+    const doorGlass = new THREE.Mesh(new THREE.BoxGeometry(0.92, 1.76, 0.06), gymGlassMat);
+    doorGlass.position.set(1.65, 1.02, -1.51);
+    const doorStep = new THREE.Mesh(new THREE.BoxGeometry(1.28, 0.1, 0.34), trimSteelMat);
+    doorStep.position.set(1.65, 0.12, -1.62);
+    g.add(doorRecess, doorGlass, doorStep);
 
-    this.addSign(g, 'NEON DOJO', 'FITNESS · TRAINING STUDIO', '#081B26', '#22D3EE', 3.4, 0.85, [0, 3.35, -1.55], hit, Math.PI);
+    this.addSignBrackets(g, [0, 3.42, -1.55], 0.85, 2.86, 1.2, Math.PI);
+    this.addSign(g, 'NEON DOJO', 'FITNESS · TRAINING STUDIO', '#0F172A', '#38BDF8', 3.4, 0.85, [0, 3.42, -1.55], hit, Math.PI);
     this.group.add(g);
   }
 
@@ -434,7 +551,12 @@ export class SoulVenuesProp implements VillageProp {
 
     const plaza = new THREE.Mesh(
       new THREE.BoxGeometry(11.0, 0.1, 8.0),
-      new THREE.MeshStandardMaterial({ color: 0x1e1b4b, roughness: 0.72 }),
+      new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        roughness: 0.72,
+        bumpMap: getSurfaceBumpTexture('stone'),
+        bumpScale: 0.025,
+      }),
     );
     plaza.position.y = 0.05;
     plaza.userData.hit = hit;
@@ -443,29 +565,39 @@ export class SoulVenuesProp implements VillageProp {
     // Raised concert stage on South half
     const stage = new THREE.Mesh(
       new THREE.BoxGeometry(8.8, 0.55, 3.2),
-      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.45, metalness: 0.4 }),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.45, metalness: 0.42 }),
     );
     stage.position.set(0, 0.32, 2.0);
     stage.userData.hit = hit;
     g.add(stage);
 
-    const archMat = new THREE.MeshStandardMaterial({
-      color: 0xec4899,
-      emissive: 0xec4899,
-      emissiveIntensity: 0.9,
+    // Refined Neo-Civic brushed-slate arch with warm amber architectural light inlay
+    const archShellMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      roughness: 0.4,
+      metalness: 0.55,
     });
-    this.glowMats.push(archMat);
-    const arch = new THREE.Mesh(new THREE.TorusGeometry(3.8, 0.18, 8, 24, Math.PI), archMat);
+    const archGlowMat = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.75,
+      roughness: 0.3,
+    });
+    this.glowMats.push(archGlowMat);
+    const arch = new THREE.Mesh(new THREE.TorusGeometry(3.8, 0.18, 8, 24, Math.PI), archShellMat);
     arch.position.set(0, 0.6, 2.2);
-    g.add(arch);
+    const archInlay = new THREE.Mesh(new THREE.TorusGeometry(3.64, 0.06, 6, 24, Math.PI), archGlowMat);
+    archInlay.position.set(0, 0.6, 2.2);
+    g.add(arch, archInlay);
 
-    // 7 animated neon equalizer bars behind the stage
-    const eqColors = [0x38bdf8, 0xa855f7, 0xec4899, 0xf59e0b, 0x22d3ee, 0xa855f7, 0x38bdf8];
+    // 7 animated architectural equalizer bars (cohesive amber/cyan/indigo Solarpunk-Tech palette)
+    const eqColors = [0x38bdf8, 0x0ea5e9, 0x6366f1, 0xf59e0b, 0x22d3ee, 0x6366f1, 0x38bdf8];
     for (let i = 0; i < eqColors.length; i++) {
       const m = new THREE.MeshStandardMaterial({
         color: eqColors[i],
         emissive: eqColors[i],
-        emissiveIntensity: 0.95,
+        emissiveIntensity: 0.75,
+        roughness: 0.3,
       });
       this.glowMats.push(m);
       const bar = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.8, 0.16), m);
@@ -480,7 +612,8 @@ export class SoulVenuesProp implements VillageProp {
     bench.position.set(0, 0.24, -2.6);
     g.add(bench);
 
-    this.addSign(g, 'NEON STAGE', 'LIVE MUSIC · AMPHITHEATER', '#1E0B26', '#EC4899', 3.6, 0.88, [0, 4.75, 2.2], hit, Math.PI);
+    this.addSignBrackets(g, [0, 5.15, 2.2], 0.88, 4.18, 1.2, Math.PI);
+    this.addSign(g, 'NEON STAGE', 'LIVE MUSIC · AMPHITHEATER', '#0F172A', '#F59E0B', 3.6, 0.88, [0, 5.15, 2.2], hit, Math.PI);
     this.group.add(g);
   }
 
@@ -530,17 +663,43 @@ export class SoulVenuesProp implements VillageProp {
       emissiveIntensity: 0.85,
     });
     this.glowMats.push(bollardGlow);
-    for (const bz of [-2.6, 0, 2.6]) {
+    for (const bz of [-2.6, -1.15, 1.15, 2.6]) {
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 0.9, 6), timberMat);
       post.position.set(-2.45, 0.55, bz);
       const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 6), bollardGlow);
       bulb.position.set(-2.45, 1.06, bz);
       g.add(post, bulb);
     }
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 5.4), timberMat);
-    rail.position.set(-2.45, 0.82, 0);
-    g.add(rail);
+    // Split west safety rail cleanly on either side of the fishing jetty entrance
+    for (const rz of [-1.88, 1.88]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 1.55), timberMat);
+      rail.position.set(-2.45, 0.82, rz);
+      g.add(rail);
+    }
 
+    // Extended wooden fishing jetty projecting West (-X) out over the East River water surface
+    const jetty = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.16, 2.4), timberMat);
+    jetty.position.set(-4.7, 0.06, 0);
+    jetty.userData.hit = hit;
+    g.add(jetty);
+    for (const jx of [-3.6, -5.2, -6.7]) {
+      for (const jz of [-1.05, 1.05]) {
+        const jp = new THREE.Mesh(pilingGeo, pilingMat);
+        jp.position.set(jx, -1.04, jz);
+        g.add(jp);
+      }
+    }
+    for (const jz of [-1.1, 1.1]) {
+      const jRail = new THREE.Mesh(new THREE.BoxGeometry(4.2, 0.08, 0.08), timberMat);
+      jRail.position.set(-4.7, 0.78, jz);
+      const jPost = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.08, 0.88, 6), timberMat);
+      jPost.position.set(-6.75, 0.52, jz);
+      const jBulb = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), bollardGlow);
+      jBulb.position.set(-6.75, 1.02, jz);
+      g.add(jRail, jPost, jBulb);
+    }
+
+    this.addSignBrackets(g, [1.3, 2.9, 0], 0.72, 2.42, 0.95, -Math.PI / 2);
     this.addSign(g, 'RIVER PIER', 'BOARDWALK · WATERFRONT', '#08262A', '#38BDF8', 2.8, 0.72, [1.3, 2.9, 0], hit, -Math.PI / 2);
     this.group.add(g);
   }
@@ -549,12 +708,12 @@ export class SoulVenuesProp implements VillageProp {
     this.dramaticSeasons = dramaticSeasons;
     const clock = resolveCityClock('auto', new Date(), { dramaticSeasons });
     const blended = resolveBlendedEnvironment(hour, clock.season, clock.sunriseHour, clock.sunsetHour);
-    const nightGlow = Math.max(0, Math.min(1, (blended.lampEmissiveIntensity - 0.12) / 1.8));
+    const nightGlow = Math.max(0, Math.min(1, blended.lampEmissiveIntensity / 1.9));
     for (const m of this.glowMats) {
-      m.emissiveIntensity = 0.35 + nightGlow * 1.15;
+      m.emissiveIntensity = 0.06 + nightGlow * 1.15;
     }
-    // Daytime-focused venues (Cyber Gym) glow warmly in Evening (dusk) and dim at Night when closed
-    const gymIntensity = phase === 'dusk' ? 1.55 : phase === 'night' ? 0.12 : 0.45;
+    // Daytime-focused venues (Cyber Gym) stay subtle in Day, glow warmly in Dusk, and dim at Night
+    const gymIntensity = phase === 'dusk' ? 1.35 : phase === 'night' ? 0.1 : 0.12;
     for (const m of this.daytimeGlowMats) {
       m.emissiveIntensity = gymIntensity;
     }
@@ -578,6 +737,8 @@ export class SoulVenuesProp implements VillageProp {
   }
 
   dispose(): void {
+    for (const d of this.disposables) d.dispose();
+    this.disposables = [];
     for (const t of this.textures) t.dispose();
     this.textures = [];
     const geos = new Set<THREE.BufferGeometry>();

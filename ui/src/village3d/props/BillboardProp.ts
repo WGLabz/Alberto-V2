@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getSurfaceBumpTexture } from '../engine/LightingTheme';
 import type {
   PropMountContext,
   RaycastHit,
@@ -16,7 +17,8 @@ export class BillboardProp implements VillageProp {
   private group = new THREE.Group();
   private canvas: HTMLCanvasElement | null = null;
   private texture: THREE.CanvasTexture | null = null;
-  private screenMat: THREE.MeshBasicMaterial | null = null;
+  private screenMat: THREE.MeshStandardMaterial | null = null;
+  private barMat: THREE.MeshStandardMaterial | null = null;
   private disposables: Array<{ dispose(): void }> = [];
   private lastDrawKey = '';
   private lastSnapshot: VillageWorldSnapshot | null = null;
@@ -28,7 +30,14 @@ export class BillboardProp implements VillageProp {
     this.texture = new THREE.CanvasTexture(this.canvas);
     this.texture.minFilter = THREE.LinearFilter;
     this.texture.colorSpace = THREE.SRGBColorSpace;
-    this.screenMat = new THREE.MeshBasicMaterial({ map: this.texture });
+    this.screenMat = new THREE.MeshStandardMaterial({
+      map: this.texture,
+      emissive: 0xffffff,
+      emissiveMap: this.texture,
+      emissiveIntensity: 0.55,
+      roughness: 0.35,
+      metalness: 0.08,
+    });
     this.group.name = 'village-billboard';
     // Positioned cleanly on the East shoulder of Central HQ (clear of East Perimeter Walkway)
     this.group.position.set(6.35, 0, -3.4);
@@ -41,31 +50,77 @@ export class BillboardProp implements VillageProp {
       subtitle: 'Live Mesh Status & Activity Ticker',
     };
 
-    // Twin steel support posts
-    const postGeo = new THREE.CylinderGeometry(0.1, 0.12, 2.4, 8);
-    const postMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
-    const leftPost = new THREE.Mesh(postGeo, postMat);
-    leftPost.position.set(-1.35, 1.2, 0);
-    const rightPost = new THREE.Mesh(postGeo, postMat);
-    rightPost.position.set(1.35, 1.2, 0);
-    this.group.add(leftPost, rightPost);
+    // Concrete base footings + bolted steel collar flanges under twin support legs
+    const footingGeo = new THREE.BoxGeometry(0.46, 0.24, 0.46);
+    const footingMat = new THREE.MeshStandardMaterial({
+      color: 0x64748b,
+      roughness: 0.85,
+      metalness: 0.05,
+      bumpMap: getSurfaceBumpTexture('stone'),
+      bumpScale: 0.03,
+    });
+    const flangeGeo = new THREE.CylinderGeometry(0.17, 0.19, 0.08, 10);
+    const postGeo = new THREE.CylinderGeometry(0.1, 0.12, 2.4, 10);
+    const postMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      roughness: 0.45,
+      metalness: 0.55,
+    });
+    for (const px of [-1.35, 1.35]) {
+      const footing = new THREE.Mesh(footingGeo, footingMat);
+      footing.position.set(px, 0.12, 0);
+      const flange = new THREE.Mesh(flangeGeo, postMat);
+      flange.position.set(px, 0.26, 0);
+      const post = new THREE.Mesh(postGeo, postMat);
+      post.position.set(px, 1.32, 0);
+      this.group.add(footing, flange, post);
+    }
 
     // Billboard cabinet frame
     const frameGeo = new THREE.BoxGeometry(3.8, 2.05, 0.24);
-    const frameMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+    const frameMat = new THREE.MeshStandardMaterial({
+      color: 0x1e293b,
+      roughness: 0.48,
+      metalness: 0.45,
+    });
     const frame = new THREE.Mesh(frameGeo, frameMat);
     frame.position.set(0, 2.75, 0);
     frame.userData.hit = hit;
     this.group.add(frame);
 
-    // Top neon accent strip
+    // Dark metallic rear structural backing, ribs & service panel so orbiting never shows a blank back
+    const rearMat = new THREE.MeshStandardMaterial({
+      color: 0x0f172a,
+      roughness: 0.52,
+      metalness: 0.58,
+    });
+    const hBraceGeo = new THREE.BoxGeometry(3.56, 0.1, 0.08);
+    for (const by of [2.05, 2.75, 3.45]) {
+      const hBrace = new THREE.Mesh(hBraceGeo, rearMat);
+      hBrace.position.set(0, by, -0.15);
+      this.group.add(hBrace);
+    }
+    const vBraceGeo = new THREE.BoxGeometry(0.12, 1.88, 0.1);
+    for (const bx of [-1.35, 0, 1.35]) {
+      const vBrace = new THREE.Mesh(vBraceGeo, rearMat);
+      vBrace.position.set(bx, 2.75, -0.16);
+      this.group.add(vBrace);
+    }
+    const servicePanelGeo = new THREE.BoxGeometry(0.95, 0.72, 0.06);
+    const servicePanel = new THREE.Mesh(servicePanelGeo, postMat);
+    servicePanel.position.set(0, 2.75, -0.15);
+    this.group.add(servicePanel);
+
+    // Top architectural telemetry accent strip
     const barGeo = new THREE.BoxGeometry(3.86, 0.1, 0.28);
-    const barMat = new THREE.MeshLambertMaterial({
+    this.barMat = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x38bdf8,
-      emissiveIntensity: 1.0,
+      emissiveIntensity: 0.85,
+      roughness: 0.3,
+      metalness: 0.25,
     });
-    const bar = new THREE.Mesh(barGeo, barMat);
+    const bar = new THREE.Mesh(barGeo, this.barMat);
     bar.position.set(0, 3.82, 0);
     this.group.add(bar);
 
@@ -76,9 +131,25 @@ export class BillboardProp implements VillageProp {
     screen.userData.hit = hit;
     this.group.add(screen);
 
-    this.disposables.push(postGeo, postMat, frameGeo, frameMat, barGeo, barMat, screenGeo);
+    this.disposables.push(
+      footingGeo,
+      footingMat,
+      flangeGeo,
+      postGeo,
+      postMat,
+      frameGeo,
+      frameMat,
+      rearMat,
+      hBraceGeo,
+      vBraceGeo,
+      servicePanelGeo,
+      barGeo,
+      this.barMat,
+      screenGeo,
+    );
     ctx.root.add(this.group);
 
+    this.onEnvironment(ctx.phase);
     this.redraw({
       agents: [],
       helpers: [],
@@ -96,6 +167,17 @@ export class BillboardProp implements VillageProp {
   }
 
   onEnvironment(phase: TimeOfDayPhase) {
+    // Dim screen & top accent emissive cleanly during daytime so billboard never blows out at noon
+    const screenEmissive =
+      phase === 'day' ? 0.26 : phase === 'dawn' ? 0.55 : phase === 'dusk' ? 0.88 : 0.96;
+    const barEmissive =
+      phase === 'day' ? 0.22 : phase === 'dawn' ? 0.58 : phase === 'dusk' ? 0.95 : 1.1;
+    if (this.screenMat) {
+      this.screenMat.emissiveIntensity = screenEmissive;
+    }
+    if (this.barMat) {
+      this.barMat.emissiveIntensity = barEmissive;
+    }
     this.lastDrawKey = '';
     if (this.lastSnapshot) {
       this.redraw({
@@ -188,6 +270,7 @@ export class BillboardProp implements VillageProp {
     this.texture = null;
     this.screenMat?.dispose();
     this.screenMat = null;
+    this.barMat = null;
     this.canvas = null;
     for (const d of this.disposables) d.dispose();
     this.disposables = [];

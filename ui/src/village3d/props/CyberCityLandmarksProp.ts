@@ -1,6 +1,10 @@
 import * as THREE from 'three';
 import { resolveCityClock } from '../engine/CityClock';
-import { resolveBlendedEnvironment } from '../engine/LightingTheme';
+import {
+  createCivicSignTexture,
+  createFramedSignMaterials,
+  resolveBlendedEnvironment,
+} from '../engine/LightingTheme';
 import { batchStaticMeshes } from '../engine/StaticBatcher';
 import { NIGHT_MARKET_POS, NIGHT_MARKET_SPOTS, type VenueSpot } from './CommunityProp';
 import type {
@@ -22,29 +26,7 @@ export const ARCADE_SPOTS: ReadonlyArray<VenueSpot> = [
 ];
 
 function makeNeonSignTexture(title: string, subtitle: string, accent: string): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 96;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.fillStyle = '#0B1120';
-    ctx.fillRect(0, 0, 256, 96);
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 4;
-    ctx.strokeRect(5, 5, 246, 86);
-    ctx.fillStyle = accent;
-    ctx.font = 'bold 30px ui-sans-serif, system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(title, 128, 36, 230);
-    ctx.fillStyle = '#E2E8F0';
-    ctx.font = 'bold 16px ui-monospace, monospace';
-    ctx.fillText(subtitle, 128, 68, 230);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
+  return createCivicSignTexture(title, subtitle, accent);
 }
 
 /**
@@ -72,8 +54,26 @@ export class CyberCityLandmarksProp implements VillageProp {
   private steamMeshes: Array<{ mesh: THREE.Mesh; offset: number }> = [];
   private monorailTrainEast: THREE.Group | null = null;
   private monorailTrainWest: THREE.Group | null = null;
+  private eastTrainState = { x: -166, dwellSec: 0, lastStopIdx: -1, stoppedIdx: -1 };
+  private westTrainState = { x: 284, dwellSec: 0, lastStopIdx: -1, stoppedIdx: -1 };
+  private transitCommutersGroup: THREE.Group | null = null;
+  private transitCommuters: Array<{
+    group: THREE.Group;
+    leftLeg: THREE.Object3D;
+    rightLeg: THREE.Object3D;
+    stationIdx: number;
+    stationX: number;
+    track: 'east' | 'west';
+    slotOffset: number;
+    state: 'street_idle' | 'ascending' | 'waiting' | 'boarding' | 'aboard' | 'alighting' | 'descending';
+    progress: number;
+    timer: number;
+    phase: number;
+  }> = [];
   private skylineGlowMats: THREE.MeshStandardMaterial[] = [];
+  private conduitMats: THREE.MeshStandardMaterial[] = [];
   private textures: THREE.Texture[] = [];
+  private disposables: Array<{ dispose(): void }> = [];
   private isDarkSky = false;
   private dramaticSeasons = false;
 
@@ -86,16 +86,19 @@ export class CyberCityLandmarksProp implements VillageProp {
     this.buildApprovalsBeacon();
     this.buildMidtownArcade();
     this.buildElevatedMonorail();
-    this.buildUptownSkyline();
-    batchStaticMeshes(this.group, [
+    this.buildStarTopologyConduits();
+    this.buildDistrictTotems();
+    const batched = batchStaticMeshes(this.group, [
       this.monorailTrainEast,
       this.monorailTrainWest,
+      this.transitCommutersGroup,
       this.holoCluster,
       this.approvalRing,
       this.approvalOrb,
       ...this.spireRings,
       ...this.steamMeshes.map((s) => s.mesh),
     ]);
+    this.disposables.push(...batched.instancedMeshes);
     this.onEnvironment(ctx.phase, ctx.hour, this.dramaticSeasons);
     ctx.root.add(this.group);
   }
@@ -137,11 +140,12 @@ export class CyberCityLandmarksProp implements VillageProp {
     // 3 floating neon rings around the spire
     for (let i = 0; i < 3; i++) {
       const ringMat = new THREE.MeshStandardMaterial({
-        color: i === 1 ? 0xa855f7 : 0x38bdf8,
-        emissive: i === 1 ? 0x9333ea : 0x0284c7,
-        emissiveIntensity: 1.1,
+        color: i === 1 ? 0x10b981 : 0x38bdf8,
+        emissive: i === 1 ? 0x059669 : 0x0284c7,
+        emissiveIntensity: 0.25,
         roughness: 0.25,
       });
+      this.holoMats.push(ringMat);
       const ring = new THREE.Mesh(new THREE.TorusGeometry(1.05 + i * 0.24, 0.06, 8, 24), ringMat);
       ring.rotation.x = Math.PI / 2;
       ring.position.y = 3.2 + i * 1.9;
@@ -160,7 +164,7 @@ export class CyberCityLandmarksProp implements VillageProp {
     const vaultHit: RaycastHit = {
       type: 'memory_vault',
       id: 'memory-vault',
-      label: 'Memory Vault · Holo-Library',
+      label: 'Memory Relay · Live Graph Node',
       subtitle: 'Click to explore Knowledge Graph & Memories',
     };
     const wallMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.55, metalness: 0.25 });
@@ -189,8 +193,8 @@ export class CyberCityLandmarksProp implements VillageProp {
     roof.position.y = 2.72;
     vault.add(roof);
 
-    // Signboard
-    const signTex = makeNeonSignTexture('MEMORY VAULT', 'KNOWLEDGE GRAPH', '#10B981');
+    // Signboard with framed edges & vertical steel mounting brackets anchored to roof
+    const signTex = makeNeonSignTexture('MEMORY RELAY', 'LIVE GRAPH NODE', '#10B981');
     this.textures.push(signTex);
     const signMat = new THREE.MeshStandardMaterial({
       map: signTex,
@@ -199,10 +203,20 @@ export class CyberCityLandmarksProp implements VillageProp {
       emissiveIntensity: 0.65,
       roughness: 0.3,
     });
+    const signFrameMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.55, metalness: 0.45 });
+    const bracketMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.42, metalness: 0.65 });
     this.signMats.push(signMat);
-    const sign = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.72, 0.1), signMat);
+    const sign = new THREE.Mesh(
+      new THREE.BoxGeometry(2.4, 0.72, 0.1),
+      createFramedSignMaterials(signMat, signFrameMat),
+    );
     sign.position.set(0, 3.25, 1.45);
     vault.add(sign);
+    for (const bx of [-0.85, 0.85]) {
+      const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.42, 0.1), bracketMat);
+      bracket.position.set(bx, 2.86, 1.45);
+      vault.add(bracket);
+    }
 
     // Floating holographic node constellation above the roof
     this.holoCluster.position.set(0, 4.45, 0);
@@ -260,7 +274,7 @@ export class CyberCityLandmarksProp implements VillageProp {
     canopy.rotation.x = 0.08;
     market.add(canopy);
 
-    // Neon ramen sign on roof front
+    // Neon ramen sign mounted flush on canopy front fascia (below overhead power lines, framed edges)
     const signTex = makeNeonSignTexture('NIGHT MARKET', 'CYBER RAMEN BAR', '#F472B6');
     this.textures.push(signTex);
     const signMat = new THREE.MeshStandardMaterial({
@@ -270,9 +284,13 @@ export class CyberCityLandmarksProp implements VillageProp {
       emissiveIntensity: 0.85,
       roughness: 0.25,
     });
+    const signFrameMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.55, metalness: 0.45 });
     this.signMats.push(signMat);
-    const sign = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.82, 0.12), signMat);
-    sign.position.set(0, 3.15, 1.65);
+    const sign = new THREE.Mesh(
+      new THREE.BoxGeometry(2.7, 0.82, 0.12),
+      createFramedSignMaterials(signMat, signFrameMat),
+    );
+    sign.position.set(0, 2.86, 1.72);
     market.add(sign);
 
     // Hanging glowing paper/neon lanterns along the awning
@@ -380,7 +398,9 @@ export class CyberCityLandmarksProp implements VillageProp {
     this.skylineGlowMats.push(trimMat);
     const roofTrim = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.22, 3.7), trimMat);
     roofTrim.position.y = 3.05;
-    arcade.add(roofTrim);
+    const roofCap = new THREE.Mesh(new THREE.BoxGeometry(5.1, 0.14, 3.3), wallMat);
+    roofCap.position.y = 3.12;
+    arcade.add(roofTrim, roofCap);
 
     // Glowing arcade window panels facing North (-Z toward South Park Lane)
     const winColors = [0x38bdf8, 0xf472b6, 0x22d3ee];
@@ -407,9 +427,19 @@ export class CyberCityLandmarksProp implements VillageProp {
       roughness: 0.25,
     });
     this.signMats.push(signMat);
-    const sign = new THREE.Mesh(new THREE.BoxGeometry(3.1, 0.88, 0.14), signMat);
+    const signFrameMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.55, metalness: 0.45 });
+    const bracketMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.42, metalness: 0.65 });
+    const sign = new THREE.Mesh(
+      new THREE.BoxGeometry(3.1, 0.88, 0.14),
+      createFramedSignMaterials(signMat, signFrameMat),
+    );
     sign.position.set(0, 3.65, -1.74);
     arcade.add(sign);
+    for (const bx of [-1.1, 1.1]) {
+      const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.46, 0.12), bracketMat);
+      bracket.position.set(bx, 3.16, -1.74);
+      arcade.add(bracket);
+    }
 
     this.group.add(arcade);
   }
@@ -418,153 +448,392 @@ export class CyberCityLandmarksProp implements VillageProp {
     const railGroup = new THREE.Group();
     const railY = 6.2;
     const railZ = -16.8;
-    // Match Main Boulevard horizon span (-166..+284) so the elevated metro stretches seamlessly into the fog
+    // Match Main Boulevard horizon span (-166..+284) so the elevated transit line stretches seamlessly into the fog
     const startX = -166;
     const endX = 284;
     const totalLen = endX - startX;
     const midX = (startX + endX) / 2;
 
-    const pierMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.55, metalness: 0.4 });
-    const trackMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.4, metalness: 0.6 });
-    const stripMat = new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
-      emissive: 0x0ea5e9,
-      emissiveIntensity: 0.85,
-      roughness: 0.25,
-    });
-    this.skylineGlowMats.push(stripMat);
+    // Natural architectural prestressed concrete piers & guideway beams + brushed steel running rails
+    const pierMat = new THREE.MeshStandardMaterial({ color: 0xb8c0cc, roughness: 0.86, metalness: 0.04 });
+    const concreteMat = new THREE.MeshStandardMaterial({ color: 0xcbd2dc, roughness: 0.82, metalness: 0.05 });
+    const steelRailMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.42, metalness: 0.65 });
 
-    // Twin elevated guideways spanning continuously from horizon to horizon (-166..+194)
+    // Twin elevated concrete guideways + brushed steel top rails (no neon under-strips)
     for (const dz of [-0.62, 0.62]) {
-      const beam = new THREE.Mesh(new THREE.BoxGeometry(totalLen, 0.38, 0.68), trackMat);
+      const beam = new THREE.Mesh(new THREE.BoxGeometry(totalLen, 0.42, 0.72), concreteMat);
       beam.position.set(midX, railY, railZ + dz);
       railGroup.add(beam);
-      const underStrip = new THREE.Mesh(new THREE.BoxGeometry(totalLen, 0.08, 0.18), stripMat);
-      underStrip.position.set(midX, railY - 0.22, railZ + dz);
-      railGroup.add(underStrip);
+      const topRail = new THREE.Mesh(new THREE.BoxGeometry(totalLen, 0.06, 0.22), steelRailMat);
+      topRail.position.set(midX, railY + 0.23, railZ + dz);
+      railGroup.add(topRail);
     }
 
-    // Support piers spaced every 16 units all the way to the horizon (skipping river channel x = 69..85 and Hydro Dam road x = 109..114)
+    // Architectural concrete T-piers with ground plinths spaced every 16 units (skipping river channel & Hydro Dam road)
     for (let x = startX + 6; x <= endX - 6; x += 16) {
       if (x > 69 && x < 85) continue;
       const pierX = x > 109 && x < 114 ? 116.5 : x;
-      const pier = new THREE.Mesh(new THREE.BoxGeometry(0.65, railY, 1.95), pierMat);
-      pier.position.set(pierX, railY / 2, railZ);
-      railGroup.add(pier);
+      const plinth = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.42, 1.35), pierMat);
+      plinth.position.set(pierX, 0.21, railZ);
+      const column = new THREE.Mesh(new THREE.BoxGeometry(0.56, railY - 0.65, 0.96), pierMat);
+      column.position.set(pierX, (railY - 0.65) / 2 + 0.35, railZ);
+      const cap = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.36, 2.18), concreteMat);
+      cap.position.set(pierX, railY - 0.36, railZ);
+      railGroup.add(plinth, column, cap);
     }
 
-    // Helper to build a sleek 3-car glowing cyber metro train
-    const makeTrain = (accentHex: number): THREE.Group => {
+    // Sleek modern 3-car commuter rail train with aerodynamic nose/tail cones, recessed window band, bogies & lights
+    const makeTrain = (liveryHex: number, dir: 1 | -1): THREE.Group => {
       const train = new THREE.Group();
-      const carBodyMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.3, metalness: 0.45 });
+      const carBodyMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.36, metalness: 0.28 });
+      const roofMat = new THREE.MeshStandardMaterial({ color: 0xdbe2ea, roughness: 0.42, metalness: 0.22 });
+      const liveryMat = new THREE.MeshStandardMaterial({ color: liveryHex, roughness: 0.42, metalness: 0.24 });
+      const bogieMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.62, metalness: 0.55 });
+      const gangwayMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.72, metalness: 0.2 });
       const carWinMat = new THREE.MeshStandardMaterial({
-        color: accentHex,
-        emissive: accentHex,
-        emissiveIntensity: 0.95,
+        color: 0x1e293b,
+        emissive: 0xfde68a,
+        emissiveIntensity: 0.04,
+        roughness: 0.14,
+        metalness: 0.38,
+      });
+      const headlightMat = new THREE.MeshStandardMaterial({
+        color: 0xfef3c7,
+        emissive: 0xfef08a,
+        emissiveIntensity: 1.35,
         roughness: 0.15,
       });
+      const taillightMat = new THREE.MeshStandardMaterial({
+        color: 0xef4444,
+        emissive: 0xdc2626,
+        emissiveIntensity: 1.15,
+        roughness: 0.2,
+      });
       this.skylineGlowMats.push(carWinMat);
+
       for (let c = -1; c <= 1; c++) {
-        const car = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.82, 0.92), carBodyMat);
-        car.position.x = c * 3.55;
-        train.add(car);
-        const winStrip = new THREE.Mesh(new THREE.BoxGeometry(2.7, 0.26, 0.96), carWinMat);
-        winStrip.position.set(c * 3.55, 0.1, 0);
+        const cx = c * 3.55;
+        // Lower structural hull
+        const lowerHull = new THREE.Mesh(new THREE.BoxGeometry(3.16, 0.38, 0.92), carBodyMat);
+        lowerHull.position.set(cx, -0.22, 0);
+        train.add(lowerHull);
+        // Matte livery accent band
+        const band = new THREE.Mesh(new THREE.BoxGeometry(3.18, 0.12, 0.93), liveryMat);
+        band.position.set(cx, -0.22, 0);
+        train.add(band);
+        // Recessed window strip (narrower than car body: 0.86 vs 0.92) + end pillars
+        const winStrip = new THREE.Mesh(new THREE.BoxGeometry(2.74, 0.26, 0.86), carWinMat);
+        winStrip.position.set(cx, 0.10, 0);
         train.add(winStrip);
+        for (const px of [-1.48, 1.48]) {
+          const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.26, 0.90), carBodyMat);
+          pillar.position.set(cx + px, 0.10, 0);
+          train.add(pillar);
+        }
+        // Tapered roof crown
+        const roofCrown = new THREE.Mesh(new THREE.BoxGeometry(3.14, 0.18, 0.88), roofMat);
+        roofCrown.position.set(cx, 0.32, 0);
+        train.add(roofCrown);
+        // Twin dark undercarriage bogies
+        for (const bx of [-0.96, 0.96]) {
+          const bogie = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.20, 0.66), bogieMat);
+          bogie.position.set(cx + bx, -0.49, 0);
+          train.add(bogie);
+        }
       }
+
+      // Inter-car articulated gangway bellows
+      for (const gx of [-1.775, 1.775]) {
+        const gangway = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.64, 0.72), gangwayMat);
+        gangway.position.set(gx, -0.02, 0);
+        train.add(gangway);
+      }
+
+      // Tapered aerodynamic nose & tail cones + cab windshields + headlights / taillights
+      for (const endSign of [-1, 1] as const) {
+        const noseX = endSign * 5.46;
+        const noseGeo = new THREE.CylinderGeometry(0.18, 0.44, 0.78, 6);
+        noseGeo.rotateZ(-endSign * Math.PI * 0.5);
+        const nose = new THREE.Mesh(noseGeo, carBodyMat);
+        nose.scale.set(1, 0.88, 1.02);
+        nose.position.set(noseX, -0.04, 0);
+        train.add(nose);
+
+        const cabGlass = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.24, 0.68), carWinMat);
+        cabGlass.position.set(endSign * 5.34, 0.14, 0);
+        cabGlass.rotation.z = -endSign * 0.38;
+        train.add(cabGlass);
+
+        const noseSkirt = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.14, 0.76), liveryMat);
+        noseSkirt.position.set(endSign * 5.42, -0.26, 0);
+        train.add(noseSkirt);
+
+        const isLead = endSign === dir;
+        const lampMat = isLead ? headlightMat : taillightMat;
+        for (const lz of [-0.22, 0.22]) {
+          const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.12), lampMat);
+          lamp.position.set(endSign * 5.82, -0.14, lz);
+          train.add(lamp);
+        }
+      }
+
       return train;
     };
 
-    const eastTrain = makeTrain(0x38bdf8);
-    eastTrain.position.set(startX, railY + 0.6, railZ + 0.62);
+    const eastTrain = makeTrain(0x1d4ed8, 1);
+    eastTrain.position.set(startX, railY + 0.64, railZ + 0.62);
     this.monorailTrainEast = eastTrain;
 
-    const westTrain = makeTrain(0xf472b6);
-    westTrain.position.set(endX, railY + 0.6, railZ - 0.62);
+    const westTrain = makeTrain(0x0f766e, -1);
+    westTrain.position.set(endX, railY + 0.64, railZ - 0.62);
     this.monorailTrainWest = westTrain;
 
     railGroup.add(eastTrain, westTrain);
     this.group.add(railGroup);
+
+    // 3 Elevated Architectural Transit Stations + Animated Commuter Characters
+    this.buildTransitStations(railY, railZ, pierMat, concreteMat, steelRailMat);
   }
 
-  private buildUptownSkyline(): void {
-    const skyline = new THREE.Group();
-    const towerSpecs: Array<{ x: number; z: number; w: number; h: number; d: number; accent: number }> = [
-      { x: -56, z: -28, w: 5.8, h: 19, d: 5.2, accent: 0xf59e0b },
-      { x: -42, z: -26, w: 5.5, h: 17, d: 5.0, accent: 0x38bdf8 },
-      { x: -31, z: -30, w: 6.4, h: 25, d: 5.6, accent: 0xf472b6 },
-      { x: -19, z: -27, w: 5.2, h: 20, d: 4.8, accent: 0x22d3ee },
-      { x: -6, z: -32, w: 7.2, h: 36, d: 6.2, accent: 0xa855f7 },
-      { x: 9, z: -30, w: 6.0, h: 24, d: 5.2, accent: 0x38bdf8 },
-      { x: 22, z: -33, w: 7.4, h: 40, d: 6.4, accent: 0x10b981 },
-      { x: 36, z: -29, w: 5.8, h: 22, d: 5.0, accent: 0xf59e0b },
-      { x: 49, z: -31, w: 6.6, h: 28, d: 5.6, accent: 0x38bdf8 },
-      { x: 62, z: -27, w: 5.4, h: 18, d: 4.8, accent: 0xec4899 },
-      // Shifted cleanly east of the Hydroelectric Dam & winding access road corridor (x = 72..101)
-      { x: 106, z: -29, w: 6.2, h: 26, d: 5.4, accent: 0x22d3ee },
-      { x: 118, z: -27, w: 5.8, h: 21, d: 5.0, accent: 0xa855f7 },
-    ];
+  private static readonly TRANSIT_STATIONS: ReadonlyArray<{
+    id: string;
+    name: string;
+    subtitle: string;
+    accent: string;
+    x: number;
+  }> = [
+    { id: 'station-archive-west', name: 'ARCHIVE WEST', subtitle: 'MEMORY LIBRARY · ROASTERY', accent: '#10B981', x: -78.0 },
+    { id: 'station-central-hub', name: 'CENTRAL HUB', subtitle: 'OPERATIONS CORE · HQ', accent: '#38BDF8', x: 24.5 },
+    { id: 'station-homevale-east', name: 'HOMEVALE EAST', subtitle: 'RESIDENTIAL · PARKLAND', accent: '#F59E0B', x: 124.0 },
+  ];
 
-    const bodyShades = [0x1e293b, 0x0f172a, 0x263449, 0x1e1b4b];
-    const bodyMats = bodyShades.map(
-      (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.42, metalness: 0.48 }),
-    );
-    towerSpecs.forEach((spec, idx) => {
-      const mat = bodyMats[idx % bodyMats.length];
-      const tower = new THREE.Mesh(new THREE.BoxGeometry(spec.w, spec.h, spec.d), mat);
-      tower.position.set(spec.x, spec.h / 2, spec.z);
-      skyline.add(tower);
+  private buildTransitStations(
+    railY: number,
+    railZ: number,
+    pierMat: THREE.MeshStandardMaterial,
+    concreteMat: THREE.MeshStandardMaterial,
+    steelMat: THREE.MeshStandardMaterial,
+  ): void {
+    const stationsGroup = new THREE.Group();
+    stationsGroup.name = 'transit-stations';
 
-      const accentMat = new THREE.MeshStandardMaterial({
-        color: spec.accent,
-        emissive: spec.accent,
-        emissiveIntensity: 0.75,
-        roughness: 0.25,
-      });
-      this.skylineGlowMats.push(accentMat);
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0xbae6fd,
+      transparent: true,
+      opacity: 0.3,
+      roughness: 0.1,
+      metalness: 0.25,
+    });
+    const timberMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.72, metalness: 0.05 });
+    const safetyMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.6 });
+    const canopyRoofMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.45, metalness: 0.5 });
 
-      // Stepped upper penthouse tier on taller/alternate skyscrapers for organic silhouette diversity
-      let topY = spec.h;
-      if (idx % 2 === 0 || spec.h >= 28) {
-        const tierH = 3.2 + (idx % 3) * 1.4;
-        const tierW = spec.w * 0.68;
-        const tierD = spec.d * 0.68;
-        const tier = new THREE.Mesh(new THREE.BoxGeometry(tierW, tierH, tierD), mat);
-        tier.position.set(spec.x + ((idx % 3) - 1) * 0.35, spec.h + tierH * 0.5, spec.z);
-        skyline.add(tier);
-        topY = spec.h + tierH;
-      }
+    const commutersRoot = new THREE.Group();
+    commutersRoot.name = 'transit-commuters';
+    this.transitCommutersGroup = commutersRoot;
 
-      // Rooftop neon crown trim
-      const crown = new THREE.Mesh(new THREE.BoxGeometry(spec.w + 0.16, 0.28, spec.d + 0.16), accentMat);
-      crown.position.set(spec.x, spec.h - 0.35, spec.z);
-      skyline.add(crown);
+    const coatPalette = [0x334155, 0x0f766e, 0x1d4ed8, 0xb45309, 0x475569, 0x6d28d9];
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xf1c27d, roughness: 0.72 });
+    const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.7 });
+    const legGeo = new THREE.CapsuleGeometry(0.05, 0.22, 4, 6);
+    const torsoGeo = new THREE.BoxGeometry(0.32, 0.4, 0.2);
+    const headGeo = new THREE.SphereGeometry(0.14, 8, 8);
 
-      // Rooftop comms spire + glowing beacon on select tall towers
-      if (spec.h >= 24 || idx % 3 === 1) {
-        const spireH = 3.5 + (idx % 4) * 1.1;
-        const spire = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.16, spireH, 6), mat);
-        spire.position.set(spec.x, topY + spireH * 0.5, spec.z);
-        const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.22, 6, 5), accentMat);
-        beacon.position.set(spec.x, topY + spireH + 0.15, spec.z);
-        skyline.add(spire, beacon);
-      }
+    CyberCityLandmarksProp.TRANSIT_STATIONS.forEach((st, stIdx) => {
+      const stGroup = new THREE.Group();
+      stGroup.position.set(st.x, 0, railZ);
 
-      // Varied facade neon light ribs (single center or twin asymmetric side ribs)
-      if (idx % 2 === 0) {
-        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.24, spec.h * 0.78, 0.16), accentMat);
-        rib.position.set(spec.x, spec.h * 0.5, spec.z + spec.d / 2 + 0.04);
-        skyline.add(rib);
-      } else {
-        for (const side of [-1, 1]) {
-          const rib = new THREE.Mesh(new THREE.BoxGeometry(0.18, spec.h * 0.72, 0.14), accentMat);
-          rib.position.set(spec.x + side * spec.w * 0.34, spec.h * 0.48, spec.z + spec.d / 2 + 0.04);
-          skyline.add(rib);
+      const stHit: RaycastHit = {
+        type: 'office',
+        id: st.id,
+        label: `${st.name} Station`,
+        subtitle: `Elevated Transit · ${st.subtitle}`,
+      };
+
+      // Twin side boarding platforms (North & South of the tracks)
+      for (const side of [-1, 1]) {
+        const pz = side * 1.78;
+        const deck = new THREE.Mesh(new THREE.BoxGeometry(11.6, 0.28, 1.48), concreteMat);
+        deck.position.set(0, railY + 0.08, pz);
+        deck.userData.hit = stHit;
+        stGroup.add(deck);
+
+        // Yellow tactile safety edge strip along track side
+        const safety = new THREE.Mesh(new THREE.BoxGeometry(11.4, 0.04, 0.12), safetyMat);
+        safety.position.set(0, railY + 0.24, pz - side * 0.64);
+        stGroup.add(safety);
+
+        // Glass safety balustrade along outer platform edge
+        const glassRail = new THREE.Mesh(new THREE.BoxGeometry(11.2, 0.72, 0.06), glassMat);
+        glassRail.position.set(0, railY + 0.58, pz + side * 0.7);
+        stGroup.add(glassRail);
+
+        // Warm cedar waiting benches
+        for (const bx of [-2.8, 2.8]) {
+          const bench = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.26, 0.42), timberMat);
+          bench.position.set(bx, railY + 0.35, pz + side * 0.34);
+          stGroup.add(bench);
         }
+
+        // Grounded steel support columns + roof purlin ribs + sleek canopy roof
+        for (const cx of [-4.6, 0, 4.6]) {
+          const col = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.18, 0.18), steelMat);
+          col.position.set(cx, railY + 1.28, pz + side * 0.52);
+          const rib = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, 1.55), steelMat);
+          rib.position.set(cx, railY + 2.24, pz + side * 0.06);
+          stGroup.add(col, rib);
+        }
+        const roof = new THREE.Mesh(new THREE.BoxGeometry(11.8, 0.14, 1.8), canopyRoofMat);
+        roof.position.set(0, railY + 2.34, pz + side * 0.06);
+        roof.userData.hit = stHit;
+        stGroup.add(roof);
+      }
+
+      // Overhead steel cross-ties linking North & South canopies
+      for (const cx of [-4.6, 4.6]) {
+        const tie = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 4.4), steelMat);
+        tie.position.set(cx, railY + 2.34, 0);
+        stGroup.add(tie);
+      }
+
+      // High-DPI Neo-Civic Station Signboard mounted on twin steel posts (framed edges, no hover gap)
+      const signTex = makeNeonSignTexture(st.name, st.subtitle, st.accent);
+      this.textures.push(signTex);
+      const signMat = new THREE.MeshStandardMaterial({
+        map: signTex,
+        emissive: new THREE.Color(st.accent),
+        emissiveMap: signTex,
+        emissiveIntensity: 0.15,
+        roughness: 0.35,
+      });
+      const signFrameMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.55, metalness: 0.45 });
+      this.signMats.push(signMat);
+      const sign = new THREE.Mesh(
+        new THREE.BoxGeometry(3.4, 0.85, 0.12),
+        createFramedSignMaterials(signMat, signFrameMat),
+      );
+      sign.position.set(0, railY + 2.86, 2.52);
+      sign.userData.hit = stHit;
+      for (const sx of [-1.25, 1.25]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.6, 0.1), steelMat);
+        post.position.set(sx, railY + 2.52, 2.52);
+        stGroup.add(post);
+      }
+      stGroup.add(sign);
+
+      // Architectural stepped staircases on BOTH South (+2.35) and North (-2.35) platforms so neither side is stranded
+      const stairSpanX = 5.2;
+      const stairStartX = 2.8;
+      const stairEndX = stairStartX + stairSpanX; // 8.0
+      const stairLen = Math.hypot(railY + 0.1, stairSpanX);
+      const stairPitch = Math.atan2(railY + 0.1, stairSpanX);
+      const stepCount = 14;
+      const stepRun = stairSpanX / stepCount;
+      const stepRise = railY / stepCount;
+
+      for (const stairSide of [-1, 1] as const) {
+        const stairZ = stairSide * 2.35;
+
+        // Structural concrete stringer spine under the steps
+        const stairStringer = new THREE.Mesh(new THREE.BoxGeometry(stairLen, 0.22, 1.12), concreteMat);
+        stairStringer.position.set(5.4, (railY + 0.1) * 0.5 - 0.12, stairZ);
+        stairStringer.rotation.z = -stairPitch;
+        stGroup.add(stairStringer);
+
+        // 14 crisp horizontal stepped treads ascending cleanly from street landing to upper platform
+        for (let s = 0; s < stepCount; s++) {
+          const sx = stairStartX + (s + 0.5) * stepRun;
+          const sy = railY - (s + 0.5) * stepRise;
+          const tread = new THREE.Mesh(new THREE.BoxGeometry(stepRun + 0.12, stepRise * 0.65, 1.26), concreteMat);
+          tread.position.set(sx, sy, stairZ);
+          stGroup.add(tread);
+        }
+
+        // Twin side steel handrails + 4 pairs of grounded vertical stanchions supporting the overhead glass canopy
+        for (const sideZ of [-0.64, 0.64]) {
+          const handrail = new THREE.Mesh(new THREE.BoxGeometry(stairLen, 0.06, 0.06), steelMat);
+          handrail.position.set(5.4, (railY + 0.1) * 0.5 + 0.72, stairZ + sideZ);
+          handrail.rotation.z = -stairPitch;
+          stGroup.add(handrail);
+
+          for (const frac of [0.06, 0.36, 0.66, 0.96]) {
+            const px = stairStartX + frac * stairSpanX;
+            const pyBase = railY * (1 - frac);
+            const stanchion = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.72, 0.08), steelMat);
+            stanchion.position.set(px, pyBase + 0.82, stairZ + sideZ);
+            stGroup.add(stanchion);
+          }
+        }
+
+        // Supported sloped glass canopy anchored directly atop the vertical stanchions
+        const stairCanopy = new THREE.Mesh(new THREE.BoxGeometry(stairLen + 0.2, 0.1, 1.46), glassMat);
+        stairCanopy.position.set(5.4, (railY + 0.1) * 0.5 + 1.64, stairZ);
+        stairCanopy.rotation.z = -stairPitch;
+        const canopyFrame = new THREE.Mesh(new THREE.BoxGeometry(stairLen + 0.24, 0.06, 1.5), steelMat);
+        canopyFrame.position.set(5.4, (railY + 0.1) * 0.5 + 1.58, stairZ);
+        canopyFrame.rotation.z = -stairPitch;
+        stGroup.add(stairCanopy, canopyFrame);
+
+        // Street-level concourse entry landing + flush upper stair landing bridge + dual support piers
+        const landing = new THREE.Mesh(new THREE.BoxGeometry(2.8, 0.18, 2.0), pierMat);
+        landing.position.set(stairEndX + 0.4, 0.09, stairZ);
+        const topLanding = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.28, 1.3), concreteMat);
+        topLanding.position.set(stairStartX, railY + 0.08, stairZ);
+        const stairPierMid = new THREE.Mesh(new THREE.BoxGeometry(0.42, railY * 0.5, 0.9), pierMat);
+        stairPierMid.position.set(5.4, railY * 0.25, stairZ);
+        const stairPierTop = new THREE.Mesh(new THREE.BoxGeometry(0.42, railY, 0.9), pierMat);
+        stairPierTop.position.set(stairStartX, railY * 0.5, stairZ);
+        stGroup.add(landing, topLanding, stairPierMid, stairPierTop);
+      }
+
+      stationsGroup.add(stGroup);
+
+      // Spawn 4 animated commuter characters per station (2 Eastbound South platform, 2 Westbound North platform)
+      for (let i = 0; i < 4; i++) {
+        const cGroup = new THREE.Group();
+        const coatMat = new THREE.MeshStandardMaterial({
+          color: coatPalette[(stIdx * 4 + i) % coatPalette.length],
+          roughness: 0.58,
+          metalness: 0.12,
+        });
+        const lLeg = new THREE.Mesh(legGeo, pantsMat);
+        lLeg.position.set(-0.08, 0.16, 0);
+        const rLeg = new THREE.Mesh(legGeo, pantsMat);
+        rLeg.position.set(0.08, 0.16, 0);
+        const torso = new THREE.Mesh(torsoGeo, coatMat);
+        torso.position.y = 0.52;
+        const head = new THREE.Mesh(headGeo, skinMat);
+        head.position.y = 0.86;
+        cGroup.add(lLeg, rLeg, torso, head);
+        commutersRoot.add(cGroup);
+
+        const track: 'east' | 'west' = i < 2 ? 'east' : 'west';
+        // South-platform (eastbound) commuters use the South stair ramp; North-platform (westbound) commuters wait/board/alight strictly on the North platform (zero midair crossing)
+        const initState =
+          track === 'east'
+            ? i === 0
+              ? 'waiting'
+              : 'ascending'
+            : i === 2
+              ? 'waiting'
+              : 'aboard';
+        this.transitCommuters.push({
+          group: cGroup,
+          leftLeg: lLeg,
+          rightLeg: rLeg,
+          stationIdx: stIdx,
+          stationX: st.x,
+          track,
+          slotOffset: (i % 2 === 0 ? -1.8 : 1.6) + (stIdx - 1) * 0.25,
+          state: initState,
+          progress: (i * 0.27) % 1,
+          timer: 1.5 + i * 1.1,
+          phase: stIdx * 1.7 + i * 2.1,
+        });
       }
     });
 
-    this.group.add(skyline);
+    this.group.add(stationsGroup, commutersRoot);
   }
 
   onEnvironment(phase: TimeOfDayPhase, hour: number, dramaticSeasons = this.dramaticSeasons): void {
@@ -573,29 +842,188 @@ export class CyberCityLandmarksProp implements VillageProp {
     const clock = resolveCityClock('auto', new Date(), { dramaticSeasons });
     const blended = resolveBlendedEnvironment(hour, clock.season, clock.sunriseHour, clock.sunsetHour);
     // Smooth 0..1 night-glow factor derived continuously from lampEmissiveIntensity
-    const nightGlow = Math.max(0, Math.min(1, (blended.lampEmissiveIntensity - 0.12) / 1.8));
-    for (const m of this.lanternMats) m.emissiveIntensity = 0.35 + nightGlow * 1.3;
-    for (const m of this.signMats) m.emissiveIntensity = 0.32 + nightGlow * 1.05;
-    this.baseHoloIntensity = 0.45 + nightGlow * 1.1;
+    const nightGlow = Math.max(0, Math.min(1, blended.lampEmissiveIntensity / 1.9));
+    for (const m of this.lanternMats) m.emissiveIntensity = 0.04 + nightGlow * 1.35;
+    for (const m of this.signMats) m.emissiveIntensity = 0.06 + nightGlow * 0.95;
+    this.baseHoloIntensity = 0.2 + nightGlow * 1.05;
     for (const m of this.holoMats) m.emissiveIntensity = this.baseHoloIntensity;
-    for (const m of this.skylineGlowMats) m.emissiveIntensity = 0.25 + nightGlow * 1.2;
+    for (const m of this.skylineGlowMats) m.emissiveIntensity = 0.04 + nightGlow * 1.15;
   }
 
   private baseHoloIntensity = 0.45;
   private wasPulsingGraph = false;
 
   update(dt: number, elapsed: number, snapshot: VillageWorldSnapshot): void {
-    // Continuous one-way twin-track metro trains gliding horizon-to-horizon (-166..+194) just like Main Boulevard
-    const span = 450;
-    if (this.monorailTrainEast) {
-      this.monorailTrainEast.position.x = -166 + ((elapsed * 16.0) % span);
-    }
-    if (this.monorailTrainWest) {
-      this.monorailTrainWest.position.x = 284 - ((elapsed * 16.0 + span * 0.5) % span);
+    // Smooth commuter rail movement with realistic deceleration & 3.6s boarding stops at the 3 named stations
+    const startX = -166;
+    const endX = 284;
+    const stations = CyberCityLandmarksProp.TRANSIT_STATIONS;
+    const stepTrain = (
+      st: { x: number; dwellSec: number; lastStopIdx: number; stoppedIdx: number },
+      dir: 1 | -1,
+      mesh: THREE.Group | null,
+    ) => {
+      if (!mesh) return;
+      if (st.dwellSec > 0) {
+        st.dwellSec = Math.max(0, st.dwellSec - dt);
+        if (st.dwellSec <= 0) st.stoppedIdx = -1;
+        mesh.position.x = st.x;
+        return;
+      }
+      // Compute smooth approach speed near upcoming station
+      let speed = 17.0;
+      for (let i = 0; i < stations.length; i++) {
+        if (i === st.lastStopIdx) continue;
+        const dist = (stations[i].x - st.x) * dir;
+        if (dist > 0 && dist < 14) {
+          speed = Math.max(2.6, 17.0 * (dist / 14));
+          if (dist <= speed * dt + 0.12) {
+            st.x = stations[i].x;
+            st.dwellSec = 3.6;
+            st.lastStopIdx = i;
+            st.stoppedIdx = i;
+            mesh.position.x = st.x;
+            return;
+          }
+        }
+      }
+      st.x += dir * speed * dt;
+      if (dir === 1 && st.x > endX) {
+        st.x = startX;
+        st.lastStopIdx = -1;
+      } else if (dir === -1 && st.x < startX) {
+        st.x = endX;
+        st.lastStopIdx = -1;
+      }
+      mesh.position.x = st.x;
+    };
+
+    stepTrain(this.eastTrainState, 1, this.monorailTrainEast);
+    stepTrain(this.westTrainState, -1, this.monorailTrainWest);
+
+    // Animate station commuters with strict surface-locked footing (zero hovering!)
+    const railY = 6.2;
+    const railZ = -16.8;
+    const platY = railY + 0.22;
+    const stairZ = railZ + 2.35;
+    for (const c of this.transitCommuters) {
+      const side = c.track === 'east' ? 1 : -1;
+      const platZ = railZ + side * 1.72;
+      const doorZ = railZ + side * 1.02;
+      const trainStoppedHere =
+        (c.track === 'east' && this.eastTrainState.stoppedIdx === c.stationIdx) ||
+        (c.track === 'west' && this.westTrainState.stoppedIdx === c.stationIdx);
+
+      let walking = false;
+      if (c.state === 'street_idle') {
+        c.group.visible = true;
+        c.group.position.set(c.stationX + 8.2 + Math.sin(elapsed * 0.4 + c.phase) * 0.55, 0.18, stairZ);
+        c.group.rotation.y = Math.PI * 0.5;
+        c.timer -= dt;
+        if (c.timer <= 0) {
+          c.state = 'ascending';
+          c.progress = 0;
+        }
+      } else if (c.state === 'ascending') {
+        walking = true;
+        c.group.visible = true;
+        c.progress = Math.min(1, c.progress + dt * 0.22);
+        if (c.progress < 0.78) {
+          // Strictly on the South ramp centerline (z = stairZ) climbing exact ramp elevation
+          const t = c.progress / 0.78;
+          const x = c.stationX + 8.0 - t * 5.2;
+          const y = 0.18 + t * (platY - 0.18);
+          c.group.position.set(x, y, stairZ);
+          c.group.rotation.y = -Math.PI * 0.5;
+        } else {
+          // Step horizontally from top landing onto the South platform at constant y = platY
+          const t = (c.progress - 0.78) / 0.22;
+          const x = c.stationX + 2.8 + (c.slotOffset - 2.8) * t;
+          const z = stairZ + (platZ - stairZ) * t;
+          c.group.position.set(x, platY, z);
+          c.group.rotation.y = -Math.PI * 0.75;
+        }
+        if (c.progress >= 1) {
+          c.state = 'waiting';
+          c.progress = 0;
+        }
+      } else if (c.state === 'waiting') {
+        c.group.visible = true;
+        const wx = c.stationX + c.slotOffset + Math.sin(elapsed * 0.7 + c.phase) * 0.25;
+        c.group.position.set(wx, platY, platZ);
+        c.group.rotation.y = side === 1 ? Math.PI : 0;
+        if (trainStoppedHere) {
+          c.state = 'boarding';
+          c.progress = 0;
+        }
+      } else if (c.state === 'boarding') {
+        walking = true;
+        c.group.visible = true;
+        c.progress = Math.min(1, c.progress + dt * 1.15);
+        const z = platZ + (doorZ - platZ) * c.progress;
+        c.group.position.set(c.stationX + c.slotOffset, platY, z);
+        c.group.rotation.y = side === 1 ? Math.PI : 0;
+        if (c.progress >= 1) {
+          c.state = 'aboard';
+          c.group.visible = false;
+          c.timer = 4.5;
+        }
+      } else if (c.state === 'aboard') {
+        c.group.visible = false;
+        c.timer = Math.max(0, c.timer - dt);
+        if (c.timer <= 0 && trainStoppedHere) {
+          c.state = 'alighting';
+          c.progress = 0;
+          c.group.visible = true;
+        }
+      } else if (c.state === 'alighting') {
+        walking = true;
+        c.group.visible = true;
+        c.progress = Math.min(1, c.progress + dt * 1.0);
+        const z = doorZ + (platZ - doorZ) * c.progress;
+        c.group.position.set(c.stationX + c.slotOffset, platY, z);
+        c.group.rotation.y = side === 1 ? 0 : Math.PI;
+        if (c.progress >= 1) {
+          c.state = c.track === 'east' ? 'descending' : 'waiting';
+          c.progress = 0;
+        }
+      } else if (c.state === 'descending') {
+        walking = true;
+        c.group.visible = true;
+        c.progress = Math.min(1, c.progress + dt * 0.22);
+        if (c.progress < 0.22) {
+          // Walk horizontally from South platform to top stair landing at constant y = platY
+          const t = c.progress / 0.22;
+          const x = c.stationX + c.slotOffset + (2.8 - c.slotOffset) * t;
+          const z = platZ + (stairZ - platZ) * t;
+          c.group.position.set(x, platY, z);
+          c.group.rotation.y = Math.PI * 0.25;
+        } else {
+          // Descend strictly on the South ramp centerline (z = stairZ)
+          const t = (c.progress - 0.22) / 0.78;
+          const x = c.stationX + 2.8 + t * 5.2;
+          const y = platY - t * (platY - 0.18);
+          c.group.position.set(x, y, stairZ);
+          c.group.rotation.y = Math.PI * 0.5;
+        }
+        if (c.progress >= 1) {
+          c.state = 'street_idle';
+          c.timer = 2.5 + (c.phase % 3);
+        }
+      }
+
+      if (walking) {
+        const swing = Math.sin(elapsed * 9.5 + c.phase) * 0.45;
+        c.leftLeg.rotation.x = swing;
+        c.rightLeg.rotation.x = -swing;
+      } else {
+        c.leftLeg.rotation.x = 0;
+        c.rightLeg.rotation.x = 0;
+      }
     }
     let packetCount = 0;
     for (const _k in snapshot.activePackets) packetCount++;
-    const spireBoost = (this.isDarkSky ? 1.35 : 0.65) + Math.min(1.6, packetCount * 0.55);
+    const spireBoost = (this.isDarkSky ? 1.15 : 0.32) + Math.min(1.4, packetCount * 0.5);
     if (this.spireCoreMat) {
       this.spireCoreMat.emissiveIntensity = spireBoost + Math.sin(elapsed * 3.2) * 0.25;
     }
@@ -630,6 +1058,16 @@ export class CyberCityLandmarksProp implements VillageProp {
     }
 
     // Approvals Holo-Beacon pulses bright amber when HITL approvals are pending
+    const hasActiveTraffic = Object.keys(snapshot.activePackets ?? {}).length > 0;
+    const conduitBoost = hasActiveTraffic
+      ? (this.isDarkSky ? 0.68 : 0.30) + Math.sin(elapsed * 4.5) * 0.14
+      : this.isDarkSky
+        ? 0.28
+        : 0.06;
+    for (const cm of this.conduitMats) {
+      cm.emissiveIntensity = conduitBoost;
+    }
+
     const hasPending = snapshot.pendingAgentIds.size > 0;
     if (this.approvalRingMat && this.approvalRing && this.approvalOrb) {
       if (hasPending) {
@@ -651,6 +1089,8 @@ export class CyberCityLandmarksProp implements VillageProp {
   dispose(): void {
     for (const t of this.textures) t.dispose();
     this.textures = [];
+    for (const d of this.disposables) d.dispose();
+    this.disposables = [];
     const geos = new Set<THREE.BufferGeometry>();
     const mats = new Set<THREE.Material>();
     this.group.traverse((obj) => {
@@ -667,8 +1107,102 @@ export class CyberCityLandmarksProp implements VillageProp {
     this.lanternMats = [];
     this.signMats = [];
     this.skylineGlowMats = [];
+    this.conduitMats = [];
     this.steamMeshes = [];
+    this.transitCommuters = [];
+    this.transitCommutersGroup = null;
     this.group.clear();
     this.group.removeFromParent();
+  }
+
+  /**
+   * Recessed ground-level glowing fiber conduits physically illustrating Alberto's
+   * Star Topology: Central HQ <-> Hub Spire <-> Approvals <-> Tool Shed <-> Memory Relay <-> Post Office.
+   */
+  private buildStarTopologyConduits(): void {
+    const conduits = new THREE.Group();
+    conduits.name = 'star-topology-conduits';
+
+    const routes: Array<{ pts: Array<[number, number]>; color: number }> = [
+      // Central HQ -> Approvals Beacon -> Hub Spire (oMLX Core)
+      { pts: [[24.5, -2.2], [19.8, -2.2], [19.8, -3.4]], color: 0xf59e0b },
+      { pts: [[24.5, -6.6], [4.6, -6.6], [4.6, -10.8]], color: 0x38bdf8 },
+      // Hub Spire -> Memory Relay (Knowledge Graph)
+      { pts: [[3.4, -11.8], [-9.1, -11.8]], color: 0x10b981 },
+      // Central HQ -> Tool Shed Workshop (Helpers/MCP)
+      { pts: [[24.5, -1.7], [5.6, -1.7], [5.6, 2.7]], color: 0xf97316 },
+      // Hub Spire -> Telegram Post Office (External Comms)
+      { pts: [[-10.5, -10.5], [-27.5, -10.5], [-27.5, 2.5]], color: 0x38bdf8 },
+    ];
+
+    for (const route of routes) {
+      const mat = new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        emissive: route.color,
+        emissiveIntensity: 0.26,
+        roughness: 0.35,
+        metalness: 0.45,
+      });
+      this.conduitMats.push(mat);
+
+      for (let i = 0; i < route.pts.length - 1; i++) {
+        const [x1, z1] = route.pts[i];
+        const [x2, z2] = route.pts[i + 1];
+        const dx = x2 - x1;
+        const dz = z2 - z1;
+        const len = Math.hypot(dx, dz);
+        if (len < 0.05) continue;
+        const seg = new THREE.Mesh(new THREE.BoxGeometry(len, 0.012, 0.08), mat);
+        seg.position.set((x1 + x2) * 0.5, 0.064, (z1 + z2) * 0.5);
+        seg.rotation.y = -Math.atan2(dz, dx);
+        seg.userData.noShadowCast = true;
+        conduits.add(seg);
+      }
+    }
+
+    this.group.add(conduits);
+  }
+
+  /** Sleek Neo-Civic wayfinding totems marking the major agent and household districts. */
+  private buildDistrictTotems(): void {
+    const totems = new THREE.Group();
+    totems.name = 'district-totems';
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.38, metalness: 0.62 });
+
+    const specs: Array<{ title: string; sub: string; accent: string; x: number; z: number }> = [
+      { title: 'OPERATIONS CORE', sub: 'HQ · OMLX · HITL', accent: '#38BDF8', x: 14.5, z: -2.6 },
+      { title: 'HOMEVALE', sub: 'HOUSEHOLD RESIDENTS', accent: '#F59E0B', x: 101.2, z: 2.8 },
+    ];
+
+    for (const s of specs) {
+      const t = new THREE.Group();
+      t.position.set(s.x, 0, s.z);
+
+      const pole = new THREE.Mesh(new THREE.BoxGeometry(0.16, 2.2, 0.16), postMat);
+      pole.position.y = 1.1;
+      const base = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.14, 0.46), postMat);
+      base.position.y = 0.07;
+
+      const tex = makeNeonSignTexture(s.title, s.sub, s.accent);
+      this.textures.push(tex);
+      const signMat = new THREE.MeshStandardMaterial({
+        map: tex,
+        emissive: new THREE.Color(s.accent),
+        emissiveMap: tex,
+        emissiveIntensity: 0.42,
+        roughness: 0.35,
+      });
+      this.signMats.push(signMat);
+      const board = new THREE.Mesh(
+        new THREE.BoxGeometry(1.75, 0.48, 0.08),
+        createFramedSignMaterials(signMat, postMat),
+      );
+      board.position.set(0, 1.95, 0.1);
+
+      t.add(pole, base, board);
+      totems.add(t);
+    }
+
+    this.group.add(totems);
   }
 }
