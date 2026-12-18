@@ -33,8 +33,8 @@ export interface WorldObstacleBox {
 
 // Solid water basins + river channels (leaving all 4 bridge decks passable!)
 export const WATER_OBSTACLES: ReadonlyArray<WorldObstacleBox> = [
-  // Countryside Pool in East Outskirts (outside city core, past Bakery)
-  { id: 'duck-pool', minX: 19.35, maxX: 23.05, minZ: 3.75, maxZ: 6.65 },
+  // Civic Reflecting Basin in Central Park East Lawn (moved off Main Boulevard)
+  { id: 'duck-pool', minX: 24.65, maxX: 28.35, minZ: 14.55, maxZ: 17.45 },
   { id: 'plaza-fountain', minX: -7.4, maxX: -4.8, minZ: -5.4, maxZ: -2.8 },
   { id: 'central-fountain', minX: -1.75, maxX: 1.75, minZ: -6.05, maxZ: -2.55 },
   // Botanical Zen Garden Koi Pond (NE Parkland)

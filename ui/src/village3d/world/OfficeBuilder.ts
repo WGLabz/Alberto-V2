@@ -1,7 +1,10 @@
 import * as THREE from 'three';
 import {
   ENVIRONMENT_PALETTES,
+  createCivicSignTexture,
+  createFramedSignMaterials,
   getRadialGlowTexture,
+  getSurfaceBumpTexture,
   getSurfaceTexture,
 } from '../engine/LightingTheme';
 import {
@@ -27,27 +30,7 @@ export interface OfficeRig {
 }
 
 function createOfficeSignTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 64;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.fillStyle = '#0F172A';
-    ctx.fillRect(0, 0, 256, 64);
-    ctx.strokeStyle = '#38BDF8';
-    ctx.lineWidth = 4;
-    ctx.strokeRect(4, 4, 248, 56);
-    ctx.fillStyle = '#E2E8F0';
-    ctx.font = 'bold 26px ui-monospace, monospace';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('CENTRAL HQ', 128, 34);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.minFilter = THREE.LinearFilter;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
+  return createCivicSignTexture('CENTRAL HQ', 'MESH HUB · OPERATIONS', '#38BDF8');
 }
 
 export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
@@ -65,18 +48,36 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
   const disposables: Array<{ dispose(): void }> = [];
 
   const baseGeo = new THREE.BoxGeometry(5.2, 0.28, 3.8);
-  const baseMat = new THREE.MeshLambertMaterial({
+  const baseMat = new THREE.MeshStandardMaterial({
     color: 0x2c384a,
     map: getSurfaceTexture('stone'),
+    bumpMap: getSurfaceBumpTexture('stone'),
+    bumpScale: 0.02,
+    roughness: 0.65,
+    metalness: 0.15,
   });
   const base = new THREE.Mesh(baseGeo, baseMat);
   base.position.y = 0.14;
   base.userData.hit = hit;
   group.add(base);
 
+  // Grounded contact AO shadow skirt beneath Central HQ foundation (above y = 0.10 plaza slab)
+  const aoGeo = new THREE.PlaneGeometry(6.8, 5.2);
+  const aoMat = new THREE.MeshBasicMaterial({
+    map: getRadialGlowTexture('rgba(0, 0, 0, 0.56)'),
+    transparent: true,
+    opacity: 0.9,
+    depthWrite: false,
+  });
+  const aoSkirt = new THREE.Mesh(aoGeo, aoMat);
+  aoSkirt.rotation.x = -Math.PI / 2;
+  aoSkirt.position.y = 0.106;
+  group.add(aoSkirt);
+  disposables.push(aoGeo, aoMat);
+
   const stepGeo = new THREE.BoxGeometry(2.0, 0.14, 0.6);
   const step = new THREE.Mesh(stepGeo, baseMat);
-  step.position.set(0, 0.07, 2.15);
+  step.position.set(0, 0.14, 2.15);
   group.add(step);
   disposables.push(baseGeo, baseMat, stepGeo);
 
@@ -96,9 +97,11 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
 
   const totalH = OFFICE_FLOORS * OFFICE_FLOOR_HEIGHT;
   const pillarGeo = new THREE.BoxGeometry(0.26, totalH, 0.26);
-  const pillarMat = new THREE.MeshLambertMaterial({
-    color: 0x43536b,
+  const pillarMat = new THREE.MeshStandardMaterial({
+    color: 0x475569,
     map: getSurfaceTexture('metal_panel'),
+    roughness: 0.38,
+    metalness: 0.58,
   });
   const pillarCoords: Array<[number, number]> = [
     [-2.4, -1.7],
@@ -119,10 +122,12 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
   const slabGeo = new THREE.BoxGeometry(5.15, 0.16, 3.75);
   const floorTrimGeo = new THREE.BoxGeometry(5.32, 0.07, 3.92);
   const backGlassGeo = new THREE.BoxGeometry(4.7, totalH - 0.15, 0.08);
-  const glassMat = new THREE.MeshLambertMaterial({
-    color: 0x60a5fa,
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: 0x93c5fd,
     transparent: true,
-    opacity: 0.22,
+    opacity: 0.34,
+    roughness: 0.08,
+    metalness: 0.15,
   });
   const backWall = new THREE.Mesh(backGlassGeo, glassMat);
   backWall.position.set(0, 0.28 + totalH * 0.5, -1.7);
@@ -145,14 +150,27 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
   upperFrontWall.userData.hit = hit;
   group.add(upperFrontWall);
 
+  // Architectural vertical curtain-wall mullions for crisp Neo-Civic glass facade rhythm
+  const mullionGeo = new THREE.BoxGeometry(0.06, (OFFICE_FLOORS - 1) * OFFICE_FLOOR_HEIGHT, 0.11);
+  for (const mx of [-1.65, -0.55, 0.55, 1.65]) {
+    const fm = new THREE.Mesh(mullionGeo, pillarMat);
+    fm.position.set(mx, 0.28 + OFFICE_FLOOR_HEIGHT + ((OFFICE_FLOORS - 1) * OFFICE_FLOOR_HEIGHT) * 0.5, 1.72);
+    const bm = new THREE.Mesh(mullionGeo, pillarMat);
+    bm.position.set(mx, 0.28 + OFFICE_FLOOR_HEIGHT + ((OFFICE_FLOORS - 1) * OFFICE_FLOOR_HEIGHT) * 0.5, -1.72);
+    group.add(fm, bm);
+  }
+  disposables.push(mullionGeo);
+
   // Corner glass lift shaft + vertical guide rails + animated lift cabin (South-East corner: x = +1.92, z = +1.22)
   const liftX = 1.92;
   const liftZ = 1.22;
   const elevShaftGeo = new THREE.BoxGeometry(0.88, totalH - 0.06, 0.88);
-  const elevShaftMat = new THREE.MeshLambertMaterial({
+  const elevShaftMat = new THREE.MeshStandardMaterial({
     color: 0x38bdf8,
     transparent: true,
     opacity: 0.16,
+    roughness: 0.1,
+    metalness: 0.15,
   });
   const elevShaft = new THREE.Mesh(elevShaftGeo, elevShaftMat);
   elevShaft.position.set(liftX, 0.28 + totalH * 0.5, liftZ);
@@ -170,16 +188,18 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
   const liftCabin = new THREE.Group();
   liftCabin.position.set(liftX, 0.28, liftZ);
   const cabFloorGeo = new THREE.BoxGeometry(0.78, 0.09, 0.78);
-  const cabFloorMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+  const cabFloorMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.48, metalness: 0.45 });
   const cabFloor = new THREE.Mesh(cabFloorGeo, cabFloorMat);
   cabFloor.position.y = -0.02;
   const cabRoof = new THREE.Mesh(cabFloorGeo, cabFloorMat);
   cabRoof.position.y = 1.66;
   const cabLightGeo = new THREE.BoxGeometry(0.82, 0.07, 0.82);
-  const cabLightMat = new THREE.MeshLambertMaterial({
+  const cabLightMat = new THREE.MeshStandardMaterial({
     color: 0x38bdf8,
     emissive: 0x38bdf8,
     emissiveIntensity: 1.2,
+    roughness: 0.25,
+    metalness: 0.2,
   });
   const cabLight = new THREE.Mesh(cabLightGeo, cabLightMat);
   cabLight.position.y = 1.6;
@@ -187,10 +207,12 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
   cabEdge.position.y = 0.03;
   // Glass cabin enclosure so the moving elevator car is unmistakable across all 4 floors
   const cabGlassGeo = new THREE.BoxGeometry(0.76, 1.54, 0.76);
-  const cabGlassMat = new THREE.MeshLambertMaterial({
+  const cabGlassMat = new THREE.MeshStandardMaterial({
     color: 0x7dd3fc,
     transparent: true,
     opacity: 0.26,
+    roughness: 0.1,
+    metalness: 0.15,
   });
   const cabGlass = new THREE.Mesh(cabGlassGeo, cabGlassMat);
   cabGlass.position.y = 0.82;
@@ -215,13 +237,15 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
     glassMat,
   );
 
-  const deskGeo = new THREE.BoxGeometry(0.85, 0.32, 0.42);
-  const deskMat = new THREE.MeshLambertMaterial({ color: 0x3b485e });
+  const deskGeo = new THREE.BoxGeometry(0.85, 0.52, 0.42);
+  const deskMat = new THREE.MeshStandardMaterial({ color: 0x3b485e, roughness: 0.58, metalness: 0.14 });
   const monitorGeo = new THREE.BoxGeometry(0.45, 0.24, 0.06);
-  const monitorMat = new THREE.MeshLambertMaterial({
+  const monitorMat = new THREE.MeshStandardMaterial({
     color: 0x38bdf8,
     emissive: 0x38bdf8,
     emissiveIntensity: 0.65,
+    roughness: 0.2,
+    metalness: 0.2,
   });
   const deskSpots: Array<[number, number]> = [
     [0, -1.15],
@@ -233,30 +257,42 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
   const chairSeatGeo = new THREE.BoxGeometry(0.42, 0.07, 0.38);
   const chairBackGeo = new THREE.BoxGeometry(0.42, 0.42, 0.07);
   const chairLegGeo = new THREE.CylinderGeometry(0.035, 0.045, 0.26, 6);
-  const chairMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
-  const trimMat = new THREE.MeshLambertMaterial({
+  const chairMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55, metalness: 0.25 });
+  const trimMat = new THREE.MeshStandardMaterial({
     color: 0x4f8cff,
     emissive: 0x4f8cff,
     emissiveIntensity: 0.75,
+    roughness: 0.28,
+    metalness: 0.35,
   });
 
   // Shared Café & Play Area materials/geometries for the Office Lounge Floor (Floor 2)
-  const cafeWoodMat = new THREE.MeshLambertMaterial({ color: 0x92400e });
-  const cafeAccentMat = new THREE.MeshLambertMaterial({
+  const cafeWoodMat = new THREE.MeshStandardMaterial({
+    color: 0x92400e,
+    bumpMap: getSurfaceBumpTexture('wood'),
+    bumpScale: 0.02,
+    roughness: 0.72,
+    metalness: 0.05,
+  });
+  const cafeAccentMat = new THREE.MeshStandardMaterial({
     color: 0xf59e0b,
     emissive: 0xf59e0b,
     emissiveIntensity: 0.9,
+    roughness: 0.3,
+    metalness: 0.25,
   });
-  const playTableMat = new THREE.MeshLambertMaterial({ color: 0x0ea5e9 });
-  const playNetMat = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
-  const arcadeMat = new THREE.MeshLambertMaterial({ color: 0x7c3aed });
-  const arcadeScreenMat = new THREE.MeshLambertMaterial({
+  const playTableMat = new THREE.MeshStandardMaterial({ color: 0x0ea5e9, roughness: 0.45, metalness: 0.1 });
+  const playNetMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.85, metalness: 0.0 });
+  const arcadeMat = new THREE.MeshStandardMaterial({ color: 0x7c3aed, roughness: 0.42, metalness: 0.22 });
+  const arcadeScreenMat = new THREE.MeshStandardMaterial({
     color: 0x22d3ee,
     emissive: 0x22d3ee,
     emissiveIntensity: 1.25,
+    roughness: 0.18,
+    metalness: 0.15,
   });
-  const beanbagMatA = new THREE.MeshLambertMaterial({ color: 0xf43f5e });
-  const beanbagMatB = new THREE.MeshLambertMaterial({ color: 0x10b981 });
+  const beanbagMatA = new THREE.MeshStandardMaterial({ color: 0xf43f5e, roughness: 0.88, metalness: 0.0 });
+  const beanbagMatB = new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.88, metalness: 0.0 });
 
   const barGeo = new THREE.BoxGeometry(1.5, 0.52, 0.48);
   const espressoGeo = new THREE.BoxGeometry(0.36, 0.34, 0.28);
@@ -271,10 +307,12 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
 
   // Crisp white internal LED ceiling panels + soft white floor wash for every office floor
   const ceilingLightGeo = new THREE.BoxGeometry(3.4, 0.05, 0.34);
-  const ceilingLightMat = new THREE.MeshLambertMaterial({
+  const ceilingLightMat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     emissive: 0xffffff,
     emissiveIntensity: 1.15,
+    roughness: 0.2,
+    metalness: 0.0,
   });
   const floorWashGeo = new THREE.PlaneGeometry(4.6, 3.3);
   const floorWashMat = new THREE.MeshBasicMaterial({
@@ -298,7 +336,7 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
 
   // 4 glowing Lift Floor Indicator LED bars on the SE corner lift exterior (G / 1F / 2F / 3F)
   const liftLedGeo = new THREE.BoxGeometry(0.32, 0.1, 0.08);
-  const liftLedMats: THREE.MeshLambertMaterial[] = [];
+  const liftLedMats: THREE.MeshStandardMaterial[] = [];
 
   for (let floor = 0; floor < OFFICE_FLOORS; floor++) {
     const floorY = 0.28 + floor * OFFICE_FLOOR_HEIGHT;
@@ -312,10 +350,12 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
     }
 
     // Lift exterior floor indicator LED
-    const ledMat = new THREE.MeshLambertMaterial({
+    const ledMat = new THREE.MeshStandardMaterial({
       color: 0x334155,
       emissive: 0x38bdf8,
       emissiveIntensity: floor === 0 ? 1.5 : 0.15,
+      roughness: 0.3,
+      metalness: 0.2,
     });
     const ledBar = new THREE.Mesh(liftLedGeo, ledMat);
     ledBar.position.set(liftX, floorY + 1.85, liftZ + 0.46);
@@ -389,11 +429,11 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
     }
 
     for (const [dx, dz] of deskSpots) {
-      wsDummy.position.set(dx, floorY + 0.16, dz);
+      wsDummy.position.set(dx, floorY + 0.26, dz);
       wsDummy.updateMatrix();
       desksInst.setMatrixAt(wsIdx, wsDummy.matrix);
 
-      wsDummy.position.set(dx, floorY + 0.44, dz - 0.1);
+      wsDummy.position.set(dx, floorY + 0.64, dz - 0.1);
       wsDummy.updateMatrix();
       monsInst.setMatrixAt(wsIdx, wsDummy.matrix);
 
@@ -461,15 +501,25 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
   );
 
   // Office Campus Perimeter Boundary Wall & Fence (open front gate at z = +2.45, x ∈ [-1.2, +1.2])
-  const boundCurbMat = new THREE.MeshLambertMaterial({
+  const boundCurbMat = new THREE.MeshStandardMaterial({
     color: 0x475569,
     map: getSurfaceTexture('stone'),
+    bumpMap: getSurfaceBumpTexture('stone'),
+    bumpScale: 0.02,
+    roughness: 0.78,
+    metalness: 0.08,
   });
-  const boundRailMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
-  const gateGlowMat = new THREE.MeshLambertMaterial({
+  const boundRailMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.36,
+    metalness: 0.65,
+  });
+  const gateGlowMat = new THREE.MeshStandardMaterial({
     color: 0x38bdf8,
     emissive: 0x38bdf8,
     emissiveIntensity: 1.0,
+    roughness: 0.25,
+    metalness: 0.2,
   });
   const backCurbGeo = new THREE.BoxGeometry(7.2, 0.24, 0.16);
   const sideCurbGeo = new THREE.BoxGeometry(0.16, 0.24, 5.2);
@@ -477,6 +527,7 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
   const backRailGeo = new THREE.BoxGeometry(7.2, 0.06, 0.06);
   const sideRailGeo = new THREE.BoxGeometry(0.06, 0.06, 5.2);
   const frontRailGeo = new THREE.BoxGeometry(2.3, 0.06, 0.06);
+  const fencePostGeo = new THREE.BoxGeometry(0.06, 0.42, 0.06);
   const gatePostGeo = new THREE.BoxGeometry(0.22, 0.95, 0.22);
   const gateCapGeo = new THREE.BoxGeometry(0.26, 0.12, 0.26);
 
@@ -502,6 +553,20 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
   fCurbR.position.set(2.4, 0.12, 2.55);
   const fRailR = new THREE.Mesh(frontRailGeo, boundRailMat);
   fRailR.position.set(2.4, 0.62, 2.55);
+
+  // Vertical steel balusters supporting all perimeter security rails
+  const fencePostCoords: Array<[number, number]> = [
+    [-3.55, -2.55], [-2.4, -2.55], [-1.2, -2.55], [0, -2.55], [1.2, -2.55], [2.4, -2.55], [3.55, -2.55],
+    [-3.55, -1.3], [-3.55, 0], [-3.55, 1.3], [-3.55, 2.55],
+    [3.55, -1.3], [3.55, 0], [3.55, 1.3], [3.55, 2.55],
+    [-2.4, 2.55], [2.4, 2.55],
+  ];
+  for (const [fx, fz] of fencePostCoords) {
+    const post = new THREE.Mesh(fencePostGeo, boundRailMat);
+    post.position.set(fx, 0.41, fz);
+    group.add(post);
+  }
+
   // Twin illuminated front entrance gate pillars
   const gPostL = new THREE.Mesh(gatePostGeo, boundRailMat);
   gPostL.position.set(-1.25, 0.48, 2.55);
@@ -537,25 +602,26 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
     backRailGeo,
     sideRailGeo,
     frontRailGeo,
+    fencePostGeo,
     gatePostGeo,
     gateCapGeo,
   );
 
-  // Front-curb Bike & E-Scooter Parking Racks right outside the Office Campus front gate
+  // Front-curb Bike & E-Scooter Parking Racks right outside the Office Campus front gate (raised cleanly above y = 0.10 plaza slab)
   const rackPadGeo = new THREE.BoxGeometry(1.1, 0.06, 0.9);
-  const rackPadMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+  const rackPadMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.78, metalness: 0.12 });
   const rackBarGeo = new THREE.BoxGeometry(0.95, 0.05, 0.05);
-  const rackBarMat = new THREE.MeshLambertMaterial({ color: 0x38bdf8 });
+  const rackBarMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.3, metalness: 0.6 });
   const rackPostGeo = new THREE.CylinderGeometry(0.025, 0.025, 0.3, 6);
   for (const rx of [-2.0, 2.0]) {
     const pad = new THREE.Mesh(rackPadGeo, rackPadMat);
-    pad.position.set(rx, 0.032, 2.1);
+    pad.position.set(rx, 0.132, 2.1);
     const bar = new THREE.Mesh(rackBarGeo, rackBarMat);
-    bar.position.set(rx, 0.32, 1.88);
+    bar.position.set(rx, 0.42, 1.88);
     const pL = new THREE.Mesh(rackPostGeo, rackBarMat);
-    pL.position.set(rx - 0.42, 0.17, 1.88);
+    pL.position.set(rx - 0.42, 0.27, 1.88);
     const pR = new THREE.Mesh(rackPostGeo, rackBarMat);
-    pR.position.set(rx + 0.42, 0.17, 1.88);
+    pR.position.set(rx + 0.42, 0.27, 1.88);
     group.add(pad, bar, pL, pR);
   }
   disposables.push(rackPadGeo, rackPadMat, rackBarGeo, rackBarMat, rackPostGeo);
@@ -573,15 +639,29 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
 
   const roofY = 0.28 + totalH + 0.15;
   const roofGeo = new THREE.BoxGeometry(5.55, 0.3, 4.15);
-  const roofMat = new THREE.MeshLambertMaterial({
+  const roofMat = new THREE.MeshStandardMaterial({
     color: 0x1e293b,
     map: getSurfaceTexture('metal_panel'),
+    roughness: 0.42,
+    metalness: 0.55,
   });
   const roof = new THREE.Mesh(roofGeo, roofMat);
   roof.position.y = roofY;
   roof.userData.hit = hit;
   group.add(roof);
-  disposables.push(roofGeo, roofMat);
+
+  // Architectural rooftop solar louver deck
+  const solarGeo = new THREE.BoxGeometry(2.8, 0.08, 2.2);
+  const solarMat = new THREE.MeshStandardMaterial({
+    color: 0x0f172a,
+    roughness: 0.22,
+    metalness: 0.72,
+  });
+  const solarPanel = new THREE.Mesh(solarGeo, solarMat);
+  solarPanel.position.set(-0.85, roofY + 0.24, -0.2);
+  solarPanel.rotation.x = 0.14;
+  group.add(solarPanel);
+  disposables.push(roofGeo, roofMat, solarGeo, solarMat);
 
   const trimGeo = new THREE.BoxGeometry(5.65, 0.09, 4.25);
   const trim = new THREE.Mesh(trimGeo, trimMat);
@@ -590,25 +670,37 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
   disposables.push(trimGeo, trimMat);
 
   const signTex = createOfficeSignTexture();
-  const signGeo = new THREE.PlaneGeometry(2.35, 0.56);
+  const signGeo = new THREE.BoxGeometry(2.35, 0.56, 0.1);
   const signMat = new THREE.MeshBasicMaterial({ map: signTex });
-  const sign = new THREE.Mesh(signGeo, signMat);
-  sign.position.set(0, roofY + 0.46, 1.98);
+  const signFrameMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.38,
+    metalness: 0.62,
+  });
+  const sign = new THREE.Mesh(signGeo, createFramedSignMaterials(signMat, signFrameMat));
+  sign.position.set(0, roofY + 0.52, 1.98);
   sign.userData.hit = hit;
-  group.add(sign);
-  disposables.push(signTex, signGeo, signMat);
+  const signStrutGeo = new THREE.BoxGeometry(0.08, 0.36, 0.08);
+  const signStrutL = new THREE.Mesh(signStrutGeo, signFrameMat);
+  signStrutL.position.set(-0.82, roofY + 0.24, 1.98);
+  const signStrutR = new THREE.Mesh(signStrutGeo, signFrameMat);
+  signStrutR.position.set(0.82, roofY + 0.24, 1.98);
+  group.add(sign, signStrutL, signStrutR);
+  disposables.push(signTex, signGeo, signMat, signFrameMat, signStrutGeo);
 
   const radarPivot = new THREE.Group();
   radarPivot.position.set(1.65, roofY + 0.24, -0.75);
   const mastGeo = new THREE.CylinderGeometry(0.08, 0.11, 0.65, 8);
-  const mastMat = new THREE.MeshLambertMaterial({ color: 0x94a3b8 });
+  const mastMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.35, metalness: 0.65 });
   const mast = new THREE.Mesh(mastGeo, mastMat);
   mast.position.y = 0.32;
   radarPivot.add(mast);
 
   const dishGeo = new THREE.ConeGeometry(0.55, 0.3, 12, 1, true);
-  const dishMat = new THREE.MeshLambertMaterial({
+  const dishMat = new THREE.MeshStandardMaterial({
     color: 0xe2e8f0,
+    roughness: 0.32,
+    metalness: 0.55,
     side: THREE.DoubleSide,
   });
   const dish = new THREE.Mesh(dishGeo, dishMat);
@@ -617,10 +709,12 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
   radarPivot.add(dish);
 
   const tipGeo = new THREE.SphereGeometry(0.1, 8, 8);
-  const tipMat = new THREE.MeshLambertMaterial({
+  const tipMat = new THREE.MeshStandardMaterial({
     color: 0x38bdf8,
     emissive: 0x38bdf8,
     emissiveIntensity: 1.2,
+    roughness: 0.2,
+    metalness: 0.2,
   });
   const tip = new THREE.Mesh(tipGeo, tipMat);
   tip.position.set(0, 0.78, 0.22);
@@ -629,10 +723,12 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
   disposables.push(mastGeo, mastMat, dishGeo, dishMat, tipGeo, tipMat);
 
   const crystalGeo = new THREE.OctahedronGeometry(0.32, 0);
-  const crystalMat = new THREE.MeshLambertMaterial({
+  const crystalMat = new THREE.MeshStandardMaterial({
     color: 0x4f8cff,
     emissive: 0x4f8cff,
     emissiveIntensity: 0.95,
+    roughness: 0.18,
+    metalness: 0.35,
   });
   const crystalBaseY = roofY + 0.7;
   const crystal = new THREE.Mesh(crystalGeo, crystalMat);
@@ -651,7 +747,7 @@ export function createCentralOffice(initialPhase: TimeOfDayPhase): OfficeRig {
     roofMat.color.setHex(isDark ? 0x1e293b : 0x334155);
     pillarMat.color.setHex(isDark ? 0x43536b : 0x64748b);
     deskMat.color.setHex(isDark ? 0x3b485e : 0x94a3b8);
-    glassMat.opacity = isDark ? 0.22 : 0.28;
+    glassMat.opacity = isDark ? 0.26 : 0.34;
     // Evening: brightly lit office; Night: powered down to dim security lighting unless agents are working
     ceilingLightMat.emissiveIntensity = isEvening ? 1.75 : isNight ? 0.18 : 0.95;
     floorWashMat.opacity = isEvening ? 0.42 : isNight ? 0.06 : 0.16;

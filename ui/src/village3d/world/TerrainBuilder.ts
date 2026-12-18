@@ -19,6 +19,7 @@ import {
   getCobblestoneRoadTexture,
   getGrassTexture,
   getPlazaSealTexture,
+  getSurfaceBumpTexture,
 } from '../engine/LightingTheme';
 import { buildSculptedTerrainGeometry } from './RiverAndTerrain';
 import { batchStaticMeshes } from '../engine/StaticBatcher';
@@ -51,17 +52,75 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   group.add(ground);
   disposables.push(groundGeo, groundMat);
 
+  const makeOrientedAsphaltTexture = (
+    phase: TimeOfDayPhase,
+    rotateNs: boolean,
+    repeatX: number,
+  ): THREE.CanvasTexture => {
+    const tex = getAsphaltRoadTexture(phase).clone();
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.center.set(0.5, 0.5);
+    tex.rotation = rotateNs ? Math.PI / 2 : 0;
+    tex.repeat.set(repeatX, 1);
+    tex.needsUpdate = true;
+    return tex;
+  };
+
+  let roadNsTex = makeOrientedAsphaltTexture(initialPhase, true, 6);
+  let roadShortTex = makeOrientedAsphaltTexture(initialPhase, false, 3);
+  const asphaltBump = getSurfaceBumpTexture('asphalt');
+  const stoneBump = getSurfaceBumpTexture('stone');
+
   // Main East-West Bitumen Black Asphalt Highway (z = 0) — Layer 4 (top y = 0.060)
   // Split cleanly at the East River Bridge (x = 72.0 .. 84.0) so road never overlaps/z-fights the arched bridge deck.
   const roadGeo = new THREE.BoxGeometry(1, 0.072, 3.1);
-  const roadMat = new THREE.MeshLambertMaterial({
+  const roadMat = new THREE.MeshStandardMaterial({
     map: getAsphaltRoadTexture(initialPhase),
+    bumpMap: asphaltBump,
+    bumpScale: 0.025,
+    roughness: 0.86,
+    metalness: 0.04,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
-  const walkMat = new THREE.MeshLambertMaterial({
+  const roadNsMat = new THREE.MeshStandardMaterial({
+    map: roadNsTex,
+    bumpMap: asphaltBump,
+    bumpScale: 0.025,
+    roughness: 0.86,
+    metalness: 0.04,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const roadShortMat = new THREE.MeshStandardMaterial({
+    map: roadShortTex,
+    bumpMap: asphaltBump,
+    bumpScale: 0.025,
+    roughness: 0.86,
+    metalness: 0.04,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  const walkMat = new THREE.MeshStandardMaterial({
     map: getCobblestoneRoadTexture(initialPhase),
+    bumpMap: stoneBump,
+    bumpScale: 0.025,
+    roughness: 0.86,
+    metalness: 0.04,
+  });
+  const crossWalkMat = new THREE.MeshStandardMaterial({
+    map: getCobblestoneRoadTexture(initialPhase),
+    bumpMap: stoneBump,
+    bumpScale: 0.025,
+    roughness: 0.86,
+    metalness: 0.04,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
   });
   const roadWest = new THREE.Mesh(roadGeo, roadMat);
   roadWest.position.set(0, 0.024, BOULEVARD_Z);
@@ -70,11 +129,17 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   roadEast.position.set(0, 0.024, BOULEVARD_Z);
   roadEast.frustumCulled = false;
   group.add(roadWest, roadEast);
-  disposables.push(roadGeo, roadMat, walkMat);
+  disposables.push(roadGeo, roadMat, roadNsMat, roadShortMat, walkMat, crossWalkMat);
 
-  // Natural stone curbs flanking North & South edges of Main Boulevard, cleanly broken at intersections & bridges
+  // Natural stone curbs flanking North & South edges of Main Boulevard, cleanly broken at intersections, walkways & bridges
   const curbGeo = new THREE.BoxGeometry(1, 0.13, 0.22);
-  const curbMat = new THREE.MeshLambertMaterial({ color: palette.plaza });
+  const curbMat = new THREE.MeshStandardMaterial({
+    color: palette.plaza,
+    bumpMap: stoneBump,
+    bumpScale: 0.025,
+    roughness: 0.86,
+    metalness: 0.04,
+  });
   const addSegmentedCurb = (zPos: number, gaps: Array<[number, number]>) => {
     const startX = -166;
     const endX = 284;
@@ -99,25 +164,34 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   };
   addSegmentedCurb(BOULEVARD_Z - 1.62, [
     [-80.2, -75.8], // Far-West Roastery & Hackerspace walkway
+    [-71.0, -68.6], // Archive Transit Station walkway
     [-56.3, -51.7], // Artisan Quarter connector
+    [-34.1, -32.3], // Night Market walkway
+    [-19.1, -17.3], // Cinema walkway
     [-15.5, -12.9], // West Cross St
     [-4.5, -3.1],   // West Promenade
     [3.1, 4.5],     // East Promenade
     [11.9, 14.5],   // East Cross St
+    [16.3, 18.1],   // Clocktower walkway
     [23.1, 25.9],   // Office Campus Drive
     [54.7, 57.3],   // Far East Cross St
     [72.0, 84.0],   // East River Bridge
     [96.7, 99.3],   // East-Bank Ave
     [110.7, 113.3], // NE Parkland West Spur
     [156.7, 159.3], // NE Parkland East Spur
+    [165.0, 167.0], // Town Planning Office walkway
   ]);
   addSegmentedCurb(BOULEVARD_Z + 1.62, [
     [-80.2, -75.8], // Grand Memory Library walkway
     [-29.2, -25.8], // Telegram Post Office walkway
+    [-21.0, -19.4], // Playground Park walkway
     [-15.5, -12.9], // West Cross St
+    [-11.8, -10.2], // Bookshop walkway
     [-4.5, -3.1],   // West Promenade
     [3.1, 4.5],     // East Promenade
+    [8.6, 10.2],    // Bistro walkway
     [11.9, 14.5],   // East Cross St
+    [15.6, 17.2],   // Bakery walkway
     [54.7, 57.3],   // Far East Cross St
     [72.0, 84.0],   // East River Bridge
     [96.7, 99.3],   // East-Bank Ave
@@ -182,11 +256,11 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
 
   // Layer 3 (top 0.053): North-South Cross Streets & Estate/Office Driveways
   const crossStGeo = new THREE.BoxGeometry(2.3, 0.07, 19.2);
-  const westCrossSt = new THREE.Mesh(crossStGeo, roadMat);
+  const westCrossSt = new THREE.Mesh(crossStGeo, roadNsMat);
   westCrossSt.position.set(WEST_CROSS_ST_X, 0.018, 0.2);
-  const eastCrossSt = new THREE.Mesh(crossStGeo, roadMat);
+  const eastCrossSt = new THREE.Mesh(crossStGeo, roadNsMat);
   eastCrossSt.position.set(EAST_CROSS_ST_X, 0.018, 0.2);
-  const farEastCrossSt = new THREE.Mesh(crossStGeo, roadMat);
+  const farEastCrossSt = new THREE.Mesh(crossStGeo, roadNsMat);
   farEastCrossSt.position.set(56.0, 0.018, 0.2);
 
   // Split South Park Lane cleanly at the East River banks (bridge carries traffic at x = 76.5)
@@ -197,43 +271,62 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   const southLaneEastGeo = new THREE.BoxGeometry(66.5, 0.072, 2.1);
   const southLaneEast = new THREE.Mesh(southLaneEastGeo, roadMat);
   southLaneEast.position.set(114.75, 0.024, SOUTH_PARK_LANE_Z);
-  // East-Bank Satellite Avenue (x = 98: raised slightly to 0.036 to stay cleanly above Riverside Bot Town pad)
-  const eastBankAveGeo = new THREE.BoxGeometry(2.2, 0.07, 45.0);
-  const eastBankAve = new THREE.Mesh(eastBankAveGeo, roadMat);
-  eastBankAve.position.set(98.0, 0.036, 17.5);
+  // East-Bank Satellite Avenue (x = 98): north segment flush under Main Blvd (y = 0.018), south segment above Riverside Bot Town pad (y = 0.036)
+  const eastBankAveGeo = new THREE.BoxGeometry(2.2, 0.07, 23.0);
+  const eastBankAve = new THREE.Mesh(eastBankAveGeo, roadNsMat);
+  eastBankAve.position.set(98.0, 0.018, 6.5);
+  const eastBankAveSouthGeo = new THREE.BoxGeometry(2.2, 0.07, 22.0);
+  const eastBankAveSouth = new THREE.Mesh(eastBankAveSouthGeo, roadNsMat);
+  eastBankAveSouth.position.set(98.0, 0.036, 29.0);
   // East Leisure Cross Street connecting Main Blvd <-> extended South Park Lane East at x = 146.0
   const eastLeisureCrossGeo = new THREE.BoxGeometry(2.2, 0.07, 9.8);
-  const eastLeisureCross = new THREE.Mesh(eastLeisureCrossGeo, roadMat);
+  const eastLeisureCross = new THREE.Mesh(eastLeisureCrossGeo, roadNsMat);
   eastLeisureCross.position.set(146.0, 0.018, 4.3);
   // North-East Parkland Drive (z = -4.2, x = 112..158) + twin spurs to Main Blvd (x = 112 & x = 158)
   const neParkAveGeo = new THREE.BoxGeometry(48.0, 0.072, 2.0);
-  const neParkAve = new THREE.Mesh(neParkAveGeo, roadMat);
+  const neParkAve = new THREE.Mesh(neParkAveGeo, roadShortMat);
   neParkAve.position.set(135.0, 0.024, -4.2);
   const neSpurGeo = new THREE.BoxGeometry(2.1, 0.07, 4.6);
-  const neWestSpur = new THREE.Mesh(neSpurGeo, roadMat);
+  const neWestSpur = new THREE.Mesh(neSpurGeo, roadNsMat);
   neWestSpur.position.set(112.0, 0.018, -2.1);
-  const neEastSpur = new THREE.Mesh(neSpurGeo, roadMat);
+  const neEastSpur = new THREE.Mesh(neSpurGeo, roadNsMat);
   neEastSpur.position.set(158.0, 0.018, -2.1);
-  // Walkways to the 6 Option A outer-district Souls Director venues
+  // Walkways to the 6 Option A outer-district Souls Director venues (staggered +0.004 above footpaths with polygonOffset)
   const roasteryWalkGeo = new THREE.BoxGeometry(2.4, 0.06, 1.8);
-  const roasteryWalk = new THREE.Mesh(roasteryWalkGeo, walkMat);
-  roasteryWalk.position.set(-78.0, 0.014, -2.3);
+  const roasteryWalk = new THREE.Mesh(roasteryWalkGeo, crossWalkMat);
+  roasteryWalk.position.set(-78.0, 0.018, -2.3);
   const zenWalkGeo = new THREE.BoxGeometry(2.2, 0.06, 2.0);
-  const zenWalk = new THREE.Mesh(zenWalkGeo, walkMat);
-  zenWalk.position.set(124.0, 0.014, -6.0);
+  const zenWalk = new THREE.Mesh(zenWalkGeo, crossWalkMat);
+  zenWalk.position.set(124.0, 0.018, -6.0);
   const obsWalkGeo = new THREE.BoxGeometry(2.2, 0.06, 2.8);
-  const obsWalk = new THREE.Mesh(obsWalkGeo, walkMat);
-  obsWalk.position.set(145.0, 0.014, -6.4);
+  const obsWalk = new THREE.Mesh(obsWalkGeo, crossWalkMat);
+  obsWalk.position.set(145.0, 0.018, -6.4);
   const gymWalkGeo = new THREE.BoxGeometry(2.2, 0.06, 1.8);
-  const gymWalk = new THREE.Mesh(gymWalkGeo, walkMat);
-  gymWalk.position.set(137.0, 0.014, 2.25);
-  const musicWalkGeo = new THREE.BoxGeometry(3.2, 0.06, 7.2);
-  const musicWalk = new THREE.Mesh(musicWalkGeo, walkMat);
-  musicWalk.position.set(132.0, 0.014, 13.1);
-  const pierWalkGeo = new THREE.BoxGeometry(2.0, 0.06, 2.4);
-  const pierWalk = new THREE.Mesh(pierWalkGeo, walkMat);
-  pierWalk.position.set(84.8, 0.014, 10.6);
+  const gymWalk = new THREE.Mesh(gymWalkGeo, crossWalkMat);
+  gymWalk.position.set(137.0, 0.018, 2.25);
+  const musicWalkGeo = new THREE.BoxGeometry(3.2, 0.06, 9.0);
+  const musicWalk = new THREE.Mesh(musicWalkGeo, crossWalkMat);
+  musicWalk.position.set(132.0, 0.018, 13.8);
+  const pierWalkGeo = new THREE.BoxGeometry(2.0, 0.06, 5.6);
+  const pierWalk = new THREE.Mesh(pierWalkGeo, crossWalkMat);
+  pierWalk.position.set(84.6, 0.018, 12.2);
+  const pierSpurGeo = new THREE.BoxGeometry(2.6, 0.06, 2.0);
+  const pierSpur = new THREE.Mesh(pierSpurGeo, crossWalkMat);
+  pierSpur.position.set(83.7, 0.018, 14.5);
+
+  // Paved station access walkways linking all 3 elevated transit station concourses (z = -14.45) to city roads
+  const archiveStWalkGeo = new THREE.BoxGeometry(2.2, 0.06, 12.6);
+  const archiveStWalk = new THREE.Mesh(archiveStWalkGeo, crossWalkMat);
+  archiveStWalk.position.set(-69.8, 0.018, -8.3);
+  const centralStWalkGeo = new THREE.BoxGeometry(2.2, 0.06, 6.4);
+  const centralStWalk = new THREE.Mesh(centralStWalkGeo, crossWalkMat);
+  centralStWalk.position.set(32.7, 0.018, -11.35);
+  const homevaleStWalkGeo = new THREE.BoxGeometry(2.2, 0.06, 10.4);
+  const homevaleStWalk = new THREE.Mesh(homevaleStWalkGeo, crossWalkMat);
+  homevaleStWalk.position.set(132.2, 0.018, -9.35);
+
   group.add(
+    eastBankAveSouth,
     eastLeisureCross,
     neParkAve,
     neWestSpur,
@@ -244,8 +337,13 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
     gymWalk,
     musicWalk,
     pierWalk,
+    pierSpur,
+    archiveStWalk,
+    centralStWalk,
+    homevaleStWalk,
   );
   disposables.push(
+    eastBankAveSouthGeo,
     eastLeisureCrossGeo,
     neParkAveGeo,
     neSpurGeo,
@@ -255,25 +353,29 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
     gymWalkGeo,
     musicWalkGeo,
     pierWalkGeo,
+    pierSpurGeo,
+    archiveStWalkGeo,
+    centralStWalkGeo,
+    homevaleStWalkGeo,
   );
-  // Bridge approach roads connecting East River Bridge (x = 78, z = 26.5) to BOTH Bot Colony (west) & Riverside Bot Town (east)
-  const riverBotBridgeApproachGeo = new THREE.BoxGeometry(8.0, 0.072, 2.1);
-  const riverBotBridgeApproach = new THREE.Mesh(riverBotBridgeApproachGeo, roadMat);
-  riverBotBridgeApproach.position.set(86.0, 0.024, 26.5);
+  // Bridge approach roads connecting East River Bridge (x = 78, z = 26.5) to BOTH Bot Colony (west) & East-Bank Ave South (x = 98)
+  const riverBotBridgeApproachGeo = new THREE.BoxGeometry(16.0, 0.072, 2.1);
+  const riverBotBridgeApproach = new THREE.Mesh(riverBotBridgeApproachGeo, roadShortMat);
+  riverBotBridgeApproach.position.set(90.0, 0.024, 26.5);
   const riverBotWestApproachGeo = new THREE.BoxGeometry(5.0, 0.072, 2.1);
-  const riverBotWestApproach = new THREE.Mesh(riverBotWestApproachGeo, roadMat);
+  const riverBotWestApproach = new THREE.Mesh(riverBotWestApproachGeo, roadShortMat);
   riverBotWestApproach.position.set(70.2, 0.024, 26.5);
   // Zoo South Bridge north approach connecting Zoo South Gate (z = 41.9) to Zoo South Bridge (z = 46.3)
   const zooSouthApproachGeo = new THREE.BoxGeometry(2.6, 0.068, 4.8);
-  const zooSouthApproach = new THREE.Mesh(zooSouthApproachGeo, walkMat);
+  const zooSouthApproach = new THREE.Mesh(zooSouthApproachGeo, crossWalkMat);
   zooSouthApproach.position.set(18.0, 0.018, 44.2);
   // Boulevard walkways to Grand Memory Library (-78) & Telegram Post Office (-27.5)
   const libWalkGeo = new THREE.BoxGeometry(3.6, 0.06, 1.2);
-  const libWalk = new THREE.Mesh(libWalkGeo, walkMat);
-  libWalk.position.set(-78.0, 0.015, 2.0);
+  const libWalk = new THREE.Mesh(libWalkGeo, crossWalkMat);
+  libWalk.position.set(-78.0, 0.018, 2.0);
   const postWalkGeo = new THREE.BoxGeometry(2.8, 0.06, 1.3);
-  const postWalk = new THREE.Mesh(postWalkGeo, walkMat);
-  postWalk.position.set(-27.5, 0.015, 2.05);
+  const postWalk = new THREE.Mesh(postWalkGeo, crossWalkMat);
+  postWalk.position.set(-27.5, 0.018, 2.05);
   disposables.push(
     southLaneEastGeo,
     eastBankAveGeo,
@@ -295,72 +397,76 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
 
   // Master Manor Estate Driveway connecting porch (10.2, -9.8) directly onto Uptown Avenue (-8.2)
   const manorDriveGeo = new THREE.BoxGeometry(2.1, 0.07, 2.4);
-  const manorDrive = new THREE.Mesh(manorDriveGeo, roadMat);
+  const manorDrive = new THREE.Mesh(manorDriveGeo, roadNsMat);
   manorDrive.position.set(10.2, 0.018, -9.4);
 
   // Uptown Cyber Landmark Walkways: Memory Vault (-10.5, -11.8) & Hub Spire (4.6, -12.0) -> Uptown Ave (-8.2)
-  const memoryVaultWalk = new THREE.Mesh(manorDriveGeo, walkMat);
-  memoryVaultWalk.position.set(-10.5, 0.014, -9.7);
-  const hubSpireWalk = new THREE.Mesh(manorDriveGeo, walkMat);
-  hubSpireWalk.position.set(4.6, 0.014, -9.7);
+  const memoryVaultWalk = new THREE.Mesh(manorDriveGeo, crossWalkMat);
+  memoryVaultWalk.position.set(-10.5, 0.018, -9.7);
+  const hubSpireWalk = new THREE.Mesh(manorDriveGeo, crossWalkMat);
+  hubSpireWalk.position.set(4.6, 0.018, -9.7);
   group.add(memoryVaultWalk, hubSpireWalk);
 
   // Office Campus Entrance Road connecting East Outskirts Office Gate (24.5, -1.65) to Main Boulevard
   const officeDriveGeo = new THREE.BoxGeometry(2.4, 0.07, 2.2);
-  const officeDrive = new THREE.Mesh(officeDriveGeo, roadMat);
+  const officeDrive = new THREE.Mesh(officeDriveGeo, roadNsMat);
   officeDrive.position.set(OFFICE_CENTER.x, 0.018, -1.6);
 
-  // Layer 2 (top 0.046): Town Square White/Cobblestone Walkways (cleanly below black asphalt!)
+  // Layer 2 (top 0.048): Town Square White/Cobblestone Walkways (cleanly below black asphalt!)
   const sidePromGeo = new THREE.BoxGeometry(1.25, 0.06, 8.2);
-  const westProm = new THREE.Mesh(sidePromGeo, walkMat);
-  westProm.position.set(-3.8, 0.016, -4.1);
-  const eastProm = new THREE.Mesh(sidePromGeo, walkMat);
-  eastProm.position.set(3.8, 0.016, -4.1);
+  const westProm = new THREE.Mesh(sidePromGeo, crossWalkMat);
+  westProm.position.set(-3.8, 0.018, -4.1);
+  const eastProm = new THREE.Mesh(sidePromGeo, crossWalkMat);
+  eastProm.position.set(3.8, 0.018, -4.1);
   group.add(uptownAve, westCrossSt, eastCrossSt, farEastCrossSt, southLane, manorDrive, officeDrive, westProm, eastProm);
 
   // Layer 1 (top 0.042): Paved South Community Venue Footpaths connecting Boulevard curb to venues
   const shortWalkGeo = new THREE.BoxGeometry(1.3, 0.06, 1.8);
-  const bistroWalk = new THREE.Mesh(shortWalkGeo, walkMat);
-  bistroWalk.position.set(9.4, 0.012, 2.45);
-  const bakeryWalk = new THREE.Mesh(shortWalkGeo, walkMat);
-  bakeryWalk.position.set(16.4, 0.012, 2.45);
-  const bookshopWalk = new THREE.Mesh(shortWalkGeo, walkMat);
-  bookshopWalk.position.set(-11.0, 0.012, 2.45);
+  const bistroWalk = new THREE.Mesh(shortWalkGeo, crossWalkMat);
+  bistroWalk.position.set(9.4, 0.018, 2.45);
+  const bakeryWalk = new THREE.Mesh(shortWalkGeo, crossWalkMat);
+  bakeryWalk.position.set(16.4, 0.018, 2.45);
+  const bookshopWalk = new THREE.Mesh(shortWalkGeo, crossWalkMat);
+  bookshopWalk.position.set(-11.0, 0.018, 2.45);
   // Paved Minion Valley, Minion Tech Park & Bot Heights Expressways (trimmed flush to colony north gates!)
   const minionExpressGeo = new THREE.BoxGeometry(2.4, 0.07, 14.6);
-  const minionGateWalk = new THREE.Mesh(minionExpressGeo, roadMat);
+  const minionGateWalk = new THREE.Mesh(minionExpressGeo, roadNsMat);
   minionGateWalk.position.set(-20.0, 0.018, 15.9);
   const minionWestExpressGeo = new THREE.BoxGeometry(2.4, 0.07, 16.0);
-  const minionWestExpress = new THREE.Mesh(minionWestExpressGeo, roadMat);
+  const minionWestExpress = new THREE.Mesh(minionWestExpressGeo, roadNsMat);
   minionWestExpress.position.set(-54.0, 0.018, 16.75);
   const botExpressGeo = new THREE.BoxGeometry(2.4, 0.07, 12.9);
-  const botGateWalk = new THREE.Mesh(botExpressGeo, roadMat);
+  const botGateWalk = new THREE.Mesh(botExpressGeo, roadNsMat);
   botGateWalk.position.set(56.0, 0.014, 15.05);
   disposables.push(minionExpressGeo, minionWestExpressGeo, botExpressGeo);
   group.add(minionWestExpress);
-  // Paved Pool Access Road (Layer 1 top 0.042) + Viewing Apron (Layer 1b top 0.046)
-  const poolWalkGeo = new THREE.BoxGeometry(1.3, 0.06, 2.25);
-  const poolWalk = new THREE.Mesh(poolWalkGeo, walkMat);
-  poolWalk.position.set(21.2, 0.012, 2.68);
-  const poolApronGeo = new THREE.BoxGeometry(3.4, 0.06, 0.65);
+  // Paved Central Park Reflecting Basin Footpath (connects South Park Lane -> Viewing Apron at x = 26.5)
+  const poolWalkGeo = new THREE.BoxGeometry(1.3, 0.06, 4.4);
+  const poolWalk = new THREE.Mesh(poolWalkGeo, crossWalkMat);
+  poolWalk.position.set(26.5, 0.018, 11.8);
+  const poolApronGeo = new THREE.BoxGeometry(3.4, 0.06, 0.75);
   const poolApron = new THREE.Mesh(poolApronGeo, walkMat);
-  poolApron.position.set(21.2, 0.016, 3.45);
+  poolApron.position.set(26.5, 0.016, 14.05);
   // Paved Playground Park Footpath in West Outskirts (x = -20.2)
   const pgWalkGeo = new THREE.BoxGeometry(1.25, 0.06, 2.65);
-  const pgWalk = new THREE.Mesh(pgWalkGeo, walkMat);
-  pgWalk.position.set(-20.2, 0.012, 2.88);
+  const pgWalk = new THREE.Mesh(pgWalkGeo, crossWalkMat);
+  pgWalk.position.set(-20.2, 0.018, 2.88);
   group.add(bistroWalk, bakeryWalk, bookshopWalk, minionGateWalk, botGateWalk, poolWalk, poolApron, pgWalk);
 
   // Layer 5 & 6: Yellow center lane stripes & White zebra crosswalk stripes (with polygonOffset)
   const laneGeo = new THREE.BoxGeometry(1, 0.012, 0.09);
-  const laneMat = new THREE.MeshLambertMaterial({
+  const laneMat = new THREE.MeshStandardMaterial({
     color: 0xfacc15,
+    roughness: 0.72,
+    metalness: 0.02,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
-  const crosswalkMat = new THREE.MeshLambertMaterial({
+  const crosswalkMat = new THREE.MeshStandardMaterial({
     color: 0xf8fafc,
+    roughness: 0.72,
+    metalness: 0.02,
     polygonOffset: true,
     polygonOffsetFactor: -2,
     polygonOffsetUnits: -2,
@@ -376,17 +482,17 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   uptownLane.position.set(13.0, 0.066, UPTOWN_AVE_Z);
   group.add(laneLineWest, laneLineEast, uptownLane);
 
-  // Paved North-West Cinema, Night Market, Midtown Arcade & North-East Clocktower walkways (Layer 1 top 0.042)
+  // Paved North-West Cinema, Night Market, Midtown Arcade & North-East Clocktower walkways
   const northWalkGeo = new THREE.BoxGeometry(1.4, 0.06, 1.6);
-  const cinemaWalk = new THREE.Mesh(northWalkGeo, walkMat);
-  cinemaWalk.position.set(-18.2, 0.012, -2.2);
-  const nightMarketWalk = new THREE.Mesh(northWalkGeo, walkMat);
-  nightMarketWalk.position.set(-33.2, 0.012, -2.2);
-  const clockWalk = new THREE.Mesh(northWalkGeo, walkMat);
-  clockWalk.position.set(17.2, 0.012, -2.2);
+  const cinemaWalk = new THREE.Mesh(northWalkGeo, crossWalkMat);
+  cinemaWalk.position.set(-18.2, 0.018, -2.2);
+  const nightMarketWalk = new THREE.Mesh(northWalkGeo, crossWalkMat);
+  nightMarketWalk.position.set(-33.2, 0.018, -2.2);
+  const clockWalk = new THREE.Mesh(northWalkGeo, crossWalkMat);
+  clockWalk.position.set(17.2, 0.018, -2.2);
   const arcadeWalkGeo = new THREE.BoxGeometry(1.8, 0.06, 3.6);
-  const arcadeWalk = new THREE.Mesh(arcadeWalkGeo, walkMat);
-  arcadeWalk.position.set(-2.0, 0.012, 11.1);
+  const arcadeWalk = new THREE.Mesh(arcadeWalkGeo, crossWalkMat);
+  arcadeWalk.position.set(-2.0, 0.018, 11.1);
   disposables.push(arcadeWalkGeo);
   group.add(cinemaWalk, nightMarketWalk, clockWalk, arcadeWalk);
 
@@ -428,7 +534,13 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
 
   // Central HQ Square Plaza Pad (cleanly between Main Blvd north curb -1.73 & Uptown Ave -7.05)
   const plazaGeo = new THREE.BoxGeometry(7.2, 0.12, 5.1);
-  const plazaMat = new THREE.MeshLambertMaterial({ color: palette.plaza });
+  const plazaMat = new THREE.MeshStandardMaterial({
+    color: palette.plaza,
+    bumpMap: stoneBump,
+    bumpScale: 0.025,
+    roughness: 0.86,
+    metalness: 0.04,
+  });
   const plaza = new THREE.Mesh(plazaGeo, plazaMat);
   plaza.position.set(OFFICE_CENTER.x, 0.04, OFFICE_CENTER.z);
   group.add(plaza);
@@ -463,7 +575,13 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   const SCOUT_BLOCKS_MAX = 4;
 
   const scoutPadGeo = new THREE.BoxGeometry(33.0, 0.04, 11.0);
-  const scoutPadMat = new THREE.MeshLambertMaterial({ color: palette.plaza });
+  const scoutPadMat = new THREE.MeshStandardMaterial({
+    color: palette.plaza,
+    bumpMap: stoneBump,
+    bumpScale: 0.025,
+    roughness: 0.86,
+    metalness: 0.04,
+  });
   const scoutAveGeo = new THREE.BoxGeometry(32.0, 0.072, 2.1);
   const scoutPads: THREE.Mesh[] = [];
   const scoutAves: THREE.Mesh[] = [];
@@ -471,7 +589,7 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
     const z = SCOUT_AVE_Z + b * SCOUT_BLOCK_PITCH;
     const pad = new THREE.Mesh(scoutPadGeo, scoutPadMat);
     pad.position.set(SCOUT_GATE_X, 0.008, z);
-    const ave = new THREE.Mesh(scoutAveGeo, roadMat);
+    const ave = new THREE.Mesh(scoutAveGeo, roadShortMat);
     ave.position.set(SCOUT_GATE_X, 0.024, z);
     pad.visible = b === 0;
     ave.visible = b === 0;
@@ -482,23 +600,65 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
 
   // Scout Gate Road: Main Boulevard south curb -> last Scout Avenue (length rescaled per block count)
   const scoutGateRoadGeo = new THREE.BoxGeometry(2.2, 0.07, 1);
-  const scoutGateRoad = new THREE.Mesh(scoutGateRoadGeo, roadMat);
+  const scoutGateRoad = new THREE.Mesh(scoutGateRoadGeo, roadNsMat);
   scoutTownGroup.add(scoutGateRoad);
   group.add(scoutTownGroup);
   disposables.push(scoutPadGeo, scoutPadMat, scoutGateRoadGeo, scoutAveGeo);
 
-  // Town Planning Office — Dedicated studio for soul-agent on North side of Main Boulevard (x = 166, z = -6.2)
+  // Town Planning Office — Dedicated open-front glass studio for soul-agent on North side of Main Boulevard (x = 166, z = -6.2)
   const planningGroup = new THREE.Group();
   planningGroup.name = 'town-planning-office';
   const planPadGeo = new THREE.BoxGeometry(6.4, 0.08, 5.2);
-  const planPadMat = new THREE.MeshLambertMaterial({ color: palette.plaza });
+  const planPadMat = new THREE.MeshStandardMaterial({
+    color: palette.plaza,
+    bumpMap: stoneBump,
+    bumpScale: 0.025,
+    roughness: 0.86,
+    metalness: 0.04,
+  });
   const planPad = new THREE.Mesh(planPadGeo, planPadMat);
   planPad.position.set(TOWN_PLANNING_OFFICE_POS.x, 0.02, TOWN_PLANNING_OFFICE_POS.z);
 
-  const planBodyGeo = new THREE.BoxGeometry(5.0, 3.2, 3.6);
-  const planBodyMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.5, metalness: 0.25 });
-  const planBody = new THREE.Mesh(planBodyGeo, planBodyMat);
-  planBody.position.set(TOWN_PLANNING_OFFICE_POS.x, 1.64, TOWN_PLANNING_OFFICE_POS.z);
+  const planBodyMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    bumpMap: getSurfaceBumpTexture('stucco'),
+    bumpScale: 0.02,
+    roughness: 0.56,
+    metalness: 0.22,
+  });
+  const planFrameMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.36,
+    metalness: 0.62,
+  });
+  const planFloorGeo = new THREE.BoxGeometry(4.6, 0.08, 3.3);
+  const planFloor = new THREE.Mesh(planFloorGeo, planFrameMat);
+  planFloor.position.set(TOWN_PLANNING_OFFICE_POS.x, 0.08, TOWN_PLANNING_OFFICE_POS.z);
+
+  const planBackGeo = new THREE.BoxGeometry(5.0, 3.2, 0.24);
+  const planBack = new THREE.Mesh(planBackGeo, planBodyMat);
+  planBack.position.set(TOWN_PLANNING_OFFICE_POS.x, 1.64, TOWN_PLANNING_OFFICE_POS.z - 1.68);
+
+  const planSideGeo = new THREE.BoxGeometry(0.24, 3.2, 3.6);
+  const planLeft = new THREE.Mesh(planSideGeo, planBodyMat);
+  planLeft.position.set(TOWN_PLANNING_OFFICE_POS.x - 2.38, 1.64, TOWN_PLANNING_OFFICE_POS.z);
+  const planRight = new THREE.Mesh(planSideGeo, planBodyMat);
+  planRight.position.set(TOWN_PLANNING_OFFICE_POS.x + 2.38, 1.64, TOWN_PLANNING_OFFICE_POS.z);
+
+  // Front lower knee-wall, upper lintel, vertical mullions & clear panoramic glass so the interior is visible
+  const planSillGeo = new THREE.BoxGeometry(4.52, 0.56, 0.22);
+  const planSill = new THREE.Mesh(planSillGeo, planBodyMat);
+  planSill.position.set(TOWN_PLANNING_OFFICE_POS.x, 0.32, TOWN_PLANNING_OFFICE_POS.z + 1.69);
+
+  const planLintelGeo = new THREE.BoxGeometry(4.52, 0.64, 0.22);
+  const planLintel = new THREE.Mesh(planLintelGeo, planBodyMat);
+  planLintel.position.set(TOWN_PLANNING_OFFICE_POS.x, 2.92, TOWN_PLANNING_OFFICE_POS.z + 1.69);
+
+  const planMullionGeo = new THREE.BoxGeometry(0.08, 2.04, 0.14);
+  const planMullionL = new THREE.Mesh(planMullionGeo, planFrameMat);
+  planMullionL.position.set(TOWN_PLANNING_OFFICE_POS.x - 1.5, 1.60, TOWN_PLANNING_OFFICE_POS.z + 1.72);
+  const planMullionR = new THREE.Mesh(planMullionGeo, planFrameMat);
+  planMullionR.position.set(TOWN_PLANNING_OFFICE_POS.x + 1.5, 1.60, TOWN_PLANNING_OFFICE_POS.z + 1.72);
 
   const planRoofGeo = new THREE.BoxGeometry(5.5, 0.28, 4.1);
   const planRoofMat = new THREE.MeshStandardMaterial({
@@ -511,26 +671,28 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   planRoof.position.set(TOWN_PLANNING_OFFICE_POS.x, 3.38, TOWN_PLANNING_OFFICE_POS.z);
 
   const planWalkGeo = new THREE.BoxGeometry(1.6, 0.06, 2.2);
-  const planWalk = new THREE.Mesh(planWalkGeo, walkMat);
-  planWalk.position.set(TOWN_PLANNING_OFFICE_POS.x, 0.014, -2.6);
+  const planWalk = new THREE.Mesh(planWalkGeo, crossWalkMat);
+  planWalk.position.set(TOWN_PLANNING_OFFICE_POS.x, 0.018, -2.6);
 
   // Front glass panoramic window + Soul Director seated at glowing city-control console inside
-  const planWinGeo = new THREE.BoxGeometry(3.8, 1.85, 0.08);
+  const planWinGeo = new THREE.BoxGeometry(4.52, 2.04, 0.06);
   const planWinMat = new THREE.MeshStandardMaterial({
     color: 0x38bdf8,
     emissive: 0x0ea5e9,
-    emissiveIntensity: 0.25,
+    emissiveIntensity: 0.14,
     transparent: true,
-    opacity: 0.35,
-    roughness: 0.1,
+    opacity: 0.22,
+    roughness: 0.08,
+    metalness: 0.15,
+    depthWrite: false,
   });
   const planWin = new THREE.Mesh(planWinGeo, planWinMat);
-  planWin.position.set(TOWN_PLANNING_OFFICE_POS.x, 1.45, TOWN_PLANNING_OFFICE_POS.z + 1.82);
+  planWin.position.set(TOWN_PLANNING_OFFICE_POS.x, 1.60, TOWN_PLANNING_OFFICE_POS.z + 1.72);
 
   const dirDeskGeo = new THREE.BoxGeometry(2.1, 0.72, 0.85);
   const dirDeskMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45 });
   const dirDesk = new THREE.Mesh(dirDeskGeo, dirDeskMat);
-  dirDesk.position.set(TOWN_PLANNING_OFFICE_POS.x, 0.42, TOWN_PLANNING_OFFICE_POS.z + 1.05);
+  dirDesk.position.set(TOWN_PLANNING_OFFICE_POS.x, 0.48, TOWN_PLANNING_OFFICE_POS.z + 0.85);
 
   const dirScreenGeo = new THREE.BoxGeometry(1.4, 0.48, 0.08);
   const dirScreenMat = new THREE.MeshStandardMaterial({
@@ -539,22 +701,29 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
     emissiveIntensity: 0.9,
   });
   const dirScreen = new THREE.Mesh(dirScreenGeo, dirScreenMat);
-  dirScreen.position.set(TOWN_PLANNING_OFFICE_POS.x, 1.02, TOWN_PLANNING_OFFICE_POS.z + 1.18);
+  dirScreen.position.set(TOWN_PLANNING_OFFICE_POS.x, 1.08, TOWN_PLANNING_OFFICE_POS.z + 0.98);
 
   // Stylized Soul Director seated behind the console
   const dirTorsoGeo = new THREE.CylinderGeometry(0.26, 0.32, 0.72, 8);
   const dirTorsoMat = new THREE.MeshStandardMaterial({ color: 0x6366f1, roughness: 0.4 });
   const dirTorso = new THREE.Mesh(dirTorsoGeo, dirTorsoMat);
-  dirTorso.position.set(TOWN_PLANNING_OFFICE_POS.x, 0.96, TOWN_PLANNING_OFFICE_POS.z + 0.55);
+  dirTorso.position.set(TOWN_PLANNING_OFFICE_POS.x, 1.02, TOWN_PLANNING_OFFICE_POS.z + 0.25);
 
   const dirHeadGeo = new THREE.SphereGeometry(0.24, 10, 8);
   const dirHeadMat = new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.45 });
   const dirHead = new THREE.Mesh(dirHeadGeo, dirHeadMat);
-  dirHead.position.set(TOWN_PLANNING_OFFICE_POS.x, 1.52, TOWN_PLANNING_OFFICE_POS.z + 0.55);
+  dirHead.position.set(TOWN_PLANNING_OFFICE_POS.x, 1.58, TOWN_PLANNING_OFFICE_POS.z + 0.25);
 
   planningGroup.add(
     planPad,
-    planBody,
+    planFloor,
+    planBack,
+    planLeft,
+    planRight,
+    planSill,
+    planLintel,
+    planMullionL,
+    planMullionR,
     planRoof,
     planWalk,
     planWin,
@@ -567,8 +736,14 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   disposables.push(
     planPadGeo,
     planPadMat,
-    planBodyGeo,
     planBodyMat,
+    planFrameMat,
+    planFloorGeo,
+    planBackGeo,
+    planSideGeo,
+    planSillGeo,
+    planLintelGeo,
+    planMullionGeo,
     planRoofGeo,
     planRoofMat,
     planWalkGeo,
@@ -665,8 +840,19 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
     groundMat.needsUpdate = true;
     roadMat.map = getAsphaltRoadTexture(phase);
     roadMat.needsUpdate = true;
-    walkMat.map = getCobblestoneRoadTexture(phase);
+    roadNsTex.dispose();
+    roadNsTex = makeOrientedAsphaltTexture(phase, true, 6);
+    roadNsMat.map = roadNsTex;
+    roadNsMat.needsUpdate = true;
+    roadShortTex.dispose();
+    roadShortTex = makeOrientedAsphaltTexture(phase, false, 3);
+    roadShortMat.map = roadShortTex;
+    roadShortMat.needsUpdate = true;
+    const cobbleTex = getCobblestoneRoadTexture(phase);
+    walkMat.map = cobbleTex;
     walkMat.needsUpdate = true;
+    crossWalkMat.map = cobbleTex;
+    crossWalkMat.needsUpdate = true;
     plazaMat.color.setHex(p.plaza);
     curbMat.color.setHex(p.plaza);
     scoutPadMat.color.setHex(p.plaza);
@@ -674,6 +860,8 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   }
 
   function dispose() {
+    roadNsTex.dispose();
+    roadShortTex.dispose();
     for (const d of disposables) d.dispose();
   }
 

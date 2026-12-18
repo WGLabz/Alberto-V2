@@ -1,7 +1,9 @@
 import * as THREE from 'three';
 import {
   ENVIRONMENT_PALETTES,
+  createFramedSignMaterials,
   getRadialGlowTexture,
+  getSurfaceBumpTexture,
   getSurfaceTexture,
 } from '../engine/LightingTheme';
 import { createCharacterMesh, type CharacterMeshRig } from '../entities/CharacterFactory';
@@ -195,9 +197,13 @@ export function createToolShedWorkshop(
 
   // Concrete foundation slab
   const baseGeo = new THREE.BoxGeometry(3.5, 0.2, 2.7);
-  const baseMat = new THREE.MeshLambertMaterial({
+  const baseMat = new THREE.MeshStandardMaterial({
     color: 0x334155,
     map: getSurfaceTexture('stone'),
+    bumpMap: getSurfaceBumpTexture('stone'),
+    bumpScale: 0.025,
+    roughness: 0.84,
+    metalness: 0.06,
   });
   const base = new THREE.Mesh(baseGeo, baseMat);
   base.position.y = 0.1;
@@ -205,22 +211,26 @@ export function createToolShedWorkshop(
   group.add(base);
   disposables.push(baseGeo, baseMat);
 
-  // Main workshop walls (open front garage bay with timber wood siding)
-  const wallMat = new THREE.MeshLambertMaterial({
+  // Main workshop walls (open front garage bay with timber wood siding; raised to seal cleanly into sloped roof)
+  const wallMat = new THREE.MeshStandardMaterial({
     color: 0x574c44,
     map: getSurfaceTexture('wood'),
+    bumpMap: getSurfaceBumpTexture('wood'),
+    bumpScale: 0.025,
+    roughness: 0.78,
+    metalness: 0.05,
   });
-  const backGeo = new THREE.BoxGeometry(3.2, 1.85, 0.22);
+  const backGeo = new THREE.BoxGeometry(3.2, 1.96, 0.22);
   const backWall = new THREE.Mesh(backGeo, wallMat);
-  backWall.position.set(0, 1.12, -1.05);
+  backWall.position.set(0, 1.18, -1.05);
   backWall.userData.hit = hit;
 
-  const sideGeo = new THREE.BoxGeometry(0.22, 1.85, 2.3);
+  const sideGeo = new THREE.BoxGeometry(0.22, 1.98, 2.3);
   const leftWall = new THREE.Mesh(sideGeo, wallMat);
-  leftWall.position.set(-1.5, 1.12, 0);
+  leftWall.position.set(-1.5, 1.19, 0);
   leftWall.userData.hit = hit;
   const rightWall = new THREE.Mesh(sideGeo, wallMat);
-  rightWall.position.set(1.5, 1.12, 0);
+  rightWall.position.set(1.5, 1.19, 0);
   rightWall.userData.hit = hit;
   group.add(backWall, leftWall, rightWall);
   disposables.push(wallMat, backGeo, sideGeo);
@@ -243,32 +253,42 @@ export function createToolShedWorkshop(
 
   // Interior workbench + mini red toolbox + glowing work lamp
   const benchGeo = new THREE.BoxGeometry(2.6, 0.5, 0.6);
-  const benchMat = new THREE.MeshLambertMaterial({ color: 0x78350f });
+  const benchMat = new THREE.MeshStandardMaterial({
+    color: 0x78350f,
+    bumpMap: getSurfaceBumpTexture('wood'),
+    bumpScale: 0.02,
+    roughness: 0.74,
+    metalness: 0.05,
+  });
   const bench = new THREE.Mesh(benchGeo, benchMat);
   bench.position.set(0, 0.45, -0.58);
   group.add(bench);
 
   const toolboxGeo = new THREE.BoxGeometry(0.42, 0.24, 0.26);
-  const toolboxMat = new THREE.MeshLambertMaterial({ color: 0xdc2626 });
+  const toolboxMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.36, metalness: 0.52 });
   const toolbox = new THREE.Mesh(toolboxGeo, toolboxMat);
   toolbox.position.set(-0.85, 0.82, -0.52);
   group.add(toolbox);
 
   const termGeo = new THREE.BoxGeometry(0.45, 0.28, 0.08);
-  const termMat = new THREE.MeshLambertMaterial({
+  const termMat = new THREE.MeshStandardMaterial({
     color: 0x38bdf8,
     emissive: 0x38bdf8,
     emissiveIntensity: 0.75,
+    roughness: 0.2,
+    metalness: 0.2,
   });
   const term = new THREE.Mesh(termGeo, termMat);
   term.position.set(0.75, 0.84, -0.58);
   group.add(term);
 
   const lampGeo = new THREE.BoxGeometry(1.6, 0.1, 0.22);
-  const lampMat = new THREE.MeshLambertMaterial({
+  const lampMat = new THREE.MeshStandardMaterial({
     color: 0xffd166,
     emissive: 0xffd166,
     emissiveIntensity: 1.1,
+    roughness: 0.25,
+    metalness: 0.1,
   });
   const lamp = new THREE.Mesh(lampGeo, lampMat);
   lamp.position.set(0, 1.96, -0.35);
@@ -276,10 +296,12 @@ export function createToolShedWorkshop(
 
   // Glowing side windows
   const winGeo = new THREE.BoxGeometry(0.1, 0.5, 0.9);
-  const winMat = new THREE.MeshLambertMaterial({
+  const winMat = new THREE.MeshStandardMaterial({
     color: palette.windowOnEmissive,
     emissive: palette.windowOnEmissive,
     emissiveIntensity: palette.windowOnIntensity,
+    roughness: 0.2,
+    metalness: 0.2,
   });
   const lw = new THREE.Mesh(winGeo, winMat);
   lw.position.set(-1.62, 1.18, 0);
@@ -299,31 +321,46 @@ export function createToolShedWorkshop(
     winMat,
   );
 
-  // Sloped industrial workshop roof
+  // Sloped industrial workshop roof (tilted slightly toward rear so open front bay is cleanly framed)
   const roofGeo = new THREE.BoxGeometry(3.75, 0.24, 2.95);
-  const roofMat = new THREE.MeshLambertMaterial({ color: 0xea580c });
+  const roofMat = new THREE.MeshStandardMaterial({
+    color: 0xea580c,
+    map: getSurfaceTexture('metal_panel'),
+    roughness: 0.42,
+    metalness: 0.45,
+  });
   const roof = new THREE.Mesh(roofGeo, roofMat);
   roof.position.set(0, 2.18, 0);
-  roof.rotation.x = 0.11;
+  roof.rotation.x = -0.09;
   roof.userData.hit = hit;
   group.add(roof);
   disposables.push(roofGeo, roofMat);
 
-  // Illuminated "WORKSHOP" rooftop sign
+  // Illuminated framed "WORKSHOP" rooftop sign with vertical steel mounting brackets
   const signTex = createWorkshopSignTexture();
-  const signGeo = new THREE.PlaneGeometry(1.95, 0.48);
+  const signGeo = new THREE.BoxGeometry(1.95, 0.48, 0.08);
   const signMat = new THREE.MeshBasicMaterial({ map: signTex });
-  const sign = new THREE.Mesh(signGeo, signMat);
-  sign.position.set(0, 2.58, 1.25);
+  const signFrameMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.36,
+    metalness: 0.65,
+  });
+  const sign = new THREE.Mesh(signGeo, createFramedSignMaterials(signMat, signFrameMat));
+  sign.position.set(0, 2.74, 1.25);
   sign.userData.hit = hit;
-  group.add(sign);
-  disposables.push(signTex, signGeo, signMat);
+  const bracketGeo = new THREE.BoxGeometry(0.07, 0.28, 0.07);
+  const bracketL = new THREE.Mesh(bracketGeo, signFrameMat);
+  bracketL.position.set(-0.68, 2.46, 1.25);
+  const bracketR = new THREE.Mesh(bracketGeo, signFrameMat);
+  bracketR.position.set(0.68, 2.46, 1.25);
+  group.add(sign, bracketL, bracketR);
+  disposables.push(signTex, signGeo, signMat, signFrameMat, bracketGeo);
 
-  // Spinning Rooftop Gear
+  // Spinning Rooftop Gear (grounded onto sloped roof deck)
   const gearPivot = new THREE.Group();
-  gearPivot.position.set(1.15, 2.4, -0.35);
+  gearPivot.position.set(1.15, 2.33, -0.35);
   const hubGeo = new THREE.CylinderGeometry(0.24, 0.24, 0.16, 10);
-  const gearMat = new THREE.MeshLambertMaterial({ color: 0xfbbf24 });
+  const gearMat = new THREE.MeshStandardMaterial({ color: 0xfbbf24, roughness: 0.3, metalness: 0.72 });
   const hub = new THREE.Mesh(hubGeo, gearMat);
   gearPivot.add(hub);
   const toothGeo = new THREE.BoxGeometry(0.74, 0.12, 0.14);
