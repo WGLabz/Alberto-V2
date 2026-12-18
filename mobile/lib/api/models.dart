@@ -160,6 +160,9 @@ class AgentSummary {
   final String? modelName;
 
   bool get isMinion => category == 'minion' || role == 'minion';
+  bool get isScout => category == 'scout' || id.startsWith('scout_');
+  bool get isSoulPlanner => category == 'soul_planner' || id == 'soul-agent';
+  bool get isChattable => !isMinion && !isScout && !isSoulPlanner;
 
   AgentSummary copyWith({
     String? status,

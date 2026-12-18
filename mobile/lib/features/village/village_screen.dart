@@ -188,6 +188,15 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
     }
   }
 
+  void _followAgentIn3d(String? agentId) {
+    final ctrl = _controller;
+    if (ctrl == null) return;
+    final arg = agentId == null ? 'null' : jsonEncode(agentId);
+    unawaited(
+      ctrl.runJavaScript('window.__albertoFollowAgent?.($arg);').catchError((_) {}),
+    );
+  }
+
   void _onBridgeMessage(JavaScriptMessage msg) {
     if (!mounted) return;
     try {
@@ -196,10 +205,15 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
       final type = (decoded['type'] ?? '').toString();
       final agentId = (decoded['agent_id'] ?? '').toString();
       final category = (decoded['category'] ?? '').toString();
-      if (agentId.isEmpty || category == 'minion') return;
+      if (agentId.isEmpty ||
+          category == 'minion' ||
+          category == 'scout' ||
+          category == 'soul_planner') {
+        return;
+      }
       if (type == 'select_agent' || type == 'chat_agent') {
         final agents = ref.read(sessionProvider).agents;
-        final match = agents.where((a) => a.id == agentId && !a.isMinion).firstOrNull;
+        final match = agents.where((a) => a.id == agentId && a.isChattable).firstOrNull;
         if (match == null) return;
         ref.read(chatControllerProvider.notifier).selectAgent(match.id);
         _toast('Active agent: ${match.name}');
@@ -993,6 +1007,18 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
     required List<AgentSummary> agents,
   }) {
     final c = context.albertoColors;
+    final masterList = agents.where((a) => a.id == 'master' || a.role == 'master').toList();
+    final minionList = agents.where((a) => a.isMinion).toList();
+    final scoutList = agents.where((a) => a.isScout).toList();
+    final botList = agents
+        .where((a) => a.id != 'master' && a.role != 'master' && !a.isMinion && !a.isScout)
+        .toList();
+    final groups = <(String, List<AgentSummary>)>[
+      if (masterList.isNotEmpty) ('Master', masterList),
+      if (botList.isNotEmpty) ('Bots', botList),
+      if (minionList.isNotEmpty) ('Minions', minionList),
+      if (scoutList.isNotEmpty) ('Scouts', scoutList),
+    ];
     showModalBottomSheet<void>(
       context: context,
       builder: (sheetCtx) => SafeArea(
@@ -1030,46 +1056,64 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
                 constraints: BoxConstraints(
                   maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.45,
                 ),
-                child: ListView.separated(
+                child: ListView(
                   shrinkWrap: true,
-                  itemCount: agents.length,
-                  separatorBuilder: (_, __) => Divider(height: 1, color: c.borderSubtle),
-                  itemBuilder: (_, idx) {
-                    final a = agents[idx];
-                    final tag = a.category.isNotEmpty ? a.category : a.role;
-                    return ListTile(
-                      dense: true,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                      leading: Container(
-                        width: 8,
-                        height: 8,
-                        decoration: BoxDecoration(
-                          color: _statusColor(a.status, c),
-                          shape: BoxShape.circle,
+                  children: [
+                    for (final (groupLabel, groupAgents) in groups) ...[
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(4, 8, 4, 4),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              groupLabel.toUpperCase(),
+                              style: AlbertoTypography.mono(
+                                fontSize: 10.5,
+                                color: c.textSecondary,
+                              ),
+                            ),
+                            Text(
+                              '${groupAgents.length}',
+                              style: AlbertoTypography.mono(
+                                fontSize: 10.5,
+                                color: c.textSecondary,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      title: Text(
-                        a.name.isNotEmpty ? a.name : a.id,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w500,
-                          color: c.textPrimary,
-                        ),
-                      ),
-                      trailing: Text(
-                        tag,
-                        style: AlbertoTypography.mono(fontSize: 11, color: c.textSecondary),
-                      ),
-                      onTap: a.isMinion
-                          ? null
-                          : () {
-                              Navigator.of(sheetCtx).pop();
+                      for (final a in groupAgents)
+                        ListTile(
+                          dense: true,
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+                          leading: Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: _statusColor(a.status, c),
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          title: Text(
+                            a.name.isNotEmpty ? a.name : a.id,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w500,
+                              color: c.textPrimary,
+                            ),
+                          ),
+                          onTap: () {
+                            Navigator.of(sheetCtx).pop();
+                            _followAgentIn3d(a.id);
+                            if (a.isChattable) {
                               ref.read(chatControllerProvider.notifier).selectAgent(a.id);
-                              _toast('Active agent: ${a.name}');
-                            },
-                    );
-                  },
+                            }
+                            _toast('Following ${a.name.isNotEmpty ? a.name : a.id}');
+                          },
+                        ),
+                    ],
+                  ],
                 ),
               ),
             ],
@@ -1207,7 +1251,7 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
       }
     });
 
-    final chattable = session.agents.where((a) => !a.isMinion).toList()
+    final chattable = session.agents.where((a) => a.isChattable).toList()
       ..sort((a, b) {
         if (a.id == 'master') return -1;
         if (b.id == 'master') return 1;

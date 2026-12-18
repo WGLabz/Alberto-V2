@@ -566,7 +566,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       }
     });
 
-    final chattable = session.agents.where((a) => !a.isMinion).toList()
+    final chattable = session.agents.where((a) => a.isChattable).toList()
       ..sort((a, b) {
         if (a.id == 'master') return -1;
         if (b.id == 'master') return 1;
