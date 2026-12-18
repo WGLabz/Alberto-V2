@@ -462,28 +462,51 @@ class ButlerAgentExecutor(AgentExecutor):
                     if not isinstance(t_args_dict, dict):
                         t_args_dict = {}
                     created_approval_id = ""
+                    hub_url = (self._bundle.hub_url or "").rstrip("/")
                     try:
-                        auto_db = (
-                            self._bundle.checkpoints_db_path.parent.parent.parent
-                            / "control"
-                            / "automation.db"
-                        )
-                        approval_svc = (
-                            ApprovalService(auto_db)
-                            if auto_db.parent.is_dir()
-                            else ApprovalService.from_settings()
-                        )
-                        created = await approval_svc.create_approval(
-                            request_id=task_id,
-                            agent_id=self._bundle.agent_id,
-                            thread_id=context_id,
-                            a2a_task_id=task_id,
-                            tool_name=t_name,
-                            tool_args=t_args_dict,
-                            manifest_version=getattr(self._bundle, "manifest_version", None),
-                            reason=f"Tool '{t_name}' requires user approval.",
-                        )
-                        created_approval_id = str(created.get("id", ""))
+                        if hub_url and self._hub_token:
+                            import httpx
+
+                            async with httpx.AsyncClient(timeout=15.0) as cli:
+                                resp = await cli.post(
+                                    f"{hub_url}/internal/approvals",
+                                    json={
+                                        "request_id": task_id,
+                                        "thread_id": context_id,
+                                        "a2a_task_id": task_id,
+                                        "tool_name": t_name,
+                                        "tool_args": t_args_dict,
+                                        "manifest_version": getattr(
+                                            self._bundle, "manifest_version", None
+                                        ),
+                                        "reason": f"Tool '{t_name}' requires user approval.",
+                                    },
+                                    headers={"Authorization": f"Bearer {self._hub_token}"},
+                                )
+                                resp.raise_for_status()
+                                created_approval_id = str(resp.json().get("id", ""))
+                        else:
+                            auto_db = (
+                                self._bundle.checkpoints_db_path.parent.parent.parent
+                                / "control"
+                                / "automation.db"
+                            )
+                            approval_svc = (
+                                ApprovalService(auto_db)
+                                if auto_db.parent.is_dir()
+                                else ApprovalService.from_settings()
+                            )
+                            created = await approval_svc.create_approval(
+                                request_id=task_id,
+                                agent_id=self._bundle.agent_id,
+                                thread_id=context_id,
+                                a2a_task_id=task_id,
+                                tool_name=t_name,
+                                tool_args=t_args_dict,
+                                manifest_version=getattr(self._bundle, "manifest_version", None),
+                                reason=f"Tool '{t_name}' requires user approval.",
+                            )
+                            created_approval_id = str(created.get("id", ""))
                     except Exception as exc:
                         get_logger("alberto.worker.server").warning(
                             "worker_create_approval_failed",

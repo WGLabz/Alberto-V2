@@ -229,3 +229,155 @@ async def test_specialist_adapter_and_a2a_server_bearer_auth(tmp_path: Path) -> 
             )
             assert len(delta.json()["items"]) == 1
             assert delta.json()["items"][0]["role"] == "assistant"
+
+
+async def test_worker_hitl_interrupt_creates_approval_via_hub_internal_api(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    """Workers (UID 1003) cannot open /data/control/automation.db; HITL must go via Hub."""
+    from fastapi import FastAPI
+    from langgraph.checkpoint.memory import MemorySaver
+    from langgraph.graph import START, StateGraph
+    from langgraph.types import interrupt
+
+    from alberto.api.internal.router import create_internal_router
+    from alberto.core.config import Settings
+    from alberto.core.db import migrate_control_databases
+    from alberto.hub.approvals import ApprovalService
+    from alberto.hub.mesh import MeshHub
+
+    cfg = Settings(data_dir=tmp_path / "hub_data")
+    await migrate_control_databases(cfg)
+
+    events: list[tuple[str, dict[str, Any]]] = []
+    approvals_svc = ApprovalService.from_settings(
+        cfg, on_event=lambda ev, data: events.append((ev, data))
+    )
+    hub = MeshHub(cfg)
+    hub_token = "hub-worker-token-cal-123"
+    hub.register_worker(
+        agent_id="google-calendar-abc123",
+        role="specialist",
+        base_url="http://127.0.0.1:8199",
+        worker_bearer_token="worker-bearer-cal",
+        hub_token=hub_token,
+    )
+
+    hub_app = FastAPI()
+    hub_app.include_router(
+        create_internal_router(hub, settings=cfg, approvals_svc=approvals_svc)
+    )
+    hub_transport = httpx.ASGITransport(app=hub_app)
+
+    # 1. Verify /internal/approvals enforces worker bearer auth
+    async with httpx.AsyncClient(transport=hub_transport, base_url="http://hub.local") as hub_cli:
+        unauth = await hub_cli.post(
+            "/internal/approvals",
+            json={
+                "request_id": "t-0",
+                "thread_id": "sess-0",
+                "a2a_task_id": "t-0",
+                "tool_name": "create_event",
+                "tool_args": {"summary": "Test"},
+            },
+        )
+        assert unauth.status_code == 401
+
+    # 2. Build a worker whose checkpoints_db_path has NO control/automation.db sibling
+    def _pause_node(_state: dict[str, Any]) -> dict[str, Any]:
+        interrupt(
+            {
+                "tool_name": "create_event",
+                "tool_args": {
+                    "calendarId": "primary",
+                    "summary": "Online Call",
+                    "startTime": "2026-12-19T09:00:00+05:30",
+                    "endTime": "2026-12-19T09:30:00+05:30",
+                },
+            }
+        )
+        return {"messages": [AIMessage(content="Created.")]}
+
+    g = StateGraph(dict)
+    g.add_node("pause", _pause_node)
+    g.add_edge(START, "pause")
+    hitl_graph = g.compile(checkpointer=MemorySaver())
+
+    bundle = WorkerBootBundle(
+        agent_id="google-calendar-abc123",
+        agent_name="Google Calendar",
+        role="specialist",
+        runtime_type="langgraph_agent",
+        summary="Calendar",
+        model_spec=ModelRuntimeSpec(
+            primary=LLMEndpointConfig(
+                endpoint_id="omlx-mini",
+                provider_type="openai_compatible",
+                model_name="gemma-4-12B-it-qat-4bit",
+                base_url="http://192.168.0.8:8000/v1",
+                api_key=SecretStr("apikey"),
+            )
+        ),
+        # Deliberately isolated path with no control/automation.db
+        checkpoints_db_path=tmp_path / "isolated_worker" / "bots" / "cal" / "checkpoints.db",
+        sessions_db_path=tmp_path / "isolated_worker" / "bots" / "cal" / "sessions.db",
+        worker_port=8199,
+        hub_url="http://hub.local",
+    )
+
+    real_async_client = httpx.AsyncClient
+
+    def _patched_client(*args: Any, **kwargs: Any) -> httpx.AsyncClient:
+        if "transport" not in kwargs:
+            kwargs["transport"] = hub_transport
+        return real_async_client(*args, **kwargs)
+
+    monkeypatch.setattr(httpx, "AsyncClient", _patched_client)
+
+    worker_token = "worker-bearer-cal"
+    worker_app = create_worker_app(
+        bundle,
+        bearer_token=worker_token,
+        hub_token=hub_token,
+        graph_override=hitl_graph,
+    )
+
+    async with worker_app.router.lifespan_context(worker_app):
+        worker_transport = httpx.ASGITransport(app=worker_app)
+        async with real_async_client(
+            transport=worker_transport, base_url="http://127.0.0.1:8199"
+        ) as wcli:
+            resp = await wcli.post(
+                "/",
+                json={
+                    "jsonrpc": "2.0",
+                    "id": "req-hitl",
+                    "method": "SendMessage",
+                    "params": {
+                        "message": {
+                            "messageId": "m-hitl",
+                            "contextId": "sess_cal_1",
+                            "role": "ROLE_USER",
+                            "parts": [{"text": "Set up a call tomorrow at 9 am"}],
+                        }
+                    },
+                },
+                headers={"A2A-Version": "1.0", "Authorization": f"Bearer {worker_token}"},
+            )
+            assert resp.status_code == 200
+            task_obj = resp.json()["result"]["task"]
+            assert task_obj["status"]["state"] == "TASK_STATE_INPUT_REQUIRED"
+            reply_text = task_obj["status"]["message"]["parts"][0]["text"]
+            assert "**Approval Required** — `create_event`" in reply_text
+            assert "Approval ID: `apr_" in reply_text
+
+    # 3. Verify approval row exists in Hub automation.db and WS events fired
+    pending = await approvals_svc.list_approvals(status="pending")
+    assert len(pending) == 1
+    assert pending[0]["agent_id"] == "google-calendar-abc123"
+    assert pending[0]["tool_name"] == "create_event"
+    assert pending[0]["id"] in reply_text
+    assert any(ev == "approval.created" for ev, _ in events)
+    assert any(
+        ev == "bot.status_changed" and d.get("status") == "input_required" for ev, d in events
+    )

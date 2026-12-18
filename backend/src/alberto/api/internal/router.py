@@ -32,6 +32,7 @@ from alberto.agents.bots.memory.ops_db import (
 from alberto.agents.minions import CompactionMinionService, GraphMinionService
 from alberto.core.config import Settings
 from alberto.events.bridge import EventBridge, verify_webhook_signature
+from alberto.hub.approvals import ApprovalService
 from alberto.hub.event_bus import AgentEventBus, TopicPermissionError
 from alberto.hub.mesh import MeshHub, RegisteredWorker, StarTopologyViolationError
 from alberto.hub.visibility import can_access_record
@@ -144,6 +145,16 @@ class InternalClockPatchRequest(BaseModel):
     cron_expr: str | None = None
 
 
+class InternalApprovalCreateRequest(BaseModel):
+    request_id: str = Field(..., min_length=1, max_length=128)
+    thread_id: str = Field(..., min_length=1, max_length=128)
+    a2a_task_id: str = Field(..., min_length=1, max_length=128)
+    tool_name: str = Field(..., min_length=1, max_length=256)
+    tool_args: dict[str, Any] = Field(default_factory=dict)
+    manifest_version: int | None = None
+    reason: str = Field(default="", max_length=500)
+
+
 def create_internal_router(
     hub: MeshHub,
     *,
@@ -164,6 +175,7 @@ def create_internal_router(
     js_runner: Any = None,
     clock_service: Any = None,
     on_clock_changed: Callable[[], None] | None = None,
+    approvals_svc: ApprovalService | None = None,
 ) -> APIRouter:
     """Build /internal router with worker heartbeat & Master-only /internal/mcp/master."""
     router = APIRouter(prefix="/internal", include_in_schema=False)
@@ -213,6 +225,27 @@ def create_internal_router(
     ) -> dict[str, Any]:
         ok = await hub.record_heartbeat(worker.agent_id)
         return {"ok": ok, "agent_id": worker.agent_id}
+
+    @router.post("/approvals")
+    async def internal_create_approval(
+        body: InternalApprovalCreateRequest,
+        worker: RegisteredWorker = Depends(_require_worker),  # noqa: B008
+    ) -> dict[str, Any]:
+        svc = approvals_svc
+        if svc is None:
+            if settings is None:
+                raise HTTPException(status_code=503, detail="Approval service unavailable")
+            svc = ApprovalService.from_settings(settings)
+        return await svc.create_approval(
+            request_id=body.request_id,
+            agent_id=worker.agent_id,
+            thread_id=body.thread_id,
+            a2a_task_id=body.a2a_task_id,
+            tool_name=body.tool_name,
+            tool_args=body.tool_args,
+            manifest_version=body.manifest_version,
+            reason=body.reason or f"Tool '{body.tool_name}' requires user approval.",
+        )
 
     @router.post("/mcp/master")
     async def master_registry_mcp(

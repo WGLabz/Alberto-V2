@@ -69,6 +69,7 @@ from alberto.events.bridge import EventBridge
 from alberto.events.clock_scheduler import ClockService
 from alberto.events.push import PushNotificationService
 from alberto.events.scheduler import DeterministicScheduler
+from alberto.hub.approvals import ApprovalService
 from alberto.hub.auth import AuthService
 from alberto.hub.event_bus import AgentEvent, AgentEventBus
 from alberto.hub.mesh import MeshHub, RegisteredWorker
@@ -1035,6 +1036,10 @@ def create_hub_app(
             auth=auth,
             clock_service=clock_service,
             on_clock_changed=_trigger_timer_rearm,
+            approvals_svc=ApprovalService.from_settings(
+                cfg,
+                on_event=lambda ev_type, data: village_bus.publish(ev_type, data),  # type: ignore[arg-type]
+            ),
         )
     )
     app.include_router(
@@ -1086,6 +1091,10 @@ def create_hub_app(
             js_runner=js_runner,
             clock_service=clock_service,
             on_clock_changed=_trigger_timer_rearm,
+            approvals_svc=ApprovalService.from_settings(
+                cfg,
+                on_event=lambda ev_type, data: village_bus.publish(ev_type, data),  # type: ignore[arg-type]
+            ),
         )
     )
 
