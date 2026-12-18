@@ -82,12 +82,12 @@ export const PARKING_ZONES: Record<Exclude<ParkingZone, 'in_use' | 'home'>, read
     { x: -19.2, y: 0.02, z: 3.85, rotationY: 0 },
     { x: -18.65, y: 0.02, z: 3.85, rotationY: 0 },
   ],
-  // East Outskirts Lakeside Pool outer-footpath parking (POOL_POS.x = 21.2)
+  // Central Park Reflecting Basin north-edge parking along South Park Lane (POOL_POS = 26.5, 16.0)
   pool: [
-    { x: 19.45, y: 0.02, z: 2.68, rotationY: Math.PI },
-    { x: 19.95, y: 0.02, z: 2.68, rotationY: Math.PI },
-    { x: 22.45, y: 0.02, z: 2.68, rotationY: Math.PI },
-    { x: 22.95, y: 0.02, z: 2.68, rotationY: Math.PI },
+    { x: 24.8, y: 0.02, z: 10.1, rotationY: 0 },
+    { x: 25.3, y: 0.02, z: 10.1, rotationY: 0 },
+    { x: 27.7, y: 0.02, z: 10.1, rotationY: 0 },
+    { x: 28.2, y: 0.02, z: 10.1, rotationY: 0 },
   ],
   // North-West Cinema flanking outer-footpath parking (clear of Cinema solid box, RB-0 & Lamp)
   cinema: [
@@ -159,6 +159,15 @@ export const PARKING_ZONES: Record<Exclude<ParkingZone, 'in_use' | 'home'>, read
   ],
 };
 
+const PARKED_KICKSTAND_LEAN = 0.12;
+
+function lerpAngle(current: number, target: number, alpha: number): number {
+  let diff = target - current;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * alpha;
+}
+
 export interface ManagedVehicle {
   readonly id: string;
   readonly kind: VehicleKind;
@@ -171,6 +180,7 @@ export interface ManagedVehicle {
   riderId: string | null;
   ownerAgentId: string | null;
   idleSec: number;
+  settling?: boolean;
 }
 
 export interface VehicleStorySnapshot {
@@ -196,6 +206,7 @@ const DEFAULT_FLEET: ReadonlyArray<{ id: string; kind: VehicleKind; colorHex: nu
 export class VehicleManager {
   readonly group = new THREE.Group();
   private vehicles = new Map<string, ManagedVehicle>();
+  private lastUpdateElapsed = -1;
 
   constructor() {
     this.group.name = 'village-vehicles';
@@ -204,6 +215,8 @@ export class VehicleManager {
       const rig = createVehicleMesh(spec.kind, spec.colorHex);
       rig.group.position.set(dockBay.x, dockBay.y, dockBay.z);
       rig.group.rotation.y = dockBay.rotationY;
+      rig.group.rotation.z = PARKED_KICKSTAND_LEAN;
+      rig.setActive(false);
       this.group.add(rig.group);
 
       this.vehicles.set(spec.id, {
@@ -218,6 +231,7 @@ export class VehicleManager {
         riderId: null,
         ownerAgentId: null,
         idleSec: 0,
+        settling: false,
       });
     }
   }
@@ -317,6 +331,8 @@ export class VehicleManager {
     v.zone = 'in_use';
     v.slotIndex = -1;
     v.idleSec = 0;
+    v.settling = false;
+    v.rig.setActive(true);
     return true;
   }
 
@@ -327,7 +343,39 @@ export class VehicleManager {
     v.rotationY = rotationY;
     v.rig.group.position.set(pos.x, pos.y, pos.z);
     v.rig.group.rotation.y = rotationY;
+    v.rig.group.rotation.z = 0;
     v.rig.spinWheels(dt, speed);
+  }
+
+  /** Smoothly eases recently-parked vehicles into their resting slot & kickstand lean. */
+  update(dt: number, elapsed?: number) {
+    if (elapsed !== undefined) {
+      if (elapsed === this.lastUpdateElapsed) return;
+      this.lastUpdateElapsed = elapsed;
+    }
+    const safeDt = Math.min(Math.max(dt, 0.001), 0.1);
+    const blend = 1 - Math.exp(-9 * safeDt);
+    for (const v of this.vehicles.values()) {
+      if (!v.settling || v.zone === 'in_use') continue;
+      const g = v.rig.group;
+      g.position.x += (v.pos.x - g.position.x) * blend;
+      g.position.y += (v.pos.y - g.position.y) * blend;
+      g.position.z += (v.pos.z - g.position.z) * blend;
+      g.rotation.y = lerpAngle(g.rotation.y, v.rotationY, blend);
+      g.rotation.z += (PARKED_KICKSTAND_LEAN - g.rotation.z) * blend;
+
+      const posDone =
+        Math.abs(v.pos.x - g.position.x) < 0.008 &&
+        Math.abs(v.pos.y - g.position.y) < 0.008 &&
+        Math.abs(v.pos.z - g.position.z) < 0.008;
+      const rotDone = Math.abs(PARKED_KICKSTAND_LEAN - g.rotation.z) < 0.005;
+      if (posDone && rotDone) {
+        g.position.set(v.pos.x, v.pos.y, v.pos.z);
+        g.rotation.y = v.rotationY;
+        g.rotation.z = PARKED_KICKSTAND_LEAN;
+        v.settling = false;
+      }
+    }
   }
 
   private reservedParkSlots = new Map<string, { zone: string; slotIndex: number }>();
@@ -407,8 +455,20 @@ export class VehicleManager {
       v.rotationY = spec.rotationY;
     }
 
-    v.rig.group.position.set(v.pos.x, v.pos.y, v.pos.z);
-    v.rig.group.rotation.y = v.rotationY;
+    v.rig.setActive(false);
+    const visualDist = Math.hypot(
+      v.rig.group.position.x - v.pos.x,
+      v.rig.group.position.z - v.pos.z,
+    );
+    if (visualDist <= 4.0) {
+      // Smoothly ease into resting slot & kickstand lean instead of a harsh snap
+      v.settling = true;
+    } else {
+      v.settling = false;
+      v.rig.group.position.set(v.pos.x, v.pos.y, v.pos.z);
+      v.rig.group.rotation.y = v.rotationY;
+      v.rig.group.rotation.z = PARKED_KICKSTAND_LEAN;
+    }
   }
 
   releaseAgent(agentId: string, fallbackZone: Exclude<ParkingZone, 'in_use'>, fallbackPos: Vec3Tuple) {
@@ -493,8 +553,11 @@ export class VehicleManager {
         v.pos = { x: item.pos.x, y: item.pos.y, z: item.pos.z };
         v.rotationY = Number.isFinite(item.rotationY) ? item.rotationY : 0;
       }
+      v.settling = false;
+      v.rig.setActive(false);
       v.rig.group.position.set(v.pos.x, v.pos.y, v.pos.z);
       v.rig.group.rotation.y = v.rotationY;
+      v.rig.group.rotation.z = PARKED_KICKSTAND_LEAN;
     }
   }
 

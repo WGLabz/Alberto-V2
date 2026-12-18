@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getRadialGlowTexture } from './LightingTheme';
 import {
   BAKERY_POS,
   BISTRO_POS,
@@ -240,6 +241,13 @@ function updateBubbleCanvas(
   sprite.visible = true;
 }
 
+function lerpAngle(current: number, target: number, alpha: number): number {
+  let diff = target - current;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * alpha;
+}
+
 function buildResidentMesh(r: ResidentSummary): ResidentRig {
   const scale = r.role === 'child' ? 0.92 : 1.22;
   const style = r.avatar_style ?? 'neutral';
@@ -275,10 +283,31 @@ function buildResidentMesh(r: ResidentSummary): ResidentRig {
   clickProxy.userData.noShadowCast = true;
   root.add(clickProxy);
 
-  const outfitMat = new THREE.MeshLambertMaterial({ color: outfitColor });
-  const pantsMat = new THREE.MeshLambertMaterial({ color: pantsColor });
-  const skinMat = new THREE.MeshLambertMaterial({ color: skinColor });
-  const hairMat = new THREE.MeshLambertMaterial({ color: hairColor });
+  const outfitMat = new THREE.MeshStandardMaterial({
+    color: outfitColor,
+    roughness: 0.56,
+    metalness: 0.14,
+  });
+  const pantsMat = new THREE.MeshStandardMaterial({
+    color: pantsColor,
+    roughness: 0.68,
+    metalness: 0.08,
+  });
+  const skinMat = new THREE.MeshStandardMaterial({
+    color: skinColor,
+    roughness: 0.72,
+    metalness: 0.04,
+  });
+  const hairMat = new THREE.MeshStandardMaterial({
+    color: hairColor,
+    roughness: 0.64,
+    metalness: 0.06,
+  });
+  const eyeDarkMat = new THREE.MeshStandardMaterial({
+    color: 0x111827,
+    roughness: 0.35,
+    metalness: 0.1,
+  });
 
   // Legs
   const leftLeg = new THREE.Group();
@@ -324,7 +353,7 @@ function buildResidentMesh(r: ResidentSummary): ResidentRig {
     // Subtle collar accent
     const collar = new THREE.Mesh(
       new THREE.BoxGeometry(0.22, 0.09, 0.26),
-      new THREE.MeshLambertMaterial({ color: '#e2e8f0' }),
+      new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.58, metalness: 0.06 }),
     );
     collar.position.y = 0.98;
     collar.userData.noShadowCast = true;
@@ -356,12 +385,21 @@ function buildResidentMesh(r: ResidentSummary): ResidentRig {
   rightArm.add(rArmMesh);
   bodyGroup.add(rightArm);
 
-  // Head + Hair style
+  // Head + Subtle Eyes + Hair style
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 16), skinMat);
   head.position.y = 1.24;
   head.userData.noShadowCast = true;
   head.userData.hit = hit;
   bodyGroup.add(head);
+
+  const eyeGeo = new THREE.SphereGeometry(0.026, 8, 6);
+  const leftEye = new THREE.Mesh(eyeGeo, eyeDarkMat);
+  leftEye.position.set(-0.072, 1.26, 0.195);
+  leftEye.userData.noShadowCast = true;
+  const rightEye = new THREE.Mesh(eyeGeo, eyeDarkMat);
+  rightEye.position.set(0.072, 1.26, 0.195);
+  rightEye.userData.noShadowCast = true;
+  bodyGroup.add(leftEye, rightEye);
 
   if (style === 'female') {
     const hairTop = new THREE.Mesh(
@@ -392,17 +430,30 @@ function buildResidentMesh(r: ResidentSummary): ResidentRig {
     bodyGroup.add(capHair);
   }
 
-  // Ground identity ring
+  // Soft ground contact shadow disc beneath feet
+  const shadowMat = new THREE.MeshBasicMaterial({
+    map: getRadialGlowTexture('rgba(0, 0, 0, 0.48)'),
+    transparent: true,
+    opacity: 0.8,
+    depthWrite: false,
+  });
+  const shadow = new THREE.Mesh(new THREE.PlaneGeometry(0.84, 0.84), shadowMat);
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.028;
+  shadow.userData.noShadowCast = true;
+  root.add(shadow);
+
+  // Subtle ground identity ring
   const ringMat = new THREE.MeshBasicMaterial({
     color: outfitColor,
     transparent: true,
-    opacity: 0.65,
+    opacity: 0.22,
     depthWrite: false,
     side: THREE.DoubleSide,
   });
-  const ring = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.39, 24), ringMat);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.32, 0.38, 24), ringMat);
   ring.rotation.x = -Math.PI / 2;
-  ring.position.y = 0.045;
+  ring.position.y = 0.042;
   ring.userData.noShadowCast = true;
   root.add(ring);
 
@@ -601,7 +652,7 @@ export class ResidentsProp implements VillageProp {
     // Physical East-Side Staircase connecting Ground Floor (y=0.08) <-> Second Floor (y=2.42)
     for (let step = 0; step < 8; step++) {
       const t = step / 7;
-      const tread = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.09, 0.42), trimMat);
+      const tread = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.09, 0.42), woodMat);
       tread.position.set(3.65, 0.22 + t * 2.15, -1.6 + t * 2.75);
       tread.castShadow = true;
       g.add(tread);
@@ -657,19 +708,24 @@ export class ResidentsProp implements VillageProp {
       g.add(chairBack);
     }
 
-    // --- Second Floor: 3 Family Bedrooms (Beds + Warm Lamps) ---
+    // --- Second Floor: 3 Family Bedrooms (Beds with Headboards, Pillows + Warm Lamps) ---
     const bedColors = ['#6366f1', '#ec4899', '#10b981'];
+    const pillowMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.85 });
+    const headboardMat = new THREE.MeshStandardMaterial({ color: '#451a03', roughness: 0.68 });
     this.roomLampMats = [];
     [-2.05, 0, 2.05].forEach((bx, idx) => {
       const bedBase = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.26, 1.55), woodMat);
       bedBase.position.set(bx, 2.55, 0.75);
-      g.add(bedBase);
+      const headboard = new THREE.Mesh(new THREE.BoxGeometry(1.14, 0.55, 0.1), headboardMat);
+      headboard.position.set(bx, 2.86, 0.02);
+      const pillow = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.14, 0.34), pillowMat);
+      pillow.position.set(bx, 2.75, 0.26);
       const blanket = new THREE.Mesh(
-        new THREE.BoxGeometry(1.04, 0.12, 1.15),
+        new THREE.BoxGeometry(1.04, 0.12, 1.05),
         new THREE.MeshStandardMaterial({ color: bedColors[idx], roughness: 0.7 }),
       );
-      blanket.position.set(bx, 2.72, 0.90);
-      g.add(blanket);
+      blanket.position.set(bx, 2.72, 0.98);
+      g.add(bedBase, headboard, pillow, blanket);
 
       const lampMat = new THREE.MeshStandardMaterial({
         color: '#fef08a',
@@ -1215,13 +1271,15 @@ export class ResidentsProp implements VillageProp {
             st.stuckSec = Math.max(0, (st.stuckSec ?? 0) - safeDt * 2.0);
             if (st.stuckSec === 0) st.rerouteAttempts = 0;
           }
+          const yawBlend = 1 - Math.exp(-10 * safeDt);
           if (Math.hypot(dx, dz) > 0.05) {
-            st.facingAngle = Math.atan2(dx, dz);
+            st.facingAngle = lerpAngle(st.facingAngle, Math.atan2(dx, dz), yawBlend);
           }
           moving = true;
         }
       } else {
-        st.facingAngle = st.targetFacing;
+        const yawBlend = 1 - Math.exp(-10 * safeDt);
+        st.facingAngle = lerpAngle(st.facingAngle, st.targetFacing, yawBlend);
         if (!isChatting) {
           st.stayRemainingSec -= safeDt;
           if (st.stayRemainingSec <= 0) {
@@ -1230,37 +1288,63 @@ export class ResidentsProp implements VillageProp {
         }
       }
 
-      // Apply transform & pose animation
-      const seated = !moving && st.sitAtTarget;
+      // Apply transform & smooth pose animation
+      const sleeping = !moving && st.activity === 'sleeping_room';
+      const seated = !moving && !sleeping && st.sitAtTarget;
+      const poseBlend = 1 - Math.exp(-12 * safeDt);
       st.rig.root.position.set(st.pos.x, st.pos.y, st.pos.z);
       st.rig.root.rotation.y = st.facingAngle;
 
+      let targetBodyY = 0;
+      let targetBodyZ = 0;
+      let targetBodyRotX = 0;
+      let targetLeftLegX = 0;
+      let targetRightLegX = 0;
+      let targetLeftArmX = 0;
+      let targetRightArmX = 0;
+
       if (moving) {
         const swing = Math.sin(elapsed * 8.5 + st.phaseOffset) * 0.55;
-        st.rig.bodyGroup.position.y = Math.abs(Math.sin(elapsed * 8.5 + st.phaseOffset)) * 0.04;
-        st.rig.leftLeg.rotation.x = swing;
-        st.rig.rightLeg.rotation.x = -swing;
-        st.rig.leftArm.rotation.x = -swing * 0.7;
-        st.rig.rightArm.rotation.x = swing * 0.7;
+        targetBodyY = Math.abs(Math.sin(elapsed * 8.5 + st.phaseOffset)) * 0.04;
+        targetBodyRotX = 0.04;
+        targetLeftLegX = swing;
+        targetRightLegX = -swing;
+        targetLeftArmX = -swing * 0.7;
+        targetRightArmX = swing * 0.7;
+      } else if (sleeping) {
+        // Lie horizontally on the bedroom mattress instead of sitting upright in bed
+        targetBodyY = 0.36;
+        targetBodyZ = -0.22;
+        targetBodyRotX = -Math.PI / 2;
+        targetLeftLegX = 0;
+        targetRightLegX = 0;
+        targetLeftArmX = 0.08;
+        targetRightArmX = 0.08;
       } else if (seated) {
-        st.rig.bodyGroup.position.y = -0.18;
-        st.rig.leftLeg.rotation.x = -1.25;
-        st.rig.rightLeg.rotation.x = -1.25;
+        targetBodyY = -0.18;
+        targetLeftLegX = -1.25;
+        targetRightLegX = -1.25;
         if (st.activity === 'chatting_pc') {
           // Typing on keyboard in front of glowing PC monitor
-          st.rig.leftArm.rotation.x = -0.95 + Math.sin(elapsed * 14 + st.phaseOffset) * 0.14;
-          st.rig.rightArm.rotation.x = -0.95 + Math.cos(elapsed * 14 + st.phaseOffset) * 0.14;
+          targetLeftArmX = -0.95 + Math.sin(elapsed * 14 + st.phaseOffset) * 0.14;
+          targetRightArmX = -0.95 + Math.cos(elapsed * 14 + st.phaseOffset) * 0.14;
         } else {
-          st.rig.leftArm.rotation.x = -0.35;
-          st.rig.rightArm.rotation.x = -0.35;
+          targetLeftArmX = -0.35;
+          targetRightArmX = -0.35;
         }
       } else {
-        st.rig.bodyGroup.position.y = Math.sin(elapsed * 2.0 + st.phaseOffset) * 0.025;
-        st.rig.leftLeg.rotation.x = 0;
-        st.rig.rightLeg.rotation.x = 0;
-        st.rig.leftArm.rotation.x = Math.sin(elapsed * 2.2 + st.phaseOffset) * 0.08;
-        st.rig.rightArm.rotation.x = -Math.sin(elapsed * 2.2 + st.phaseOffset) * 0.08;
+        targetBodyY = Math.sin(elapsed * 2.0 + st.phaseOffset) * 0.025;
+        targetLeftArmX = Math.sin(elapsed * 2.2 + st.phaseOffset) * 0.08;
+        targetRightArmX = -Math.sin(elapsed * 2.2 + st.phaseOffset) * 0.08;
       }
+
+      st.rig.bodyGroup.position.y += (targetBodyY - st.rig.bodyGroup.position.y) * poseBlend;
+      st.rig.bodyGroup.position.z += (targetBodyZ - st.rig.bodyGroup.position.z) * poseBlend;
+      st.rig.bodyGroup.rotation.x += (targetBodyRotX - st.rig.bodyGroup.rotation.x) * poseBlend;
+      st.rig.leftLeg.rotation.x += (targetLeftLegX - st.rig.leftLeg.rotation.x) * poseBlend;
+      st.rig.rightLeg.rotation.x += (targetRightLegX - st.rig.rightLeg.rotation.x) * poseBlend;
+      st.rig.leftArm.rotation.x += (targetLeftArmX - st.rig.leftArm.rotation.x) * poseBlend;
+      st.rig.rightArm.rotation.x += (targetRightArmX - st.rig.rightArm.rotation.x) * poseBlend;
 
       // Update speech/activity bubble (prefer personalized SoulDirector bubble when idle!)
       const bubbleText = isChatting

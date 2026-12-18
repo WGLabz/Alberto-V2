@@ -5,6 +5,7 @@ export type VehicleKind = 'bicycle' | 'scooter';
 export interface VehicleRig {
   group: THREE.Group;
   spinWheels(dt: number, speed: number): void;
+  setActive(active: boolean): void;
   dispose(): void;
 }
 
@@ -19,15 +20,36 @@ export function createVehicleMesh(kind: VehicleKind, colorHex: number): VehicleR
   const disposables: Array<{ dispose(): void }> = [];
   const wheels: THREE.Mesh[] = [];
 
-  const tireMat = new THREE.MeshLambertMaterial({ color: 0x111827 });
-  const frameMat = new THREE.MeshLambertMaterial({ color: colorHex });
-  const chromeMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0 });
-  const lampMat = new THREE.MeshLambertMaterial({
+  const tireMat = new THREE.MeshStandardMaterial({
+    color: 0x111827,
+    roughness: 0.9,
+    metalness: 0.05,
+  });
+  const frameMat = new THREE.MeshStandardMaterial({
+    color: colorHex,
+    roughness: 0.35,
+    metalness: 0.45,
+  });
+  const chromeMat = new THREE.MeshStandardMaterial({
+    color: 0xe2e8f0,
+    roughness: 0.2,
+    metalness: 0.85,
+  });
+  const lampMat = new THREE.MeshStandardMaterial({
     color: 0xfef08a,
     emissive: 0xfef08a,
-    emissiveIntensity: 1.0,
+    emissiveIntensity: 0.15,
+    roughness: 0.2,
+    metalness: 0.1,
   });
-  disposables.push(tireMat, frameMat, chromeMat, lampMat);
+  const tailLampMat = new THREE.MeshStandardMaterial({
+    color: 0xef4444,
+    emissive: 0xef4444,
+    emissiveIntensity: 0.12,
+    roughness: 0.25,
+    metalness: 0.1,
+  });
+  disposables.push(tireMat, frameMat, chromeMat, lampMat, tailLampMat);
 
   if (kind === 'scooter') {
     // === ELECTRIC SCOOTER (zippy deck + stem + T-handlebars + twin small wheels) ===
@@ -58,8 +80,12 @@ export function createVehicleMesh(kind: VehicleKind, colorHex: number): VehicleR
     const lamp = new THREE.Mesh(lampGeo, lampMat);
     lamp.position.set(0, 0.72, 0.31);
 
-    group.add(deck, stem, bar, lamp);
-    disposables.push(wheelGeo, deckGeo, stemGeo, barGeo, lampGeo);
+    const tailGeo = new THREE.BoxGeometry(0.08, 0.035, 0.03);
+    const tailLamp = new THREE.Mesh(tailGeo, tailLampMat);
+    tailLamp.position.set(0, 0.16, -0.34);
+
+    group.add(deck, stem, bar, lamp, tailLamp);
+    disposables.push(wheelGeo, deckGeo, stemGeo, barGeo, lampGeo, tailGeo);
   } else {
     // === VILLAGE BICYCLE (classic diamond frame + twin wheels + handlebars + front light) ===
     const wheelGeo = new THREE.TorusGeometry(0.2, 0.04, 6, 14);
@@ -96,8 +122,12 @@ export function createVehicleMesh(kind: VehicleKind, colorHex: number): VehicleR
     const lamp = new THREE.Mesh(lampGeo, lampMat);
     lamp.position.set(0, 0.62, 0.44);
 
-    group.add(topTube, fork, seatPost, seat, bar, lamp);
-    disposables.push(wheelGeo, topTubeGeo, forkGeo, seatPostGeo, seatGeo, barGeo, lampGeo);
+    const tailGeo = new THREE.BoxGeometry(0.055, 0.045, 0.035);
+    const tailLamp = new THREE.Mesh(tailGeo, tailLampMat);
+    tailLamp.position.set(0, 0.48, -0.42);
+
+    group.add(topTube, fork, seatPost, seat, bar, lamp, tailLamp);
+    disposables.push(wheelGeo, topTubeGeo, forkGeo, seatPostGeo, seatGeo, barGeo, lampGeo, tailGeo);
   }
 
   function spinWheels(dt: number, speed: number) {
@@ -107,9 +137,14 @@ export function createVehicleMesh(kind: VehicleKind, colorHex: number): VehicleR
     }
   }
 
+  function setActive(active: boolean) {
+    lampMat.emissiveIntensity = active ? 1.1 : 0.15;
+    tailLampMat.emissiveIntensity = active ? 0.9 : 0.12;
+  }
+
   function dispose() {
     for (const d of disposables) d.dispose();
   }
 
-  return { group, spinWheels, dispose };
+  return { group, spinWheels, setActive, dispose };
 }

@@ -18,6 +18,7 @@ export interface CharacterMeshRig {
   setSoulAppearance(accessory?: string, accentHex?: string): void;
   setUmbrella(open: boolean): void;
   setNameplateOpacity(alpha: number): void;
+  setNameplateOffsetY(offsetY: number): void;
   animate(
     dt: number,
     elapsed: number,
@@ -63,7 +64,10 @@ export function createCharacterMesh(
   let rightArm: THREE.Object3D | null = null;
   let leftLeg: THREE.Object3D | null = null;
   let rightLeg: THREE.Object3D | null = null;
+  let leftKnee: THREE.Object3D | null = null;
+  let rightKnee: THREE.Object3D | null = null;
   let isRiding = false;
+  let walkPhase = 0;
 
   // Grounded contact-shadow disc beneath feet
   const shadowSize =
@@ -81,16 +85,52 @@ export function createCharacterMesh(
   group.add(shadow);
   disposables.push(shadowGeo, shadowMat);
 
+  // Subtle role-aura ground ring so AI agents stay refined and legible without arcade glow
+  const auraOuterR =
+    kind === 'master' ? 0.56 : kind === 'minion' ? 0.38 : kind === 'helper' ? 0.34 : 0.46;
+  const auraGeo = new THREE.RingGeometry(auraOuterR - 0.055, auraOuterR, 24);
+  const auraMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.24,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const auraRing = new THREE.Mesh(auraGeo, auraMat);
+  auraRing.rotation.x = -Math.PI / 2;
+  auraRing.position.y = 0.042;
+  group.add(auraRing);
+  disposables.push(auraGeo, auraMat);
+
   // Subtle status badge / eye accent material
-  const accentMat = new THREE.MeshLambertMaterial({
+  const accentMat = new THREE.MeshStandardMaterial({
     color: 0x38bdf8,
     emissive: 0x38bdf8,
-    emissiveIntensity: 0.9,
+    emissiveIntensity: 1.05,
+    roughness: 0.25,
+    metalness: 0.35,
   });
   disposables.push(accentMat);
 
-  const skinMat = new THREE.MeshLambertMaterial({ color: 0xf1c27d });
-  const eyeDarkMat = new THREE.MeshLambertMaterial({ color: 0x111827 });
+  // Holographic floating work tablet (visible only while actively working at HQ)
+  const holoGeo = new THREE.PlaneGeometry(0.42, 0.24);
+  const holoMat = new THREE.MeshBasicMaterial({
+    color: 0x38bdf8,
+    transparent: true,
+    opacity: 0.62,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const holoScreen = new THREE.Mesh(holoGeo, holoMat);
+  const holoY = kind === 'master' ? 1.02 : kind === 'minion' ? 0.62 : 0.88;
+  holoScreen.position.set(0, holoY, 0.46);
+  holoScreen.rotation.x = -0.35;
+  holoScreen.visible = false;
+  body.add(holoScreen);
+  disposables.push(holoGeo, holoMat);
+
+  const skinMat = new THREE.MeshStandardMaterial({ color: 0xf1c27d, roughness: 0.72, metalness: 0.04 });
+  const eyeDarkMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.35, metalness: 0.1 });
   disposables.push(skinMat, eyeDarkMat);
 
   const makePivotLimb = (
@@ -109,18 +149,49 @@ export function createCharacterMesh(
     return pivot;
   };
 
+  const makeJointedLeg = (
+    thighGeo: THREE.BufferGeometry,
+    shinGeo: THREE.BufferGeometry,
+    mat: THREE.Material,
+    pivotX: number,
+    pivotY: number,
+    length: number,
+  ): { hip: THREE.Group; knee: THREE.Group } => {
+    const halfLen = length * 0.5;
+    const hip = new THREE.Group();
+    hip.position.set(pivotX, pivotY, 0);
+    const thigh = new THREE.Mesh(thighGeo, mat);
+    thigh.position.y = -halfLen * 0.5;
+    hip.add(thigh);
+
+    const knee = new THREE.Group();
+    knee.position.set(0, -halfLen * 0.5, 0);
+    const shin = new THREE.Mesh(shinGeo, mat);
+    shin.position.y = -halfLen * 0.5;
+    knee.add(shin);
+    thigh.add(knee);
+
+    body.add(hip);
+    return { hip, knee };
+  };
+
   if (kind === 'master') {
     // === MASTER: Matured, Dignified Person (Tallest ~1.68u, tailored suit, silver hair & mustache) ===
-    const pantsMat = new THREE.MeshLambertMaterial({ color: 0x111827 });
-    const coatMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
-    const shirtMat = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
-    const tieMat = new THREE.MeshLambertMaterial({ color: 0xf59e0b });
-    const hairMat = new THREE.MeshLambertMaterial({ color: 0xcbd5e1 }); // Distinguished silver-grey
+    const pantsMat = new THREE.MeshStandardMaterial({ color: 0x111827, roughness: 0.68, metalness: 0.1 });
+    const coatMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.56, metalness: 0.16 });
+    const shirtMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.65 });
+    const tieMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.42, metalness: 0.25 });
+    const hairMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.62 }); // Distinguished silver-grey
 
-    // Hip-pivoted legs
-    const legGeo = new THREE.BoxGeometry(0.16, 0.52, 0.16);
-    leftLeg = makePivotLimb(legGeo, pantsMat, -0.12, 0.52, 0.52);
-    rightLeg = makePivotLimb(legGeo, pantsMat, 0.12, 0.52, 0.52);
+    // Hip-pivoted articulated capsule legs for natural stride & knee-bend sitting
+    const thighGeo = new THREE.CapsuleGeometry(0.08, 0.14, 4, 8);
+    const shinGeo = new THREE.CapsuleGeometry(0.072, 0.14, 4, 8);
+    const lLeg = makeJointedLeg(thighGeo, shinGeo, pantsMat, -0.12, 0.52, 0.52);
+    const rLeg = makeJointedLeg(thighGeo, shinGeo, pantsMat, 0.12, 0.52, 0.52);
+    leftLeg = lLeg.hip;
+    leftKnee = lLeg.knee;
+    rightLeg = rLeg.hip;
+    rightKnee = rLeg.knee;
 
     // Broad tailored suit torso + dress shirt front + gold tie
     const torsoGeo = new THREE.BoxGeometry(0.5, 0.62, 0.3);
@@ -140,8 +211,8 @@ export function createCharacterMesh(
     pin.position.set(0.15, 0.96, 0.16);
     body.add(shirt, tie, pin);
 
-    // Shoulder-pivoted arms
-    const armGeo = new THREE.BoxGeometry(0.14, 0.52, 0.14);
+    // Shoulder-pivoted capsule arms
+    const armGeo = new THREE.CapsuleGeometry(0.068, 0.38, 4, 8);
     leftArm = makePivotLimb(armGeo, coatMat, -0.33, 1.1, 0.52);
     rightArm = makePivotLimb(armGeo, coatMat, 0.33, 1.1, 0.52);
 
@@ -176,7 +247,8 @@ export function createCharacterMesh(
       shirtMat,
       tieMat,
       hairMat,
-      legGeo,
+      thighGeo,
+      shinGeo,
       torsoGeo,
       shirtGeo,
       tieGeo,
@@ -190,15 +262,20 @@ export function createCharacterMesh(
     );
   } else if (kind === 'minion') {
     // === MINION: Small Energetic Kid (~0.88u tall, oversized cheerful head, cap & backpack) ===
-    const shortsMat = new THREE.MeshLambertMaterial({ color: 0x312e81 });
-    const hoodieMat = new THREE.MeshLambertMaterial({ color: 0xa855f7 });
-    const capMat = new THREE.MeshLambertMaterial({ color: 0xf59e0b });
-    const packMat = new THREE.MeshLambertMaterial({ color: 0x38bdf8 });
+    const shortsMat = new THREE.MeshStandardMaterial({ color: 0x312e81, roughness: 0.62, metalness: 0.14 });
+    const hoodieMat = new THREE.MeshStandardMaterial({ color: 0xa855f7, roughness: 0.48, metalness: 0.2 });
+    const capMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.45, metalness: 0.25 });
+    const packMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.38, metalness: 0.35 });
 
-    // Hip-pivoted kid legs
-    const legGeo = new THREE.BoxGeometry(0.11, 0.24, 0.11);
-    leftLeg = makePivotLimb(legGeo, shortsMat, -0.08, 0.24, 0.24);
-    rightLeg = makePivotLimb(legGeo, shortsMat, 0.08, 0.24, 0.24);
+    // Hip-pivoted articulated capsule legs
+    const thighGeo = new THREE.CapsuleGeometry(0.055, 0.04, 4, 8);
+    const shinGeo = new THREE.CapsuleGeometry(0.05, 0.04, 4, 8);
+    const lLeg = makeJointedLeg(thighGeo, shinGeo, shortsMat, -0.08, 0.24, 0.24);
+    const rLeg = makeJointedLeg(thighGeo, shinGeo, shortsMat, 0.08, 0.24, 0.24);
+    leftLeg = lLeg.hip;
+    leftKnee = lLeg.knee;
+    rightLeg = rLeg.hip;
+    rightKnee = rLeg.knee;
 
     // Small kid torso + tiny backpack
     const torsoGeo = new THREE.BoxGeometry(0.3, 0.3, 0.22);
@@ -212,8 +289,8 @@ export function createCharacterMesh(
     pack.position.set(0, 0.4, -0.15);
     body.add(pack);
 
-    // Shoulder-pivoted little arms
-    const armGeo = new THREE.BoxGeometry(0.09, 0.24, 0.09);
+    // Shoulder-pivoted capsule arms
+    const armGeo = new THREE.CapsuleGeometry(0.045, 0.15, 4, 8);
     leftArm = makePivotLimb(armGeo, hoodieMat, -0.2, 0.52, 0.24);
     rightArm = makePivotLimb(armGeo, hoodieMat, 0.2, 0.52, 0.24);
 
@@ -244,7 +321,8 @@ export function createCharacterMesh(
       hoodieMat,
       capMat,
       packMat,
-      legGeo,
+      thighGeo,
+      shinGeo,
       torsoGeo,
       packGeo,
       armGeo,
@@ -254,9 +332,9 @@ export function createCharacterMesh(
       eyeGeo,
     );
   } else if (kind === 'helper') {
-    // === HELPER: Tiny Workshop Mechanic Bot ===
-    const boxGeo = new THREE.BoxGeometry(0.28, 0.3, 0.26);
-    const boxMat = new THREE.MeshLambertMaterial({ color: 0xf97316 });
+    // === HELPER: Sleek Rounded Micro-Artisan Bot ===
+    const boxGeo = new THREE.CylinderGeometry(0.15, 0.17, 0.3, 12);
+    const boxMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.42, metalness: 0.35 });
     const box = new THREE.Mesh(boxGeo, boxMat);
     box.position.y = 0.24;
     box.userData.hit = hit;
@@ -264,7 +342,7 @@ export function createCharacterMesh(
 
     const eyeGeo = new THREE.BoxGeometry(0.16, 0.06, 0.04);
     const eye = new THREE.Mesh(eyeGeo, accentMat);
-    eye.position.set(0, 0.28, 0.14);
+    eye.position.set(0, 0.28, 0.15);
     body.add(eye);
 
     disposables.push(boxGeo, boxMat, eyeGeo);
@@ -275,14 +353,19 @@ export function createCharacterMesh(
     const hairColor =
       kind === 'memory' ? 0x1e293b : kind === 'browser' ? 0x7c2d12 : 0x334155;
 
-    const pantsMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
-    const jacketMat = new THREE.MeshLambertMaterial({ color: jacketColor });
-    const hairMat = new THREE.MeshLambertMaterial({ color: hairColor });
+    const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.68, metalness: 0.1 });
+    const jacketMat = new THREE.MeshStandardMaterial({ color: jacketColor, roughness: 0.54, metalness: 0.18 });
+    const hairMat = new THREE.MeshStandardMaterial({ color: hairColor, roughness: 0.65 });
 
-    // Hip-pivoted adult legs
-    const legGeo = new THREE.BoxGeometry(0.14, 0.42, 0.14);
-    leftLeg = makePivotLimb(legGeo, pantsMat, -0.1, 0.42, 0.42);
-    rightLeg = makePivotLimb(legGeo, pantsMat, 0.1, 0.42, 0.42);
+    // Hip-pivoted articulated capsule legs
+    const thighGeo = new THREE.CapsuleGeometry(0.068, 0.1, 4, 8);
+    const shinGeo = new THREE.CapsuleGeometry(0.062, 0.1, 4, 8);
+    const lLeg = makeJointedLeg(thighGeo, shinGeo, pantsMat, -0.1, 0.42, 0.42);
+    const rLeg = makeJointedLeg(thighGeo, shinGeo, pantsMat, 0.1, 0.42, 0.42);
+    leftLeg = lLeg.hip;
+    leftKnee = lLeg.knee;
+    rightLeg = rLeg.hip;
+    rightKnee = rLeg.knee;
 
     // Adult jacket torso + glowing chest badge
     const torsoGeo = new THREE.BoxGeometry(0.42, 0.5, 0.26);
@@ -296,8 +379,8 @@ export function createCharacterMesh(
     badge.position.set(0.1, 0.78, 0.14);
     body.add(badge);
 
-    // Shoulder-pivoted arms
-    const armGeo = new THREE.BoxGeometry(0.12, 0.42, 0.12);
+    // Shoulder-pivoted capsule arms
+    const armGeo = new THREE.CapsuleGeometry(0.058, 0.3, 4, 8);
     leftArm = makePivotLimb(armGeo, jacketMat, -0.28, 0.89, 0.42);
     rightArm = makePivotLimb(armGeo, jacketMat, 0.28, 0.89, 0.42);
 
@@ -347,7 +430,8 @@ export function createCharacterMesh(
       pantsMat,
       jacketMat,
       hairMat,
-      legGeo,
+      thighGeo,
+      shinGeo,
       torsoGeo,
       badgeGeo,
       armGeo,
@@ -399,6 +483,13 @@ export function createCharacterMesh(
     accentMat.color.setHex(awake ? colorNum : 0x475569);
     accentMat.emissive.setHex(awake ? colorNum : 0x000000);
     accentMat.emissiveIntensity = awake ? 1.0 : 0;
+    auraMat.color.setHex(awake ? colorNum : 0x64748b);
+    auraMat.opacity =
+      opts.status === 'working' || opts.hasHitl || opts.status === 'input_required'
+        ? 0.55
+        : awake
+          ? 0.24
+          : 0.14;
 
     hitlBeacon.visible = opts.hasHitl || opts.status === 'input_required';
 
@@ -430,6 +521,10 @@ export function createCharacterMesh(
     isRiding = riding && kind !== 'helper';
   }
 
+  let nameplateOffsetY = 0;
+  let wasHidden = false;
+  let wakeBounceT = 1;
+
   function animate(
     dt: number,
     elapsed: number,
@@ -439,90 +534,129 @@ export function createCharacterMesh(
     sitting = false,
     activity: SittingActivity = working ? 'working' : 'relaxing',
   ) {
-    // Kids patter faster & bouncier; Master strides calmly; Bots walk steadily
-    const speedFactor = Math.max(0.75, Math.min(1.5, speed / 2.2));
-    const strideFreq = (kind === 'minion' ? 13.5 : kind === 'master' ? 8.0 : 10.5) * speedFactor;
-    const bounceAmp = kind === 'minion' ? 0.11 : kind === 'master' ? 0.05 : 0.075;
+    // Detect wake-up transition (hidden -> visible) for subtle spring bounce
+    if (!group.visible) {
+      wasHidden = true;
+    } else if (wasHidden) {
+      wasHidden = false;
+      wakeBounceT = 0;
+    }
+    if (wakeBounceT < 1) {
+      wakeBounceT = Math.min(1, wakeBounceT + dt * 2.8);
+      const s = 1 + Math.sin(wakeBounceT * Math.PI) * 0.14;
+      body.scale.set(s, 1 / Math.sqrt(s), s);
+    } else if (body.scale.x !== 1) {
+      body.scale.set(1, 1, 1);
+    }
+
+    // Smooth ground aura ring pulse
+    const auraPulse = working
+      ? 1 + Math.sin(elapsed * 5.2) * 0.1
+      : 1 + Math.sin(elapsed * 2.1) * 0.04;
+    auraRing.scale.set(auraPulse, auraPulse, 1);
+
+    // Holographic work screen only while actively working
+    const showHolo = working || (sitting && activity === 'working');
+    holoScreen.visible = showHolo;
+    if (showHolo) {
+      holoScreen.position.y = holoY + Math.sin(elapsed * 4.5) * 0.025;
+      holoMat.opacity = 0.48 + Math.sin(elapsed * 6.0) * 0.16;
+    }
+
+    // Distance-integrated walk cycle phase prevents foot-sliding at sprint speeds (7.4-8.4 u/s)
+    const safeDt = Math.min(Math.max(dt, 0.001), 0.1);
+    const blend = 1 - Math.exp(-12 * safeDt);
+    const phaseScale = kind === 'minion' ? 4.4 : kind === 'master' ? 3.3 : 3.8;
+    if (walking && !isRiding) {
+      walkPhase += Math.max(0.4, speed) * safeDt * phaseScale;
+    }
+
+    const bounceAmp = kind === 'minion' ? 0.095 : kind === 'master' ? 0.045 : 0.065;
+    let targetBodyY = 0;
+    let targetBodyRotX = 0;
+    let targetBodyRotZ = 0;
+    let targetLeftArmX = 0;
+    let targetRightArmX = 0;
+    let targetLeftLegX = 0;
+    let targetRightLegX = 0;
+    let targetLeftKneeX = 0;
+    let targetRightKneeX = 0;
 
     if (isRiding) {
-      // Mounted cleanly on shared world bicycle seat or scooter deck
-      body.position.y = kind === 'minion' ? 0.16 : 0.24;
-      body.rotation.z = Math.sin(elapsed * 4.5) * 0.03;
-      if (leftArm && rightArm) {
-        leftArm.rotation.x = -0.95;
-        rightArm.rotation.x = -0.95;
-      }
-      if (leftLeg && rightLeg) {
-        leftLeg.position.z = 0;
-        rightLeg.position.z = 0;
-        const pedal = kind === 'minion' ? 0 : Math.sin(elapsed * 11.0) * 0.35;
-        leftLeg.rotation.x = pedal;
-        rightLeg.rotation.x = -pedal;
-      }
+      // Mounted cleanly on shared world bicycle seat or scooter deck with forward cycling posture
+      targetBodyY = kind === 'minion' ? 0.16 : 0.24;
+      targetBodyRotX = 0.16;
+      targetBodyRotZ = Math.sin(elapsed * 4.5) * 0.03;
+      targetLeftArmX = -1.05;
+      targetRightArmX = -1.05;
+      const pedal = kind === 'minion' ? 0 : Math.sin(elapsed * 11.0) * 0.35;
+      targetLeftLegX = -0.35 + pedal;
+      targetRightLegX = -0.35 - pedal;
+      targetLeftKneeX = kind === 'minion' ? 0.15 : 0.55 + Math.max(0, -pedal) * 0.45;
+      targetRightKneeX = kind === 'minion' ? 0.15 : 0.55 + Math.max(0, pedal) * 0.45;
     } else if (walking) {
-      body.position.y = Math.abs(Math.sin(elapsed * strideFreq)) * bounceAmp;
-      body.rotation.z = Math.sin(elapsed * strideFreq) * (kind === 'minion' ? 0.08 : 0.04);
-      const swing = Math.sin(elapsed * strideFreq) * (kind === 'minion' ? 0.72 : 0.52);
-      if (leftArm && rightArm) {
-        leftArm.rotation.x = swing;
-        rightArm.rotation.x = -swing;
-      }
-      if (leftLeg && rightLeg) {
-        leftLeg.position.z = 0;
-        rightLeg.position.z = 0;
-        leftLeg.rotation.x = -swing;
-        rightLeg.rotation.x = swing;
-      }
+      targetBodyY = Math.abs(Math.sin(walkPhase)) * bounceAmp;
+      targetBodyRotX = Math.min(0.12, 0.03 + speed * 0.01);
+      targetBodyRotZ = Math.sin(walkPhase) * (kind === 'minion' ? 0.07 : 0.035);
+      const strideAmp = (kind === 'minion' ? 0.7 : 0.52) * Math.min(1.25, 0.78 + speed * 0.08);
+      const swing = Math.sin(walkPhase) * strideAmp;
+      targetLeftArmX = swing;
+      targetRightArmX = -swing;
+      targetLeftLegX = -swing;
+      targetRightLegX = swing;
+      targetLeftKneeX = Math.max(0, Math.sin(walkPhase)) * 0.42;
+      targetRightKneeX = Math.max(0, -Math.sin(walkPhase)) * 0.42;
     } else if (sitting) {
-      // Seated cleanly on café or office chair with legs bent forward
+      // Seated cleanly on café or office chair with natural bent-knee posture
       const seatDrop = kind === 'minion' ? -0.06 : kind === 'master' ? -0.14 : -0.1;
-      body.position.y = seatDrop + Math.sin(elapsed * 2.4) * 0.012;
-      body.rotation.z = 0;
-      if (leftLeg && rightLeg) {
-        leftLeg.rotation.x = -1.35;
-        rightLeg.rotation.x = -1.35;
-        leftLeg.position.z = 0;
-        rightLeg.position.z = 0;
-      }
-      if (leftArm && rightArm) {
-        if (activity === 'working') {
-          leftArm.rotation.x = -0.85 + Math.sin(elapsed * 15.0) * 0.14;
-          rightArm.rotation.x = -0.85 + Math.cos(elapsed * 15.0) * 0.14;
-        } else if (activity === 'eating') {
-          const sip = Math.max(0, Math.sin(elapsed * 2.2));
-          leftArm.rotation.x = -0.55;
-          rightArm.rotation.x = -0.65 - sip * 0.65;
-        } else {
-          leftArm.rotation.x = -0.45;
-          rightArm.rotation.x = -0.45;
-        }
+      targetBodyY = seatDrop + Math.sin(elapsed * 2.4) * 0.012;
+      targetBodyRotX = activity === 'working' ? 0.08 : 0.02;
+      targetBodyRotZ = 0;
+      targetLeftLegX = -1.32;
+      targetRightLegX = -1.32;
+      targetLeftKneeX = 1.24;
+      targetRightKneeX = 1.24;
+      if (activity === 'working') {
+        targetLeftArmX = -0.85 + Math.sin(elapsed * 15.0) * 0.14;
+        targetRightArmX = -0.85 + Math.cos(elapsed * 15.0) * 0.14;
+      } else if (activity === 'eating') {
+        const sip = Math.max(0, Math.sin(elapsed * 2.2));
+        targetLeftArmX = -0.55;
+        targetRightArmX = -0.65 - sip * 0.65;
+      } else {
+        targetLeftArmX = -0.45;
+        targetRightArmX = -0.45;
       }
     } else if (working) {
-      body.position.y = Math.sin(elapsed * 6.0) * 0.03;
-      body.rotation.z = 0;
-      if (leftArm && rightArm) {
-        leftArm.rotation.x = -0.85 + Math.sin(elapsed * 15.0) * 0.16;
-        rightArm.rotation.x = -0.85 + Math.cos(elapsed * 15.0) * 0.16;
-      }
-      if (leftLeg && rightLeg) {
-        leftLeg.position.z = 0;
-        rightLeg.position.z = 0;
-        leftLeg.rotation.x = 0;
-        rightLeg.rotation.x = 0;
-      }
+      targetBodyY = Math.sin(elapsed * 6.0) * 0.03;
+      targetBodyRotX = 0.08;
+      targetBodyRotZ = 0;
+      targetLeftArmX = -0.85 + Math.sin(elapsed * 15.0) * 0.16;
+      targetRightArmX = -0.85 + Math.cos(elapsed * 15.0) * 0.16;
     } else {
-      body.position.y = Math.sin(elapsed * 2.0) * 0.02;
-      body.rotation.z = 0;
-      if (leftArm && rightArm) {
-        leftArm.rotation.x = Math.sin(elapsed * 1.4) * 0.05;
-        rightArm.rotation.x = -Math.sin(elapsed * 1.4) * 0.05;
-      }
-      if (leftLeg && rightLeg) {
-        leftLeg.position.z = 0;
-        rightLeg.position.z = 0;
-        leftLeg.rotation.x = 0;
-        rightLeg.rotation.x = 0;
-      }
+      targetBodyY = Math.sin(elapsed * 2.0) * 0.02;
+      targetBodyRotX = 0;
+      targetBodyRotZ = Math.sin(elapsed * 0.7) * 0.015;
+      targetLeftArmX = Math.sin(elapsed * 1.4) * 0.05;
+      targetRightArmX = -Math.sin(elapsed * 1.4) * 0.05;
+    }
+
+    body.position.y += (targetBodyY - body.position.y) * blend;
+    body.rotation.x += (targetBodyRotX - body.rotation.x) * blend;
+    body.rotation.z += (targetBodyRotZ - body.rotation.z) * blend;
+    if (leftArm && rightArm) {
+      leftArm.rotation.x += (targetLeftArmX - leftArm.rotation.x) * blend;
+      rightArm.rotation.x += (targetRightArmX - rightArm.rotation.x) * blend;
+    }
+    if (leftLeg && rightLeg) {
+      leftLeg.position.z = 0;
+      rightLeg.position.z = 0;
+      leftLeg.rotation.x += (targetLeftLegX - leftLeg.rotation.x) * blend;
+      rightLeg.rotation.x += (targetRightLegX - rightLeg.rotation.x) * blend;
+    }
+    if (leftKnee && rightKnee) {
+      leftKnee.rotation.x += (targetLeftKneeX - leftKnee.rotation.x) * blend;
+      rightKnee.rotation.x += (targetRightKneeX - rightKnee.rotation.x) * blend;
     }
 
     if (orbiters.length > 0) {
@@ -638,6 +772,12 @@ export function createCharacterMesh(
     nameplate.visible = clamped > 0.04;
   }
 
+  function setNameplateOffsetY(offsetY: number) {
+    if (Math.abs(offsetY - nameplateOffsetY) < 0.005) return;
+    nameplateOffsetY += (offsetY - nameplateOffsetY) * 0.25;
+    nameplate.position.y = plateHeight + nameplateOffsetY;
+  }
+
   function dispose() {
     nameplateTex?.dispose();
     for (const d of soulAccDisposables) d.dispose();
@@ -653,6 +793,7 @@ export function createCharacterMesh(
     setSoulAppearance,
     setUmbrella,
     setNameplateOpacity,
+    setNameplateOffsetY,
     animate,
     dispose,
   };

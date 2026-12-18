@@ -531,7 +531,7 @@ function focusArtisanQuarter() {
 
 function focusToolShed() {
   autoTour.value = false;
-  engine?.flyToWorldPoint(5.6, 4.5);
+  engine?.focusToolShed();
 }
 
 function focusRiversideBots() {
@@ -804,7 +804,7 @@ const embedHide = embedHiddenParts().join(' ');
           <div class="eco-card-sub mono">
             <span>{{ agent.status === 'working' ? 'At Central Office' : agent.status }}</span>
             <button
-              v-if="agentTypeKey(agent) !== 'minion' && agentTypeKey(agent) !== 'scout'"
+              v-if="agentTypeKey(agent) !== 'minion' && agentTypeKey(agent) !== 'scout' && agent.category !== 'soul_planner'"
               type="button"
               class="eco-chat-btn"
               @click.stop="emit('chat', agent)"
@@ -831,176 +831,182 @@ const embedHide = embedHiddenParts().join(' ');
       <span v-else-if="hoverTooltip.hit.type === 'resident'" class="tip-hint">Click to follow in 3D</span>
     </div>
 
-    <!-- Top-Left Compact Clock, Phase & Season Badge -->
-    <div class="hud-badge mono" aria-hidden="true">
-      <span class="hud-radar" :class="{ paused: !show3D || paused }" />
-      <span
-        class="hud-clock"
-        :title="`10-min seasonal cycle: ${cityClock.daylightMinutes}m day / ${cityClock.nightMinutes}m night`"
-      >
-        <strong>{{ cityClock.formattedTime }}</strong>
-        <span class="hud-dot-sep">·</span>
-        <span>{{ cityClock.phase.charAt(0).toUpperCase() + cityClock.phase.slice(1) }}</span>
-        <span class="hud-dot-sep">·</span>
-        <span>{{ cityClock.season.charAt(0).toUpperCase() + cityClock.season.slice(1) }}</span>
-      </span>
-    </div>
-
-    <!-- Top-Right Compact Telemetry & Scene Controls -->
-    <div class="legend-bar" aria-label="Village telemetry summary">
-      <div
-        v-for="item in statusLegendItems"
-        :key="item.key"
-        class="leg-item"
-        :class="{ 'has-pop': item.agents.length > 0 }"
-        tabindex="0"
-      >
-        <i class="leg-dot" :class="item.dot" />
-        <strong>{{ item.agents.length }}</strong>
-        <span>{{ item.label }}</span>
-        <div v-if="item.agents.length > 0" class="leg-popover" role="tooltip">
-          <div class="leg-popover-card">
-            <div class="leg-pop-head">
-              <i class="leg-dot" :class="item.dot" />
-              <span>{{ item.agents.length }} {{ item.label }}</span>
-            </div>
-            <template v-for="grp in item.groups" :key="grp.key">
-              <div class="leg-pop-group">
-                <span>{{ grp.label }}</span>
-                <span class="mono">{{ grp.agents.length }}</span>
-              </div>
-              <button
-                v-for="ag in grp.agents"
-                :key="ag.id"
-                type="button"
-                class="leg-pop-row"
-                @click.stop="followFromLegend(ag)"
-              >
-                <span class="leg-pop-name">{{ ag.name || ag.id }}</span>
-              </button>
-            </template>
-          </div>
-        </div>
+    <!-- Top HUD Header (flex layout prevents 481–620px collision between clock & telemetry) -->
+    <div class="hud-top-bar">
+      <!-- Top-Left Compact Clock, Phase & Season Badge (dot-free) -->
+      <div class="hud-badge mono" :class="{ paused: !show3D || paused }" aria-hidden="true">
+        <span
+          class="hud-clock"
+          :title="`10-min seasonal cycle: ${cityClock.daylightMinutes}m day / ${cityClock.nightMinutes}m night`"
+        >
+          <strong>{{ cityClock.formattedTime }}</strong>
+          <span class="hud-phase-season">
+            <span class="hud-dot-sep">·</span>
+            <span>{{ cityClock.phase.charAt(0).toUpperCase() + cityClock.phase.slice(1) }}</span>
+            <span class="hud-dot-sep">·</span>
+            <span>{{ cityClock.season.charAt(0).toUpperCase() + cityClock.season.slice(1) }}</span>
+          </span>
+        </span>
       </div>
 
-      <span class="hud-sep" aria-hidden="true" />
+      <!-- Top-Right Compact Telemetry & Scene Controls (dot-free badges) -->
+      <div class="legend-bar" aria-label="Village telemetry summary">
+        <div
+          v-for="item in statusLegendItems"
+          :key="item.key"
+          class="leg-item"
+          :class="[item.dot, { 'has-pop': item.agents.length > 0 }]"
+          tabindex="0"
+        >
+          <strong>{{ item.agents.length }}</strong>
+          <span>{{ item.label }}</span>
+          <div v-if="item.agents.length > 0" class="leg-popover" role="tooltip">
+            <div class="leg-popover-card">
+              <div class="leg-pop-head">
+                <span>{{ item.agents.length }} {{ item.label }}</span>
+              </div>
+              <template v-for="grp in item.groups" :key="grp.key">
+                <div class="leg-pop-group">
+                  <span>{{ grp.label }}</span>
+                  <span class="mono">{{ grp.agents.length }}</span>
+                </div>
+                <button
+                  v-for="ag in grp.agents"
+                  :key="ag.id"
+                  type="button"
+                  class="leg-pop-row"
+                  @click.stop="followFromLegend(ag)"
+                >
+                  <span class="leg-pop-name">{{ ag.name || ag.id }}</span>
+                </button>
+              </template>
+            </div>
+          </div>
+        </div>
 
-      <div v-if="show3D && !webglError" class="scene-menu-wrap">
+        <span class="hud-sep" aria-hidden="true" />
+
+        <div v-if="show3D && !webglError" class="scene-menu-wrap">
+          <button
+            type="button"
+            class="hud-btn icon-btn top-icon"
+            :class="{ primary: showSceneMenu, 'has-dot': hasSceneOverrides && !showSceneMenu }"
+            aria-label="Scene and simulation controls"
+            :aria-expanded="showSceneMenu"
+            title="Scene & simulation controls (Sky, Weather, Seasons, Soul, Sound, Pause, Radar)"
+            @click.stop="toggleSceneMenu"
+          >
+            <SlidersHorizontal :size="12" />
+          </button>
+
+          <div v-if="showSceneMenu" class="scene-popover" @click.stop>
+            <div class="zones-section-label">Scene &amp; Simulation</div>
+            <div class="scene-row">
+              <span class="scene-label">Sky</span>
+              <button type="button" class="hud-btn" @click="cycleSkyMode">
+                <Sun :size="12" />
+                <span>{{ skyMode === 'auto' ? 'Auto' : skyMode.toUpperCase() }}</span>
+              </button>
+            </div>
+            <div class="scene-row">
+              <span class="scene-label">Weather</span>
+              <button
+                type="button"
+                class="hud-btn"
+                :class="{ primary: weatherMode === 'rain' || weatherMode === 'snow' }"
+                @click="cycleWeatherMode"
+              >
+                <CloudRain :size="12" />
+                <span>{{ weatherMode === 'auto' ? 'Auto' : weatherMode.toUpperCase() }}</span>
+              </button>
+            </div>
+            <div class="scene-row">
+              <span class="scene-label">Seasons</span>
+              <button
+                type="button"
+                class="hud-btn"
+                :class="{ primary: dramaticSeasons }"
+                :title="`${cityClock.daylightMinutes}m day / ${cityClock.nightMinutes}m night`"
+                @click="toggleDramaticSeasons"
+              >
+                <span>{{ dramaticSeasons ? 'Dramatic' : 'Standard' }}</span>
+              </button>
+            </div>
+            <div class="scene-row">
+              <span class="scene-label">Soul Director</span>
+              <button
+                type="button"
+                class="hud-btn"
+                :class="{ primary: soulMode !== 'off' }"
+                @click="cycleSoulMode"
+              >
+                <Sparkles :size="12" />
+                <span>{{ soulMode === 'live' ? 'Live' : soulMode === 'events_only' ? 'Events' : 'Off' }}</span>
+              </button>
+            </div>
+            <div class="scene-row">
+              <span class="scene-label">Ambient Sound</span>
+              <button
+                type="button"
+                class="hud-btn"
+                :class="{ primary: soundEnabled }"
+                @click="toggleSound"
+              >
+                <Volume2 v-if="soundEnabled" :size="12" />
+                <VolumeX v-else :size="12" />
+                <span>{{ soundEnabled ? 'On' : 'Off' }}</span>
+              </button>
+            </div>
+            <div class="scene-row">
+              <span class="scene-label">Animation</span>
+              <button
+                type="button"
+                class="hud-btn"
+                :class="{ primary: paused }"
+                @click="togglePause"
+              >
+                <Play v-if="paused" :size="12" />
+                <Pause v-else :size="12" />
+                <span>{{ paused ? 'Paused' : 'Running' }}</span>
+              </button>
+            </div>
+            <div class="scene-row">
+              <span class="scene-label">Radar Map</span>
+              <button
+                type="button"
+                class="hud-btn"
+                :class="{ primary: showMinimap }"
+                @click="toggleMinimap"
+              >
+                <MapIcon :size="12" />
+                <span>{{ showMinimap ? 'On' : 'Off' }}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
         <button
+          v-if="show3D && !webglError"
           type="button"
           class="hud-btn icon-btn top-icon"
-          :class="{ primary: showSceneMenu, 'has-dot': hasSceneOverrides && !showSceneMenu }"
-          title="Scene & simulation controls (Sky, Weather, Seasons, Soul, Sound, Pause, Radar)"
-          @click.stop="toggleSceneMenu"
+          aria-label="Reset camera view"
+          title="Reset camera view"
+          @click="resetCamera"
         >
-          <SlidersHorizontal :size="11" />
+          <RotateCcw :size="12" />
         </button>
 
-        <div v-if="showSceneMenu" class="scene-popover" @click.stop>
-          <div class="zones-section-label">Scene &amp; Simulation</div>
-          <div class="scene-row">
-            <span class="scene-label">Sky</span>
-            <button type="button" class="hud-btn" @click="cycleSkyMode">
-              <Sun :size="12" />
-              <span>{{ skyMode === 'auto' ? 'Auto' : skyMode.toUpperCase() }}</span>
-            </button>
-          </div>
-          <div class="scene-row">
-            <span class="scene-label">Weather</span>
-            <button
-              type="button"
-              class="hud-btn"
-              :class="{ primary: weatherMode === 'rain' || weatherMode === 'snow' }"
-              @click="cycleWeatherMode"
-            >
-              <CloudRain :size="12" />
-              <span>{{ weatherMode === 'auto' ? 'Auto' : weatherMode.toUpperCase() }}</span>
-            </button>
-          </div>
-          <div class="scene-row">
-            <span class="scene-label">Seasons</span>
-            <button
-              type="button"
-              class="hud-btn"
-              :class="{ primary: dramaticSeasons }"
-              :title="`${cityClock.daylightMinutes}m day / ${cityClock.nightMinutes}m night`"
-              @click="toggleDramaticSeasons"
-            >
-              <span>{{ dramaticSeasons ? 'Dramatic' : 'Standard' }}</span>
-            </button>
-          </div>
-          <div class="scene-row">
-            <span class="scene-label">Soul Director</span>
-            <button
-              type="button"
-              class="hud-btn"
-              :class="{ primary: soulMode !== 'off' }"
-              @click="cycleSoulMode"
-            >
-              <Sparkles :size="12" />
-              <span>{{ soulMode === 'live' ? 'Live' : soulMode === 'events_only' ? 'Events' : 'Off' }}</span>
-            </button>
-          </div>
-          <div class="scene-row">
-            <span class="scene-label">Ambient Sound</span>
-            <button
-              type="button"
-              class="hud-btn"
-              :class="{ primary: soundEnabled }"
-              @click="toggleSound"
-            >
-              <Volume2 v-if="soundEnabled" :size="12" />
-              <VolumeX v-else :size="12" />
-              <span>{{ soundEnabled ? 'On' : 'Off' }}</span>
-            </button>
-          </div>
-          <div class="scene-row">
-            <span class="scene-label">Animation</span>
-            <button
-              type="button"
-              class="hud-btn"
-              :class="{ primary: paused }"
-              @click="togglePause"
-            >
-              <Play v-if="paused" :size="12" />
-              <Pause v-else :size="12" />
-              <span>{{ paused ? 'Paused' : 'Running' }}</span>
-            </button>
-          </div>
-          <div class="scene-row">
-            <span class="scene-label">Radar Map</span>
-            <button
-              type="button"
-              class="hud-btn"
-              :class="{ primary: showMinimap }"
-              @click="toggleMinimap"
-            >
-              <MapIcon :size="12" />
-              <span>{{ showMinimap ? 'On' : 'Off' }}</span>
-            </button>
-          </div>
-        </div>
+        <button
+          type="button"
+          class="hud-btn icon-btn top-icon toggle-3d-btn"
+          :aria-label="show3D ? 'Hide 3D canvas (eco mode)' : 'Show 3D Village'"
+          :title="show3D ? 'Hide 3D canvas (0% GPU eco mode)' : 'Show 3D Village'"
+          @click="toggle3D"
+        >
+          <EyeOff v-if="show3D" :size="12" />
+          <Eye v-else :size="12" />
+        </button>
       </div>
-
-      <button
-        v-if="show3D && !webglError"
-        type="button"
-        class="hud-btn icon-btn top-icon"
-        title="Reset camera view"
-        @click="resetCamera"
-      >
-        <RotateCcw :size="11" />
-      </button>
-
-      <button
-        type="button"
-        class="hud-btn icon-btn top-icon toggle-3d-btn"
-        :title="show3D ? 'Hide 3D canvas (0% GPU eco mode)' : 'Show 3D Village'"
-        @click="toggle3D"
-      >
-        <EyeOff v-if="show3D" :size="11" />
-        <Eye v-else :size="11" />
-      </button>
     </div>
 
     <!-- Live City Soul & Event Ticker -->
@@ -1035,33 +1041,40 @@ const embedHide = embedHiddenParts().join(' ');
           type="button"
           class="hud-btn"
           :class="{ primary: showZonesMenu }"
+          :aria-expanded="showZonesMenu"
           title="Jump to office floors, city districts, and family residents"
           @click.stop="toggleZonesMenu"
         >
           Zones ▾
         </button>
         <div v-if="showZonesMenu" class="zones-popover" @click="showZonesMenu = false">
-          <div class="zones-section-label">Office Floors</div>
+          <div class="zones-section-label">Central HQ</div>
           <div class="zones-grid zones-floors">
             <button type="button" class="hud-btn floor-btn" title="Ground Floor · Minions" @click="focusOfficeFloor(0)">G</button>
             <button type="button" class="hud-btn floor-btn" title="1st Floor · Bots" @click="focusOfficeFloor(1)">1F</button>
             <button type="button" class="hud-btn floor-btn" title="2nd Floor · Office Café & Play" @click="focusOfficeFloor(2)">2F</button>
             <button type="button" class="hud-btn floor-btn" title="3rd Floor · Master Penthouse" @click="focusOfficeFloor(3)">3F</button>
           </div>
-          <div class="zones-section-label">Districts</div>
           <div class="zones-grid">
-            <button type="button" class="hud-btn" @click="focusFamilyCity">Homevale</button>
-            <button type="button" class="hud-btn" @click="focusMemoryLibrary">Library</button>
+            <button type="button" class="hud-btn" title="Tool Shed Workshop" @click="focusToolShed">Tool Shed</button>
             <button type="button" class="hud-btn" @click="focusPostOffice">Post Office</button>
+            <button type="button" class="hud-btn" @click="focusMemoryLibrary">Library</button>
+          </div>
+
+          <div class="zones-section-label">Core Districts</div>
+          <div class="zones-grid">
             <button type="button" class="hud-btn" @click="focusBots">Bots</button>
             <button type="button" class="hud-btn" @click="focusMinions">Minions</button>
             <button type="button" class="hud-btn" @click="focusScoutTown">Scouts</button>
-            <button type="button" class="hud-btn" @click="focusZoo">Zoo</button>
-            <button type="button" class="hud-btn" @click="focusCentralPark">Park</button>
-            <button type="button" class="hud-btn" @click="focusNightMarket">Market</button>
             <button type="button" class="hud-btn" title="Artisan Quarter · Helpers & MCP Hub" @click="focusArtisanQuarter">Toolworks</button>
-            <button type="button" class="hud-btn" title="Tool Shed Workshop" @click="focusToolShed">Tool Shed</button>
             <button type="button" class="hud-btn" @click="focusRiversideBots">Riverside</button>
+          </div>
+
+          <div class="zones-section-label">Parks &amp; Leisure</div>
+          <div class="zones-grid">
+            <button type="button" class="hud-btn" @click="focusCentralPark">Park</button>
+            <button type="button" class="hud-btn" @click="focusZoo">Zoo</button>
+            <button type="button" class="hud-btn" @click="focusNightMarket">Market</button>
             <button type="button" class="hud-btn" @click="focusTechCoffeeLab">Coffee Lab</button>
             <button type="button" class="hud-btn" @click="focusZenGarden">Zen Garden</button>
             <button type="button" class="hud-btn" @click="focusObservatory">Observatory</button>
@@ -1069,22 +1082,22 @@ const embedHide = embedHiddenParts().join(' ');
             <button type="button" class="hud-btn" @click="focusMusicPlaza">Neon Stage</button>
             <button type="button" class="hud-btn" @click="focusRiverPier">River Pier</button>
           </div>
-          <template v-if="residents.length > 0">
-            <div class="zones-section-label">Family</div>
-            <div class="zones-residents" data-testid="cyber-city-residents">
-              <button
-                v-for="r in residents"
-                :key="r.id"
-                type="button"
-                class="hud-btn resident-chip"
-                :title="`Follow ${r.display_name} (${r.relationship_label || r.role})`"
-                @click="followResident(r.id)"
-              >
-                <span class="resident-dot" :style="{ background: r.avatar_color || '#38bdf8' }" />
-                <span>{{ r.display_name }}</span>
-              </button>
-            </div>
-          </template>
+
+          <div class="zones-section-label">Residents</div>
+          <div class="zones-residents" data-testid="cyber-city-residents">
+            <button type="button" class="hud-btn" @click="focusFamilyCity">Homevale</button>
+            <button
+              v-for="r in residents"
+              :key="r.id"
+              type="button"
+              class="hud-btn resident-chip"
+              :title="`Follow ${r.display_name} (${r.relationship_label || r.role})`"
+              @click="followResident(r.id)"
+            >
+              <span class="resident-dot" :style="{ background: r.avatar_color || '#38bdf8' }" />
+              <span>{{ r.display_name }}</span>
+            </button>
+          </div>
         </div>
       </div>
       <button
@@ -1191,7 +1204,7 @@ const embedHide = embedHiddenParts().join(' ');
           :y1="br.y1"
           :x2="br.x2"
           :y2="br.y2"
-          stroke="#E2E8F0"
+          class="mm-bridge"
           stroke-width="2.1"
           stroke-linecap="round"
         />
@@ -1234,15 +1247,15 @@ const embedHide = embedHiddenParts().join(' ');
         <rect :x="mapX(133.8)" :y="mapZ(3.0)" :width="mapX(140.2) - mapX(133.8)" :height="mapZ(6.6) - mapZ(3.0)" fill="rgba(34, 211, 238, 0.32)" stroke="#22D3EE" stroke-width="0.6" rx="1" />
         <rect :x="mapX(126.5)" :y="mapZ(16.5)" :width="mapX(137.5) - mapX(126.5)" :height="mapZ(24.5) - mapZ(16.5)" fill="rgba(236, 72, 153, 0.32)" stroke="#EC4899" stroke-width="0.6" rx="1" />
         <rect :x="mapX(82.2)" :y="mapZ(11.5)" :width="mapX(87.4) - mapX(82.2)" :height="mapZ(17.5) - mapZ(11.5)" fill="rgba(56, 189, 248, 0.32)" stroke="#38BDF8" stroke-width="0.6" rx="1" />
-        <text :x="mapX(171.0)" :y="mapZ(7.2)" font-size="4.4" fill="#99F6E4" text-anchor="middle" font-family="monospace">SCOUT</text>
-        <text :x="mapX(-78.0)" :y="mapZ(10.0)" font-size="4.6" fill="#E9D5FF" text-anchor="middle" font-family="monospace">LIB</text>
-        <text :x="mapX(115.0)" :y="mapZ(6.2)" font-size="4.6" fill="#FDE68A" text-anchor="middle" font-family="monospace">HOME</text>
-        <text :x="mapX(18.0)" :y="mapZ(35.0)" font-size="5.5" fill="#86EFAC" text-anchor="middle" font-family="monospace">ZOO</text>
-        <text :x="mapX(24.5)" :y="mapZ(-8.5)" font-size="5" fill="#93C5FD" text-anchor="middle" font-family="monospace">HQ</text>
-        <text :x="mapX(-54.0)" :y="mapZ(-7.0)" font-size="4.8" fill="#FCD34D" text-anchor="middle" font-family="monospace">HELP</text>
-        <text :x="mapX(98.0)" :y="mapZ(28.0)" font-size="4.8" fill="#BAE6FD" text-anchor="middle" font-family="monospace">RIVER</text>
-        <text :x="mapX(hydroDamSpec.x + 3.0)" :y="mapZ(hydroDamSpec.z - 4.0)" font-size="4.4" fill="#67E8F9" text-anchor="middle" font-family="monospace">DAM</text>
-        <text :x="mapX(48.0)" :y="mapZ(63.8)" font-size="4.4" fill="#BEF264" text-anchor="middle" font-family="monospace">FARM</text>
+        <text :x="mapX(171.0)" :y="mapZ(7.2)" font-size="6.5" class="mm-label" text-anchor="middle" font-family="monospace">SCOUT</text>
+        <text :x="mapX(-78.0)" :y="mapZ(10.0)" font-size="6.8" class="mm-label" text-anchor="middle" font-family="monospace">LIB</text>
+        <text :x="mapX(115.0)" :y="mapZ(6.2)" font-size="6.8" class="mm-label" text-anchor="middle" font-family="monospace">HOME</text>
+        <text :x="mapX(18.0)" :y="mapZ(35.0)" font-size="7.5" class="mm-label" text-anchor="middle" font-family="monospace">ZOO</text>
+        <text :x="mapX(24.5)" :y="mapZ(-8.5)" font-size="7.2" class="mm-label" text-anchor="middle" font-family="monospace">HQ</text>
+        <text :x="mapX(-54.0)" :y="mapZ(-7.0)" font-size="6.8" class="mm-label" text-anchor="middle" font-family="monospace">HELP</text>
+        <text :x="mapX(98.0)" :y="mapZ(28.0)" font-size="6.8" class="mm-label" text-anchor="middle" font-family="monospace">RIVER</text>
+        <text :x="mapX(hydroDamSpec.x + 3.0)" :y="mapZ(hydroDamSpec.z - 4.0)" font-size="6.5" class="mm-label" text-anchor="middle" font-family="monospace">DAM</text>
+        <text :x="mapX(48.0)" :y="mapZ(63.8)" font-size="6.5" class="mm-label" text-anchor="middle" font-family="monospace">FARM</text>
         <!-- Live agent dots (click any dot to follow that agent) -->
         <circle
           v-for="a in minimap.agents"
@@ -1357,7 +1370,7 @@ const embedHide = embedHiddenParts().join(' ');
   white-space: nowrap;
 }
 .eco-role {
-  font-size: 10px;
+  font-size: 0.6875rem;
   color: var(--text-secondary);
 }
 .eco-card-sub {
@@ -1409,31 +1422,48 @@ const embedHide = embedHiddenParts().join(' ');
   max-width: 220px;
 }
 .tip-hint {
-  font-size: 10px;
+  font-size: 0.6875rem;
   color: var(--text-secondary);
 }
-.hud-badge {
+.hud-top-bar {
   position: absolute;
   top: 8px;
   left: 8px;
-  z-index: 10;
+  right: 8px;
+  z-index: 11;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
+.hud-badge {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 5px;
-  height: 22px;
-  padding: 0 7px;
+  min-height: 26px;
+  padding: 0 9px;
   border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--bg-surface) 80%, transparent);
+  background: color-mix(in srgb, var(--bg-surface) 82%, transparent);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--border-subtle);
   box-shadow: var(--highlight-top), var(--shadow-sm);
-  font-size: 9.5px;
+  font-size: 0.6875rem;
   font-weight: 500;
   letter-spacing: 0.02em;
   line-height: 1;
   color: var(--text-primary);
   pointer-events: none;
+}
+.hud-badge.paused {
+  opacity: 0.72;
+}
+.hud-phase-season {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 .hud-clock {
   display: inline-flex;
@@ -1453,7 +1483,7 @@ const embedHide = embedHiddenParts().join(' ');
   position: absolute;
   bottom: var(--space-3);
   left: var(--space-3);
-  z-index: 10;
+  z-index: 20;
   display: inline-flex;
   align-items: center;
   gap: 4px;
@@ -1476,6 +1506,8 @@ const embedHide = embedHiddenParts().join(' ');
   bottom: calc(100% + 8px);
   left: 0;
   width: 276px;
+  max-height: calc(100cqh - 96px);
+  overflow-y: auto;
   padding: 10px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
@@ -1484,7 +1516,7 @@ const embedHide = embedHiddenParts().join(' ');
   display: flex;
   flex-direction: column;
   gap: 8px;
-  z-index: 25;
+  z-index: 30;
 }
 
 .scene-popover {
@@ -1492,6 +1524,8 @@ const embedHide = embedHiddenParts().join(' ');
   top: calc(100% + 8px);
   right: 0;
   width: 224px;
+  max-height: calc(100cqh - 96px);
+  overflow-y: auto;
   padding: 10px;
   border-radius: var(--radius-md);
   border: 1px solid var(--border-subtle);
@@ -1500,7 +1534,7 @@ const embedHide = embedHiddenParts().join(' ');
   display: flex;
   flex-direction: column;
   gap: 6px;
-  z-index: 25;
+  z-index: 30;
 }
 
 .scene-row {
@@ -1533,7 +1567,7 @@ const embedHide = embedHiddenParts().join(' ');
 }
 
 .zones-section-label {
-  font-size: 10px;
+  font-size: 0.6875rem;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
@@ -1569,7 +1603,7 @@ const embedHide = embedHiddenParts().join(' ');
   background: color-mix(in srgb, var(--bg-surface) 72%, transparent);
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
-  font-size: 10.5px;
+  font-size: 0.6875rem;
   backdrop-filter: blur(8px);
   pointer-events: none;
 }
@@ -1587,36 +1621,25 @@ const embedHide = embedHiddenParts().join(' ');
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.hud-radar {
-  width: 5.5px;
-  height: 5.5px;
-  border-radius: var(--radius-full);
-  background: var(--status-online);
-  box-shadow: 0 0 6px var(--status-online);
-}
-.hud-radar.paused {
-  background: var(--status-offline);
-  box-shadow: none;
-}
 .legend-bar {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  max-width: calc(100% - 16px);
-  z-index: 11;
+  margin-left: auto;
+  max-width: 100%;
+  min-width: 0;
+  pointer-events: auto;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px;
-  min-height: 22px;
+  justify-content: flex-end;
+  gap: 4px;
+  min-height: 26px;
   padding: 2px 6px;
-  background: color-mix(in srgb, var(--bg-surface) 80%, transparent);
+  background: color-mix(in srgb, var(--bg-surface) 82%, transparent);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
   box-shadow: var(--highlight-top), var(--shadow-sm);
-  font-size: 9.5px;
+  font-size: 0.6875rem;
   line-height: 1;
   color: var(--text-secondary);
 }
@@ -1687,7 +1710,7 @@ const embedHide = embedHiddenParts().join(' ');
   padding: 2px 5px 5px;
   margin-bottom: 2px;
   border-bottom: 1px solid var(--border-subtle);
-  font-size: 10px;
+  font-size: 0.6875rem;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
@@ -1698,12 +1721,12 @@ const embedHide = embedHiddenParts().join(' ');
   align-items: center;
   justify-content: space-between;
   padding: 4px 6px 2px;
-  font-size: 9px;
+  font-size: 0.6875rem;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--text-secondary);
-  opacity: 0.8;
+  opacity: 0.85;
 }
 .leg-pop-row {
   display: flex;
@@ -1734,16 +1757,10 @@ const embedHide = embedHiddenParts().join(' ');
   color: var(--text-secondary);
   flex-shrink: 0;
 }
-.leg-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: var(--radius-full);
-  display: inline-block;
-}
-.leg-dot.online { background: var(--status-online); }
-.leg-dot.working { background: var(--status-working); }
-.leg-dot.hitl { background: var(--status-approval); }
-.leg-dot.offline { background: var(--status-offline); }
+.leg-item.working strong { color: var(--status-working); }
+.leg-item.hitl strong { color: var(--status-approval); }
+.leg-item.online strong { color: var(--text-primary); }
+.leg-item.offline { opacity: 0.78; }
 .hud-btn {
   display: inline-flex;
   align-items: center;
@@ -1807,14 +1824,14 @@ const embedHide = embedHiddenParts().join(' ');
 }
 .floor-btn {
   padding: 3px 5px;
-  font-size: 10px;
+  font-size: 0.6875rem;
 }
 .minimap-card {
   position: absolute;
   bottom: var(--space-3);
   right: var(--space-3);
   z-index: 10;
-  width: 168px;
+  width: 176px;
   padding: 6px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
@@ -1826,8 +1843,8 @@ const embedHide = embedHiddenParts().join(' ');
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 9px;
-  letter-spacing: 0.05em;
+  font-size: 0.6875rem;
+  letter-spacing: 0.04em;
   color: var(--text-secondary);
   margin-bottom: 4px;
   padding: 0 2px;
@@ -1841,10 +1858,20 @@ const embedHide = embedHiddenParts().join(' ');
 .minimap-svg {
   display: block;
   width: 100%;
-  height: 98px;
+  height: 102px;
   border-radius: 4px;
-  background: var(--bg-canvas);
+  border: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--bg-canvas) 92%, var(--bg-surface));
   cursor: crosshair;
+}
+.mm-bridge {
+  stroke: var(--text-secondary);
+}
+.mm-label {
+  fill: var(--text-primary);
+  font-weight: 600;
+  opacity: 0.85;
+  pointer-events: none;
 }
 .mm-road {
   stroke: var(--border-strong);
@@ -1893,26 +1920,52 @@ const embedHide = embedHiddenParts().join(' ');
 [data-hide~='toolshed'] .tool-shed-hud {
   display: none !important;
 }
+@container (max-width: 620px) {
+  .hud-phase-season {
+    display: none;
+  }
+}
 @container (max-width: 480px) {
   .hud-badge {
     display: none;
   }
+  .zones-menu-wrap {
+    position: static;
+  }
+  .zones-popover {
+    left: 0;
+    width: min(276px, calc(100cqw - 24px));
+    max-height: 210px;
+  }
+  .minimap-card {
+    bottom: 50px;
+    width: 144px;
+  }
+  .minimap-svg {
+    height: 86px;
+  }
+}
+@media (max-width: 900px) {
+  .village-3d-wrap {
+    min-height: 0;
+  }
 }
 @media (max-width: 540px) {
-  .legend-bar {
+  .hud-top-bar {
     top: var(--space-2);
+    left: var(--space-2);
     right: var(--space-2);
-    max-width: calc(100% - var(--space-4));
-    padding: 4px 6px;
+  }
+  .legend-bar {
+    padding: 3px 6px;
     gap: 4px;
-    justify-content: flex-end;
   }
   .legend-bar .hud-btn {
     padding: 3px 6px;
-    font-size: 10.5px;
+    font-size: 0.6875rem;
   }
   .legend-bar .leg-item {
-    font-size: 10px;
+    font-size: 0.6875rem;
   }
 }
 </style>

@@ -2,44 +2,51 @@ import * as THREE from 'three';
 import type { ActivePacket } from '@/composables/useVillageWs';
 
 interface BeamSlot {
-  beam: THREE.Mesh;
-  beamMat: THREE.MeshBasicMaterial;
+  arc: THREE.Mesh;
+  arcMat: THREE.MeshBasicMaterial;
   pulse: THREE.Mesh;
   pulseMat: THREE.MeshBasicMaterial;
+  curve: THREE.QuadraticBezierCurve3;
+  lastStart: THREE.Vector3;
+  lastEnd: THREE.Vector3;
+  hasGeo: boolean;
+  pulseT: number;
 }
 
 const MAX_BEAMS = 16;
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
+const PULSE_SPEED = 18.0; // World units per second (distance-normalized)
 
 export class PacketTrailSystem {
   readonly group = new THREE.Group();
   private slots: BeamSlot[] = [];
-  private beamGeo: THREE.CylinderGeometry;
-  private pulseGeo: THREE.CylinderGeometry;
+  private placeholderGeo: THREE.BufferGeometry;
+  private pulseGeo: THREE.CapsuleGeometry;
   private activeCount = 0;
+  private lastElapsed = 0;
 
   private readonly startVec = new THREE.Vector3();
   private readonly endVec = new THREE.Vector3();
-  private readonly midVec = new THREE.Vector3();
-  private readonly dirVec = new THREE.Vector3();
+  private readonly ctrlVec = new THREE.Vector3();
+  private readonly ptVec = new THREE.Vector3();
+  private readonly tanVec = new THREE.Vector3();
 
   constructor() {
     this.group.name = 'packet-trails';
-    this.beamGeo = new THREE.CylinderGeometry(0.028, 0.028, 1, 6, 1, true);
-    this.pulseGeo = new THREE.CylinderGeometry(0.055, 0.055, 0.5, 6);
+    this.placeholderGeo = new THREE.BufferGeometry();
+    this.pulseGeo = new THREE.CapsuleGeometry(0.06, 0.42, 4, 8);
 
     for (let i = 0; i < MAX_BEAMS; i++) {
-      const beamMat = new THREE.MeshBasicMaterial({
+      const arcMat = new THREE.MeshBasicMaterial({
         color: 0x38bdf8,
         transparent: true,
-        opacity: 0.42,
-        side: THREE.DoubleSide,
+        opacity: 0.36,
         depthWrite: false,
         blending: THREE.AdditiveBlending,
       });
-      const beam = new THREE.Mesh(this.beamGeo, beamMat);
-      beam.visible = false;
-      beam.userData.noShadowCast = true;
+      const arc = new THREE.Mesh(this.placeholderGeo, arcMat);
+      arc.visible = false;
+      arc.userData.noShadowCast = true;
 
       const pulseMat = new THREE.MeshBasicMaterial({
         color: 0x7dd3fc,
@@ -52,8 +59,22 @@ export class PacketTrailSystem {
       pulse.visible = false;
       pulse.userData.noShadowCast = true;
 
-      this.group.add(beam, pulse);
-      this.slots.push({ beam, beamMat, pulse, pulseMat });
+      this.group.add(arc, pulse);
+      this.slots.push({
+        arc,
+        arcMat,
+        pulse,
+        pulseMat,
+        curve: new THREE.QuadraticBezierCurve3(
+          new THREE.Vector3(),
+          new THREE.Vector3(),
+          new THREE.Vector3(),
+        ),
+        lastStart: new THREE.Vector3(NaN, NaN, NaN),
+        lastEnd: new THREE.Vector3(NaN, NaN, NaN),
+        hasGeo: false,
+        pulseT: (i * 0.23) % 1,
+      });
     }
   }
 
@@ -66,6 +87,12 @@ export class PacketTrailSystem {
     packets: Record<string, ActivePacket>,
     resolvePos: (id: string) => THREE.Vector3 | null,
   ) {
+    const dt =
+      this.lastElapsed > 0
+        ? Math.min(0.1, Math.max(0.001, elapsed - this.lastElapsed))
+        : 0.016;
+    this.lastElapsed = elapsed;
+
     let hasAny = false;
     for (const _k in packets) {
       hasAny = true;
@@ -75,7 +102,7 @@ export class PacketTrailSystem {
       if (this.activeCount > 0) {
         this.activeCount = 0;
         for (let i = 0; i < MAX_BEAMS; i++) {
-          this.slots[i].beam.visible = false;
+          this.slots[i].arc.visible = false;
           this.slots[i].pulse.visible = false;
         }
       }
@@ -88,7 +115,7 @@ export class PacketTrailSystem {
       const slot = this.slots[i];
       const pkt = list[i];
       if (!pkt) {
-        slot.beam.visible = false;
+        slot.arc.visible = false;
         slot.pulse.visible = false;
         continue;
       }
@@ -96,49 +123,75 @@ export class PacketTrailSystem {
       const fromPos = resolvePos(pkt.from);
       const toPos = resolvePos(pkt.to);
       if (!fromPos || !toPos) {
-        slot.beam.visible = false;
+        slot.arc.visible = false;
         slot.pulse.visible = false;
         continue;
       }
 
-      this.startVec.set(fromPos.x, fromPos.y + 0.95, fromPos.z);
-      this.endVec.set(toPos.x, toPos.y + 0.95, toPos.z);
-      this.dirVec.subVectors(this.endVec, this.startVec);
-      const dist = this.dirVec.length();
+      this.startVec.set(fromPos.x, fromPos.y + 1.15, fromPos.z);
+      this.endVec.set(toPos.x, toPos.y + 1.15, toPos.z);
+      const dist = this.startVec.distanceTo(this.endVec);
       if (dist < 0.2) {
-        slot.beam.visible = false;
+        slot.arc.visible = false;
         slot.pulse.visible = false;
         continue;
       }
 
-      this.dirVec.divideScalar(dist);
-      this.midVec.addVectors(this.startVec, this.endVec).multiplyScalar(0.5);
+      const movedEnough =
+        !slot.hasGeo ||
+        slot.lastStart.distanceToSquared(this.startVec) > 0.0144 ||
+        slot.lastEnd.distanceToSquared(this.endVec) > 0.0144;
+
+      if (movedEnough) {
+        const arcHeight = Math.min(14, Math.max(4.5, dist * 0.28));
+        this.ctrlVec
+          .addVectors(this.startVec, this.endVec)
+          .multiplyScalar(0.5);
+        this.ctrlVec.y = Math.max(this.startVec.y, this.endVec.y) + arcHeight;
+
+        slot.curve.v0.copy(this.startVec);
+        slot.curve.v1.copy(this.ctrlVec);
+        slot.curve.v2.copy(this.endVec);
+
+        if (slot.hasGeo) {
+          slot.arc.geometry.dispose();
+        }
+        slot.arc.geometry = new THREE.TubeGeometry(slot.curve, 22, 0.032, 6, false);
+        slot.lastStart.copy(this.startVec);
+        slot.lastEnd.copy(this.endVec);
+        slot.hasGeo = true;
+      }
 
       const colorHex =
         pkt.phase === 'failed' ? 0xf85149 : pkt.direction === 'inbound' ? 0x2ea043 : 0x38bdf8;
-      slot.beamMat.color.setHex(colorHex);
+      slot.arcMat.color.setHex(colorHex);
       slot.pulseMat.color.setHex(colorHex);
+      slot.arc.visible = true;
 
-      // Direct glowing delegation beam connecting exact sender -> receiver positions
-      slot.beam.position.copy(this.midVec);
-      slot.beam.scale.set(1, dist, 1);
-      slot.beam.quaternion.setFromUnitVectors(UP_AXIS, this.dirVec);
-      slot.beam.visible = true;
+      // Distance-normalized overhead pulse gliding smoothly along the parabolic arc with endpoint fade
+      slot.pulseT = (slot.pulseT + (PULSE_SPEED / Math.max(dist, 4)) * dt) % 1;
+      const t = slot.pulseT;
+      slot.curve.getPoint(t, this.ptVec);
+      slot.curve.getTangent(t, this.tanVec).normalize();
 
-      // Sleek directional data pulse gliding directly along the beam
-      const t = (elapsed * 1.45 + i * 0.23) % 1;
-      slot.pulse.position.lerpVectors(this.startVec, this.endVec, t);
-      slot.pulse.quaternion.copy(slot.beam.quaternion);
-      slot.pulse.scale.set(1, Math.min(1, dist * 0.35), 1);
+      const edgeFade = Math.min(1, Math.sin(t * Math.PI) * 3.0);
+      slot.pulseMat.opacity = 0.92 * edgeFade;
+      slot.pulse.position.copy(this.ptVec);
+      slot.pulse.quaternion.setFromUnitVectors(UP_AXIS, this.tanVec);
+      const pulseScaleY = Math.min(1.1, Math.max(0.45, dist * 0.04)) * (0.65 + 0.35 * edgeFade);
+      slot.pulse.scale.set(1, pulseScaleY, 1);
       slot.pulse.visible = true;
     }
   }
 
   dispose() {
-    this.beamGeo.dispose();
+    this.placeholderGeo.dispose();
     this.pulseGeo.dispose();
     for (const s of this.slots) {
-      s.beamMat.dispose();
+      if (s.hasGeo) {
+        s.arc.geometry.dispose();
+      }
+      s.arcMat.dispose();
       s.pulseMat.dispose();
     }
     this.slots = [];

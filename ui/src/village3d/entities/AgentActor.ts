@@ -179,6 +179,13 @@ function randRange(min: number, max: number): number {
   return min + Math.random() * (max - min);
 }
 
+function lerpAngle(current: number, target: number, alpha: number): number {
+  let diff = target - current;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * alpha;
+}
+
 function mealLabelForPhase(phase: TimeOfDayPhase, returning: boolean): string {
   const prefix = returning ? 'BACK TO ' : '';
   if (phase === 'dawn') return `${prefix}BREAKFAST · BISTRO`;
@@ -266,6 +273,7 @@ export class AgentActor {
   private mode: ActorMode = 'roaming';
   private waypoints: THREE.Vector3[] = [];
   private pos: THREE.Vector3;
+  private targetYaw: number;
   private stuckSec = 0;
   private slideSign = 1;
   private rerouteAttempts = 0;
@@ -324,13 +332,14 @@ export class AgentActor {
     this.idleThresholdSec = randRange(9, 20);
     this.mesh = createCharacterMesh(slot.id, slot.kind, label, initialTheme);
     this.pos = new THREE.Vector3(slot.porchPos.x, 0, slot.porchPos.z);
+    this.targetYaw = slot.facingAngle;
     this.mesh.group.position.copy(this.pos);
     this.mesh.group.rotation.y = slot.facingAngle;
 
     this.bubbleMat = new THREE.SpriteMaterial({
       map: getActivityBubbleTexture('On it!'),
       transparent: true,
-      depthTest: false,
+      depthTest: true,
     });
     this.bubbleSprite = new THREE.Sprite(this.bubbleMat);
     const bubbleY =
@@ -343,6 +352,7 @@ export class AgentActor {
 
   private showBubble(text: string, durationSec = 2.8) {
     this.bubbleMat.map = getActivityBubbleTexture(text);
+    this.bubbleMat.depthTest = !(this.isWorking || this.lastHasHitl);
     this.bubbleMat.needsUpdate = true;
     this.bubbleSprite.visible = true;
     this.bubbleTimer = durationSec;
@@ -746,6 +756,7 @@ export class AgentActor {
     this.isWorking = working;
     this.lastStatus = opts.status;
     this.lastHasHitl = opts.hasHitl;
+    this.bubbleMat.depthTest = !(working || opts.hasHitl);
     this.lastLabel = opts.label;
     this.lastTheme = opts.theme;
     this.lastPhase = opts.phase;
@@ -1267,7 +1278,7 @@ export class AgentActor {
 
   private completeStageArrival(stage: PendingTripStage) {
     this.mode = stage.onArriveMode;
-    this.mesh.group.rotation.y = stage.onArriveFacing;
+    this.targetYaw = stage.onArriveFacing;
     this.refreshUmbrella();
     if (stage.onArriveMode === 'sleeping_inside') {
       // Arrived at front porch -> step inside home, release bike, turn off lights!
@@ -1276,6 +1287,7 @@ export class AgentActor {
       this.idleSec = 0;
       this.pos.set(this.slot.homePos.x, 0, this.slot.homePos.z);
       this.mesh.group.position.copy(this.pos);
+      this.mesh.group.rotation.y = stage.onArriveFacing;
       this.mesh.group.visible = false;
       this.refreshPlate(undefined);
     } else if (stage.onArriveMode === 'at_home_inside') {
@@ -1285,6 +1297,7 @@ export class AgentActor {
       this.venueStaySec = stage.onArriveStaySec ?? randRange(12, 24);
       this.pos.set(this.slot.homePos.x, 0, this.slot.homePos.z);
       this.mesh.group.position.copy(this.pos);
+      this.mesh.group.rotation.y = stage.onArriveFacing;
       this.mesh.group.visible = false;
       this.refreshPlate('RELAXING · AT HOME');
     } else if (stage.onArriveMode === 'at_venue') {
@@ -1381,6 +1394,8 @@ export class AgentActor {
   }
 
   update(dt: number, elapsed: number) {
+    this.vehicles?.update(dt, elapsed);
+
     // Awake agent relaxing inside their own home: count down home stay, then step back out onto porch!
     if (this.mode === 'at_home_inside') {
       this.venueStaySec -= dt;
@@ -1390,6 +1405,7 @@ export class AgentActor {
         this.idleThresholdSec = randRange(9, 22);
         this.pos.set(this.slot.porchPos.x, 0, this.slot.porchPos.z);
         this.mesh.group.position.copy(this.pos);
+        this.targetYaw = this.slot.facingAngle;
         this.mesh.group.rotation.y = this.slot.facingAngle;
         this.mesh.group.visible = true;
         this.refreshPlate(undefined);
@@ -1441,7 +1457,7 @@ export class AgentActor {
         this.mode = 'working_office';
         this.pos.set(this.slot.officeDeskPos.x, this.slot.officeDeskPos.y, this.slot.officeDeskPos.z);
         this.mesh.group.position.copy(this.pos);
-        this.mesh.group.rotation.y = Math.PI;
+        this.targetYaw = Math.PI;
       } else {
         this.planConnectedTrip(
           {
@@ -1609,7 +1625,9 @@ export class AgentActor {
         // Riding smoothly inside the vertical corner glass lift cabin
         const ratio = (currentSpeed * dt) / dist;
         this.pos.set(this.pos.x + dx * ratio, this.pos.y + dy * ratio, this.pos.z + dz * ratio);
-        this.mesh.group.rotation.y = 0;
+        this.targetYaw = 0;
+        const yawBlend = 1 - Math.exp(-10 * Math.min(Math.max(dt, 0.001), 0.1));
+        this.mesh.group.rotation.y = lerpAngle(this.mesh.group.rotation.y, 0, yawBlend);
       } else {
         const ratio = (currentSpeed * dt) / dist;
         const prevX = this.pos.x;
@@ -1718,13 +1736,14 @@ export class AgentActor {
           this.stuckSec = Math.max(0, this.stuckSec - dt * 2.0);
           if (this.stuckSec === 0) this.rerouteAttempts = 0;
         }
-        const targetYaw = Math.atan2(dx, dz);
-        let diff = targetYaw - this.mesh.group.rotation.y;
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        while (diff < -Math.PI) diff += Math.PI * 2;
-        this.mesh.group.rotation.y += diff * Math.min(1, dt * 11.0);
+        this.targetYaw = Math.atan2(dx, dz);
+        const yawBlend = 1 - Math.exp(-11 * Math.min(Math.max(dt, 0.001), 0.1));
+        this.mesh.group.rotation.y = lerpAngle(this.mesh.group.rotation.y, this.targetYaw, yawBlend);
       }
       this.mesh.group.position.copy(this.pos);
+    } else {
+      const yawBlend = 1 - Math.exp(-10 * Math.min(Math.max(dt, 0.001), 0.1));
+      this.mesh.group.rotation.y = lerpAngle(this.mesh.group.rotation.y, this.targetYaw, yawBlend);
     }
 
     // Keep physical mounted vehicle synced right beneath the rider
@@ -1811,6 +1830,7 @@ export class AgentActor {
     this.pos.set(safePos.x, safePos.y, safePos.z);
     this.mesh.group.position.copy(this.pos);
     if (Number.isFinite(saved.rotationY)) {
+      this.targetYaw = saved.rotationY;
       this.mesh.group.rotation.y = saved.rotationY;
     }
 
@@ -1870,6 +1890,7 @@ export class AgentActor {
       this.activeSeatIndex = seatIndex;
       this.pos.set(spot.x, spot.y, spot.z);
       this.mesh.group.position.copy(this.pos);
+      this.targetYaw = spot.facingAngle;
       this.mesh.group.rotation.y = spot.facingAngle;
       this.refreshPlate(this.venueBadge(this.lastPhase));
     } else if (saved.mode === 'heading_to_venue') {
@@ -1918,6 +1939,7 @@ export class AgentActor {
         this.slot.officeDeskPos.z,
       );
       this.mesh.group.position.copy(this.pos);
+      this.targetYaw = Math.PI;
       this.mesh.group.rotation.y = Math.PI;
     } else if (saved.mode === 'office_standby') {
       this.mode = 'office_standby';
@@ -1928,6 +1950,7 @@ export class AgentActor {
         this.slot.officeDeskPos.z,
       );
       this.mesh.group.position.copy(this.pos);
+      this.targetYaw = Math.PI;
       this.mesh.group.rotation.y = Math.PI;
       this.refreshPlate('AT OFFICE · STANDBY');
     } else {

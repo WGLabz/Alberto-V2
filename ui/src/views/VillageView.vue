@@ -48,7 +48,7 @@ function resetSplit() {
   localStorage.setItem(SPLIT_STORAGE_KEY, '46');
 }
 
-function onPointerMove(ev: MouseEvent) {
+function onPointerMove(ev: PointerEvent) {
   if (!draggingSplit.value || !splitContainerEl.value) return;
   const rect = splitContainerEl.value.getBoundingClientRect();
   const pct = ((ev.clientX - rect.left) / rect.width) * 100;
@@ -176,13 +176,15 @@ const chattingUserId = computed<string | null>(() => {
 
 onMounted(() => {
   void loadBootstrap();
-  window.addEventListener('mousemove', onPointerMove);
-  window.addEventListener('mouseup', onPointerUp);
+  window.addEventListener('pointermove', onPointerMove);
+  window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('pointercancel', onPointerUp);
 });
 
 onUnmounted(() => {
-  window.removeEventListener('mousemove', onPointerMove);
-  window.removeEventListener('mouseup', onPointerUp);
+  window.removeEventListener('pointermove', onPointerMove);
+  window.removeEventListener('pointerup', onPointerUp);
+  window.removeEventListener('pointercancel', onPointerUp);
 });
 </script>
 
@@ -206,7 +208,7 @@ onUnmounted(() => {
       v-if="!hideChat"
       class="splitter"
       title="Drag to resize (double-click to reset)"
-      @mousedown.prevent="startDragSplit"
+      @pointerdown.prevent="startDragSplit"
       @dblclick="resetSplit"
     >
       <div class="drag-grip" />
@@ -266,6 +268,7 @@ onUnmounted(() => {
   align-items: center;
   justify-content: center;
   cursor: col-resize;
+  touch-action: none;
 }
 .drag-grip {
   width: 3px;

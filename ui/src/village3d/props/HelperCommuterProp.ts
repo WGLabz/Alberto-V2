@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getRadialGlowTexture } from '../engine/LightingTheme';
 import { NORTH_FOOTPATH_Z, SOUTH_FOOTPATH_Z } from '../world/LayoutPlanner';
 import type {
   PropMountContext,
@@ -10,13 +11,24 @@ import type {
 const ARTISAN_QUARTER_POS = { x: -54.0, z: -8.5 } as const;
 const ARTISAN_GATE_POS = { x: -54.0, z: -3.7 } as const;
 const WORKSHOP_DOOR_POS = { x: 5.6, z: 2.6 } as const;
+const TRAVEL_SPEED_TO_WORKSHOP = 18.0; // world units / sec
+const TRAVEL_SPEED_RETURN = 14.0;
+
+function lerpAngle(current: number, target: number, alpha: number): number {
+  let diff = target - current;
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * alpha;
+}
 
 interface HelperCommuter {
   id: string;
   group: THREE.Group;
+  shadow: THREE.Mesh;
   sparkRing: THREE.Mesh;
   homeX: number;
   homeZ: number;
+  yaw: number;
   state: 'at_home' | 'to_workshop' | 'working' | 'returning';
   progress: number;
   workTimer: number;
@@ -34,20 +46,40 @@ export class HelperCommuterProp implements VillageProp {
   private group = new THREE.Group();
   private commuters = new Map<string, HelperCommuter>();
   private lastSparkTs = 0;
-  private sharedBodyGeo = new THREE.BoxGeometry(0.36, 0.38, 0.32);
-  private sharedHeadGeo = new THREE.BoxGeometry(0.28, 0.24, 0.26);
-  private sharedVisorGeo = new THREE.BoxGeometry(0.22, 0.08, 0.04);
-  private sharedSparkGeo = new THREE.TorusGeometry(0.38, 0.05, 6, 14);
-  private sharedBodyMat = new THREE.MeshLambertMaterial({ color: 0xf97316 });
-  private sharedVisorMat = new THREE.MeshLambertMaterial({
-    color: 0xfacc15,
+  private sharedBodyGeo = new THREE.CylinderGeometry(0.16, 0.22, 0.28, 12);
+  private sharedHeadGeo = new THREE.SphereGeometry(0.16, 12, 8);
+  private sharedTrimGeo = new THREE.TorusGeometry(0.2, 0.025, 6, 14);
+  private sharedVisorGeo = new THREE.BoxGeometry(0.2, 0.07, 0.05);
+  private sharedSparkGeo = new THREE.TorusGeometry(0.36, 0.04, 6, 16);
+  private sharedShadowGeo = new THREE.PlaneGeometry(0.68, 0.68);
+  private sharedBodyMat = new THREE.MeshStandardMaterial({
+    color: 0xf97316,
+    roughness: 0.36,
+    metalness: 0.45,
+  });
+  private sharedTrimMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.28,
+    metalness: 0.72,
+  });
+  private sharedVisorMat = new THREE.MeshStandardMaterial({
+    color: 0xfef08a,
     emissive: 0xf59e0b,
-    emissiveIntensity: 0.9,
+    emissiveIntensity: 1.1,
+    roughness: 0.2,
+    metalness: 0.15,
   });
   private sharedSparkMat = new THREE.MeshBasicMaterial({
     color: 0x38bdf8,
     transparent: true,
-    opacity: 0.85,
+    opacity: 0.78,
+    depthWrite: false,
+  });
+  private sharedShadowMat = new THREE.MeshBasicMaterial({
+    map: getRadialGlowTexture('rgba(0, 0, 0, 0.48)'),
+    transparent: true,
+    opacity: 0.78,
+    depthWrite: false,
   });
   private disposables: Array<{ dispose(): void }> = [];
 
@@ -55,11 +87,15 @@ export class HelperCommuterProp implements VillageProp {
     this.disposables.push(
       this.sharedBodyGeo,
       this.sharedHeadGeo,
+      this.sharedTrimGeo,
       this.sharedVisorGeo,
       this.sharedSparkGeo,
+      this.sharedShadowGeo,
       this.sharedBodyMat,
+      this.sharedTrimMat,
       this.sharedVisorMat,
       this.sharedSparkMat,
+      this.sharedShadowMat,
     );
     ctx.root.add(this.group);
   }
@@ -80,17 +116,24 @@ export class HelperCommuterProp implements VillageProp {
       const g = new THREE.Group();
 
       const body = new THREE.Mesh(this.sharedBodyGeo, this.sharedBodyMat);
-      body.position.y = 0.26;
+      body.position.y = 0.28;
+      const trim = new THREE.Mesh(this.sharedTrimGeo, this.sharedTrimMat);
+      trim.rotation.x = Math.PI / 2;
+      trim.position.y = 0.22;
       const head = new THREE.Mesh(this.sharedHeadGeo, this.sharedBodyMat);
-      head.position.y = 0.58;
+      head.position.y = 0.5;
       const visor = new THREE.Mesh(this.sharedVisorGeo, this.sharedVisorMat);
-      visor.position.set(0, 0.59, 0.14);
+      visor.position.set(0, 0.52, 0.14);
       const sparkRing = new THREE.Mesh(this.sharedSparkGeo, this.sharedSparkMat);
       sparkRing.rotation.x = Math.PI / 2;
-      sparkRing.position.y = 0.42;
+      sparkRing.position.y = 0.36;
       sparkRing.visible = false;
+      const shadow = new THREE.Mesh(this.sharedShadowGeo, this.sharedShadowMat);
+      shadow.rotation.x = -Math.PI / 2;
+      shadow.position.y = -0.11;
+      shadow.userData.noShadowCast = true;
 
-      g.add(body, head, visor, sparkRing);
+      g.add(body, trim, head, visor, sparkRing, shadow);
       // Place helpers cleanly along the Artisan Quarter central promenade (clear of studios & road)
       const col = idx % 6;
       const row = Math.floor(idx / 6);
@@ -102,9 +145,11 @@ export class HelperCommuterProp implements VillageProp {
       this.commuters.set(h.id, {
         id: h.id,
         group: g,
+        shadow,
         sparkRing,
         homeX,
         homeZ,
+        yaw: 0,
         state: 'at_home',
         progress: 0,
         workTimer: 0,
@@ -136,7 +181,7 @@ export class HelperCommuterProp implements VillageProp {
     endZ: number,
     roadZ: number,
     t: number,
-  ): { x: number; z: number; yaw: number } {
+  ): { x: number; z: number; yaw: number; totalLen: number } {
     // Route via Artisan Quarter front gate (-54, -3.7) so commuters never walk through the perimeter wall
     const pts: Array<[number, number]> =
       startX < -40
@@ -163,7 +208,8 @@ export class HelperCommuterProp implements VillageProp {
       segLens.push(l);
       total += l;
     }
-    let d = Math.max(0, Math.min(1, t)) * Math.max(0.01, total);
+    const safeTotal = Math.max(0.01, total);
+    let d = Math.max(0, Math.min(1, t)) * safeTotal;
     for (let i = 0; i < segLens.length; i++) {
       const l = segLens[i];
       if (d <= l || i === segLens.length - 1) {
@@ -174,44 +220,88 @@ export class HelperCommuterProp implements VillageProp {
           x: pts[i][0] + dx * f,
           z: pts[i][1] + dz * f,
           yaw: Math.hypot(dx, dz) > 0.001 ? Math.atan2(dx, dz) : 0,
+          totalLen: safeTotal,
         };
       }
       d -= l;
     }
-    return { x: endX, z: endZ, yaw: 0 };
+    return { x: endX, z: endZ, yaw: 0, totalLen: safeTotal };
   }
 
   update(dt: number, elapsed: number, _snapshot: VillageWorldSnapshot): void {
+    const safeDt = Math.min(Math.max(dt, 0.001), 0.1);
+    const yawBlend = 1 - Math.exp(-10 * safeDt);
     for (const c of this.commuters.values()) {
       if (c.state === 'at_home') {
-        // Gentle idle bob on the Artisan Quarter central promenade facing Main Boulevard
+        // Gentle idle hover on the Artisan Quarter central promenade facing Main Boulevard
+        const hoverY = 0.14 + Math.abs(Math.sin(elapsed * 2.2 + c.phase)) * 0.05;
         c.group.position.x = c.homeX + Math.sin(elapsed * 0.6 + c.phase) * 0.35;
         c.group.position.z = c.homeZ;
-        c.group.position.y = 0.14 + Math.abs(Math.sin(elapsed * 2.2 + c.phase)) * 0.05;
-        c.group.rotation.y = 0;
+        c.group.position.y = hoverY;
+        c.shadow.position.y = 0.03 - hoverY;
+        c.yaw = lerpAngle(c.yaw, 0, yawBlend);
+        c.group.rotation.y = c.yaw;
         c.sparkRing.visible = false;
       } else if (c.state === 'to_workshop') {
-        c.progress = Math.min(1, c.progress + dt * 0.42);
-        const pt = this.sampleRoadPath(c.homeX, c.homeZ, WORKSHOP_DOOR_POS.x, WORKSHOP_DOOR_POS.z, SOUTH_FOOTPATH_Z, c.progress);
-        c.group.position.set(pt.x, 0.1 + Math.abs(Math.sin(elapsed * 12)) * 0.08, pt.z);
-        c.group.rotation.y = pt.yaw;
-        c.sparkRing.rotation.z += dt * 6;
+        const cur = this.sampleRoadPath(
+          c.homeX,
+          c.homeZ,
+          WORKSHOP_DOOR_POS.x,
+          WORKSHOP_DOOR_POS.z,
+          SOUTH_FOOTPATH_Z,
+          c.progress,
+        );
+        c.progress = Math.min(1, c.progress + (TRAVEL_SPEED_TO_WORKSHOP * safeDt) / cur.totalLen);
+        const pt = this.sampleRoadPath(
+          c.homeX,
+          c.homeZ,
+          WORKSHOP_DOOR_POS.x,
+          WORKSHOP_DOOR_POS.z,
+          SOUTH_FOOTPATH_Z,
+          c.progress,
+        );
+        const hoverY = 0.14 + Math.abs(Math.sin(elapsed * 10)) * 0.06;
+        c.group.position.set(pt.x, hoverY, pt.z);
+        c.shadow.position.y = 0.03 - hoverY;
+        c.yaw = lerpAngle(c.yaw, pt.yaw, yawBlend);
+        c.group.rotation.y = c.yaw;
+        c.sparkRing.rotation.z += safeDt * 6;
         if (c.progress >= 1) {
           c.state = 'working';
         }
       } else if (c.state === 'working') {
-        c.workTimer -= dt;
-        c.group.position.set(WORKSHOP_DOOR_POS.x, 0.1 + Math.abs(Math.sin(elapsed * 10)) * 0.08, WORKSHOP_DOOR_POS.z);
-        c.sparkRing.rotation.z += dt * 10;
+        c.workTimer -= safeDt;
+        const hoverY = 0.14 + Math.abs(Math.sin(elapsed * 9)) * 0.06;
+        c.group.position.set(WORKSHOP_DOOR_POS.x, hoverY, WORKSHOP_DOOR_POS.z);
+        c.shadow.position.y = 0.03 - hoverY;
+        c.sparkRing.rotation.z += safeDt * 10;
         if (c.workTimer <= 0) {
           c.state = 'returning';
           c.progress = 0;
         }
       } else if (c.state === 'returning') {
-        c.progress = Math.min(1, c.progress + dt * 0.36);
-        const pt = this.sampleRoadPath(WORKSHOP_DOOR_POS.x, WORKSHOP_DOOR_POS.z, c.homeX, c.homeZ, NORTH_FOOTPATH_Z, c.progress);
-        c.group.position.set(pt.x, 0.08 + Math.abs(Math.sin(elapsed * 10)) * 0.06, pt.z);
-        c.group.rotation.y = pt.yaw;
+        const cur = this.sampleRoadPath(
+          WORKSHOP_DOOR_POS.x,
+          WORKSHOP_DOOR_POS.z,
+          c.homeX,
+          c.homeZ,
+          NORTH_FOOTPATH_Z,
+          c.progress,
+        );
+        c.progress = Math.min(1, c.progress + (TRAVEL_SPEED_RETURN * safeDt) / cur.totalLen);
+        const pt = this.sampleRoadPath(
+          WORKSHOP_DOOR_POS.x,
+          WORKSHOP_DOOR_POS.z,
+          c.homeX,
+          c.homeZ,
+          NORTH_FOOTPATH_Z,
+          c.progress,
+        );
+        const hoverY = 0.12 + Math.abs(Math.sin(elapsed * 9)) * 0.05;
+        c.group.position.set(pt.x, hoverY, pt.z);
+        c.shadow.position.y = 0.03 - hoverY;
+        c.yaw = lerpAngle(c.yaw, pt.yaw, yawBlend);
+        c.group.rotation.y = c.yaw;
         c.sparkRing.visible = false;
         if (c.progress >= 1) {
           c.state = 'at_home';
