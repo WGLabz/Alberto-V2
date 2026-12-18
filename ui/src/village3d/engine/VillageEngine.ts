@@ -386,33 +386,11 @@ export class VillageEngine {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
 
-    // 3b. Sky-synced PMREM IBL environment map for natural outdoor glass/water/metal reflections
+    // 3b. Sky-synced PMREM IBL environment map + lazy HDR bloom (only allocated when dark-sky bloom is active)
     this.rebuildSkyEnvironment(this.currentPhase);
-
-    // 3c. Half-Float HDR selective bloom with 4x MSAA target so emissives > 1.05 genuinely glow
-    try {
-      const rt = new THREE.WebGLRenderTarget(width, height, {
-        type: THREE.HalfFloatType,
-        samples: 4,
-      });
-      const composer = new EffectComposer(this.renderer, rt);
-      composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-      composer.setSize(width, height);
-      composer.addPass(new RenderPass(this.scene, this.camera));
-      const bloom = new UnrealBloomPass(
-        new THREE.Vector2(width, height),
-        palette.isDarkSky ? 0.30 : 0.0,
-        0.42,
-        1.08,
-      );
-      bloom.enabled = palette.lampHaloOpacity > 0.05;
-      composer.addPass(bloom);
-      composer.addPass(new OutputPass());
-      this.composer = composer;
-      this.bloomPass = bloom;
-    } catch {
-      this.composer = null;
-      this.bloomPass = null;
+    if (palette.lampHaloOpacity > 0.05) {
+      this.ensureComposer(palette.isDarkSky ? 0.30 : 0.0);
+      if (this.bloomPass) this.bloomPass.enabled = true;
     }
 
     // 4. OrbitControls (full interactive ground-plane pan, orbit, zoom anywhere in town!)
@@ -525,7 +503,7 @@ export class VillageEngine {
     applyShadowFlags(this.vehicleManager.group, true, false);
     this.worldRoot.add(this.terrain.group, this.office.group);
 
-    // 9. Pluggable Props
+    // 9. Pluggable Props — mount full 3D city at once so Frame 0 renders complete with zero pop-in
     this.propRegistry.register(new BillboardProp());
     this.propRegistry.register(this.communityProp);
     this.propRegistry.register(new CyberCityLandmarksProp());
@@ -618,6 +596,7 @@ export class VillageEngine {
     dom.addEventListener('webglcontextlost', this.onContextLost);
     dom.addEventListener('webglcontextrestored', this.onContextRestored);
 
+    this.renderFrame();
     this.evaluateLoopState();
   }
 
@@ -985,8 +964,11 @@ export class VillageEngine {
       this.scene.environmentIntensity =
         phase === 'day' ? 0.62 : phase === 'night' ? 0.28 : 0.44;
     }
+    const bloomWeight = Math.min(1, Math.max(0, p.lampHaloOpacity / 0.74));
+    if (bloomWeight > 0.05 && !this.composer) {
+      this.ensureComposer(0.32 * bloomWeight);
+    }
     if (this.bloomPass) {
-      const bloomWeight = Math.min(1, Math.max(0, p.lampHaloOpacity / 0.74));
       this.bloomPass.enabled = bloomWeight > 0.05;
       this.bloomPass.strength = 0.32 * bloomWeight;
     }
@@ -1208,101 +1190,8 @@ export class VillageEngine {
     if (rawDtMs < minFrameMs) return;
 
     this.lastFrameTs = now;
-    const dt = Math.min(rawDtMs / 1000, 0.1);
+    const dt = Math.min(Math.max(rawDtMs / 1000, 0), 0.1);
     this.elapsed += dt;
-
-    if (this.camTransition) {
-      this.camTransition.progress = Math.min(
-        1,
-        this.camTransition.progress + dt / this.camTransition.duration,
-      );
-      const t = 1 - Math.pow(1 - this.camTransition.progress, 3);
-      this.camera.position.lerpVectors(
-        this.camTransition.startPos,
-        this.camTransition.endPos,
-        t,
-      );
-      this.controls.target.lerpVectors(
-        this.camTransition.startTarget,
-        this.camTransition.endTarget,
-        t,
-      );
-      if (this.camTransition.progress >= 1) {
-        this.camTransition = null;
-      }
-    } else if (this.followingAgentId) {
-      const targetActor = this.actors.get(this.followingAgentId);
-      if (targetActor) {
-        const p = targetActor.currentPosition;
-        // Clamp follow target to the exact same world bounds BEFORE delta so camera never runs away on Floor 3!
-        this.followTargetVec.set(
-          Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, p.x)),
-          Math.max(0.2, Math.min(12.0, p.y + 0.9)),
-          Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, p.z)),
-        );
-        const alpha = 1 - Math.exp(-dt * 6.0);
-        // Translate both target & camera by the same delta so OrbitControls rotation/zoom around the agent stays 100% free!
-        this.followDeltaVec.subVectors(this.followTargetVec, this.controls.target).multiplyScalar(alpha);
-        this.controls.target.add(this.followDeltaVec);
-        this.camera.position.add(this.followDeltaVec);
-      } else {
-        this.setFollowing(null);
-      }
-    } else if (this.followingResidentId) {
-      const rp = this.residentsProp.getResidentPosition(this.followingResidentId);
-      if (rp) {
-        this.followTargetVec.set(
-          Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, rp.x)),
-          Math.max(0.2, Math.min(12.0, rp.y + 0.9)),
-          Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, rp.z)),
-        );
-        const alpha = 1 - Math.exp(-dt * 6.0);
-        this.followDeltaVec.subVectors(this.followTargetVec, this.controls.target).multiplyScalar(alpha);
-        this.controls.target.add(this.followDeltaVec);
-        this.camera.position.add(this.followDeltaVec);
-      } else {
-        this.setFollowingResident(null);
-      }
-    }
-
-    if (this.pressedKeys.size > 0) {
-      this.camTransition = null;
-      this.setFollowing(null);
-      this.setFollowingResident(null);
-      this.camera.getWorldDirection(this.keyPanForward);
-      this.keyPanForward.y = 0;
-      if (this.keyPanForward.lengthSq() > 1e-4) this.keyPanForward.normalize();
-      this.keyPanRight.crossVectors(this.keyPanForward, THREE.Object3D.DEFAULT_UP).normalize();
-      this.keyPanDelta.set(0, 0, 0);
-      const panDist = dt * 16.0;
-      if (this.pressedKeys.has('w') || this.pressedKeys.has('arrowup')) {
-        this.keyPanDelta.addScaledVector(this.keyPanForward, panDist);
-      }
-      if (this.pressedKeys.has('s') || this.pressedKeys.has('arrowdown')) {
-        this.keyPanDelta.addScaledVector(this.keyPanForward, -panDist);
-      }
-      if (this.pressedKeys.has('d') || this.pressedKeys.has('arrowright')) {
-        this.keyPanDelta.addScaledVector(this.keyPanRight, panDist);
-      }
-      if (this.pressedKeys.has('a') || this.pressedKeys.has('arrowleft')) {
-        this.keyPanDelta.addScaledVector(this.keyPanRight, -panDist);
-      }
-      const prevTx = this.controls.target.x;
-      const prevTz = this.controls.target.z;
-      const nextTx = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, prevTx + this.keyPanDelta.x));
-      const nextTz = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, prevTz + this.keyPanDelta.z));
-      this.controls.target.set(nextTx, this.controls.target.y, nextTz);
-      this.camera.position.x += nextTx - prevTx;
-      this.camera.position.z += nextTz - prevTz;
-      this.lastOrbitTs = now;
-    }
-
-    // Keep camera target cleanly inside expanded valley bounds & above ground
-    this.controls.target.x = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, this.controls.target.x));
-    this.controls.target.z = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, this.controls.target.z));
-    this.controls.target.y = Math.max(0.2, Math.min(12.0, this.controls.target.y));
-
-    this.controls.update();
 
     if (this.autoTourEnabled) {
       this.autoTourTimer += dt;
@@ -1470,6 +1359,100 @@ export class VillageEngine {
     this.weatherProp.setFocusCenter(this.controls.target.x, this.controls.target.z);
     this.propRegistry.update(dt, this.elapsed, this.snapshot);
 
+    // Update camera AFTER actors, separation, and props so pinned follow stays phase-locked to rendered positions
+    if (this.camTransition) {
+      this.camTransition.progress = Math.min(
+        1,
+        this.camTransition.progress + dt / this.camTransition.duration,
+      );
+      const t = 1 - Math.pow(1 - this.camTransition.progress, 3);
+      this.camera.position.lerpVectors(
+        this.camTransition.startPos,
+        this.camTransition.endPos,
+        t,
+      );
+      this.controls.target.lerpVectors(
+        this.camTransition.startTarget,
+        this.camTransition.endTarget,
+        t,
+      );
+      if (this.camTransition.progress >= 1) {
+        this.camTransition = null;
+      }
+    } else if (this.followingAgentId) {
+      const targetActor = this.actors.get(this.followingAgentId);
+      if (targetActor) {
+        const p = targetActor.currentPosition;
+        // Clamp follow target to the exact same world bounds BEFORE delta so camera never runs away on Floor 3!
+        this.followTargetVec.set(
+          Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, p.x)),
+          Math.max(0.2, Math.min(12.0, p.y + 0.9)),
+          Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, p.z)),
+        );
+        const alpha = 1 - Math.exp(-dt * 10.0);
+        // Translate both target & camera by the same delta so OrbitControls rotation/zoom around the agent stays 100% free!
+        this.followDeltaVec.subVectors(this.followTargetVec, this.controls.target).multiplyScalar(alpha);
+        this.controls.target.add(this.followDeltaVec);
+        this.camera.position.add(this.followDeltaVec);
+      } else {
+        this.setFollowing(null);
+      }
+    } else if (this.followingResidentId) {
+      const rp = this.residentsProp.getResidentPosition(this.followingResidentId);
+      if (rp) {
+        this.followTargetVec.set(
+          Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, rp.x)),
+          Math.max(0.2, Math.min(12.0, rp.y + 0.9)),
+          Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, rp.z)),
+        );
+        const alpha = 1 - Math.exp(-dt * 10.0);
+        this.followDeltaVec.subVectors(this.followTargetVec, this.controls.target).multiplyScalar(alpha);
+        this.controls.target.add(this.followDeltaVec);
+        this.camera.position.add(this.followDeltaVec);
+      } else {
+        this.setFollowingResident(null);
+      }
+    }
+
+    if (this.pressedKeys.size > 0) {
+      this.camTransition = null;
+      this.setFollowing(null);
+      this.setFollowingResident(null);
+      this.camera.getWorldDirection(this.keyPanForward);
+      this.keyPanForward.y = 0;
+      if (this.keyPanForward.lengthSq() > 1e-4) this.keyPanForward.normalize();
+      this.keyPanRight.crossVectors(this.keyPanForward, THREE.Object3D.DEFAULT_UP).normalize();
+      this.keyPanDelta.set(0, 0, 0);
+      const panDist = dt * 16.0;
+      if (this.pressedKeys.has('w') || this.pressedKeys.has('arrowup')) {
+        this.keyPanDelta.addScaledVector(this.keyPanForward, panDist);
+      }
+      if (this.pressedKeys.has('s') || this.pressedKeys.has('arrowdown')) {
+        this.keyPanDelta.addScaledVector(this.keyPanForward, -panDist);
+      }
+      if (this.pressedKeys.has('d') || this.pressedKeys.has('arrowright')) {
+        this.keyPanDelta.addScaledVector(this.keyPanRight, panDist);
+      }
+      if (this.pressedKeys.has('a') || this.pressedKeys.has('arrowleft')) {
+        this.keyPanDelta.addScaledVector(this.keyPanRight, -panDist);
+      }
+      const prevTx = this.controls.target.x;
+      const prevTz = this.controls.target.z;
+      const nextTx = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, prevTx + this.keyPanDelta.x));
+      const nextTz = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, prevTz + this.keyPanDelta.z));
+      this.controls.target.set(nextTx, this.controls.target.y, nextTz);
+      this.camera.position.x += nextTx - prevTx;
+      this.camera.position.z += nextTz - prevTz;
+      this.lastOrbitTs = now;
+    }
+
+    // Keep camera target cleanly inside expanded valley bounds & above ground
+    this.controls.target.x = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, this.controls.target.x));
+    this.controls.target.z = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, this.controls.target.z));
+    this.controls.target.y = Math.max(0.2, Math.min(12.0, this.controls.target.y));
+
+    this.controls.update();
+
     if (this.minimapVisible && now - this.lastMinimapTs > 250) {
       this.lastMinimapTs = now;
       this.emitMinimapState();
@@ -1478,6 +1461,37 @@ export class VillageEngine {
     this.updateShadowFrustum();
     this.renderFrame();
   };
+
+  /** Lazily initializes Half-Float HDR selective bloom only when dark-sky bloom is active. */
+  private ensureComposer(initialStrength = 0) {
+    if (this.composer) return;
+    try {
+      const width = Math.max(this.container.clientWidth, 320);
+      const height = Math.max(this.container.clientHeight, 240);
+      const rt = new THREE.WebGLRenderTarget(width, height, {
+        type: THREE.HalfFloatType,
+        samples: 4,
+      });
+      const composer = new EffectComposer(this.renderer, rt);
+      composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      composer.setSize(width, height);
+      composer.addPass(new RenderPass(this.scene, this.camera));
+      const bloom = new UnrealBloomPass(
+        new THREE.Vector2(width, height),
+        initialStrength,
+        0.42,
+        1.08,
+      );
+      bloom.enabled = initialStrength > 0;
+      composer.addPass(bloom);
+      composer.addPass(new OutputPass());
+      this.composer = composer;
+      this.bloomPass = bloom;
+    } catch {
+      this.composer = null;
+      this.bloomPass = null;
+    }
+  }
 
   /** Generates a lightweight sky-synced PMREM environment map for natural outdoor PBR reflections. */
   private rebuildSkyEnvironment(phase: TimeOfDayPhase) {

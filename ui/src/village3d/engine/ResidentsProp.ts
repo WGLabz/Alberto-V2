@@ -1183,7 +1183,9 @@ export class ResidentsProp implements VillageProp {
         const stay = Math.max(12, Math.min(90, Number(soulIntent.stay_sec ?? 35)));
         const pairOffset = (idx - (allStates.length - 1) / 2) * 0.65;
         const venue = soulIntent.target_venue;
-        if (venue === 'home' || venue === 'owner_house') {
+        if (venue === 'music_plaza' && this.currentPhase !== 'dusk') {
+          // Amphitheater hosts live shows in the evening (dusk) only
+        } else if (venue === 'home' || venue === 'owner_house') {
           const room = APARTMENT_ROOMS[st.roomIndex];
           this.setDestination(st, room.pos, room.facingAngle, 'relaxing_room', soulIntent.bubble || `Home · ${room.name}`, true, stay);
         } else {
@@ -1215,9 +1217,25 @@ export class ResidentsProp implements VillageProp {
         const dz = wp.z - st.pos.z;
         const dist = Math.hypot(dx, dy, dz);
         const speed = isChatting ? 3.8 : 2.1;
-        if (dist <= speed * safeDt + 0.06) {
+        if (dist <= speed * safeDt + 0.005) {
+          const leftover = Math.max(0, speed * safeDt - dist);
           st.pos = { ...wp };
           st.waypoints.shift();
+          if (st.waypoints.length > 0 && leftover > 1e-4) {
+            const nextWp = st.waypoints[0];
+            const ndx = nextWp.x - st.pos.x;
+            const ndy = nextWp.y - st.pos.y;
+            const ndz = nextWp.z - st.pos.z;
+            const ndist = Math.hypot(ndx, ndy, ndz);
+            if (ndist > leftover && Math.abs(ndy) <= 0.15) {
+              const nr = leftover / ndist;
+              st.pos = clampOutOfSolids({
+                x: st.pos.x + ndx * nr,
+                y: st.pos.y + ndy * nr,
+                z: st.pos.z + ndz * nr,
+              });
+            }
+          }
         } else {
           const step = (speed * safeDt) / dist;
           const prevX = st.pos.x;

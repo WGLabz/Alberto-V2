@@ -915,6 +915,15 @@ export class AgentActor {
       this.roamPauseSec = 1.5;
     }
 
+    if (
+      opts.phase !== 'dusk' &&
+      this.activeVenue === 'music_plaza' &&
+      (this.mode === 'at_venue' || this.mode === 'heading_to_venue')
+    ) {
+      // Amphitheater closes after evening — wrap up visit cleanly
+      this.venueStaySec = Math.min(this.venueStaySec, 1.5);
+    }
+
     if (!working && opts.soulIntent && (opts.soulIntent.ts ?? 0) > this.lastSoulIntentTs) {
       this.applySoulIntent(opts.soulIntent);
     }
@@ -983,9 +992,12 @@ export class AgentActor {
     }
     this.lastSoulIntentTs = intent.ts ?? Date.now();
     this.currentMood = intent.mood ? intent.mood.trim().toLowerCase() : null;
-    const target = ALL_VALID_VENUES.includes(intent.target_venue as VenueKind)
+    let target: VenueKind = ALL_VALID_VENUES.includes(intent.target_venue as VenueKind)
       ? (intent.target_venue as VenueKind)
       : 'bistro';
+    if (target === 'music_plaza' && this.lastPhase !== 'dusk') {
+      target = this.lastPhase === 'night' ? 'night_market' : 'bistro';
+    }
     // Social Pairing Movement: when paired via social_with, claim adjacent facing seats (0 & 1)
     let preferredSeat: number | undefined;
     if (intent.social_with) {
@@ -1164,7 +1176,8 @@ export class AgentActor {
       return;
     }
     // Time-of-day weighted random venue pool (never repeats exact same venue twice in a row)
-    const isEvening = this.lastPhase === 'dusk' || this.lastPhase === 'night';
+    const isDusk = this.lastPhase === 'dusk';
+    const isEvening = isDusk || this.lastPhase === 'night';
     const basePool: VenueKind[] =
       this.slot.kind === 'minion'
         ? isEvening
@@ -1180,9 +1193,13 @@ export class AgentActor {
 
     // Weight strongly toward soul.md favorite_venues & chronotype
     const weightedPool: VenueKind[] = [...basePool];
+    if (isDusk) {
+      weightedPool.push('music_plaza', 'music_plaza');
+    }
     if (this.soulTraits) {
       const validSet = new Set<VenueKind>(ALL_VALID_VENUES);
       for (const fav of this.soulTraits.favorite_venues) {
+        if (fav === 'music_plaza' && !isDusk) continue;
         if (validSet.has(fav as VenueKind)) {
           weightedPool.push(fav as VenueKind, fav as VenueKind, fav as VenueKind);
         }
@@ -1578,9 +1595,27 @@ export class AgentActor {
               : 2.3;
       currentSpeed = this.ridingVehicleId ? baseSpeed * 1.45 : baseSpeed;
 
-      if (dist <= currentSpeed * dt + 0.08) {
+      if (dist <= currentSpeed * dt + 0.005) {
+        const leftover = Math.max(0, currentSpeed * dt - dist);
         this.pos.copy(target);
         this.waypoints.shift();
+
+        if (this.waypoints.length > 0 && leftover > 1e-4 && !ridingLift) {
+          const nextWp = this.waypoints[0];
+          const ndx = nextWp.x - this.pos.x;
+          const ndy = nextWp.y - this.pos.y;
+          const ndz = nextWp.z - this.pos.z;
+          const ndist = Math.hypot(ndx, ndy, ndz);
+          if (ndist > leftover && Math.abs(ndy) <= 0.15) {
+            const nr = leftover / ndist;
+            const safeNext = clampOutOfSolids(
+              { x: this.pos.x + ndx * nr, y: this.pos.y + ndy * nr, z: this.pos.z + ndz * nr },
+              { allowOffice: this.isOfficeAllowed() },
+            );
+            this.pos.set(safeNext.x, safeNext.y, safeNext.z);
+            this.targetYaw = Math.atan2(ndx, ndz);
+          }
+        }
 
         if (this.waypoints.length === 0) {
           // Stage 1: Arrived at a parked vehicle -> mount it and ride to destination parking rack!

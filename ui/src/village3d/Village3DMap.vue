@@ -86,6 +86,9 @@ const villageWs = useVillageWs();
 
 const canvasHost = ref<HTMLElement | null>(null);
 const show3D = ref<boolean>(localStorage.getItem(VISIBILITY_STORAGE_KEY) !== 'false');
+let engineModulePromise: Promise<typeof import('./engine/VillageEngine')> | null = show3D.value
+  ? import('./engine/VillageEngine')
+  : null;
 const paused = ref(false);
 const savedSky = localStorage.getItem(SKY_MODE_STORAGE_KEY) as SkyMode | null;
 const skyMode = ref<SkyMode>(savedSky && SKY_MODE_CYCLE.includes(savedSky) ? savedSky : 'auto');
@@ -98,7 +101,7 @@ const cityClock = ref<CityClockState>(
 );
 let hudClockTimer: ReturnType<typeof setInterval> | null = null;
 const webglError = ref<string | null>(null);
-const loading3D = ref(false);
+const loading3D = ref(show3D.value);
 const hoverTooltip = ref<{ hit: RaycastHit; x: number; y: number } | null>(null);
 const followingAgentId = ref<string | null>(null);
 const followingResidentId = ref<string | null>(null);
@@ -215,15 +218,11 @@ let engine: VillageEngine | null = null;
 let mountToken = 0;
 
 function isWebGLSupported(): boolean {
-  try {
-    const c = document.createElement('canvas');
-    const gl = c.getContext('webgl2') || c.getContext('webgl');
-    if (!gl) return false;
-    gl.getExtension('WEBGL_lose_context')?.loseContext();
-    return true;
-  } catch {
-    return false;
-  }
+  return (
+    typeof window !== 'undefined' &&
+    (typeof window.WebGL2RenderingContext !== 'undefined' ||
+      typeof window.WebGLRenderingContext !== 'undefined')
+  );
 }
 
 function buildSnapshot(): VillageWorldSnapshot {
@@ -396,7 +395,7 @@ async function mountEngine() {
   loading3D.value = true;
   webglError.value = null;
   try {
-    const mod = await import('./engine/VillageEngine');
+    const mod = await (engineModulePromise ?? (engineModulePromise = import('./engine/VillageEngine')));
     if (token !== mountToken || !canvasHost.value || !show3D.value) return;
 
     engine = new mod.VillageEngine(canvasHost.value, buildSnapshot(), {
@@ -1291,6 +1290,7 @@ const embedHide = embedHiddenParts().join(' ');
 .canvas-host {
   width: 100%;
   height: 100%;
+  background: var(--village-sky-backdrop);
   cursor: grab;
 }
 .canvas-host:active {

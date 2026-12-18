@@ -106,6 +106,8 @@ export class SoulVenuesProp implements VillageProp {
   private group = new THREE.Group();
   private glowMats: THREE.MeshStandardMaterial[] = [];
   private daytimeGlowMats: THREE.MeshStandardMaterial[] = [];
+  private eveningOnlyGlowMats: THREE.MeshStandardMaterial[] = [];
+  private isAmphitheaterLive = false;
   private textures: THREE.Texture[] = [];
   private observatoryDome: THREE.Group | null = null;
   private eqBars: THREE.Mesh[] = [];
@@ -546,7 +548,7 @@ export class SoulVenuesProp implements VillageProp {
       type: 'district',
       id: 'music-plaza',
       label: 'Neon Amphitheater & Street Stage',
-      subtitle: 'East-Bank Leisure Lawn · Live Music & Hangout · Click to focus',
+      subtitle: 'East-Bank Leisure Lawn · Evening Live Music (Dusk Only) · Click to focus',
     };
 
     const plaza = new THREE.Mesh(
@@ -583,7 +585,7 @@ export class SoulVenuesProp implements VillageProp {
       emissiveIntensity: 0.75,
       roughness: 0.3,
     });
-    this.glowMats.push(archGlowMat);
+    this.eveningOnlyGlowMats.push(archGlowMat);
     const arch = new THREE.Mesh(new THREE.TorusGeometry(3.8, 0.18, 8, 24, Math.PI), archShellMat);
     arch.position.set(0, 0.6, 2.2);
     const archInlay = new THREE.Mesh(new THREE.TorusGeometry(3.64, 0.06, 6, 24, Math.PI), archGlowMat);
@@ -599,7 +601,7 @@ export class SoulVenuesProp implements VillageProp {
         emissiveIntensity: 0.75,
         roughness: 0.3,
       });
-      this.glowMats.push(m);
+      this.eveningOnlyGlowMats.push(m);
       const bar = new THREE.Mesh(new THREE.BoxGeometry(0.45, 1.8, 0.16), m);
       bar.position.set(-2.4 + i * 0.8, 1.5, 3.25);
       this.eqBars.push(bar);
@@ -613,7 +615,7 @@ export class SoulVenuesProp implements VillageProp {
     g.add(bench);
 
     this.addSignBrackets(g, [0, 5.15, 2.2], 0.88, 4.18, 1.2, Math.PI);
-    this.addSign(g, 'NEON STAGE', 'LIVE MUSIC · AMPHITHEATER', '#0F172A', '#F59E0B', 3.6, 0.88, [0, 5.15, 2.2], hit, Math.PI);
+    this.addSign(g, 'NEON STAGE', 'EVENING LIVE · AMPHITHEATER', '#0F172A', '#F59E0B', 3.6, 0.88, [0, 5.15, 2.2], hit, Math.PI);
     this.group.add(g);
   }
 
@@ -717,14 +719,26 @@ export class SoulVenuesProp implements VillageProp {
     for (const m of this.daytimeGlowMats) {
       m.emissiveIntensity = gymIntensity;
     }
+    // Amphitheater hosts live shows in the evening (dusk) only
+    this.isAmphitheaterLive = phase === 'dusk';
+    const stageIntensity = this.isAmphitheaterLive ? 1.25 : 0.05;
+    for (const m of this.eveningOnlyGlowMats) {
+      m.emissiveIntensity = stageIntensity;
+    }
   }
 
   update(dt: number, elapsed: number, _snapshot: VillageWorldSnapshot): void {
     if (this.observatoryDome) {
       this.observatoryDome.rotation.y += dt * 0.22;
     }
+    const idleBlend = 1 - Math.exp(-Math.min(Math.max(dt, 0.001), 0.1) * 5.0);
     this.eqBars.forEach((bar, i) => {
-      const s = 0.45 + Math.abs(Math.sin(elapsed * 3.2 + i * 0.9)) * 0.85;
+      const targetS = this.isAmphitheaterLive
+        ? 0.45 + Math.abs(Math.sin(elapsed * 3.2 + i * 0.9)) * 0.85
+        : 0.14;
+      const s = this.isAmphitheaterLive
+        ? targetS
+        : bar.scale.y + (targetS - bar.scale.y) * idleBlend;
       bar.scale.y = s;
       bar.position.y = 0.65 + s * 0.85;
     });
@@ -756,6 +770,7 @@ export class SoulVenuesProp implements VillageProp {
     this.koiFish = [];
     this.glowMats = [];
     this.daytimeGlowMats = [];
+    this.eveningOnlyGlowMats = [];
     this.group.clear();
     this.group.removeFromParent();
   }
