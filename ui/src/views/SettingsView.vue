@@ -229,7 +229,12 @@ async function confirmApplyToAll() {
         body: JSON.stringify({ llm_endpoint_id: ep.id, model_name: ep.default_model }),
       });
       updated += 1;
-      if (a.status === 'online' && a.category !== 'minion') {
+      if (
+        a.status === 'online' &&
+        a.category !== 'minion' &&
+        a.category !== 'scout' &&
+        a.category !== 'soul_planner'
+      ) {
         try {
           await request(`/api/v1/agents/${encodeURIComponent(a.id)}/restart`, { method: 'POST' });
         } catch {

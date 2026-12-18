@@ -369,7 +369,11 @@ function handleHitDoubleClick(hit: RaycastHit) {
   if (hit.type === 'agent') {
     const found = props.agents.find((a) => a.id === hit.id);
     if (found) {
-      if (found.category === 'minion' || found.role === 'minion' || found.id.includes('minion')) {
+      if (
+        agentTypeKey(found) === 'minion' ||
+        agentTypeKey(found) === 'scout' ||
+        found.category === 'soul_planner'
+      ) {
         emit('select', found);
       } else {
         emit('chat', found);
@@ -647,16 +651,54 @@ const statusGroups = computed(() => {
   return { online, working, sleeping, offline, hitl };
 });
 
+type AgentTypeKey = 'master' | 'bot' | 'minion' | 'scout';
+
+function agentTypeKey(a: VillageAgent): AgentTypeKey {
+  if (a.id === 'master' || a.role === 'master') return 'master';
+  if (a.category === 'minion' || a.role === 'minion' || a.id.includes('minion')) return 'minion';
+  if (a.category === 'scout' || a.id.startsWith('scout_')) return 'scout';
+  return 'bot';
+}
+
+function agentTypeBadge(a: VillageAgent): string {
+  const k = agentTypeKey(a);
+  if (k === 'master') return 'MASTER';
+  if (k === 'minion') return 'MINION';
+  if (k === 'scout') return 'SCOUT';
+  return 'BOT';
+}
+
+function groupAgentsByType(
+  list: VillageAgent[],
+): Array<{ key: AgentTypeKey; label: string; agents: VillageAgent[] }> {
+  const buckets: Record<AgentTypeKey, VillageAgent[]> = {
+    master: [],
+    bot: [],
+    minion: [],
+    scout: [],
+  };
+  for (const a of list) buckets[agentTypeKey(a)].push(a);
+  const defs: Array<{ key: AgentTypeKey; label: string }> = [
+    { key: 'master', label: 'Master' },
+    { key: 'bot', label: 'Bots' },
+    { key: 'minion', label: 'Minions' },
+    { key: 'scout', label: 'Scouts' },
+  ];
+  return defs
+    .filter((d) => buckets[d.key].length > 0)
+    .map((d) => ({ key: d.key, label: d.label, agents: buckets[d.key] }));
+}
+
 const statusLegendItems = computed(() => {
   const g = statusGroups.value;
-  const items: Array<{ key: string; label: string; dot: string; agents: VillageAgent[] }> = [
+  const raw: Array<{ key: string; label: string; dot: string; agents: VillageAgent[] }> = [
     { key: 'online', label: 'online', dot: 'online', agents: g.online },
   ];
-  if (g.working.length) items.push({ key: 'working', label: 'office', dot: 'working', agents: g.working });
-  if (g.hitl.length) items.push({ key: 'hitl', label: 'HITL', dot: 'hitl', agents: g.hitl });
-  if (g.sleeping.length) items.push({ key: 'sleeping', label: 'sleeping', dot: 'offline', agents: g.sleeping });
-  if (g.offline.length) items.push({ key: 'offline', label: 'offline', dot: 'offline', agents: g.offline });
-  return items;
+  if (g.working.length) raw.push({ key: 'working', label: 'office', dot: 'working', agents: g.working });
+  if (g.hitl.length) raw.push({ key: 'hitl', label: 'HITL', dot: 'hitl', agents: g.hitl });
+  if (g.sleeping.length) raw.push({ key: 'sleeping', label: 'sleeping', dot: 'offline', agents: g.sleeping });
+  if (g.offline.length) raw.push({ key: 'offline', label: 'offline', dot: 'offline', agents: g.offline });
+  return raw.map((item) => ({ ...item, groups: groupAgentsByType(item.agents) }));
 });
 
 function followFromLegend(agent: VillageAgent) {
@@ -671,12 +713,20 @@ onMounted(() => {
   const win = window as unknown as {
     __albertoSetPaused?: (p: boolean) => void;
     __albertoIsContextLost?: () => boolean;
+    __albertoFollowAgent?: (agentId: string | null) => void;
   };
   win.__albertoSetPaused = (p: boolean) => {
     paused.value = p;
     engine?.setPaused(p);
   };
   win.__albertoIsContextLost = () => Boolean(engine?.isContextLost);
+  win.__albertoFollowAgent = (agentId: string | null) => {
+    autoTour.value = false;
+    if (agentId) {
+      lastClickedAgentId.value = agentId;
+    }
+    engine?.followAgent(agentId);
+  };
   hudClockTimer = setInterval(() => {
     if (skyMode.value !== 'auto' && skyMode.value !== 'realtime') return;
     cityClock.value = resolveCityClock(skyMode.value, new Date(), {
@@ -693,9 +743,11 @@ onUnmounted(() => {
   const win = window as unknown as {
     __albertoSetPaused?: (p: boolean) => void;
     __albertoIsContextLost?: () => boolean;
+    __albertoFollowAgent?: (agentId: string | null) => void;
   };
   delete win.__albertoSetPaused;
   delete win.__albertoIsContextLost;
+  delete win.__albertoFollowAgent;
   if (hudClockTimer) {
     clearInterval(hudClockTimer);
     hudClockTimer = null;
@@ -747,12 +799,12 @@ const embedHide = embedHiddenParts().join(' ');
           <div class="eco-card-top">
             <span class="eco-dot" :class="agent.status" />
             <strong class="eco-name">{{ agent.name }}</strong>
-            <span class="eco-role mono">{{ agent.category === 'minion' ? 'MINION' : agent.id === 'master' ? 'MASTER' : 'BOT' }}</span>
+            <span class="eco-role mono">{{ agentTypeBadge(agent) }}</span>
           </div>
           <div class="eco-card-sub mono">
             <span>{{ agent.status === 'working' ? 'At Central Office' : agent.status }}</span>
             <button
-              v-if="agent.category !== 'minion' && agent.role !== 'minion' && !agent.id.includes('minion')"
+              v-if="agentTypeKey(agent) !== 'minion' && agentTypeKey(agent) !== 'scout'"
               type="button"
               class="eco-chat-btn"
               @click.stop="emit('chat', agent)"
@@ -812,16 +864,21 @@ const embedHide = embedHiddenParts().join(' ');
               <i class="leg-dot" :class="item.dot" />
               <span>{{ item.agents.length }} {{ item.label }}</span>
             </div>
-            <button
-              v-for="ag in item.agents"
-              :key="ag.id"
-              type="button"
-              class="leg-pop-row"
-              @click.stop="followFromLegend(ag)"
-            >
-              <span class="leg-pop-name">{{ ag.name || ag.id }}</span>
-              <span class="leg-pop-role mono">{{ ag.category || ag.role || 'bot' }}</span>
-            </button>
+            <template v-for="grp in item.groups" :key="grp.key">
+              <div class="leg-pop-group">
+                <span>{{ grp.label }}</span>
+                <span class="mono">{{ grp.agents.length }}</span>
+              </div>
+              <button
+                v-for="ag in grp.agents"
+                :key="ag.id"
+                type="button"
+                class="leg-pop-row"
+                @click.stop="followFromLegend(ag)"
+              >
+                <span class="leg-pop-name">{{ ag.name || ag.id }}</span>
+              </button>
+            </template>
           </div>
         </div>
       </div>
@@ -1635,6 +1692,18 @@ const embedHide = embedHiddenParts().join(' ');
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--text-secondary);
+}
+.leg-pop-group {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px 2px;
+  font-size: 9px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+  opacity: 0.8;
 }
 .leg-pop-row {
   display: flex;

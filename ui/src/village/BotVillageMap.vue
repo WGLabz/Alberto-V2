@@ -65,9 +65,13 @@ const master = computed(
 );
 
 const specialists = computed(() =>
-  props.agents.filter((a) => a.id !== 'master' && a.category !== 'minion'),
+  props.agents.filter(
+    (a) => a.id !== 'master' && a.category !== 'minion' && a.category !== 'scout',
+  ),
 );
-const minions = computed(() => props.agents.filter((a) => a.category === 'minion'));
+const minions = computed(() =>
+  props.agents.filter((a) => a.category === 'minion' || a.category === 'scout'),
+);
 
 const nodes = ref<Node[]>([]);
 const edges = ref<Edge[]>([]);

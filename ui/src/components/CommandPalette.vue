@@ -78,7 +78,10 @@ const allItems = computed<CommandItem[]>(() => {
   }
 
   const agents: CommandItem[] = ws.agents.value
-    .filter((a) => a.category !== 'minion')
+    .filter(
+      (a) =>
+        a.category !== 'minion' && a.category !== 'scout' && a.category !== 'soul_planner',
+    )
     .map((a) => ({
       id: `agent-${a.id}`,
       label: `Chat with ${a.name}`,
