@@ -23,6 +23,7 @@ async def seed_builtin_admin_agent(settings: Settings | None = None) -> str:
             "agents",
             "bots",
             "minions",
+            "scouts",
             "helpers",
             "tools",
             "llm",
@@ -38,8 +39,8 @@ async def seed_builtin_admin_agent(settings: Settings | None = None) -> str:
             "get_memory_config",
         ],
         summary=(
-            "Inspects Alberto system configuration and live inventory: bots, minions, "
-            "helpers/tools, LLM endpoints/models, memory reranker, and runtime status."
+            "Inspects Alberto system configuration and live inventory: Master, bots, minions, "
+            "scouts, helpers/tools, LLM endpoints/models, memory reranker, and runtime status."
         ),
         trust_zone="trusted_local",
         runtime_type="langgraph_agent",

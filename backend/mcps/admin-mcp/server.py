@@ -55,8 +55,11 @@ def build_admin_mcp_server(
         rows = await repo_list_agents(cfg)
         master_row = next((r for r in rows if r.get("role") == "master"), None)
         minion_rows = [r for r in rows if r.get("category") == "minion"]
+        scout_rows = [r for r in rows if r.get("category") == "scout"]
         bot_rows = [
-            r for r in rows if r.get("role") == "specialist" and r.get("category") != "minion"
+            r
+            for r in rows
+            if r.get("role") == "specialist" and r.get("category") not in ("minion", "scout")
         ]
         helpers = [
             {
@@ -79,17 +82,22 @@ def build_admin_mcp_server(
             }
             for ep in await repo_list_llm_endpoints(cfg)
         ]
+        total_master = 1 if master_row is not None else 0
         return {
             "summary": {
                 "master_status": "offline",
+                "total_agents": total_master + len(bot_rows) + len(minion_rows) + len(scout_rows),
+                "total_master": total_master,
                 "total_bots": len(bot_rows),
                 "total_minions": len(minion_rows),
+                "total_scouts": len(scout_rows),
                 "total_helpers": len(helpers),
                 "total_llm_endpoints": len(endpoints),
             },
             "master": master_row,
             "bots": bot_rows,
             "minions": minion_rows,
+            "scouts": scout_rows,
             "helpers": helpers,
             "llm_endpoints": endpoints,
             "memory": {
@@ -122,7 +130,7 @@ def build_admin_mcp_server(
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False))
     async def get_system_inventory(kind: str = "all") -> str:
-        """Return live Alberto inventory and counts (kind: all, bots, minions, helpers)."""
+        """Return live Alberto inventory and counts (kind: all, bots, minions, scouts, helpers)."""
         inv = await _fetch_inventory()
         normalized = kind.strip().lower() or "all"
         if normalized == "bots":
@@ -134,6 +142,11 @@ def build_admin_mcp_server(
             payload = {
                 "count": len(inv.get("minions", [])),
                 "minions": inv.get("minions", []),
+            }
+        elif normalized == "scouts":
+            payload = {
+                "count": len(inv.get("scouts", [])),
+                "scouts": inv.get("scouts", []),
             }
         elif normalized == "helpers":
             payload = {
@@ -147,6 +160,7 @@ def build_admin_mcp_server(
                 "master": inv.get("master"),
                 "bots": inv.get("bots", []),
                 "minions": inv.get("minions", []),
+                "scouts": inv.get("scouts", []),
                 "helpers": inv.get("helpers", []),
                 "runtime": inv.get("runtime", {}),
             }
@@ -168,7 +182,7 @@ def build_admin_mcp_server(
                     "model_name": master.get("model_name"),
                 }
             )
-        for group_name in ("bots", "minions"):
+        for group_name in ("bots", "minions", "scouts"):
             for item in inv.get(group_name, []):
                 assignments.append(
                     {

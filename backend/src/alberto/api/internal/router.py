@@ -647,10 +647,11 @@ def create_internal_router(
 
         master_row = next((_proj_agent(r) for r in rows if r.get("role") == "master"), None)
         minion_rows = [_proj_agent(r) for r in rows if r.get("category") == "minion"]
+        scout_rows = [_proj_agent(r) for r in rows if r.get("category") == "scout"]
         bot_rows = [
             _proj_agent(r)
             for r in rows
-            if r.get("role") == "specialist" and r.get("category") != "minion"
+            if r.get("role") == "specialist" and r.get("category") not in ("minion", "scout")
         ]
 
         helper_rows = await repo_list_helpers(settings=settings)
@@ -696,17 +697,22 @@ def create_internal_router(
             "deno_available": bool(js_runner.is_available) if js_runner is not None else False,
         }
 
+        total_master = 1 if master_row is not None else 0
         return {
             "summary": {
                 "master_status": master_row["status"] if master_row else "offline",
+                "total_agents": total_master + len(bot_rows) + len(minion_rows) + len(scout_rows),
+                "total_master": total_master,
                 "total_bots": len(bot_rows),
                 "total_minions": len(minion_rows),
+                "total_scouts": len(scout_rows),
                 "total_helpers": len(helpers),
                 "total_llm_endpoints": len(llm_endpoints),
             },
             "master": master_row,
             "bots": bot_rows,
             "minions": minion_rows,
+            "scouts": scout_rows,
             "helpers": helpers,
             "llm_endpoints": llm_endpoints,
             "memory": memory_cfg,
