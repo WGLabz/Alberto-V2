@@ -1036,10 +1036,6 @@ def create_hub_app(
             auth=auth,
             clock_service=clock_service,
             on_clock_changed=_trigger_timer_rearm,
-            approvals_svc=ApprovalService.from_settings(
-                cfg,
-                on_event=lambda ev_type, data: village_bus.publish(ev_type, data),  # type: ignore[arg-type]
-            ),
         )
     )
     app.include_router(
