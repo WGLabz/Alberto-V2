@@ -722,12 +722,13 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <div class="row" style="gap: 6px">
-          <span class="model-pill mono">
-            <Zap :size="10" style="color: var(--status-approval)" />
-            {{ activeAgent?.model_name || 'default-llm' }}
+        <div class="row chat-header-right" style="gap: 6px">
+          <span class="model-pill mono" :title="activeAgent?.model_name || 'default-llm'">
+            <Zap :size="10" style="color: var(--status-approval); flex-shrink: 0" />
+            <span class="model-pill-text">{{ activeAgent?.model_name || 'default-llm' }}</span>
           </span>
           <BaseBadge
+            class="chat-status-badge"
             :tone="
               activeAgent?.status === 'online'
                 ? 'online'
@@ -1167,6 +1168,13 @@ onUnmounted(() => {
   color: var(--accent-primary);
   flex-shrink: 0;
 }
+.chat-header-right {
+  min-width: 0;
+  flex-shrink: 1;
+}
+.chat-status-badge {
+  flex-shrink: 0;
+}
 .model-pill {
   display: inline-flex;
   align-items: center;
@@ -1177,6 +1185,14 @@ onUnmounted(() => {
   border: 1px solid var(--border-subtle);
   font-size: 11px;
   color: var(--text-secondary);
+  min-width: 0;
+  max-width: 150px;
+  white-space: nowrap;
+}
+.model-pill-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .session-list {
