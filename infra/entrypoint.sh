@@ -26,6 +26,7 @@ mkdir -p \
   "${DATA_ROOT}/helpers" \
   "${DATA_ROOT}/files" \
   "${DATA_ROOT}/users" \
+  "${DATA_ROOT}/souls_history" \
   "${DATA_ROOT}/backups" \
   "${DATA_ROOT}/memory" \
   "${DATA_ROOT}/bots"
@@ -40,8 +41,9 @@ chown -R butler-control:butler-control \
   "${DATA_ROOT}/helpers" \
   "${DATA_ROOT}/files" \
   "${DATA_ROOT}/users" \
+  "${DATA_ROOT}/souls_history" \
   "${DATA_ROOT}/backups"
-chmod 0700 "${DATA_ROOT}/control" "${DATA_ROOT}/files" "${DATA_ROOT}/users" "${DATA_ROOT}/backups"
+chmod 0700 "${DATA_ROOT}/control" "${DATA_ROOT}/files" "${DATA_ROOT}/users" "${DATA_ROOT}/souls_history" "${DATA_ROOT}/backups"
 chmod 0750 "${DATA_ROOT}/helpers"
 find "${DATA_ROOT}/control" -maxdepth 1 -type f \( -name '*.db' -o -name 'master.key' \) -exec chmod 0600 {} +
 
