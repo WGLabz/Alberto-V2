@@ -23,7 +23,7 @@ class SessionStore:
         await apply_migrations(
             self._db_path,
             MIGRATIONS_ROOT / "bot" / "sessions",
-            secure_file=True,
+            secure_file=False,
         )
         # Allow Hub (group member of worker GID) to read sessions.db while worker sleeps (0660)
         if self._db_path.exists():
@@ -32,7 +32,7 @@ class SessionStore:
 
     async def mark_inflight_interrupted(self) -> int:
         """Mark mid-flight 'running' sessions/messages as 'interrupted_by_restart' on boot."""
-        async with open_sqlite(self._db_path, secure_file=True) as conn:
+        async with open_sqlite(self._db_path, secure_file=False) as conn:
             await conn.execute("BEGIN IMMEDIATE;")
             try:
                 cur = await conn.execute(
@@ -61,7 +61,7 @@ class SessionStore:
     async def ensure_session(
         self, session_id: str, *, title: str = "", user_id: str = "usr_primary"
     ) -> None:
-        async with open_sqlite(self._db_path, secure_file=True) as conn:
+        async with open_sqlite(self._db_path, secure_file=False) as conn:
             await conn.execute("BEGIN IMMEDIATE;")
             try:
                 await conn.execute(
@@ -84,7 +84,7 @@ class SessionStore:
         *,
         last_a2a_task_id: str | None = None,
     ) -> None:
-        async with open_sqlite(self._db_path, secure_file=True) as conn:
+        async with open_sqlite(self._db_path, secure_file=False) as conn:
             await conn.execute("BEGIN IMMEDIATE;")
             try:
                 await conn.execute(
@@ -116,7 +116,7 @@ class SessionStore:
     ) -> str:
         msg_id = message_id or new_ulid("msg")
         att_json = json.dumps(attachments or [])
-        async with open_sqlite(self._db_path, secure_file=True) as conn:
+        async with open_sqlite(self._db_path, secure_file=False) as conn:
             await conn.execute("BEGIN IMMEDIATE;")
             try:
                 await conn.execute(
@@ -218,7 +218,7 @@ class SessionStore:
 
     async def get_compaction(self, session_id: str) -> dict[str, Any] | None:
         """Return rolling compaction state for a session, or None if not yet compacted."""
-        async with open_sqlite(self._db_path, secure_file=True) as conn:
+        async with open_sqlite(self._db_path, secure_file=False) as conn:
             async with conn.execute(
                 """
                 SELECT session_id, summary, compacted_message_count,
@@ -241,7 +241,7 @@ class SessionStore:
         tokens_after: int = 0,
     ) -> dict[str, Any]:
         """Persist updated rolling compaction summary without touching raw message history."""
-        async with open_sqlite(self._db_path, secure_file=True) as conn:
+        async with open_sqlite(self._db_path, secure_file=False) as conn:
             await conn.execute("BEGIN IMMEDIATE;")
             try:
                 await conn.execute(
@@ -288,7 +288,7 @@ class UsageLedger:
 
     async def record(self, entry: UsageRecord) -> int:
         """Insert a UsageRecord into usage_ledger and return its row id."""
-        async with open_sqlite(self._db_path, secure_file=True) as conn:
+        async with open_sqlite(self._db_path, secure_file=False) as conn:
             await conn.execute("BEGIN IMMEDIATE;")
             try:
                 cur = await conn.execute(
@@ -331,7 +331,7 @@ class UsageLedger:
 
     async def list_for_session(self, session_id: str) -> list[UsageRecord]:
         """Return all usage_ledger entries for a session ordered newest-first."""
-        async with open_sqlite(self._db_path, secure_file=True) as conn:
+        async with open_sqlite(self._db_path, secure_file=False) as conn:
             async with conn.execute(
                 """
                 SELECT session_id, message_id, llm_endpoint_id, model_name,

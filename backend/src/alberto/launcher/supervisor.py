@@ -53,6 +53,7 @@ _SAFE_HOST_ENV_KEYS = (
     "LOCALAPPDATA",
     "APPDATA",
     "PYTHONPATH",
+    "TZ",
 )
 
 
@@ -585,6 +586,7 @@ class WorkerLauncher:
         env["ALBERTO_WORKER_BEARER_TOKEN"] = bearer_token
         env["ALBERTO_HUB_TOKEN"] = hub_token
         env["ALBERTO_LOG_LEVEL"] = self._settings.log_level
+        env["ALBERTO_HOUSE_TIMEZONE"] = self._settings.house_timezone
         return env
 
     async def _upsert_runtime_state(self, worker: ManagedWorker) -> None:

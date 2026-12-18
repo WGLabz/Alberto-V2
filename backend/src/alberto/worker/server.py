@@ -616,7 +616,7 @@ def create_worker_app(
         saver_cm: Any = None
         try:
             if not bundle.checkpoints_db_path.parent.exists():
-                ensure_secure_dir(bundle.checkpoints_db_path.parent, mode=0o700)
+                ensure_secure_dir(bundle.checkpoints_db_path.parent, mode=0o2770)
             state_box["recovered_on_boot"] = await sessions.initialize()
 
             if graph_override is None:
