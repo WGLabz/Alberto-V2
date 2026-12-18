@@ -13,6 +13,8 @@ import { batchStaticMeshes } from '../../../ui/src/village3d/engine/StaticBatche
 import { VehicleManager } from '../../../ui/src/village3d/entities/VehicleManager';
 import { VENUE_DESTINATIONS } from '../../../ui/src/village3d/world/VenueRegistry';
 import { BillboardProp } from '../../../ui/src/village3d/props/BillboardProp';
+import { CyberCityLandmarksProp } from '../../../ui/src/village3d/props/CyberCityLandmarksProp';
+import { createCivicSignTexture } from '../../../ui/src/village3d/engine/LightingTheme';
 import { createCentralOffice } from '../../../ui/src/village3d/world/OfficeBuilder';
 import type { VillageAgent } from '../../../ui/src/composables/useVillageWs';
 
@@ -132,5 +134,37 @@ describe('CyberCity Audit Regression Tests', () => {
     });
     expect(staticBatches).toBeGreaterThan(0);
     office.dispose();
+  });
+
+  it('createCivicSignTexture and CyberCityLandmarksProp mount Star-Topology conduits and district totems cleanly', () => {
+    const tex = createCivicSignTexture('CENTRAL HQ', 'MESH HUB', '#38BDF8');
+    expect(tex).toBeInstanceOf(THREE.CanvasTexture);
+    expect(tex.colorSpace).toBe(THREE.SRGBColorSpace);
+    tex.dispose();
+
+    const root = new THREE.Group();
+    const landmarks = new CyberCityLandmarksProp();
+    landmarks.mount({
+      root,
+      phase: 'night',
+      hour: 22,
+      dramaticSeasons: false,
+    });
+    expect(root.getObjectByName('star-topology-conduits')).toBeDefined();
+    expect(root.getObjectByName('district-totems')).toBeDefined();
+    expect(root.getObjectByName('transit-stations')).toBeDefined();
+    expect(root.getObjectByName('transit-commuters')).toBeDefined();
+
+    landmarks.update(0.016, 1.0, {
+      agents: [],
+      pendingAgentIds: new Set<string>(),
+      activePackets: {
+        p1: { id: 'p1', from: 'master', to: 'memory-agent', event: 'dispatch', ts: Date.now() },
+      },
+      helpers: [],
+      skyMode: 'night',
+      theme: 'dark',
+    });
+    landmarks.dispose();
   });
 });

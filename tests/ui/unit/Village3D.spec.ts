@@ -676,9 +676,9 @@ describe('3D Agents Village (Linear Boulevard + Real-Time Sky + Eco Mode)', () =
       ),
     ).toBe(true);
 
-    // 8. Water detour: route starting south of duck-pool to Office never crosses water, and Master reaches top-floor desk
-    const poolEscapeRoute = buildRoadRoute({ x: 21.2, y: 0, z: 7.2 }, masterDesk);
-    let prevPt = { x: 21.2, y: 0, z: 7.2 };
+    // 8. Water detour: route starting south of duck-pool (Central Park) to Office never crosses water, and Master reaches top-floor desk
+    const poolEscapeRoute = buildRoadRoute({ x: 26.5, y: 0, z: 18.2 }, masterDesk);
+    let prevPt = { x: 26.5, y: 0, z: 18.2 };
     for (const wp of poolEscapeRoute) {
       if (wp.y <= 0.5 && prevPt.y <= 0.5) {
         expect(segmentHitsWater(prevPt, wp)).toBe(false);
