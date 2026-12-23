@@ -258,6 +258,12 @@ async def test_e2e_openmeteo_provisioning_template_update_and_multi_preset_isola
                 "trusted_local",
             ),
             (
+                "iploom",
+                "Home IPLoom",
+                {"IPLOOM_API_KEY": "iplm_secret_isolation_test"},
+                "trusted_local",
+            ),
+            (
                 "caldav_imap",
                 "Fastmail",
                 {"PASSWORD": "imap_app_password_secret"},
