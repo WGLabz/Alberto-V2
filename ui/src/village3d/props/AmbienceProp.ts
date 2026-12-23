@@ -24,6 +24,7 @@ export class AmbienceProp implements VillageProp {
   private skyMat: THREE.MeshBasicMaterial | null = null;
   private skyCanvas: HTMLCanvasElement | null = null;
   private skyTex: THREE.CanvasTexture | null = null;
+  private lastSkyKey = '';
   private celestialMesh: THREE.Mesh | null = null;
   private celestialMat: THREE.MeshBasicMaterial | null = null;
   private celestialHalo: THREE.Sprite | null = null;
@@ -453,8 +454,12 @@ export class AmbienceProp implements VillageProp {
     const clock = resolveCityClock('auto', new Date(), { dramaticSeasons });
     const palette = resolveBlendedEnvironment(hour, clock.season, clock.sunriseHour, clock.sunsetHour);
     if (this.skyCanvas && this.skyTex) {
-      paintSkyGradientCanvas(this.skyCanvas, palette.skyTop, palette.skyHorizon);
-      this.skyTex.needsUpdate = true;
+      const skyKey = `${palette.skyTop}|${palette.skyHorizon}`;
+      if (skyKey !== this.lastSkyKey) {
+        this.lastSkyKey = skyKey;
+        paintSkyGradientCanvas(this.skyCanvas, palette.skyTop, palette.skyHorizon);
+        this.skyTex.needsUpdate = true;
+      }
     } else if (this.skyMat) {
       this.skyMat.map = getSkyGradientTexture(phase);
       this.skyMat.needsUpdate = true;

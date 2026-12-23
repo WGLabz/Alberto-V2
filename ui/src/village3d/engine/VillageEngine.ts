@@ -546,7 +546,7 @@ export class VillageEngine {
     this.syncSnapshot(initialSnapshot);
     this.emitMinimapState();
 
-    // 11. Smooth continuous 10-minute seasonal CityClock gradient refresh (4x/sec)
+    // 11. Smooth continuous 10-minute seasonal CityClock gradient refresh (2x/sec, never steals RAF frames)
     this.clockTimer = setInterval(() => {
       if (this.disposed || this.paused || this.contextLost || document.hidden || !this.inViewport) {
         return;
@@ -555,11 +555,11 @@ export class VillageEngine {
         const nextEnv = resolveTimeOfDay(this.snapshot.skyMode, new Date(), {
           dramaticSeasons: this.snapshot.dramaticSeasons,
         });
-        if (nextEnv.phase !== this.currentPhase || Math.abs(nextEnv.hour - this.currentHour) > 0.008) {
+        if (nextEnv.phase !== this.currentPhase || Math.abs(nextEnv.hour - this.currentHour) > 0.02) {
           this.applyEnvironment(nextEnv.phase, nextEnv.hour, nextEnv);
         }
       }
-    }, 250);
+    }, 500);
 
     // 11b. Persist story off the RAF hot path (every 5s while active)
     this.persistTimer = setInterval(() => {
@@ -992,7 +992,7 @@ export class VillageEngine {
     this.propRegistry.notifyEnvironment(phase, hour, Boolean(this.snapshot.dramaticSeasons));
 
     if (!phaseChanged) {
-      this.renderSingleFrame();
+      if (this.rafId === null) this.renderSingleFrame();
       return;
     }
 
@@ -1470,14 +1470,14 @@ export class VillageEngine {
       const height = Math.max(this.container.clientHeight, 240);
       const rt = new THREE.WebGLRenderTarget(width, height, {
         type: THREE.HalfFloatType,
-        samples: 4,
+        samples: 2,
       });
       const composer = new EffectComposer(this.renderer, rt);
       composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
       composer.setSize(width, height);
       composer.addPass(new RenderPass(this.scene, this.camera));
       const bloom = new UnrealBloomPass(
-        new THREE.Vector2(width, height),
+        new THREE.Vector2(Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2))),
         initialStrength,
         0.42,
         1.08,
@@ -1614,7 +1614,7 @@ export class VillageEngine {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     this.composer?.setSize(w, h);
-    this.bloomPass?.resolution.set(w, h);
+    this.bloomPass?.resolution.set(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
     this.renderSingleFrame();
   };
 
@@ -1866,6 +1866,15 @@ export class VillageEngine {
   };
 
   private onPointerMove = (ev: PointerEvent) => {
+    // Skip expensive full-scene raycasting while dragging/orbiting/panning
+    if (ev.buttons !== 0) {
+      if (this.lastHoveredHit || this.hoverRing.visible) {
+        this.lastHoveredHit = null;
+        this.hoverRing.visible = false;
+        this.callbacks.onHover(null, 0, 0);
+      }
+      return;
+    }
     const now = performance.now();
     if (now - this.lastHoverCheckTs < 55) return;
     this.lastHoverCheckTs = now;

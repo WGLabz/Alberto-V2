@@ -21,6 +21,7 @@ export class BillboardProp implements VillageProp {
   private barMat: THREE.MeshStandardMaterial | null = null;
   private disposables: Array<{ dispose(): void }> = [];
   private lastDrawKey = '';
+  private lastPhase: TimeOfDayPhase | null = null;
   private lastSnapshot: VillageWorldSnapshot | null = null;
 
   mount(ctx: PropMountContext) {
@@ -178,6 +179,8 @@ export class BillboardProp implements VillageProp {
     if (this.barMat) {
       this.barMat.emissiveIntensity = barEmissive;
     }
+    if (this.lastPhase === phase) return;
+    this.lastPhase = phase;
     this.lastDrawKey = '';
     if (this.lastSnapshot) {
       this.redraw({
