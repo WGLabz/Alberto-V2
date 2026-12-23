@@ -858,6 +858,27 @@ onMounted(() => void loadAll());
           </ol>
         </div>
 
+        <div v-if="activePreset?.provider_id === 'iploom'" class="oauth-guide-box">
+          <div style="font-weight: 600; font-size: var(--text-xs); margin-bottom: 6px">
+            Step-by-step IPLoom MCP setup (Read-only)
+          </div>
+          <ol class="oauth-guide-steps" style="margin-top: 0">
+            <li>
+              In IPLoom, enable MCP in <strong>Settings → API Keys &amp; MCP</strong> and create an
+              API key (starts with <code>iplm_</code>).
+            </li>
+            <li>
+              Confirm <strong>MCP Endpoint URL</strong> points to your IPLoom instance with the
+              trailing slash, e.g. <code>http://192.168.0.11:8000/mcp/</code> (exposes 18 read-only
+              IPAM &amp; network monitoring tools).
+            </li>
+            <li>
+              Paste your API key into <strong>IPLoom API Key</strong> below (stored encrypted in
+              <code>vault.db</code>) and click <strong>Connect</strong>.
+            </li>
+          </ol>
+        </div>
+
         <div v-if="activePreset?.provider_id === 'github'" class="oauth-guide-box">
           <div style="font-weight: 600; font-size: var(--text-xs); margin-bottom: 6px">
             Step-by-step GitHub MCP setup
