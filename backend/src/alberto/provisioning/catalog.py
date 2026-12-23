@@ -582,6 +582,40 @@ BUILTIN_PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
         ),
     ),
     ProviderPreset(
+        provider_id="iploom",
+        name="IPLoom (IPAM & Network Monitor)",
+        description=(
+            "Read-only home network IPAM & monitoring specialist: devices, WAN health, "
+            "speedtests, DNS/traffic analytics, anomalies, security score, and monitors."
+        ),
+        icon="activity",
+        category="homelab",
+        trust_zone="trusted_local",
+        auth_method="bearer",
+        optional=True,
+        default_display_label="IPLoom Network",
+        default_transport="http",
+        default_url="http://192.168.0.11:8000/mcp/",
+        default_headers={"Authorization": "Bearer ${IPLOOM_API_KEY}"},
+        secret_fields=[
+            ProviderFieldSpec(
+                key="IPLOOM_API_KEY",
+                label="IPLoom API Key",
+                placeholder="iplm_...",
+                required=True,
+                secret=True,
+                help_text=(
+                    "API key from IPLoom -> API Keys (starts with iplm_). "
+                    "Stored encrypted in vault.db."
+                ),
+            ),
+        ],
+        setup_hint=(
+            "Connects to IPLoom's read-only Streamable HTTP MCP endpoint "
+            "(http://<iploom-host>:8000/mcp/) with 18 network monitoring & IPAM tools."
+        ),
+    ),
+    ProviderPreset(
         provider_id="custom_mcp",
         name="Custom MCP Server",
         description=(
