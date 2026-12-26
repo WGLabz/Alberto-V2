@@ -20,6 +20,7 @@
 
 ### Traffic, DNS & Security Analytics
 - `get_traffic_summary(range, limit)`: Delta-accurate download/upload bytes, avg per active device, peak hour, and top consumers (`range`: `'24h'|'7d'|'30d'|'ytd'|'all'`).
+- `get_app_data_usage(range, limit, device_id, group_id)`: Per-app / per-website real byte totals from OpenWrt `flowd`/`conntrack`, DNS/CDN attribution coverage, unmapped bytes, and `nlbwmon` parity %.
 - `get_dns_summary(range, limit)`: DNS totals, block rate, avg latency, top queried & blocked sites (with top callers), and top clients.
 - `get_dns_anomalies(range)`: Active DNS threat/behavior anomalies (NXDOMAIN/DGA, tunneling, beaconing, DoH bypass, volume spikes).
 - `get_usage_peak_hours(kind, range, tz_offset)`: Peak day×hour slots for `'traffic'`, `'dns'`, or `'flaps'`.
@@ -29,4 +30,4 @@
 ## Best Practices
 - When tools are deferred behind `search_tools` / `invoke_tool`, inspect exact tool names and parameter schemas first.
 - Use `list_devices(search=...)` to resolve a hostname/IP/device name to `device_id` before calling `get_device` or `compare_devices`.
-- For "who is using the most bandwidth / DNS?", prefer `get_traffic_summary` and `get_dns_summary` with an explicit `range` (`'24h'`, `'7d'`, `'30d'`).
+- For "who is using the most bandwidth / DNS?", prefer `get_traffic_summary` and `get_dns_summary` with an explicit `range` (`'24h'`, `'7d'`, `'30d'`); for "which apps or websites use the most data?", use `get_app_data_usage`.
