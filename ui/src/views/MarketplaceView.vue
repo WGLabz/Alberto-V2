@@ -869,12 +869,34 @@ onMounted(() => void loadAll());
             </li>
             <li>
               Confirm <strong>MCP Endpoint URL</strong> points to your IPLoom instance with the
-              trailing slash, e.g. <code>http://192.168.0.11:8000/mcp/</code> (exposes 18 read-only
+              trailing slash, e.g. <code>http://192.168.0.11:8000/mcp/</code> (exposes 19 read-only
               IPAM &amp; network monitoring tools).
             </li>
             <li>
               Paste your API key into <strong>IPLoom API Key</strong> below (stored encrypted in
               <code>vault.db</code>) and click <strong>Connect</strong>.
+            </li>
+          </ol>
+        </div>
+
+        <div v-if="activePreset?.provider_id === 'invento'" class="oauth-guide-box">
+          <div style="font-weight: 600; font-size: var(--text-xs); margin-bottom: 6px">
+            Step-by-step Invento MCP setup
+          </div>
+          <ol class="oauth-guide-steps" style="margin-top: 0">
+            <li>
+              Confirm your Invento server exposes MCP at
+              <code>http://192.168.0.7:8000/mcp</code> (36 inventory tools for components, boxes,
+              orders, projects, and stock usage).
+            </li>
+            <li>
+              Ensure Invento allows your LAN host header in MCP transport security settings if
+              connecting by IP address.
+            </li>
+            <li>
+              Paste your key into <strong>Invento API Key</strong> below (sent as
+              <code>X-API-Key</code>, stored encrypted in <code>vault.db</code>) and click
+              <strong>Connect</strong>.
             </li>
           </ol>
         </div>
