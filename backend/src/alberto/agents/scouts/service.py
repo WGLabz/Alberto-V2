@@ -544,6 +544,7 @@ class ScoutService:
             run_id = new_ulid("srn")
             tel_bucket = _new_telemetry_bucket()
             _run_telemetry.set(tel_bucket)
+            steps: list[dict[str, Any]] = []
             fetch_prompt = str(scout.get("fetch_prompt") or "").strip() or (
                 "Provide a concise current status and inventory summary."
             )
@@ -558,6 +559,7 @@ class ScoutService:
             )
             user_context = await self._build_user_context(effective_user_id)
 
+            t_route = time.monotonic()
             try:
                 target_plan = await self._resolve_target_plan(
                     scout,
@@ -566,6 +568,14 @@ class ScoutService:
                     user_context=user_context,
                 )
             except Exception as exc:  # noqa: BLE001
+                steps.append(
+                    {
+                        "name": "route",
+                        "status": "error",
+                        "duration_ms": int((time.monotonic() - t_route) * 1000),
+                        "detail": str(exc)[:200],
+                    }
+                )
                 duration_ms = int((time.monotonic() - t0) * 1000)
                 return await self._handle_fetch_error(
                     auto_db=auto_db,
@@ -577,9 +587,18 @@ class ScoutService:
                     target_label="auto-router",
                     err_msg=str(exc)[:300],
                     dry_run=dry_run,
+                    steps=steps,
                 )
 
             queried_bots = [bid for bid, _ in target_plan]
+            steps.append(
+                {
+                    "name": "route",
+                    "status": "ok",
+                    "duration_ms": int((time.monotonic() - t_route) * 1000),
+                    "detail": f"Targets: {', '.join(queried_bots)}",
+                }
+            )
 
             async def _query_one(idx: int, target_bot: str, instruction: str) -> tuple[str, str]:
                 self._emit_village(
@@ -592,6 +611,7 @@ class ScoutService:
                     },
                 )
                 status = "ok"
+                t_bot = time.monotonic()
                 try:
                     bot_instruction = (
                         f"{user_context}\n\n{instruction}" if user_context else instruction
@@ -606,9 +626,26 @@ class ScoutService:
                         enable_thinking=bot_think,
                         timeout_sec=600.0,
                     )
-                    return target_bot, str(bot_res.get("reply") or "").strip()
-                except Exception:
+                    reply = str(bot_res.get("reply") or "").strip()
+                    steps.append(
+                        {
+                            "name": f"fetch:{target_bot}",
+                            "status": "ok",
+                            "duration_ms": int((time.monotonic() - t_bot) * 1000),
+                            "detail": f"{len(reply)} chars",
+                        }
+                    )
+                    return target_bot, reply
+                except Exception as exc:
                     status = "error"
+                    steps.append(
+                        {
+                            "name": f"fetch:{target_bot}",
+                            "status": "error",
+                            "duration_ms": int((time.monotonic() - t_bot) * 1000),
+                            "detail": str(exc)[:200],
+                        }
+                    )
                     raise
                 finally:
                     self._emit_village(
@@ -637,11 +674,24 @@ class ScoutService:
                     target_label=", ".join(queried_bots),
                     err_msg=str(exc)[:300],
                     dry_run=dry_run,
+                    steps=steps,
                 )
 
             payload_hash = hashlib.sha256(fetched_text.encode("utf-8")).hexdigest()
             prev_hash = scout.get("last_payload_hash")
             diff_changed = payload_hash != prev_hash
+            steps.append(
+                {
+                    "name": "diff",
+                    "status": "ok" if diff_changed else "skipped",
+                    "duration_ms": 0,
+                    "detail": (
+                        f"changed ({payload_hash[:8]})"
+                        if diff_changed
+                        else f"unchanged ({payload_hash[:8]})"
+                    ),
+                }
+            )
 
             if bool(scout.get("diff_only", 1)) and not diff_changed and not dry_run:
                 duration_ms = int((time.monotonic() - t0) * 1000)
@@ -678,6 +728,7 @@ class ScoutService:
                         "diff_changed": False,
                         "thinking_mode": thinking_mode,
                         "telemetry": dict(tel_bucket),
+                        "steps": steps,
                     },
                 )
                 logger.info(
@@ -701,6 +752,7 @@ class ScoutService:
                     "notify_butler": False,
                     "publish_attention": False,
                     "telemetry": dict(tel_bucket),
+                    "steps": steps,
                     "butler_summary": "",
                     "details_md": "",
                     "details_html": "",
@@ -729,6 +781,7 @@ class ScoutService:
                 f"{recent_block}\n\n"
                 f"Fetched Data:\n{fetched_text[:5000]}"
             )
+            t_analyze = time.monotonic()
             raw_analysis = await self._invoke_llm(
                 scout_id,
                 _SCOUT_ANALYSIS_SYSTEM_PROMPT,
@@ -737,6 +790,14 @@ class ScoutService:
             )
             parsed = _parse_analysis_json(raw_analysis, fallback_title=str(scout["name"]))
             duration_ms = int((time.monotonic() - t0) * 1000)
+            steps.append(
+                {
+                    "name": "analyze",
+                    "status": "ok",
+                    "duration_ms": int((time.monotonic() - t_analyze) * 1000),
+                    "detail": (parsed["summary"] or "Completed")[:140],
+                }
+            )
 
             in_quiet = _in_quiet_hours(
                 scout.get("quiet_hours_json"),
@@ -823,6 +884,26 @@ class ScoutService:
                     memory_submitted=will_submit_memory,
                     summary=parsed["summary"] or "Scout run completed.",
                 )
+                steps.append(
+                    {
+                        "name": "alert",
+                        "status": "ok" if will_publish else "skipped",
+                        "duration_ms": 0,
+                        "detail": (
+                            f"{severity} ({'quiet/muted' if suppress_push else 'notify'})"
+                            if will_publish
+                            else "no alert published"
+                        ),
+                    }
+                )
+                steps.append(
+                    {
+                        "name": "memory",
+                        "status": "ok" if will_submit_memory else "skipped",
+                        "duration_ms": 0,
+                        "detail": "submitted" if will_submit_memory else "none",
+                    }
+                )
                 await self._log_audit(
                     run_id=run_id,
                     scout_id=scout_id,
@@ -838,6 +919,7 @@ class ScoutService:
                         "memory_submitted": will_submit_memory,
                         "thinking_mode": thinking_mode,
                         "telemetry": dict(tel_bucket),
+                        "steps": steps,
                     },
                 )
                 self._emit_village(
@@ -877,6 +959,7 @@ class ScoutService:
                 "memory_candidate": parsed["memory_candidate"],
                 "summary": parsed["summary"] or "Scout run completed.",
                 "telemetry": dict(tel_bucket),
+                "steps": steps,
             }
 
     async def _handle_fetch_error(
@@ -891,6 +974,7 @@ class ScoutService:
         target_label: str,
         err_msg: str,
         dry_run: bool,
+        steps: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         if not dry_run:
             fails = int(scout.get("consecutive_failures") or 0) + 1
@@ -949,6 +1033,7 @@ class ScoutService:
                     "consecutive_failures": fails,
                     "error": err_msg,
                     "telemetry": dict(_run_telemetry.get() or {}),
+                    "steps": steps or [],
                 },
             )
             self._emit_village(
@@ -973,4 +1058,5 @@ class ScoutService:
             "summary": f"Failed to query {target_label}",
             "error": err_msg,
             "telemetry": dict(_run_telemetry.get() or {}),
+            "steps": steps or [],
         }
