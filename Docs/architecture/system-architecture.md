@@ -103,6 +103,34 @@ flowchart TD
     RES -- "MCP" --> MWEB
 ```
 
+### 1.1 Agent Types & Star Topology
+
+All agent types communicate strictly through the **Mesh Hub** (`max_hops=1`, zero direct bot-to-bot sockets).
+
+```mermaid
+flowchart TB
+    User["User (Web / Mobile / Telegram)"] -->|"chat / approvals"| Butler["Butler (master) - role=master, warm, LangGraph"]
+    Cron["Cron / Manual Run"] -->|"trigger"| Scout["Scout - role=specialist, category=scout, Hub-hosted"]
+
+    Butler <-->|"A2A (sync)"| Hub["Mesh Hub + EventBus (strict star topology, max_hops=1)"]
+    Scout <-->|"plan -> fetch 1-3 bots -> summarize"| Hub
+
+    Hub <-->|"lazy worker (zzz -> wake)"| Bots["Specialist Bots - role=specialist, own process"]
+    Hub -->|"sync / async event"| Minions["Minions - role=specialist, category=minion, Hub-hosted"]
+    Hub -.->|"MCP (Deno 2s sandbox)"| Helpers["Helpers - role=helper, non-LLM JS"]
+    Hub -->|"soul/config planning"| Soul["Town Planner (soul-agent) - category=soul_planner"]
+    Scout -->|"publish briefing"| Attn["Attention Hub"]
+```
+
+| Type | `role` / `category` | Where it runs | LLM | Direct Chat | Examples |
+|---|---|---|---|---|---|
+| **Butler** | `master` / `orchestrator` | Own warm worker (`:8100`) | Yes | Yes | `master` |
+| **Bot** | `specialist` / `memory`, `research`, `system`, `utility`, `smart_home`, `homelab` | Lazy worker process (auto-sleeps 5 min idle) | Yes | Yes (via Butler / direct) | `memory-agent`, `browser-agent`, `admin-agent`, `clock-agent`, integration bots (Calendar, Gmail, Home Assistant, GitHub, Maps) |
+| **Scout** | `specialist` / `scout` | Inside Hub (no extra process) | Yes | No | `scout_morning-briefing` (scheduled mini-orchestrator; skips `master`) |
+| **Minion** | `specialist` / `minion` | Inside Hub (no extra process) | Yes | No | `graph-minion`, `synthesis-minion`, `compaction-minion`, `briefing-minion` |
+| **Town Planner** | `specialist` / `soul_planner` | Inside Hub | Yes | No (UI wizard) | `soul-agent` |
+| **Helper** | `helper` / `helper` | Zero-permission Deno sandbox (`2s` cap) | No | No | `json_to_md_table`, `unit_convert`, `cron_describe` |
+
 ---
 
 ## 2. Deployment Architecture (Single Host / Single Container)
