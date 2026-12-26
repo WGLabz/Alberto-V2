@@ -99,6 +99,29 @@ function telemetryChip(ev: UnifiedEvent): string {
   return parts.join(' · ');
 }
 
+interface ExecStep {
+  name: string;
+  status: string;
+  duration_ms?: number;
+  detail?: string;
+}
+
+function selectedSteps(ev: UnifiedEvent): ExecStep[] {
+  const rawMeta = ev.raw.metadata_json;
+  let meta: Record<string, unknown> | null = null;
+  if (typeof rawMeta === 'string' && rawMeta.trim()) {
+    try {
+      meta = JSON.parse(rawMeta) as Record<string, unknown>;
+    } catch {
+      return [];
+    }
+  } else if (ev.raw.metadata && typeof ev.raw.metadata === 'object') {
+    meta = ev.raw.metadata as Record<string, unknown>;
+  }
+  const arr = meta?.steps;
+  return Array.isArray(arr) ? (arr as ExecStep[]) : [];
+}
+
 async function loadAudit() {
   loading.value = true;
   try {
@@ -228,6 +251,23 @@ onMounted(() => void loadAudit());
           <span class="mono muted">{{ selectedEvent.ts }}</span>
         </div>
         <p>{{ selectedEvent.summary }}</p>
+        <div v-if="selectedSteps(selectedEvent).length > 0" class="step-trace">
+          <div class="muted" style="font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em">
+            Execution Steps
+          </div>
+          <div v-for="(st, i) in selectedSteps(selectedEvent)" :key="i" class="step-row">
+            <div class="row-between">
+              <div class="row" style="gap: 6px">
+                <BaseBadge :tone="st.status === 'error' ? 'danger' : st.status === 'ok' ? 'online' : 'neutral'">
+                  {{ st.status }}
+                </BaseBadge>
+                <span class="mono" style="font-size: 12px; font-weight: 600">{{ st.name }}</span>
+              </div>
+              <span class="mono muted" style="font-size: 11px">{{ st.duration_ms ?? 0 }}ms</span>
+            </div>
+            <div v-if="st.detail" class="muted" style="font-size: 12px; margin-top: 2px">{{ st.detail }}</div>
+          </div>
+        </div>
         <pre class="json-block mono">{{ JSON.stringify(selectedEvent.raw, null, 2) }}</pre>
       </div>
     </BaseDrawer>
@@ -325,6 +365,17 @@ onMounted(() => void loadAudit());
   font-size: var(--text-xs);
   overflow-x: auto;
   margin: 0;
+}
+.step-trace {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.step-row {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
 }
 @media (max-width: 800px) {
   .stats-grid {
