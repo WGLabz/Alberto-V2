@@ -892,6 +892,10 @@ export class AgentActor {
         this.venueStaySec = randRange(24, 36);
         this.refreshPlate('AT OFFICE · STANDBY');
         this.showBubble('Standby');
+      } else if (this.mode === 'commuting_to_office') {
+        // Fast turn finished mid-commute -> still finish trip to desk and wait in standby
+        if (this.pendingPostPark) this.pendingPostPark.onArriveMode = 'office_standby';
+        if (this.pendingPostPickup) this.pendingPostPickup.onArriveMode = 'office_standby';
       } else {
         this.mode = 'commuting_home';
         this.planConnectedTrip(
@@ -1317,6 +1321,10 @@ export class AgentActor {
       this.mesh.group.rotation.y = stage.onArriveFacing;
       this.mesh.group.visible = false;
       this.refreshPlate('RELAXING · AT HOME');
+    } else if (stage.onArriveMode === 'office_standby') {
+      this.venueStaySec = randRange(24, 36);
+      this.refreshPlate('AT OFFICE · STANDBY');
+      this.showBubble('Standby');
     } else if (stage.onArriveMode === 'at_venue') {
       this.returningToVenue = false;
       this.venueStaySec = stage.onArriveStaySec ?? randRange(12, 25);
@@ -1471,17 +1479,22 @@ export class AgentActor {
         this.slot.officeDeskPos.z - this.pos.z,
       );
       if (dDesk <= 0.5) {
-        this.mode = 'working_office';
+        this.mode = this.isWorking ? 'working_office' : 'office_standby';
         this.pos.set(this.slot.officeDeskPos.x, this.slot.officeDeskPos.y, this.slot.officeDeskPos.z);
         this.mesh.group.position.copy(this.pos);
         this.targetYaw = Math.PI;
+        if (!this.isWorking) {
+          this.venueStaySec = randRange(24, 36);
+          this.refreshPlate('AT OFFICE · STANDBY');
+          this.showBubble('Standby');
+        }
       } else {
         this.planConnectedTrip(
           {
             finalTarget: { ...this.slot.officeDeskPos },
             parkZone: this.officeParkZone(),
             keepVehicleOwner: true,
-            onArriveMode: 'working_office',
+            onArriveMode: this.isWorking ? 'working_office' : 'office_standby',
             onArriveFacing: Math.PI,
           },
           true,
