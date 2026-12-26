@@ -279,7 +279,7 @@ class SoulDirector:
                 model_name=self._config.model_name or self._settings.default_llm_model,
                 base_url=self._settings.default_llm_base_url,
                 api_key=self._settings.default_llm_api_key,
-                model_params={"temperature": 0.7, "max_tokens": 220},
+                model_params={"temperature": 0.7, "max_tokens": 380},
             )
         api_key: SecretStr | None = None
         if self._vault is not None:
@@ -297,7 +297,7 @@ class SoulDirector:
             model_name=self._config.model_name or str(ep["default_model"]),
             base_url=str(ep["base_url"]) if ep.get("base_url") else None,
             api_key=api_key,
-            model_params={"temperature": 0.7, "max_tokens": 220},
+            model_params={"temperature": 0.7, "max_tokens": 380},
         )
 
     async def _invoke_llm(self, system_prompt: str, user_prompt: str) -> str:
@@ -388,11 +388,20 @@ class SoulDirector:
                 venues = ",".join(t.favorite_venues[:4])
                 routine_venue = t.routine.get(phase, "")
                 routine_str = f", routine({phase})={routine_venue}" if routine_venue else ""
+                prev = self._last_intents.get(aid)
+                prev_str = ""
+                if prev:
+                    p_venue = prev.get("target_venue") or ""
+                    p_mood = prev.get("mood") or ""
+                    p_social = prev.get("social_with")
+                    social_tag = f"+{p_social}" if p_social else ""
+                    if p_venue:
+                        prev_str = f", last={p_venue}({p_mood}{social_tag})"
                 persona_hint = (doc.body.splitlines()[0] if doc.body else "").strip()[:70]
                 profile_lines.append(
                     f"- {aid} ({row.get('name', aid)}): archetype={t.archetype}, "
                     f"chronotype={t.chronotype}, sociability={t.sociability:.2f}, "
-                    f"fav=[{venues}]{routine_str}, note={persona_hint}"
+                    f"fav=[{venues}]{routine_str}{prev_str}, note={persona_hint}"
                 )
             except Exception:
                 valid_ids.add(aid)

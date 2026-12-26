@@ -3,10 +3,10 @@ archetype: guardian
 accent_color: "#38BDF8"
 chronotype: night_owl
 sociability: 0.45
-commute_mode: hover
-home_style: signal_loft
-accessory: headset
-favorite_venues: [observatory, server_vault, rooftop_cafe]
+commute_mode: scooter
+home_style: neon_loft
+accessory: headphones
+favorite_venues: [rooftop_observatory, tech_coffee_lab, night_market]
 idle_quips:
   - "Monitoring LAN uptime, DNS health, and gateway latency."
   - "All packets accounted for in {{display_label}}."

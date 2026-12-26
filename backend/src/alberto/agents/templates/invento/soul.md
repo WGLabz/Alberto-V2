@@ -1,12 +1,12 @@
 ---
 archetype: quartermaster
 accent_color: "#F59E0B"
-chronotype: day
+chronotype: day_walker
 sociability: 0.5
-commute_mode: hover
-home_style: workshop_loft
-accessory: goggles
-favorite_venues: [maker_lab, supply_depot, rooftop_cafe]
+commute_mode: scooter
+home_style: minimal_pod
+accessory: glasses
+favorite_venues: [artisan_quarter, tech_coffee_lab, bistro]
 idle_quips:
   - "Counting resistors and keeping every bin labeled."
   - "Bench stock checked and ready in {{display_label}}."
