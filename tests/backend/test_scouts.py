@@ -394,3 +394,190 @@ async def test_scout_auto_routing_multi_bot_and_briefing_minion_sanitizer(tmp_pa
     assert res["status"] == "dry_run"
     assert set(res["queried_bots"]) == {"gmail-bot", "weather-bot"}
     assert "<h3>Briefing</h3>" in res["details_html"]
+
+
+@pytest.mark.asyncio
+async def test_scout_injects_owner_user_context(tmp_path: Path) -> None:
+    from alberto.stores.auth import insert_user
+    from alberto.stores.automation import update_scout
+
+    cfg = Settings(
+        env="test",
+        data_dir=tmp_path / "data",
+        default_llm_endpoint_id="ep_test",
+        default_llm_model="test-model",
+    )
+    await migrate_control_databases(cfg)
+    auth_db = cfg.control_db_path("auth")
+    auto_db = cfg.control_db_path("automation")
+
+    await insert_user(
+        auth_db,
+        user_id="usr_alice",
+        username="alice",
+        display_name="Alice",
+        password_hash="hashed",
+        role="adult",
+        now_iso="2026-12-25T10:00:00Z",
+        email="alice@example.com",
+        relationship_label="Mom",
+    )
+
+    scheduler = DeterministicScheduler(auto_db)
+    job = await scheduler.create_job(
+        title="Scout: Alice Calendar",
+        schedule_kind="cron",
+        cron_expr="0 8 * * *",
+        timezone="UTC",
+        action_mode="dispatch_agent",
+        target_agent_id="scout_alice-calendar",
+        prompt_or_message="Check calendar for today",
+        owner_user_id="usr_alice",
+    )
+    await insert_scout(
+        auto_db,
+        scout_id="scout_alice-calendar",
+        name="Alice Calendar",
+        schedule_job_id=str(job["id"]),
+        target_integration_bot_id="gcal-bot",
+        fetch_prompt="Check calendar for today",
+        owner_user_id="usr_primary",
+    )
+    updated = await update_scout(auto_db, "scout_alice-calendar", owner_user_id="usr_alice")
+    assert updated is not None and updated["owner_user_id"] == "usr_alice"
+
+    seen_prompts: list[str] = []
+
+    async def _capture_llm(_sys: str, usr: str) -> str:
+        seen_prompts.append(usr)
+        return json.dumps(
+            {
+                "publish_attention": False,
+                "summary": "No meetings today.",
+            }
+        )
+
+    hub = _FakeHub(reply="Today: 10am Dentist")
+    svc = ScoutService(cfg, hub=hub, llm_invoker=_capture_llm)
+    res = await svc.run_scout("scout_alice-calendar", dry_run=True)
+
+    assert res["status"] == "dry_run"
+    assert res["telemetry"]["llm_calls"] == 1
+    assert len(hub.calls) == 1
+    instr = hub.calls[0]["instruction"]
+    assert "[Speaker: Alice (user_id=usr_alice, role=adult)]" in instr
+    assert "Role in family: Mom" in instr
+    assert "Email: alice@example.com" in instr
+    assert "Check calendar for today" in instr
+    assert any("[Speaker: Alice (user_id=usr_alice, role=adult)]" in p for p in seen_prompts)
+
+    # Non-dry-run should write scout.run_completed + telemetry to audit_logs.db
+    from alberto.stores.control import list_activity_delta
+
+    live = await svc.run_scout("scout_alice-calendar", dry_run=False)
+    assert live["status"] == "ok"
+    assert live["telemetry"]["llm_calls"] == 1
+    events, _ = await list_activity_delta(0, settings=cfg)
+    scout_events = [e for e in events if e.get("source") == "scout"]
+    assert len(scout_events) >= 1
+    ev = scout_events[-1]
+    assert ev["event_type"] == "scout.run_completed"
+    meta = json.loads(ev["metadata_json"])
+    assert meta["telemetry"]["llm_calls"] == 1
+
+
+@pytest.mark.asyncio
+async def test_scouts_api_owner_validation_and_job_sync(tmp_path: Path) -> None:
+    import httpx
+
+    from pydantic import SecretStr
+
+    from alberto.hub.app import create_hub_app
+    from alberto.stores.auth import insert_user
+
+    cfg = Settings(
+        env="test",
+        data_dir=tmp_path / "data",
+        backup_dir=tmp_path / "backups",
+        auth_username="admin",
+        auth_password=SecretStr("secret-pass-123"),
+        default_llm_endpoint_id="ep_test",
+        default_llm_model="test-model",
+    )
+    await migrate_control_databases(cfg)
+    await insert_user(
+        cfg.control_db_path("auth"),
+        user_id="usr_alice",
+        username="alice",
+        display_name="Alice",
+        password_hash="hashed",
+        role="adult",
+        now_iso="2026-12-25T10:00:00Z",
+    )
+
+    app = create_hub_app(cfg)
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        login = await client.post(
+            "/api/v1/auth/login",
+            json={"username": "admin", "password": "secret-pass-123"},
+        )
+        assert login.status_code == 200
+        headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+        # Invalid owner rejected on create
+        bad = await client.post(
+            "/api/v1/scouts",
+            headers=headers,
+            json={
+                "name": "Bad Owner Scout",
+                "cron_expr": "0 8 * * *",
+                "fetch_prompt": "Check",
+                "owner_user_id": "usr_nonexistent",
+            },
+        )
+        assert bad.status_code == 400
+        assert bad.json()["detail"]["error"]["code"] == "INVALID_OWNER_USER"
+
+        # Valid create
+        created = await client.post(
+            "/api/v1/scouts",
+            headers=headers,
+            json={
+                "name": "Sync Check Scout",
+                "cron_expr": "0 8 * * *",
+                "timezone": "UTC",
+                "fetch_prompt": "Check calendar",
+            },
+        )
+        assert created.status_code == 200, created.text
+        sc = created.json()
+        scout_id = sc["id"]
+        job_id = sc["schedule_job_id"]
+
+        # Invalid owner rejected on update
+        bad_upd = await client.put(
+            f"/api/v1/scouts/{scout_id}",
+            headers=headers,
+            json={"owner_user_id": "usr_missing"},
+        )
+        assert bad_upd.status_code == 400
+        assert bad_upd.json()["detail"]["error"]["code"] == "INVALID_OWNER_USER"
+
+        # Valid owner + timezone update syncs to scheduled_jobs and recomputes next_run_at
+        upd = await client.put(
+            f"/api/v1/scouts/{scout_id}",
+            headers=headers,
+            json={"owner_user_id": "usr_alice", "timezone": "Asia/Kolkata"},
+        )
+        assert upd.status_code == 200, upd.text
+        assert upd.json()["owner_user_id"] == "usr_alice"
+        assert upd.json()["timezone"] == "Asia/Kolkata"
+        assert "T02:30:00" in upd.json()["next_run_at"]
+
+        sched = DeterministicScheduler(cfg.control_db_path("automation"))
+        job = next((j for j in await sched.list_jobs() if j["id"] == job_id), None)
+        assert job is not None
+        assert job["owner_user_id"] == "usr_alice"
+        assert job["timezone"] == "Asia/Kolkata"
+
