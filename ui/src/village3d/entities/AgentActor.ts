@@ -277,6 +277,9 @@ export class AgentActor {
   private stuckSec = 0;
   private slideSign = 1;
   private rerouteAttempts = 0;
+  private progressAnchorX = 0;
+  private progressAnchorZ = 0;
+  private progressStallSec = 0;
   private isWorking = false;
 
   // Shared physical vehicle state
@@ -285,6 +288,7 @@ export class AgentActor {
   private bubbleSprite: THREE.Sprite;
   private bubbleMat: THREE.SpriteMaterial;
   private bubbleTimer = 0;
+  private pendingArrivalBubble: string | null = null;
   private pendingPostPickup: PendingTripStage | null = null;
   private pendingPostPark: PendingTripStage | null = null;
 
@@ -332,6 +336,8 @@ export class AgentActor {
     this.idleThresholdSec = randRange(9, 20);
     this.mesh = createCharacterMesh(slot.id, slot.kind, label, initialTheme);
     this.pos = new THREE.Vector3(slot.porchPos.x, 0, slot.porchPos.z);
+    this.progressAnchorX = this.pos.x;
+    this.progressAnchorZ = this.pos.z;
     this.targetYaw = slot.facingAngle;
     this.mesh.group.position.copy(this.pos);
     this.mesh.group.rotation.y = slot.facingAngle;
@@ -380,6 +386,13 @@ export class AgentActor {
 
   get isPlayingAtPlayground(): boolean {
     return this.mode === 'at_venue' && this.activeVenue === 'playground';
+  }
+
+  get isVisitingOwnerHouse(): boolean {
+    return (
+      (this.mode === 'heading_to_venue' || this.mode === 'at_venue') &&
+      this.activeVenue === 'owner_house'
+    );
   }
 
   get isSeated(): boolean {
@@ -793,6 +806,7 @@ export class AgentActor {
       // Connected story: walk/ride home, park bike, enter front door, THEN sleep!
       if (this.mode !== 'going_to_sleep') {
         this.mode = 'going_to_sleep';
+        this.pendingArrivalBubble = null;
         this.interruptedActivity = null;
         this.returningToVenue = false;
         this.releaseBistroSeat();
@@ -861,6 +875,7 @@ export class AgentActor {
           this.releaseBistroSeat();
         }
         this.returningToVenue = false;
+        this.pendingArrivalBubble = null;
         this.mode = 'commuting_to_office';
         this.refreshPlate(undefined);
         this.showBubble('On it!');
@@ -1009,8 +1024,11 @@ export class AgentActor {
     }
     this.dispatchToVenue(target, Math.max(14, Math.min(90, intent.stay_sec || 40)), preferredSeat, false);
     if (intent.bubble && intent.bubble.trim()) {
-      this.showBubble(intent.bubble.trim().slice(0, 44));
+      const line = intent.bubble.trim().slice(0, 44);
+      this.pendingArrivalBubble = line;
+      this.showBubble(line);
     } else if (this.currentMood) {
+      this.pendingArrivalBubble = null;
       this.showBubble(`Feeling ${this.currentMood}`);
     }
   }
@@ -1329,6 +1347,10 @@ export class AgentActor {
       this.returningToVenue = false;
       this.venueStaySec = stage.onArriveStaySec ?? randRange(12, 25);
       this.refreshPlate(this.venueBadge(this.lastPhase));
+      if (this.pendingArrivalBubble) {
+        this.showBubble(this.pendingArrivalBubble, 5.5);
+        this.pendingArrivalBubble = null;
+      }
     } else if (stage.onArriveMode === 'roaming') {
       this.roamPauseSec = randRange(1.5, 5.0);
       this.idleThresholdSec = randRange(9, 22);
@@ -1399,11 +1421,14 @@ export class AgentActor {
     if (pushX !== 0 || pushZ !== 0) {
       const mag = Math.hypot(pushX, pushZ);
       const scale = mag > 1.6 ? 1.6 / mag : 1;
-      const safe = clampOutOfSolids({
-        x: this.pos.x + pushX * scale * dt * 2.2,
-        y: this.pos.y,
-        z: this.pos.z + pushZ * scale * dt * 2.2,
-      });
+      const safe = clampOutOfSolids(
+        {
+          x: this.pos.x + pushX * scale * dt * 2.2,
+          y: this.pos.y,
+          z: this.pos.z + pushZ * scale * dt * 2.2,
+        },
+        { allowOffice: this.isOfficeAllowed() },
+      );
       this.pos.set(safe.x, safe.y, safe.z);
       this.mesh.group.position.copy(this.pos);
       if (this.ridingVehicleId && this.vehicles) {
@@ -1499,6 +1524,62 @@ export class AgentActor {
           },
           true,
         );
+      }
+    } else if (this.mode === 'heading_to_venue' && this.waypoints.length === 0) {
+      // Watchdog: never stay frozen forever in heading_to_venue with an empty path
+      if (this.pendingPostPickup && this.vehicles) {
+        const stage = this.pendingPostPickup;
+        this.pendingPostPickup = null;
+        if (this.pickupVehicleId) {
+          this.vehicles.releaseReservation(this.pickupVehicleId, this.id);
+          this.pickupVehicleId = null;
+        }
+        this.pendingPostPark = stage;
+        this.setRoadWaypoints(stage.finalTarget);
+        if (this.waypoints.length === 0) {
+          this.pendingPostPark = null;
+          this.completeStageArrival(stage);
+        }
+      } else if (this.pendingPostPark) {
+        const stage = this.pendingPostPark;
+        this.finishAtParkTarget(stage);
+      } else if (this.activeSpot) {
+        const dSpot = Math.hypot(
+          this.activeSpot.x - this.pos.x,
+          this.activeSpot.y - this.pos.y,
+          this.activeSpot.z - this.pos.z,
+        );
+        if (dSpot <= 0.6) {
+          this.mode = this.activeVenue === 'home' ? 'at_home_inside' : 'at_venue';
+          this.returningToVenue = false;
+          this.venueStaySec = randRange(12, 24);
+          this.targetYaw = this.activeSpot.facingAngle;
+          this.refreshPlate(this.venueBadge(this.lastPhase));
+        } else {
+          this.setRoadWaypoints({ x: this.activeSpot.x, y: this.activeSpot.y, z: this.activeSpot.z });
+          if (this.waypoints.length === 0) {
+            this.mode = 'roaming';
+            this.idleSec = 0;
+            this.roamPauseSec = 0.5;
+            this.refreshPlate(undefined);
+          }
+        }
+      } else {
+        this.mode = 'roaming';
+        this.idleSec = 0;
+        this.roamPauseSec = 0.5;
+        this.refreshPlate(undefined);
+      }
+    } else if (this.mode === 'commuting_home' && this.waypoints.length === 0) {
+      // Watchdog: never stay frozen forever in commuting_home with an empty path
+      if (this.pendingPostPark) {
+        this.finishAtParkTarget(this.pendingPostPark);
+      } else {
+        this.parkActiveVehicle('home', this.slot.porchPos, false);
+        this.mode = 'roaming';
+        this.idleSec = 0;
+        this.roamPauseSec = 0.5;
+        this.refreshPlate(undefined);
       }
     }
 
@@ -1690,8 +1771,21 @@ export class AgentActor {
           { allowOffice },
         );
         const moved = Math.hypot(safe.x - prevX, safe.z - prevZ);
-        // If obstacle clamp blocked forward motion, slide tangentially around the edge instead of sticking
-        if (moved < currentSpeed * dt * 0.15 && dist > 0.25) {
+        // Track net displacement across frames (catches crowd/separation deadlocks too)
+        if (Math.hypot(this.pos.x - this.progressAnchorX, this.pos.z - this.progressAnchorZ) >= 0.35) {
+          this.progressAnchorX = this.pos.x;
+          this.progressAnchorZ = this.pos.z;
+          this.progressStallSec = 0;
+        } else if (dist > 0.3) {
+          this.progressStallSec += dt;
+        }
+        // If obstacle clamp blocked forward motion OR net displacement stalled > 2.2s, slide / reroute
+        const netStalled = this.progressStallSec > 2.2 && dist > 0.3;
+        if (netStalled || (moved < currentSpeed * dt * 0.15 && dist > 0.25)) {
+          if (netStalled) {
+            this.progressStallSec = 0;
+            this.stuckSec = 1.1; // Force immediate reroute/escape below
+          }
           const slide = clampOutOfSolids(
             {
               x: prevX + this.slideSign * (-dz / dist) * currentSpeed * dt,
@@ -1712,6 +1806,9 @@ export class AgentActor {
           // Watchdog: if still blocked against a building wall/bridge edge for >1.0s, re-route cleanly around the obstacle!
           if (this.stuckSec > 1.0) {
             this.stuckSec = 0;
+            this.progressStallSec = 0;
+            this.progressAnchorX = this.pos.x;
+            this.progressAnchorZ = this.pos.z;
             this.rerouteAttempts += 1;
             const finalGoal = this.waypoints[this.waypoints.length - 1];
             if (finalGoal && this.rerouteAttempts <= 2) {
@@ -1776,6 +1873,36 @@ export class AgentActor {
                   { allowOffice },
                 );
                 this.pos.set(escaped.x, escaped.y, escaped.z);
+                if (this.mode === 'going_to_sleep') {
+                  this.completeStageArrival({
+                    finalTarget: { x: this.slot.porchPos.x, y: 0, z: this.slot.porchPos.z },
+                    parkZone: 'home',
+                    keepVehicleOwner: false,
+                    onArriveMode: 'sleeping_inside',
+                    onArriveFacing: this.slot.facingAngle,
+                  });
+                } else if (this.mode === 'commuting_to_office') {
+                  this.completeStageArrival({
+                    finalTarget: { ...this.slot.officeDeskPos },
+                    parkZone: this.officeParkZone(),
+                    keepVehicleOwner: true,
+                    onArriveMode: this.isWorking ? 'working_office' : 'office_standby',
+                    onArriveFacing: Math.PI,
+                  });
+                } else if (this.mode === 'commuting_home') {
+                  this.completeStageArrival({
+                    finalTarget: { x: this.slot.porchPos.x, y: 0, z: this.slot.porchPos.z },
+                    parkZone: 'home',
+                    keepVehicleOwner: false,
+                    onArriveMode: 'roaming',
+                    onArriveFacing: this.slot.facingAngle,
+                  });
+                } else if (this.mode === 'heading_to_venue') {
+                  this.mode = this.activeVenue === 'home' ? 'at_home_inside' : 'at_venue';
+                  this.returningToVenue = false;
+                  this.venueStaySec = randRange(12, 24);
+                  this.refreshPlate(this.venueBadge(this.lastPhase));
+                }
               }
             }
           }

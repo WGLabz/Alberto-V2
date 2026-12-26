@@ -176,6 +176,11 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
   private courierPos: Vec3Tuple = { ...POST_OFFICE_DOOR };
   private courierFacing = Math.PI;
   private courierWaypoints: Vec3Tuple[] = [];
+  private courierStuckSec = 0;
+  private courierSlideSign = 1;
+  private courierRerouteAttempts = 0;
+  private courierBestDist = Infinity;
+  private courierNoProgressSec = 0;
   private handoffRemainingSec = 0;
   private pendingReplySummary = 'Telegram reply sent!';
   private seenTelegramPackets = new Set<string>();
@@ -922,13 +927,69 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
       if (dist <= speed * safeDt + 0.08) {
         this.courierPos = { x: wp.x, y: 0, z: wp.z };
         this.courierWaypoints.shift();
+        this.courierStuckSec = 0;
+        this.courierBestDist = Infinity;
+        this.courierNoProgressSec = 0;
+        if (this.courierWaypoints.length === 0) {
+          this.courierRerouteAttempts = 0;
+        }
       } else {
         const step = (speed * safeDt) / dist;
-        this.courierPos = clampOutOfSolids({
+        const prevX = this.courierPos.x;
+        const prevZ = this.courierPos.z;
+        const next = clampOutOfSolids({
           x: this.courierPos.x + dx * step,
           y: 0,
           z: this.courierPos.z + dz * step,
         });
+        const moved = Math.hypot(next.x - prevX, next.z - prevZ);
+        const nextDist = Math.hypot(wp.x - next.x, wp.z - next.z);
+        if (nextDist < this.courierBestDist - 0.05) {
+          this.courierBestDist = nextDist;
+          this.courierNoProgressSec = 0;
+        } else if (dist > 0.25) {
+          this.courierNoProgressSec += safeDt;
+        }
+        const stalledOnWall = this.courierNoProgressSec > 1.2 && dist > 0.25;
+        if (stalledOnWall || (moved < speed * safeDt * 0.15 && dist > 0.25)) {
+          if (stalledOnWall) {
+            this.courierNoProgressSec = 0;
+            this.courierBestDist = Infinity;
+            this.courierStuckSec = 1.1;
+          }
+          const slide = clampOutOfSolids({
+            x: prevX + this.courierSlideSign * (-dz / dist) * speed * safeDt,
+            y: 0,
+            z: prevZ + this.courierSlideSign * (dx / dist) * speed * safeDt,
+          });
+          if (Math.hypot(slide.x - prevX, slide.z - prevZ) < speed * safeDt * 0.15) {
+            this.courierSlideSign *= -1;
+            this.courierStuckSec += safeDt;
+          } else {
+            this.courierPos = slide;
+            this.courierStuckSec += safeDt * 0.65;
+          }
+          if (this.courierStuckSec > 1.0) {
+            this.courierStuckSec = 0;
+            this.courierBestDist = Infinity;
+            this.courierNoProgressSec = 0;
+            this.courierRerouteAttempts += 1;
+            const goal = this.courierWaypoints[this.courierWaypoints.length - 1];
+            if (goal && this.courierRerouteAttempts <= 2) {
+              const rerouted = buildRoadRoute(this.courierPos, goal);
+              this.courierWaypoints = rerouted.length > 0 ? rerouted : [{ ...goal }];
+            } else {
+              this.courierRerouteAttempts = 0;
+              if (goal) {
+                this.courierPos = clampOutOfSolids({ x: goal.x, y: 0, z: goal.z });
+              }
+              this.courierWaypoints = [];
+            }
+          }
+        } else {
+          this.courierPos = next;
+          this.courierStuckSec = Math.max(0, this.courierStuckSec - safeDt * 2.0);
+        }
         this.courierFacing = Math.atan2(dx, dz);
         moving = true;
       }

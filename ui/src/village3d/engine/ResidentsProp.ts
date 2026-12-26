@@ -120,9 +120,13 @@ interface ResidentState {
   pcDeskIndex: number;
   phaseOffset: number;
   lastSoulIntentTs: number;
+  activeSoulBubble?: string;
   stuckSec?: number;
   slideSign?: number;
   rerouteAttempts?: number;
+  progressAnchorX?: number;
+  progressAnchorZ?: number;
+  progressStallSec?: number;
 }
 
 const APARTMENT_FLOOR_Y = 0.08;
@@ -1003,6 +1007,7 @@ export class ResidentsProp implements VillageProp {
   }
 
   private pickNextRoutine(st: ResidentState, idx: number, total: number, elapsed: number): void {
+    st.activeSoulBubble = undefined;
     const hour = this.currentHour;
     const cycle = Math.floor((elapsed / 18 + idx) % 6);
 
@@ -1180,6 +1185,7 @@ export class ResidentsProp implements VillageProp {
       const soulIntent = snapshot.soulIntents?.[st.summary.id];
       if (!isChatting && soulIntent && (soulIntent.ts ?? 0) > st.lastSoulIntentTs) {
         st.lastSoulIntentTs = soulIntent.ts ?? Date.now();
+        st.activeSoulBubble = soulIntent.bubble?.trim() || undefined;
         const stay = Math.max(12, Math.min(90, Number(soulIntent.stay_sec ?? 35)));
         const pairOffset = (idx - (allStates.length - 1) / 2) * 0.65;
         const venue = soulIntent.target_venue;
@@ -1217,6 +1223,11 @@ export class ResidentsProp implements VillageProp {
         const dz = wp.z - st.pos.z;
         const dist = Math.hypot(dx, dy, dz);
         const speed = isChatting ? 3.8 : 2.1;
+        // Allow walking through Family Residence front door (where y interpolates 0 -> 0.08 across minZ=2.7)
+        const allowApartment =
+          this.isInsideApartment(st.pos) ||
+          this.isInsideApartment(wp) ||
+          this.isInsideApartment(st.targetPos);
         if (dist <= speed * safeDt + 0.005) {
           const leftover = Math.max(0, speed * safeDt - dist);
           st.pos = { ...wp };
@@ -1229,31 +1240,57 @@ export class ResidentsProp implements VillageProp {
             const ndist = Math.hypot(ndx, ndy, ndz);
             if (ndist > leftover && Math.abs(ndy) <= 0.15) {
               const nr = leftover / ndist;
-              st.pos = clampOutOfSolids({
-                x: st.pos.x + ndx * nr,
-                y: st.pos.y + ndy * nr,
-                z: st.pos.z + ndz * nr,
-              });
+              st.pos = clampOutOfSolids(
+                {
+                  x: st.pos.x + ndx * nr,
+                  y: st.pos.y + ndy * nr,
+                  z: st.pos.z + ndz * nr,
+                },
+                { allowApartment },
+              );
             }
           }
         } else {
           const step = (speed * safeDt) / dist;
           const prevX = st.pos.x;
           const prevZ = st.pos.z;
-          const next = clampOutOfSolids({
-            x: st.pos.x + dx * step,
-            y: st.pos.y + dy * step,
-            z: st.pos.z + dz * step,
-          });
+          const next = clampOutOfSolids(
+            {
+              x: st.pos.x + dx * step,
+              y: st.pos.y + dy * step,
+              z: st.pos.z + dz * step,
+            },
+            { allowApartment },
+          );
           const moved = Math.hypot(next.x - prevX, next.z - prevZ);
-          if (moved < speed * safeDt * 0.15 && dist > 0.25 && st.pos.y <= 0.5) {
+          // Track net displacement across frames (catches crowd/doorway/separation deadlocks too)
+          if (
+            st.progressAnchorX === undefined ||
+            st.progressAnchorZ === undefined ||
+            Math.hypot(st.pos.x - st.progressAnchorX, st.pos.z - st.progressAnchorZ) >= 0.35
+          ) {
+            st.progressAnchorX = st.pos.x;
+            st.progressAnchorZ = st.pos.z;
+            st.progressStallSec = 0;
+          } else if (dist > 0.3 && st.pos.y <= 0.5) {
+            st.progressStallSec = (st.progressStallSec ?? 0) + safeDt;
+          }
+          const netStalled = (st.progressStallSec ?? 0) > 2.2 && dist > 0.3 && st.pos.y <= 0.5;
+          if (netStalled || (moved < speed * safeDt * 0.15 && dist > 0.25 && st.pos.y <= 0.5)) {
+            if (netStalled) {
+              st.progressStallSec = 0;
+              st.stuckSec = 1.1;
+            }
             // Slide tangentially around wall corner; flip sign if corner-blocked; escalate if stuck > 1.0s
             const sign = st.slideSign ?? 1;
-            const slide = clampOutOfSolids({
-              x: prevX + sign * (-dz / dist) * speed * safeDt,
-              y: next.y,
-              z: prevZ + sign * (dx / dist) * speed * safeDt,
-            });
+            const slide = clampOutOfSolids(
+              {
+                x: prevX + sign * (-dz / dist) * speed * safeDt,
+                y: next.y,
+                z: prevZ + sign * (dx / dist) * speed * safeDt,
+              },
+              { allowApartment },
+            );
             const slid = Math.hypot(slide.x - prevX, slide.z - prevZ);
             if (slid < speed * safeDt * 0.15) {
               st.slideSign = -sign;
@@ -1264,24 +1301,46 @@ export class ResidentsProp implements VillageProp {
             }
             if ((st.stuckSec ?? 0) > 1.0) {
               st.stuckSec = 0;
+              st.progressStallSec = 0;
+              st.progressAnchorX = st.pos.x;
+              st.progressAnchorZ = st.pos.z;
               st.rerouteAttempts = (st.rerouteAttempts ?? 0) + 1;
               const goal = st.waypoints[st.waypoints.length - 1];
               if (goal && st.rerouteAttempts <= 2) {
-                const nudge = clampOutOfSolids({
-                  x: prevX - (dx / dist) * 0.6 + sign * (-dz / dist) * 0.45,
-                  y: next.y,
-                  z: prevZ - (dz / dist) * 0.6 + sign * (dx / dist) * 0.45,
-                });
+                const nudge = clampOutOfSolids(
+                  {
+                    x: prevX - (dx / dist) * 0.6 + sign * (-dz / dist) * 0.45,
+                    y: next.y,
+                    z: prevZ - (dz / dist) * 0.6 + sign * (dx / dist) * 0.45,
+                  },
+                  { allowApartment },
+                );
                 st.slideSign = -sign;
                 st.pos = nudge;
-                const walkLane = st.pos.z + goal.z < 0 ? NORTH_FOOTPATH_Z : SOUTH_FOOTPATH_Z;
-                const rerouted = buildRoadRoute(st.pos, goal, walkLane);
-                st.waypoints = rerouted.length > 0 ? rerouted : [];
+                if (this.isInsideApartment(goal) || this.isInsideApartment(st.pos)) {
+                  this.setDestination(
+                    st,
+                    st.targetPos,
+                    st.targetFacing,
+                    st.activity,
+                    st.activityLabel,
+                    st.sitAtTarget,
+                    st.stayRemainingSec,
+                  );
+                } else {
+                  const walkLane = st.pos.z + goal.z < 0 ? NORTH_FOOTPATH_Z : SOUTH_FOOTPATH_Z;
+                  const rerouted = buildRoadRoute(st.pos, goal, walkLane);
+                  st.waypoints = rerouted.length > 0 ? rerouted : [];
+                }
               } else {
-                // Escalation: pick a fresh reachable venue immediately instead of freezing at the wall
+                // Escalation: snap cleanly to destination if indoor/chatting, or pick a fresh venue immediately
                 st.rerouteAttempts = 0;
                 st.waypoints = [];
-                st.stayRemainingSec = 0.2;
+                if (isChatting || this.isInsideApartment(st.targetPos)) {
+                  st.pos = { ...st.targetPos };
+                } else {
+                  st.stayRemainingSec = 0.2;
+                }
               }
             }
           } else {
@@ -1364,12 +1423,12 @@ export class ResidentsProp implements VillageProp {
       st.rig.leftArm.rotation.x += (targetLeftArmX - st.rig.leftArm.rotation.x) * poseBlend;
       st.rig.rightArm.rotation.x += (targetRightArmX - st.rig.rightArm.rotation.x) * poseBlend;
 
-      // Update speech/activity bubble (prefer personalized SoulDirector bubble when idle!)
+      // Update speech/activity bubble (show SoulDirector bubble only during its active intent)
       const bubbleText = isChatting
         ? moving
           ? 'Heading to PC desk...'
           : st.activityLabel
-        : soulIntent?.bubble || st.activityLabel;
+        : st.activeSoulBubble || st.activityLabel;
       if (bubbleText !== st.rig.lastBubble) {
         st.rig.lastBubble = bubbleText;
         const accent = isChatting ? '#38bdf8' : st.summary.avatar_color || '#f59e0b';
@@ -1465,6 +1524,28 @@ export class ResidentsProp implements VillageProp {
   getResidentPosition(userId: string): Vec3Tuple | null {
     const st = this.states.get(userId);
     return st ? { x: st.pos.x, y: st.pos.y, z: st.pos.z } : null;
+  }
+
+  /** Trigger a household resident to greet an autonomous visitor (e.g. Master's daily owner_house visit). */
+  notifyOwnerHouseVisitor(agentId: string): void {
+    if (this.lastGreetedByAgent.get(`auto:${agentId}`) === -1) return;
+    this.lastGreetedByAgent.set(`auto:${agentId}`, -1);
+    const allStates = Array.from(this.states.values());
+    const host =
+      allStates.find((r) => r.summary.role === 'owner' && r.activity !== 'chatting_pc' && r.activity !== 'sleeping_room') ??
+      allStates.find((r) => r.activity !== 'chatting_pc' && r.activity !== 'sleeping_room');
+    if (!host) return;
+    const visitorLabel = agentId === 'master' ? 'Alberto' : agentId;
+    host.activeSoulBubble = undefined;
+    this.setDestination(
+      host,
+      { x: FAMILY_APARTMENT_POS.x, y: 0, z: FAMILY_APARTMENT_POS.z - 2.4 },
+      Math.PI,
+      'relaxing_room',
+      `Welcome, ${visitorLabel}!`,
+      false,
+      28,
+    );
   }
 
   /** Exposed for unit tests & inspection. */
