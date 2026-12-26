@@ -433,7 +433,12 @@ async function mountEngine() {
   } catch (err) {
     webglError.value = (err as Error).message || 'Failed to initialize 3D Village';
   } finally {
-    if (token === mountToken) loading3D.value = false;
+    if (token === mountToken) {
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      );
+      if (token === mountToken) loading3D.value = false;
+    }
   }
 }
 
@@ -815,8 +820,10 @@ const embedHide = embedHiddenParts().join(' ');
       </div>
     </div>
 
-    <!-- Loading shimmer while Three.js chunk hydrates -->
-    <div v-if="loading3D" class="loading-pill mono">Loading 3D Village…</div>
+    <!-- Opaque frosted cover until Frame 0 WebGL shaders finish compiling -->
+    <div v-if="loading3D" class="loading-cover" aria-live="polite">
+      <div class="loading-pill mono">Loading 3D Cybercity…</div>
+    </div>
 
     <!-- Floating Hover Tooltip -->
     <div
@@ -1393,16 +1400,21 @@ const embedHide = embedHiddenParts().join(' ');
   border-color: var(--border-strong);
   background: var(--bg-elevated-hover);
 }
-.loading-pill {
+.loading-cover {
   position: absolute;
-  bottom: var(--space-3);
-  left: var(--space-3);
+  inset: 0;
   z-index: 12;
-  padding: 5px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-canvas, var(--bg-surface));
+}
+.loading-pill {
+  padding: 8px 14px;
   border-radius: var(--radius-sm);
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--text-secondary);
 }
 .hover-tip {

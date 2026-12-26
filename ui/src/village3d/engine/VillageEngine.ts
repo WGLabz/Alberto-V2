@@ -76,14 +76,6 @@ function loadPersistedStory(): PersistedVillageStory | null {
   }
 }
 
-function savePersistedStory(story: PersistedVillageStory) {
-  try {
-    localStorage.setItem(STORY_STORAGE_KEY, JSON.stringify(story));
-  } catch {
-    // Ignore storage quota/privacy errors
-  }
-}
-
 export interface MinimapState {
   cameraTarget: { x: number; z: number };
   cameraYaw: number;
@@ -277,7 +269,10 @@ export class VillageEngine {
   private contextLost = false;
   private telegramPostVec = new THREE.Vector3(POST_OFFICE_POS.x, 1.5, POST_OFFICE_POS.z);
   private liftRidersBuf: AgentActor[] = [];
+  private extraCrowdBuf: Array<{ id: string; x: number; y: number; z: number }> = [];
   private fullCrowdBuf: Array<{ id: string; x: number; y: number; z: number }> = [];
+  private visibleLabeledActorsBuf: AgentActor[] = [];
+  private lastPersistedStoryJson = '';
 
   get isContextLost(): boolean {
     return this.contextLost;
@@ -377,13 +372,13 @@ export class VillageEngine {
       stencil: false,
       preserveDrawingBuffer: false,
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.renderer.setSize(width, height);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = palette.isDarkSky ? 0.92 : 0.94;
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     container.appendChild(this.renderer.domElement);
 
     // 3b. Sky-synced PMREM IBL environment map + lazy HDR bloom (only allocated when dark-sky bloom is active)
@@ -418,7 +413,7 @@ export class VillageEngine {
     this.sunLight = new THREE.DirectionalLight(palette.sunColor, palette.sunIntensity);
     this.sunOffsetVec.copy(sunPositionForHour(this.currentHour));
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.mapSize.set(1024, 1024);
     this.sunLight.shadow.camera.near = 2;
     this.sunLight.shadow.camera.far = 340;
     const d = this.shadowHalfExtent;
@@ -538,7 +533,9 @@ export class VillageEngine {
       hour: this.currentHour,
       dramaticSeasons: Boolean(initialSnapshot.dramaticSeasons),
     });
-    applyShadowFlags(this.propsRoot, true, true);
+    // Only hero buildings (office, homes, workshop), vehicles & actors cast dynamic shadows;
+    // static city-wide props receive shadows to avoid re-rasterizing thousands of distant vertices every frame.
+    applyShadowFlags(this.propsRoot, false, true);
     this.refreshPickablePropTargets();
 
     // 10. Initial snapshot sync
@@ -555,11 +552,11 @@ export class VillageEngine {
         const nextEnv = resolveTimeOfDay(this.snapshot.skyMode, new Date(), {
           dramaticSeasons: this.snapshot.dramaticSeasons,
         });
-        if (nextEnv.phase !== this.currentPhase || Math.abs(nextEnv.hour - this.currentHour) > 0.02) {
+        if (nextEnv.phase !== this.currentPhase || Math.abs(nextEnv.hour - this.currentHour) > 0.08) {
           this.applyEnvironment(nextEnv.phase, nextEnv.hour, nextEnv);
         }
       }
-    }, 500);
+    }, 1500);
 
     // 11b. Persist story off the RAF hot path (every 5s while active)
     this.persistTimer = setInterval(() => {
@@ -1036,7 +1033,14 @@ export class VillageEngine {
   }
 
   private persistStoryNow() {
-    savePersistedStory(this.captureStorySnapshot());
+    const serialized = JSON.stringify(this.captureStorySnapshot());
+    if (serialized === this.lastPersistedStoryJson) return;
+    this.lastPersistedStoryJson = serialized;
+    try {
+      localStorage.setItem(STORY_STORAGE_KEY, serialized);
+    } catch {
+      // Ignore storage quota/privacy errors
+    }
   }
 
   private rebuildRoster(snap: VillageWorldSnapshot) {
@@ -1185,7 +1189,7 @@ export class VillageEngine {
     this.rafId = requestAnimationFrame(this.tick);
 
     const highActivity = this.isHighActivity(now);
-    const minFrameMs = highActivity ? 0 : 42;
+    const minFrameMs = highActivity ? 0 : 16;
     const rawDtMs = now - this.lastFrameTs;
     if (rawDtMs < minFrameMs) return;
 
@@ -1225,7 +1229,8 @@ export class VillageEngine {
 
     let anyPlayingAtPlayground = false;
     this.dustSpawnCooldown = Math.max(0, this.dustSpawnCooldown - dt);
-    const visibleLabeledActors: AgentActor[] = [];
+    const visibleLabeledActors = this.visibleLabeledActorsBuf;
+    visibleLabeledActors.length = 0;
     for (const actor of this.actors.values()) {
       actor.setRaining(isRaining);
       actor.update(dt, this.elapsed);
@@ -1248,6 +1253,9 @@ export class VillageEngine {
         if (alpha > 0.1) visibleLabeledActors.push(actor);
       }
       if (actor.isPlayingAtPlayground) anyPlayingAtPlayground = true;
+      if (actor.isVisitingOwnerHouse) {
+        this.residentsProp.notifyOwnerHouseVisitor(actor.id);
+      }
       if (
         this.dustSpawnCooldown <= 0 &&
         actor.mesh.group.visible &&
@@ -1275,11 +1283,14 @@ export class VillageEngine {
     }
     this.updateDustPuffs(dt);
     // Unified crowd separation: agents, human residents, and ambient townspeople/NPCs all avoid each other
-    const extraCrowd = [
-      ...this.residentsProp.getCrowdPositions(),
-      ...this.communityProp.getTownspeoplePositions(),
-      ...this.zooAndRiverProp.getCrowdPositions(),
-    ];
+    const extraCrowd = this.extraCrowdBuf;
+    extraCrowd.length = 0;
+    const resCrowd = this.residentsProp.getCrowdPositions();
+    for (let i = 0; i < resCrowd.length; i++) extraCrowd.push(resCrowd[i]);
+    const townCrowd = this.communityProp.getTownspeoplePositions();
+    for (let i = 0; i < townCrowd.length; i++) extraCrowd.push(townCrowd[i]);
+    const zooCrowd = this.zooAndRiverProp.getCrowdPositions();
+    for (let i = 0; i < zooCrowd.length; i++) extraCrowd.push(zooCrowd[i]);
     for (const actor of this.actors.values()) {
       actor.applySeparation(this.actors.values(), dt, extraCrowd);
       const home = this.homes.get(actor.id);
@@ -1470,14 +1481,14 @@ export class VillageEngine {
       const height = Math.max(this.container.clientHeight, 240);
       const rt = new THREE.WebGLRenderTarget(width, height, {
         type: THREE.HalfFloatType,
-        samples: 2,
+        samples: 0,
       });
       const composer = new EffectComposer(this.renderer, rt);
-      composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      composer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
       composer.setSize(width, height);
       composer.addPass(new RenderPass(this.scene, this.camera));
       const bloom = new UnrealBloomPass(
-        new THREE.Vector2(Math.max(1, Math.floor(width / 2)), Math.max(1, Math.floor(height / 2))),
+        new THREE.Vector2(Math.max(1, Math.floor(width / 4)), Math.max(1, Math.floor(height / 4))),
         initialStrength,
         0.42,
         1.08,
@@ -1540,7 +1551,7 @@ export class VillageEngine {
       sc.bottom = -nextExtent;
       sc.updateProjectionMatrix();
     }
-    const texelSize = (this.shadowHalfExtent * 2) / 2048;
+    const texelSize = (this.shadowHalfExtent * 2) / 1024;
     // Project camera target onto the light's orthonormal basis and snap in light-view space
     this.shadowDirVec.copy(this.sunOffsetVec).normalize();
     this.shadowRightVec.set(0, 1, 0).cross(this.shadowDirVec);
@@ -1613,8 +1624,9 @@ export class VillageEngine {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    this.composer?.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
     this.composer?.setSize(w, h);
-    this.bloomPass?.resolution.set(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
+    this.bloomPass?.resolution.set(Math.max(1, Math.floor(w / 4)), Math.max(1, Math.floor(h / 4)));
     this.renderSingleFrame();
   };
 

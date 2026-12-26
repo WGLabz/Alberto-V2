@@ -125,6 +125,7 @@ export function batchStaticMeshes(
 
   const localMat = new THREE.Matrix4();
   const instancedMeshes: THREE.InstancedMesh[] = [];
+  const allRemovedGeos = new Set<THREE.BufferGeometry>();
   let batchedMeshes = 0;
 
   for (const bucket of buckets.values()) {
@@ -142,13 +143,12 @@ export function batchStaticMeshes(
       inst.userData.noShadowCast = true;
     }
 
-    const removedGeos = new Set<THREE.BufferGeometry>();
     for (let i = 0; i < bucket.meshes.length; i++) {
       const m = bucket.meshes[i];
       localMat.multiplyMatrices(rootInv, m.matrixWorld);
       inst.setMatrixAt(i, localMat);
       if (m.geometry !== bucket.geometry) {
-        removedGeos.add(m.geometry);
+        allRemovedGeos.add(m.geometry);
       }
       m.parent?.remove(m);
     }
@@ -160,19 +160,19 @@ export function batchStaticMeshes(
     root.add(inst);
     instancedMeshes.push(inst);
     batchedMeshes += bucket.meshes.length;
+  }
 
-    // Dispose unshared duplicate BufferGeometries that are no longer referenced in root
-    if (removedGeos.size > 0) {
-      const stillReferenced = new Set<THREE.BufferGeometry>();
-      root.traverse((obj) => {
-        if (obj instanceof THREE.Mesh && obj.geometry) {
-          stillReferenced.add(obj.geometry);
-        }
-      });
-      for (const g of removedGeos) {
-        if (!stillReferenced.has(g)) {
-          g.dispose();
-        }
+  // Dispose unshared duplicate BufferGeometries in a single O(N) pass after all buckets are built
+  if (allRemovedGeos.size > 0) {
+    const stillReferenced = new Set<THREE.BufferGeometry>();
+    root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && obj.geometry) {
+        stillReferenced.add(obj.geometry);
+      }
+    });
+    for (const g of allRemovedGeos) {
+      if (!stillReferenced.has(g)) {
+        g.dispose();
       }
     }
   }
