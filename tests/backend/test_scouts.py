@@ -484,6 +484,8 @@ async def test_scout_injects_owner_user_context(tmp_path: Path) -> None:
     assert ev["event_type"] == "scout.run_completed"
     meta = json.loads(ev["metadata_json"])
     assert meta["telemetry"]["llm_calls"] == 1
+    step_names = [s["name"] for s in meta["steps"]]
+    assert step_names == ["route", "fetch:gcal-bot", "diff", "analyze", "alert", "memory"]
 
 
 @pytest.mark.asyncio
