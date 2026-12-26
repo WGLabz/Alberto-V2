@@ -2,15 +2,21 @@
 import { onMounted, ref } from 'vue';
 import {
   AlertTriangle,
+  ArrowRight,
+  Bell,
+  Bot,
+  Brain,
+  Clock,
   Compass,
+  FlaskConical,
   History,
+  Pause,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
   Sparkles,
   Trash2,
-  FlaskConical,
-  Pencil,
 } from 'lucide-vue-next';
 import BaseBadge from '@/components/base/BaseBadge.vue';
 import BaseButton from '@/components/base/BaseButton.vue';
@@ -46,6 +52,7 @@ interface ScoutRow {
   consecutive_failures: number;
   diff_only: boolean;
   enabled: boolean;
+  owner_user_id?: string | null;
   quiet_hours?: QuietHours | null;
   llm_endpoint_id?: string | null;
   model_name?: string | null;
@@ -112,6 +119,13 @@ interface EndpointOption {
   enabled: boolean;
 }
 
+interface UserOption {
+  id: string;
+  display_name: string;
+  username: string;
+  role: string;
+}
+
 const { request } = useApi();
 const ui = useUiStore();
 
@@ -120,30 +134,168 @@ const scouts = ref<ScoutRow[]>([]);
 const loadingScouts = ref(true);
 const integrationBots = ref<AgentOption[]>([]);
 const llmEndpoints = ref<EndpointOption[]>([]);
+const users = ref<UserOption[]>([]);
 
 const scoutModalOpen = ref(false);
 const editingScoutId = ref<string | null>(null);
 const savingScout = ref(false);
-const scoutStep = ref<1 | 2 | 3>(1);
+const togglingScoutId = ref<string | null>(null);
+const scoutStep = ref<1 | 2 | 3 | 4>(1);
 
-const scoutWizardSteps = [
-  { step: 1 as const, label: '1. Basics & Schedule' },
-  { step: 2 as const, label: '2. Prompts & Minion Audit' },
-  { step: 3 as const, label: '3. Runtime & Quiet Hours' },
+type SchedulePresetMode = 'hourly' | 'daily' | 'weekdays' | 'weekly' | 'custom';
+const sScheduleMode = ref<SchedulePresetMode>('daily');
+const sScheduleTime = ref('08:00');
+const sScheduleWeekday = ref(1); // 0=Sun..6=Sat
+
+const weekdayOptions = [
+  { value: 1, label: 'Mon' },
+  { value: 2, label: 'Tue' },
+  { value: 3, label: 'Wed' },
+  { value: 4, label: 'Thu' },
+  { value: 5, label: 'Fri' },
+  { value: 6, label: 'Sat' },
+  { value: 0, label: 'Sun' },
 ];
 
-function goToScoutStep(target: 1 | 2 | 3) {
-  if (target > 1) {
-    if (!sName.value.trim() || !sCron.value.trim()) {
-      ui.showToast('Enter a unique Scout name and cron schedule first', 'danger');
+function syncBuilderFromCron(expr: string) {
+  const parts = expr.trim().split(/\s+/);
+  if (parts.length !== 5) {
+    sScheduleMode.value = 'custom';
+    return;
+  }
+  const [m, h, dom, mon, dow] = parts;
+  if (dom !== '*' || mon !== '*') {
+    sScheduleMode.value = 'custom';
+    return;
+  }
+  if (m === '0' && h === '*' && dow === '*') {
+    sScheduleMode.value = 'hourly';
+    return;
+  }
+  if (/^\d{1,2}$/.test(m) && /^\d{1,2}$/.test(h)) {
+    const mm = m.padStart(2, '0');
+    const hh = h.padStart(2, '0');
+    sScheduleTime.value = `${hh}:${mm}`;
+    if (dow === '*') {
+      sScheduleMode.value = 'daily';
       return;
     }
-    if (sRoutingMode.value === 'pinned' && sPinnedBotIds.value.length === 0) {
-      ui.showToast('Select at least one bot or switch routing to Auto (from prompt)', 'danger');
+    if (dow === '1-5') {
+      sScheduleMode.value = 'weekdays';
+      return;
+    }
+    if (/^[0-6]$/.test(dow)) {
+      sScheduleMode.value = 'weekly';
+      sScheduleWeekday.value = Number(dow);
       return;
     }
   }
+  sScheduleMode.value = 'custom';
+}
+
+function applyScheduleBuilder() {
+  if (sScheduleMode.value === 'custom') return;
+  if (sScheduleMode.value === 'hourly') {
+    sCron.value = '0 * * * *';
+    return;
+  }
+  const [hhRaw, mmRaw] = (sScheduleTime.value || '08:00').split(':');
+  const hh = Math.min(23, Math.max(0, Number(hhRaw) || 0));
+  const mm = Math.min(59, Math.max(0, Number(mmRaw) || 0));
+  if (sScheduleMode.value === 'daily') {
+    sCron.value = `${mm} ${hh} * * *`;
+  } else if (sScheduleMode.value === 'weekdays') {
+    sCron.value = `${mm} ${hh} * * 1-5`;
+  } else if (sScheduleMode.value === 'weekly') {
+    sCron.value = `${mm} ${hh} * * ${sScheduleWeekday.value}`;
+  }
+}
+
+function setScheduleMode(mode: SchedulePresetMode) {
+  sScheduleMode.value = mode;
+  applyScheduleBuilder();
+}
+
+function formatCronHuman(expr?: string): string {
+  const clean = (expr || '').trim();
+  if (!clean) return 'No schedule';
+  const parts = clean.split(/\s+/);
+  if (parts.length !== 5) return clean;
+  const [m, h, dom, mon, dow] = parts;
+  if (dom === '*' && mon === '*') {
+    if (m === '0' && h === '*' && dow === '*') return 'Every hour';
+    if (m === '0' && h.startsWith('*/') && dow === '*') return `Every ${h.slice(2)}h`;
+    if (/^\d{1,2}$/.test(m) && /^\d{1,2}$/.test(h)) {
+      const t = `${h.padStart(2, '0')}:${m.padStart(2, '0')}`;
+      if (dow === '*') return `Daily at ${t}`;
+      if (dow === '1-5') return `Weekdays at ${t}`;
+      const dayName = weekdayOptions.find((d) => String(d.value) === dow)?.label;
+      if (dayName) return `Weekly ${dayName} at ${t}`;
+    }
+  }
+  return clean;
+}
+
+function formatRelativeTime(iso?: string | null, prefix = ''): string {
+  if (!iso) return '';
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return '';
+  const diffSec = Math.round((ts - Date.now()) / 1000);
+  const abs = Math.abs(diffSec);
+  let text = '';
+  if (abs < 60) text = `${abs}s`;
+  else if (abs < 3600) text = `${Math.round(abs / 60)}m`;
+  else if (abs < 86400) text = `${Math.round(abs / 3600)}h`;
+  else text = `${Math.round(abs / 86400)}d`;
+  const rel = diffSec >= 0 ? `in ${text}` : `${text} ago`;
+  return prefix ? `${prefix} ${rel}` : rel;
+}
+
+function userDisplayName(userId?: string | null): string {
+  if (!userId) return 'Default owner';
+  const match = users.value.find((u) => u.id === userId);
+  return match ? match.display_name : userId;
+}
+
+function lastRunBadge(status?: string): { tone: 'online' | 'neutral' | 'danger' | 'working'; label: string } | null {
+  if (!status) return null;
+  if (status === 'error') return { tone: 'danger', label: 'Failed' };
+  if (status === 'dry_run') return { tone: 'neutral', label: 'Dry run' };
+  if (status === 'skipped' || status === 'unchanged') return { tone: 'neutral', label: 'No changes' };
+  if (status === 'alerted' || status === 'ok') return { tone: 'online', label: status === 'alerted' ? 'Alerted' : 'OK' };
+  return { tone: 'working', label: status };
+}
+
+function goToScoutStep(target: 1 | 2 | 3 | 4) {
+  if (target > 1 && !sName.value.trim()) {
+    ui.showToast('Enter a unique Scout name first', 'danger');
+    return;
+  }
+  if (target > 1 && !sCron.value.trim()) {
+    ui.showToast('Set a schedule first', 'danger');
+    return;
+  }
+  if (target > 2 && sRoutingMode.value === 'pinned' && sPinnedBotIds.value.length === 0) {
+    ui.showToast('Select at least one bot or switch routing to Auto', 'danger');
+    return;
+  }
   scoutStep.value = target;
+}
+
+async function toggleScoutEnabled(sc: ScoutRow) {
+  togglingScoutId.value = sc.id;
+  try {
+    const updated = await request<ScoutRow>(`/api/v1/scouts/${encodeURIComponent(sc.id)}`, {
+      method: 'PUT',
+      body: JSON.stringify({ enabled: !sc.enabled }),
+    });
+    scouts.value = scouts.value.map((row) => (row.id === sc.id ? updated : row));
+    ui.showToast(`${sc.name} ${updated.enabled ? 'resumed' : 'paused'}`, 'success');
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    togglingScoutId.value = null;
+  }
 }
 
 const sName = ref('');
@@ -163,6 +315,21 @@ const sQuietStart = ref('22:00');
 const sQuietEnd = ref('07:00');
 const sEndpointId = ref('');
 const sModelName = ref('');
+const sOwnerUserId = ref('');
+const sTimezone = ref(Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata');
+
+const commonTimezones = [
+  'Asia/Kolkata',
+  'UTC',
+  'America/New_York',
+  'America/Chicago',
+  'America/Los_Angeles',
+  'Europe/London',
+  'Europe/Berlin',
+  'Asia/Singapore',
+  'Asia/Tokyo',
+  'Australia/Sydney',
+];
 
 const analyzingPrompt = ref(false);
 const promptAnalysis = ref<ScoutPromptAnalysis | null>(null);
@@ -224,6 +391,7 @@ const scoutPresets = [
 function applyScoutPreset(p: (typeof scoutPresets)[number]) {
   sName.value = p.name;
   sCron.value = p.cron;
+  syncBuilderFromCron(p.cron);
   sRoutingMode.value = 'auto';
   sPinnedBotIds.value = [];
   sThinkingMode.value = p.thinking;
@@ -242,17 +410,19 @@ function togglePinnedBot(botId: string) {
 }
 
 function thinkingModeLabel(mode?: string): string {
-  if (mode === 'deep') return 'Deep (Bot + Analysis)';
-  if (mode === 'butler') return 'Analysis only';
-  return 'Fast (All off)';
+  if (mode === 'deep') return 'Deep';
+  if (mode === 'butler') return 'Balanced';
+  return 'Fast';
 }
 
 function scoutRoutingLabel(sc: ScoutRow): string {
   const ids = sc.target_bot_ids && sc.target_bot_ids.length > 0
     ? sc.target_bot_ids
     : (sc.target_integration_bot_id ? [sc.target_integration_bot_id] : []);
-  if (ids.length === 0) return 'Auto (from prompt)';
-  return ids.join(', ');
+  if (ids.length === 0) return 'Auto (1–3 bots)';
+  return ids
+    .map((id) => integrationBots.value.find((b) => b.id === id)?.name || id)
+    .join(', ');
 }
 
 async function analyzeDraftPrompt() {
@@ -305,13 +475,6 @@ const historyScout = ref<ScoutRow | null>(null);
 const historyLoading = ref(false);
 const historyRuns = ref<ScoutRunRow[]>([]);
 
-const cronPresets = [
-  { label: 'Hourly', expr: '0 * * * *' },
-  { label: 'Morning (8am)', expr: '0 8 * * *' },
-  { label: 'Nightly (2am)', expr: '0 2 * * *' },
-  { label: 'Weekly (Mon 9am)', expr: '0 9 * * 1' },
-];
-
 const loading = loadingScouts;
 
 async function loadAll() {
@@ -320,9 +483,10 @@ async function loadAll() {
 
 async function loadOptions() {
   try {
-    const [agentsRes, epsRes] = await Promise.all([
+    const [agentsRes, epsRes, usersRes] = await Promise.all([
       request<{ items: AgentOption[] }>('/api/v1/agents'),
       request<{ items: EndpointOption[] }>('/api/v1/llm-endpoints'),
+      request<{ items: UserOption[] }>('/api/v1/users').catch(() => ({ items: [] })),
     ]);
     integrationBots.value = (agentsRes.items ?? []).filter(
       (a) =>
@@ -332,6 +496,7 @@ async function loadOptions() {
         a.category !== 'soul_planner',
     );
     llmEndpoints.value = (epsRes.items ?? []).filter((e) => e.enabled);
+    users.value = usersRes.items ?? [];
   } catch {
     // Non-fatal
   }
@@ -368,6 +533,9 @@ function openCreateScout() {
   sQuietEnd.value = '07:00';
   sEndpointId.value = '';
   sModelName.value = '';
+  sOwnerUserId.value = users.value[0]?.id || '';
+  sTimezone.value = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
+  syncBuilderFromCron(sCron.value);
   promptAnalysis.value = null;
   scoutModalOpen.value = true;
 }
@@ -396,6 +564,9 @@ function openEditScout(scout: ScoutRow) {
   sQuietEnd.value = scout.quiet_hours?.end || '07:00';
   sEndpointId.value = scout.llm_endpoint_id || '';
   sModelName.value = scout.model_name || '';
+  sOwnerUserId.value = scout.owner_user_id || '';
+  sTimezone.value = scout.timezone || Intl.DateTimeFormat().resolvedOptions().timeZone || 'Asia/Kolkata';
+  syncBuilderFromCron(sCron.value);
   promptAnalysis.value = null;
   scoutModalOpen.value = true;
 }
@@ -410,7 +581,7 @@ async function saveScout() {
     return;
   }
   savingScout.value = true;
-  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const tz = sTimezone.value || Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const pinnedIds = sRoutingMode.value === 'pinned' ? [...sPinnedBotIds.value] : [];
   const payload = {
     name: sName.value.trim(),
@@ -425,6 +596,7 @@ async function saveScout() {
     model_name: sModelName.value.trim() || null,
     diff_only: sDiffOnly.value,
     enabled: sEnabled.value,
+    owner_user_id: sOwnerUserId.value || null,
     quiet_hours: {
       enabled: sQuietEnabled.value,
       start: sQuietStart.value || '22:00',
@@ -581,18 +753,56 @@ onMounted(() => {
                   <AlertTriangle :size="11" />
                   {{ sc.consecutive_failures }} fails
                 </BaseBadge>
-                <BaseBadge :tone="sc.enabled ? 'online' : 'neutral'">
-                  {{ sc.enabled ? 'active' : 'paused' }}
+                <BaseBadge v-if="lastRunBadge(sc.last_run_status)" :tone="lastRunBadge(sc.last_run_status)!.tone">
+                  {{ lastRunBadge(sc.last_run_status)!.label }}
                 </BaseBadge>
+                <button
+                  type="button"
+                  class="status-toggle-btn"
+                  :class="{ active: sc.enabled }"
+                  :disabled="togglingScoutId === sc.id"
+                  :title="sc.enabled ? 'Pause Scout' : 'Resume Scout'"
+                  @click="toggleScoutEnabled(sc)"
+                >
+                  <Pause v-if="sc.enabled" :size="11" />
+                  <Play v-else :size="11" />
+                  {{ sc.enabled ? 'Active' : 'Paused' }}
+                </button>
               </div>
             </div>
 
+            <div class="mini-pipeline">
+              <span class="mini-node" :title="sc.cron_expr">
+                <Clock :size="11" />
+                {{ formatCronHuman(sc.cron_expr) }}
+              </span>
+              <ArrowRight :size="11" class="mini-arrow" />
+              <span class="mini-node">
+                <Bot :size="11" />
+                {{ scoutRoutingLabel(sc) }}
+              </span>
+              <ArrowRight :size="11" class="mini-arrow" />
+              <span class="mini-node">
+                <Brain :size="11" />
+                {{ thinkingModeLabel(sc.thinking_mode) }}<template v-if="sc.diff_only"> · Diff</template>
+              </span>
+              <ArrowRight :size="11" class="mini-arrow" />
+              <span class="mini-node">
+                <Bell :size="11" />
+                {{ sc.quiet_hours?.enabled ? `Quiet ${sc.quiet_hours.start}–${sc.quiet_hours.end}` : 'Alert' }}
+              </span>
+            </div>
+
             <div class="sched-meta">
-              <code class="mono">{{ sc.cron_expr }}</code>
-              <span>·</span>
-              <span>Bots: <code>{{ scoutRoutingLabel(sc) }}</code></span>
-              <span>· {{ thinkingModeLabel(sc.thinking_mode) }}</span>
-              <span v-if="sc.diff_only">· diff-only</span>
+              <span v-if="sc.next_run_at" :title="new Date(sc.next_run_at).toLocaleString()">
+                {{ formatRelativeTime(sc.next_run_at, 'Next') }}
+              </span>
+              <span v-if="sc.last_run_at" :title="new Date(sc.last_run_at).toLocaleString()">
+                · {{ formatRelativeTime(sc.last_run_at, 'Last') }}
+              </span>
+              <span v-if="users.length > 0 && sc.owner_user_id">
+                · {{ userDisplayName(sc.owner_user_id) }}
+              </span>
             </div>
 
             <p class="sched-msg">
@@ -635,24 +845,60 @@ onMounted(() => {
       size="lg"
       @close="scoutModalOpen = false"
     >
-      <div class="wizard-stepper" role="tablist">
+      <!-- Visual Clickable Pipeline Flow -->
+      <div class="pipeline-strip" role="tablist" aria-label="Scout workflow pipeline">
         <button
-          v-for="st in scoutWizardSteps"
-          :key="st.step"
           type="button"
-          class="wizard-step"
-          :class="{ active: scoutStep === st.step, done: scoutStep > st.step }"
-          @click="goToScoutStep(st.step)"
+          class="pipeline-node"
+          :class="{ active: scoutStep === 1, done: scoutStep > 1 }"
+          @click="goToScoutStep(1)"
         >
-          {{ st.label }}
+          <span class="pipeline-node-head"><Clock :size="13" /> 1. Trigger</span>
+          <span class="pipeline-node-sub">{{ formatCronHuman(sCron) }}</span>
+        </button>
+        <ArrowRight :size="14" class="pipeline-arrow" />
+        <button
+          type="button"
+          class="pipeline-node"
+          :class="{ active: scoutStep === 2, done: scoutStep > 2 }"
+          @click="goToScoutStep(2)"
+        >
+          <span class="pipeline-node-head"><Bot :size="13" /> 2. Bots &amp; User</span>
+          <span class="pipeline-node-sub">
+            {{ sRoutingMode === 'auto' ? 'Auto (1–3 bots)' : `${sPinnedBotIds.length} pinned` }}
+          </span>
+        </button>
+        <ArrowRight :size="14" class="pipeline-arrow" />
+        <button
+          type="button"
+          class="pipeline-node"
+          :class="{ active: scoutStep === 3, done: scoutStep > 3 }"
+          @click="goToScoutStep(3)"
+        >
+          <span class="pipeline-node-head"><Brain :size="13" /> 3. Analyze</span>
+          <span class="pipeline-node-sub">
+            {{ thinkingModeLabel(sThinkingMode) }}{{ sDiffOnly ? ' · Diff-only' : '' }}
+          </span>
+        </button>
+        <ArrowRight :size="14" class="pipeline-arrow" />
+        <button
+          type="button"
+          class="pipeline-node"
+          :class="{ active: scoutStep === 4 }"
+          @click="goToScoutStep(4)"
+        >
+          <span class="pipeline-node-head"><Bell :size="13" /> 4. Alert Rules</span>
+          <span class="pipeline-node-sub">
+            {{ sQuietEnabled ? `Quiet ${sQuietStart}–${sQuietEnd}` : 'Always notify' }}
+          </span>
         </button>
       </div>
 
       <form class="stack scout-form" @submit.prevent="saveScout">
-        <!-- STEP 1: BASICS, ROUTING & SCHEDULE -->
+        <!-- STAGE 1: TRIGGER & NAME -->
         <template v-if="scoutStep === 1">
           <div v-if="!editingScoutId" class="field">
-            <label class="field-label">Quick Presets</label>
+            <label class="field-label">Quick Start Presets</label>
             <div class="row preset-row" style="flex-wrap: wrap">
               <button
                 v-for="pr in scoutPresets"
@@ -668,14 +914,53 @@ onMounted(() => {
 
           <BaseInput
             v-model="sName"
-            label="Unique Scout Name"
+            label="Scout Name"
             placeholder="e.g., Morning Briefing, Critical Emails"
             required
           />
 
           <div class="field">
+            <label class="field-label">When to Run</label>
+            <div class="row preset-row" style="flex-wrap: wrap">
+              <button
+                v-for="mode in (['hourly', 'daily', 'weekdays', 'weekly', 'custom'] as const)"
+                :key="mode"
+                type="button"
+                class="preset-chip"
+                :class="{ active: sScheduleMode === mode }"
+                @click="setScheduleMode(mode)"
+              >
+                {{ mode.charAt(0).toUpperCase() + mode.slice(1) }}
+              </button>
+            </div>
+            <div v-if="sScheduleMode === 'daily' || sScheduleMode === 'weekdays' || sScheduleMode === 'weekly'" class="row" style="margin-top: 6px; flex-wrap: wrap">
+              <input v-model="sScheduleTime" type="time" class="field-input time-in" @change="applyScheduleBuilder" />
+              <select v-if="sScheduleMode === 'weekly'" v-model.number="sScheduleWeekday" class="field-input" style="width: auto" @change="applyScheduleBuilder">
+                <option v-for="d in weekdayOptions" :key="d.value" :value="d.value">{{ d.label }}</option>
+              </select>
+            </div>
+            <div v-if="sScheduleMode === 'custom'" style="margin-top: 6px">
+              <input v-model="sCron" class="field-input mono" placeholder="0 8 * * *" required />
+            </div>
+            <div class="row" style="margin-top: 6px; gap: 8px; flex-wrap: wrap">
+              <label class="id-label" style="white-space: nowrap">Timezone</label>
+              <select v-model="sTimezone" class="field-input" style="width: auto; min-width: 180px">
+                <option v-if="!commonTimezones.includes(sTimezone)" :value="sTimezone">{{ sTimezone }}</option>
+                <option v-for="tz in commonTimezones" :key="tz" :value="tz">{{ tz }}</option>
+              </select>
+            </div>
+            <div class="sched-preview">
+              Runs: <strong>{{ formatCronHuman(sCron) }}</strong> ({{ sTimezone }})
+              <code class="mono" style="margin-left: 8px; opacity: 0.7">{{ sCron }}</code>
+            </div>
+          </div>
+        </template>
+
+        <!-- STAGE 2: BOTS, USER & FETCH -->
+        <template v-else-if="scoutStep === 2">
+          <div class="field">
             <div class="row-between">
-              <label class="field-label">Bot Routing</label>
+              <label class="field-label">Which Bots to Query</label>
               <div class="row preset-row">
                 <button
                   type="button"
@@ -696,7 +981,7 @@ onMounted(() => {
               </div>
             </div>
             <p v-if="sRoutingMode === 'auto'" class="empty-sub" style="text-align: left">
-              Scout automatically chooses 1–3 matching specialist bots from your prompt on each run.
+              Automatically picks 1–3 matching specialist bots on each run.
             </p>
             <div v-else class="bot-chip-grid">
               <label v-for="b in integrationBots" :key="b.id" class="check-label bot-chip">
@@ -710,35 +995,27 @@ onMounted(() => {
             </div>
           </div>
 
+          <div v-if="users.length > 0" class="field">
+            <label class="field-label">Run As User (Calendar / Email / Memory context)</label>
+            <select v-model="sOwnerUserId" class="field-input">
+              <option value="">Default (current owner)</option>
+              <option v-for="u in users" :key="u.id" :value="u.id">
+                {{ u.display_name }} ({{ u.role }})
+              </option>
+            </select>
+          </div>
+
           <div class="field">
-            <div class="row-between">
-              <label class="field-label">Cron Schedule</label>
-              <div class="row preset-row">
-                <button
-                  v-for="p in cronPresets"
-                  :key="p.expr"
-                  type="button"
-                  class="preset-chip"
-                  @click="sCron = p.expr"
-                >
-                  {{ p.label }}
-                </button>
-              </div>
-            </div>
-            <input v-model="sCron" class="field-input mono" placeholder="0 8 * * *" required />
+            <label class="field-label">What to Check (sent to matching bot(s))</label>
+            <textarea v-model="sFetchPrompt" rows="3" class="field-input" />
           </div>
         </template>
 
-        <!-- STEP 2: PROMPTS & BRIEFING MINION AUDIT -->
-        <template v-else-if="scoutStep === 2">
-          <div class="field">
-            <label class="field-label">Fetch Prompt (what data to gather from matching bot(s))</label>
-            <textarea v-model="sFetchPrompt" rows="3" class="field-input" />
-          </div>
-
+        <!-- STAGE 3: ANALYZE & DIFF -->
+        <template v-else-if="scoutStep === 3">
           <div class="field">
             <div class="row-between">
-              <label class="field-label">Analysis Prompt (prompt.md — alert criteria &amp; briefing structure)</label>
+              <label class="field-label">What Matters &amp; When to Alert</label>
               <BaseButton
                 type="button"
                 size="sm"
@@ -747,7 +1024,7 @@ onMounted(() => {
                 @click="analyzeDraftPrompt"
               >
                 <Sparkles :size="13" />
-                Analyze &amp; Refine Prompt
+                Analyze &amp; Refine
               </BaseButton>
             </div>
             <textarea v-model="sAnalysisPrompt" rows="4" class="field-input" />
@@ -777,18 +1054,20 @@ onMounted(() => {
               <li v-for="(w, idx) in promptAnalysis.warnings" :key="idx">{{ w }}</li>
             </ul>
           </div>
-        </template>
 
-        <!-- STEP 3: THINKING MODE, MODEL & QUIET HOURS -->
-        <template v-else>
           <div class="field">
-            <label class="field-label">Thinking Mode (BKL-05)</label>
+            <label class="field-label">Reasoning Speed</label>
             <select v-model="sThinkingMode" class="field-input">
-              <option value="fast">Fast (All off — default, lowest oMLX load)</option>
-              <option value="butler">Analysis only (Bots fast, Scout analysis thinks)</option>
-              <option value="deep">Deep (Bot + Analysis both think)</option>
+              <option value="fast">Fast (default — lowest local LLM load)</option>
+              <option value="butler">Balanced (Bots fast, analysis thinks)</option>
+              <option value="deep">Deep (Bots + analysis both think)</option>
             </select>
           </div>
+
+          <label class="check-label">
+            <input v-model="sDiffOnly" type="checkbox" />
+            Diff-only (skip analysis &amp; alerts when fetched data is unchanged)
+          </label>
 
           <div class="two-col">
             <div class="field">
@@ -806,17 +1085,14 @@ onMounted(() => {
               placeholder="e.g., gemma-4-12B-it-MLX-4bit"
             />
           </div>
+        </template>
 
-          <div class="toggle-row">
-            <label class="check-label">
-              <input v-model="sDiffOnly" type="checkbox" />
-              Diff-only (skip LLM when unchanged)
-            </label>
-            <label class="check-label">
-              <input v-model="sEnabled" type="checkbox" />
-              Enabled
-            </label>
-          </div>
+        <!-- STAGE 4: ALERT RULES & SUMMARY -->
+        <template v-else>
+          <label class="check-label">
+            <input v-model="sEnabled" type="checkbox" />
+            Enabled (runs automatically on schedule)
+          </label>
 
           <div class="toggle-row">
             <label class="check-label">
@@ -832,7 +1108,7 @@ onMounted(() => {
 
           <div class="field">
             <div class="row-between">
-              <label class="field-label">Personality (soul.md)</label>
+              <label class="field-label">Personality</label>
               <BaseButton
                 v-if="editingScoutId"
                 type="button"
@@ -844,19 +1120,19 @@ onMounted(() => {
               </BaseButton>
             </div>
             <p class="empty-sub" style="text-align: left">
-              Personalities are managed in the dedicated <strong>Agents &amp; Souls</strong> page with your Town Planner.
+              Scout personalities are managed in <strong>Agents &amp; Souls</strong>.
             </p>
           </div>
         </template>
       </form>
       <template #footer>
         <BaseButton v-if="scoutStep === 1" @click="scoutModalOpen = false">Cancel</BaseButton>
-        <BaseButton v-else @click="scoutStep = (scoutStep - 1) as 1 | 2">Back</BaseButton>
+        <BaseButton v-else @click="scoutStep = (scoutStep - 1) as 1 | 2 | 3">Back</BaseButton>
 
         <BaseButton
-          v-if="scoutStep < 3"
+          v-if="scoutStep < 4"
           variant="primary"
-          @click="goToScoutStep((scoutStep + 1) as 2 | 3)"
+          @click="goToScoutStep((scoutStep + 1) as 2 | 3 | 4)"
         >
           Next →
         </BaseButton>
@@ -947,11 +1223,26 @@ onMounted(() => {
             <span class="mono id-label">{{ r.started_at.slice(0, 19).replace('T', ' ') }} · {{ r.duration_ms }}ms</span>
           </div>
           <div class="sched-msg">{{ r.summary }}</div>
-          <div class="row id-label">
-            <span v-if="r.butler_notified">Butler notified</span>
-            <span v-if="r.memory_submitted">· Memory synced</span>
-            <span v-if="r.error" class="err-text">· {{ r.error }}</span>
+          <div class="run-stage-row">
+            <span class="stage-pill" :class="r.status === 'error' ? 'bad' : 'ok'">Fetch</span>
+            <ArrowRight :size="10" class="mini-arrow" />
+            <span class="stage-pill" :class="r.diff_changed ? 'ok' : 'skip'">
+              {{ r.diff_changed ? 'Changed' : 'Unchanged' }}
+            </span>
+            <ArrowRight :size="10" class="mini-arrow" />
+            <span class="stage-pill" :class="r.status === 'error' ? 'bad' : r.status === 'unchanged' ? 'skip' : 'ok'">
+              Analyze
+            </span>
+            <ArrowRight :size="10" class="mini-arrow" />
+            <span class="stage-pill" :class="r.butler_notified ? 'ok' : 'skip'">
+              {{ r.butler_notified ? 'Alerted' : 'Quiet' }}
+            </span>
+            <ArrowRight :size="10" class="mini-arrow" />
+            <span class="stage-pill" :class="r.memory_submitted ? 'ok' : 'skip'">
+              {{ r.memory_submitted ? 'Memory' : 'No mem' }}
+            </span>
           </div>
+          <div v-if="r.error" class="err-text id-label">{{ r.error }}</div>
         </div>
       </div>
       <template #footer>
@@ -1168,6 +1459,173 @@ select.field-input {
 .wizard-step.done {
   color: var(--text-primary);
   border-color: var(--border-strong);
+}
+
+.pipeline-strip {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr auto 1fr auto 1fr;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 16px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.pipeline-node {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  cursor: pointer;
+  text-align: left;
+  min-width: 0;
+  transition: background var(--transition-fast), border-color var(--transition-fast), color var(--transition-fast);
+}
+
+.pipeline-node:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+
+.pipeline-node.active {
+  background: var(--accent-soft);
+  color: var(--accent-primary);
+  border-color: color-mix(in srgb, var(--accent-primary) 55%, transparent);
+}
+
+.pipeline-node.done {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+}
+
+.pipeline-node-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pipeline-node-sub {
+  font-size: 11px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.pipeline-arrow {
+  color: var(--text-secondary);
+  opacity: 0.55;
+  flex-shrink: 0;
+}
+
+.mini-pipeline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+}
+
+.mini-node {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.mini-arrow {
+  color: var(--text-secondary);
+  opacity: 0.5;
+  flex-shrink: 0;
+}
+
+.status-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.status-toggle-btn.active {
+  color: var(--status-online);
+  border-color: color-mix(in srgb, var(--status-online) 35%, transparent);
+  background: color-mix(in srgb, var(--status-online) 12%, transparent);
+}
+
+.status-toggle-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.sched-preview {
+  margin-top: 6px;
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.run-stage-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+
+.stage-pill {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+}
+
+.stage-pill.ok {
+  color: var(--status-online);
+  border-color: color-mix(in srgb, var(--status-online) 35%, transparent);
+  background: color-mix(in srgb, var(--status-online) 10%, transparent);
+}
+
+.stage-pill.bad {
+  color: var(--status-danger);
+  border-color: color-mix(in srgb, var(--status-danger) 35%, transparent);
+  background: color-mix(in srgb, var(--status-danger) 10%, transparent);
+}
+
+.stage-pill.skip {
+  opacity: 0.7;
+}
+
+@media (max-width: 720px) {
+  .pipeline-strip {
+    grid-template-columns: 1fr;
+  }
+  .pipeline-arrow {
+    display: none;
+  }
 }
 
 .preset-chip.active {

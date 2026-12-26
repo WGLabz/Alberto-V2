@@ -26,7 +26,7 @@ const ui = useUiStore();
 const auditRows = ref<UnifiedEvent[]>([]);
 const loading = ref(true);
 const search = ref('');
-const category = ref<'all' | 'mesh' | 'memory' | 'approval' | 'error'>('all');
+const category = ref<'all' | 'mesh' | 'scout' | 'memory' | 'approval' | 'error'>('all');
 const selectedEvent = ref<UnifiedEvent | null>(null);
 
 const onlineAgents = computed(
@@ -53,6 +53,7 @@ const filteredEvents = computed(() => {
   const q = search.value.trim().toLowerCase();
   return allEvents.value.filter((ev) => {
     if (category.value === 'mesh' && !ev.type.includes('mesh') && !ev.type.includes('agent')) return false;
+    if (category.value === 'scout' && !ev.type.startsWith('scout.')) return false;
     if (category.value === 'memory' && !ev.type.includes('memory')) return false;
     if (category.value === 'approval' && !ev.type.includes('approval')) return false;
     if (category.value === 'error' && !ev.type.includes('fail') && !ev.type.includes('error') && !ev.type.includes('alert')) {
@@ -69,6 +70,33 @@ function badgeTone(type: string): 'online' | 'working' | 'approval' | 'danger' |
   if (type.includes('mesh') || type.includes('working')) return 'working';
   if (type.includes('online') || type.includes('completed')) return 'online';
   return 'neutral';
+}
+
+function telemetryChip(ev: UnifiedEvent): string {
+  const rawMeta = ev.raw.metadata_json;
+  let meta: Record<string, unknown> | null = null;
+  if (typeof rawMeta === 'string' && rawMeta.trim()) {
+    try {
+      meta = JSON.parse(rawMeta) as Record<string, unknown>;
+    } catch {
+      meta = null;
+    }
+  } else if (ev.raw.metadata && typeof ev.raw.metadata === 'object') {
+    meta = ev.raw.metadata as Record<string, unknown>;
+  }
+  const tel = (meta?.telemetry ?? null) as Record<string, unknown> | null;
+  const parts: string[] = [];
+  if (tel) {
+    const tok = Number(tel.total_tokens || 0);
+    const tps = Number(tel.tokens_per_sec || 0);
+    if (tok > 0) parts.push(`${tok} tok`);
+    if (tps > 0) parts.push(`${tps} tok/s`);
+  }
+  const durMs = Number(ev.raw.duration_ms || 0);
+  if (durMs > 0 && (tel || ev.type.startsWith('scout.'))) {
+    parts.push(durMs >= 1000 ? `${(durMs / 1000).toFixed(1)}s` : `${durMs}ms`);
+  }
+  return parts.join(' · ');
 }
 
 async function loadAudit() {
@@ -144,6 +172,7 @@ onMounted(() => void loadAudit());
           v-for="cat in [
             { id: 'all', label: 'All Events' },
             { id: 'mesh', label: 'Mesh & Agents' },
+            { id: 'scout', label: 'Scouts' },
             { id: 'memory', label: 'Memory' },
             { id: 'approval', label: 'Approvals' },
             { id: 'error', label: 'Alerts & Errors' },
@@ -180,7 +209,10 @@ onMounted(() => void loadAudit());
         >
           <BaseBadge :tone="badgeTone(ev.type)">{{ ev.type }}</BaseBadge>
           <span class="log-summary">{{ ev.summary }}</span>
-          <span class="mono muted log-ts">{{ ev.ts ? new Date(ev.ts).toLocaleTimeString() : '—' }}</span>
+          <span class="row log-right">
+            <span v-if="telemetryChip(ev)" class="tel-chip mono">{{ telemetryChip(ev) }}</span>
+            <span class="mono muted log-ts">{{ ev.ts ? new Date(ev.ts).toLocaleTimeString() : '—' }}</span>
+          </span>
         </button>
       </div>
     </BaseCard>
@@ -271,6 +303,19 @@ onMounted(() => void loadAudit());
 }
 .log-ts {
   font-size: var(--text-xs);
+}
+.log-right {
+  gap: 8px;
+  white-space: nowrap;
+}
+.tel-chip {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  color: var(--text-secondary);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  font-variant-numeric: tabular-nums;
 }
 .json-block {
   background: var(--bg-elevated);
