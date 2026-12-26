@@ -313,6 +313,8 @@ async def patch_scheduled_job(
     next_run_at: str | None = None,
     prompt_or_message: str | None = None,
     thinking_mode: str | None = None,
+    owner_user_id: str | None = None,
+    timezone: str | None = None,
 ) -> dict[str, Any] | None:
     async with open_sqlite(db) as conn:
         await conn.execute("BEGIN IMMEDIATE;")
@@ -338,8 +340,8 @@ async def patch_scheduled_job(
             await conn.execute(
                 """
                 UPDATE scheduled_jobs
-                SET title = ?, status = ?, cron_expr = ?, run_at = ?, next_run_at = ?,
-                    prompt_or_message = ?, thinking_mode = ?,
+                SET title = ?, status = ?, cron_expr = ?, timezone = ?, run_at = ?, next_run_at = ?,
+                    prompt_or_message = ?, thinking_mode = ?, owner_user_id = ?,
                     updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                 WHERE id = ?
                 """,
@@ -347,6 +349,7 @@ async def patch_scheduled_job(
                     title if title is not None else existing["title"],
                     status if status is not None else existing["status"],
                     cron_expr if cron_expr is not None else existing["cron_expr"],
+                    timezone if timezone is not None else existing["timezone"],
                     eff_run_at,
                     eff_next_run,
                     (
@@ -355,6 +358,7 @@ async def patch_scheduled_job(
                         else existing["prompt_or_message"]
                     ),
                     eff_mode,
+                    owner_user_id if owner_user_id is not None else existing["owner_user_id"],
                     schedule_id,
                 ),
             )
@@ -539,6 +543,7 @@ async def update_scout(
     quiet_hours_json: str | None = None,
     clear_quiet_hours: bool = False,
     enabled: bool | None = None,
+    owner_user_id: str | None = None,
     thinking_mode: str | None = None,
     last_payload_hash: str | None = None,
     last_run_at: str | None = None,
@@ -571,6 +576,9 @@ async def update_scout(
     if enabled is not None:
         sets.append("enabled = ?")
         params.append(1 if enabled else 0)
+    if owner_user_id is not None:
+        sets.append("owner_user_id = ?")
+        params.append(owner_user_id)
     if thinking_mode is not None and thinking_mode in ("fast", "butler", "deep"):
         sets.append("thinking_mode = ?")
         params.append(thinking_mode)

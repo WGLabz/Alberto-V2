@@ -23,6 +23,7 @@ from alberto.events.scheduler import DeterministicScheduler
 from alberto.hub.auth import AuthService
 from alberto.hub.visibility import session_user
 from alberto.models.api.auth import ClientSessionInfo
+from alberto.stores.auth import get_user_by_id
 from alberto.stores.automation import (
     delete_scout as repo_delete_scout,
 )
@@ -98,6 +99,7 @@ class ScoutCreateRequest(BaseModel):
     diff_only: bool = True
     quiet_hours: QuietHoursConfig | None = None
     enabled: bool = True
+    owner_user_id: str | None = Field(default=None, max_length=64)
     thinking_mode: Literal["fast", "butler", "deep"] = "fast"
 
 
@@ -114,6 +116,7 @@ class ScoutUpdateRequest(BaseModel):
     diff_only: bool | None = None
     quiet_hours: QuietHoursConfig | None = None
     enabled: bool | None = None
+    owner_user_id: str | None = Field(default=None, max_length=64)
     thinking_mode: Literal["fast", "butler", "deep"] | None = None
 
 
@@ -309,6 +312,13 @@ def create_scouts_v1_router(
             pinned_ids.append(legacy_target)
         primary_target = pinned_ids[0] if pinned_ids else ""
         target_label = ", ".join(pinned_ids) if pinned_ids else "Auto (from prompt)"
+        effective_owner_id = (body.owner_user_id or "").strip() or session_user(owner).id
+        if body.owner_user_id and body.owner_user_id.strip():
+            auth_db = settings.control_db_path("auth")
+            if not await get_user_by_id(auth_db, effective_owner_id):
+                raise _api_error(
+                    400, "INVALID_OWNER_USER", f"User '{effective_owner_id}' does not exist."
+                )
 
         try:
             job = await scheduler.create_job(
@@ -320,7 +330,7 @@ def create_scouts_v1_router(
                 target_agent_id=scout_id,
                 prompt_or_message=body.fetch_prompt.strip(),
                 created_by="owner",
-                owner_user_id=session_user(owner).id,
+                owner_user_id=effective_owner_id,
                 thinking_mode=body.thinking_mode,
             )
         except Exception as exc:  # noqa: BLE001
@@ -372,7 +382,7 @@ def create_scouts_v1_router(
             diff_only=body.diff_only,
             quiet_hours_json=quiet_json,
             enabled=body.enabled,
-            owner_user_id=session_user(owner).id,
+            owner_user_id=effective_owner_id,
             thinking_mode=body.thinking_mode,
         )
         full = await repo_get_scout(auto_db, str(row["id"]))
@@ -409,6 +419,17 @@ def create_scouts_v1_router(
         else:
             clean_name = str(existing["name"])
 
+        new_owner_id: str | None = None
+        if body.owner_user_id is not None:
+            cleaned_owner = body.owner_user_id.strip()
+            if cleaned_owner:
+                auth_db = settings.control_db_path("auth")
+                if not await get_user_by_id(auth_db, cleaned_owner):
+                    raise _api_error(
+                        400, "INVALID_OWNER_USER", f"User '{cleaned_owner}' does not exist."
+                    )
+                new_owner_id = cleaned_owner
+
         job_id = str(existing["schedule_job_id"])
         patch_kwargs: dict[str, Any] = {}
         if body.name is not None:
@@ -423,6 +444,8 @@ def create_scouts_v1_router(
             patch_kwargs["status"] = "active" if body.enabled else "paused"
         if body.thinking_mode is not None:
             patch_kwargs["thinking_mode"] = body.thinking_mode
+        if new_owner_id is not None:
+            patch_kwargs["owner_user_id"] = new_owner_id
         if patch_kwargs:
             try:
                 await scheduler.patch_job(job_id, **patch_kwargs)
@@ -481,6 +504,7 @@ def create_scouts_v1_router(
             diff_only=body.diff_only,
             quiet_hours_json=quiet_json,
             enabled=body.enabled,
+            owner_user_id=new_owner_id,
             thinking_mode=body.thinking_mode,
         )
         _notify_roster_changed()

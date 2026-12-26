@@ -14,6 +14,7 @@ Flow:
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import hashlib
 import json
 import re
@@ -34,12 +35,14 @@ from alberto.core.ids import new_ulid
 from alberto.core.logging import get_logger
 from alberto.core.vault import CredentialVault
 from alberto.models.domain.llm import LLMEndpointConfig
+from alberto.stores.auth import get_user_by_id
 from alberto.stores.automation import (
     get_scout,
     list_recent_attention_by_source,
     record_scout_run,
     update_scout,
 )
+from alberto.stores.control import append_activity_log
 from alberto.stores.registry import (
     get_agent_runtime_config,
     get_llm_endpoint,
@@ -52,6 +55,57 @@ logger = get_logger(__name__)
 
 LLMInvoker = Callable[[str, str], Awaitable[str]]
 _JSON_BLOCK_RE = re.compile(r"\{.*\}", re.DOTALL)
+_run_telemetry: contextvars.ContextVar[dict[str, Any] | None] = contextvars.ContextVar(
+    "scout_run_telemetry", default=None
+)
+
+
+def _new_telemetry_bucket() -> dict[str, Any]:
+    return {
+        "llm_calls": 0,
+        "llm_latency_ms": 0,
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+        "tokens_per_sec": 0.0,
+        "model_name": None,
+    }
+
+
+def _record_llm_usage(
+    *,
+    latency_ms: int,
+    resp: Any | None = None,
+    model_name: str | None = None,
+) -> None:
+    bucket = _run_telemetry.get()
+    if bucket is None:
+        return
+    bucket["llm_calls"] += 1
+    bucket["llm_latency_ms"] += latency_ms
+    if model_name:
+        bucket["model_name"] = model_name
+    if resp is None:
+        return
+    usage = getattr(resp, "usage_metadata", None) or {}
+    if not usage:
+        meta = getattr(resp, "response_metadata", None) or {}
+        tu = meta.get("token_usage") or meta.get("usage") or {}
+        usage = {
+            "input_tokens": tu.get("prompt_tokens") or tu.get("input_tokens") or 0,
+            "output_tokens": tu.get("completion_tokens") or tu.get("output_tokens") or 0,
+            "total_tokens": tu.get("total_tokens") or 0,
+        }
+    in_tok = int(usage.get("input_tokens") or 0)
+    out_tok = int(usage.get("output_tokens") or 0)
+    tot_tok = int(usage.get("total_tokens") or (in_tok + out_tok))
+    bucket["prompt_tokens"] += in_tok
+    bucket["completion_tokens"] += out_tok
+    bucket["total_tokens"] += tot_tok
+    if bucket["llm_latency_ms"] > 0 and bucket["completion_tokens"] > 0:
+        bucket["tokens_per_sec"] = round(
+            bucket["completion_tokens"] / (bucket["llm_latency_ms"] / 1000.0), 1
+        )
 
 _SCOUT_PLANNER_SYSTEM_PROMPT = (
     "You are a fast Scout router choosing which connected specialist bots to query for a "
@@ -243,8 +297,11 @@ class ScoutService:
         enable_thinking: bool = False,
     ) -> str:
         if self._llm_invoker is not None:
+            t_llm = time.monotonic()
             with enable_thinking_context(enable_thinking):
-                return await self._llm_invoker(system_prompt, user_prompt)
+                out = await self._llm_invoker(system_prompt, user_prompt)
+            _record_llm_usage(latency_ms=int((time.monotonic() - t_llm) * 1000))
+            return out
 
         reg_db = self._cfg.control_db_path("registry")
         rt = await get_agent_runtime_config(reg_db, scout_id)
@@ -283,10 +340,16 @@ class ScoutService:
             model_params={"temperature": 0.2},
         )
         model = ModelFactory.build_chat_model(ep)
+        t_llm = time.monotonic()
         with enable_thinking_context(enable_thinking):
             resp = await model.ainvoke(
                 [SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)]
             )
+        _record_llm_usage(
+            latency_ms=int((time.monotonic() - t_llm) * 1000),
+            resp=resp,
+            model_name=ep.model_name,
+        )
         return str(getattr(resp, "content", resp) or "")
 
     async def generate_soul_with_butler(
@@ -318,6 +381,35 @@ class ScoutService:
             with suppress(Exception):
                 self._village_bus.publish(event_type, payload)
 
+    async def _log_audit(
+        self,
+        *,
+        run_id: str,
+        scout_id: str,
+        to_agent_id: str,
+        event_type: str,
+        summary: str,
+        duration_ms: int,
+        metadata: dict[str, Any] | None = None,
+    ) -> None:
+        audit_db = self._cfg.control_db_path("audit_logs")
+        if not audit_db.is_file():
+            return
+        try:
+            await append_activity_log(
+                audit_db,
+                request_id=run_id,
+                from_agent_id=scout_id,
+                to_agent_id=to_agent_id,
+                event_type=event_type,
+                summary=summary[:400],
+                metadata=metadata,
+                duration_ms=duration_ms,
+                source="scout",
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("scout_audit_log_failed", scout_id=scout_id, error=type(exc).__name__)
+
     async def _list_eligible_specialists(self) -> list[dict[str, Any]]:
         """List active specialist bots eligible for Scout auto-routing."""
         rows = await list_agents(self._cfg, include_helpers=False)
@@ -330,12 +422,35 @@ class ScoutService:
             and r.get("category") not in ("minion", "scout", "soul_planner", "helper")
         ]
 
+    async def _build_user_context(self, user_id: str | None) -> str:
+        """Build a `[Speaker: ...]` context header for the Scout's owner/runner user."""
+        uid = (user_id or "usr_primary").strip() or "usr_primary"
+        auth_db = self._cfg.control_db_path("auth")
+        if not auth_db.is_file():
+            return ""
+        try:
+            user = await get_user_by_id(auth_db, uid)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("scout_user_context_failed", user_id=uid, error=type(exc).__name__)
+            return ""
+        if not user:
+            return ""
+        display_name = str(user.get("display_name") or user.get("username") or uid)
+        role = str(user.get("role") or "adult")
+        lines = [f"[Speaker: {display_name} (user_id={uid}, role={role})]"]
+        if user.get("relationship_label"):
+            lines.append(f"Role in family: {user['relationship_label']}")
+        if user.get("email"):
+            lines.append(f"Email: {user['email']}")
+        return "\n".join(lines)
+
     async def _resolve_target_plan(
         self,
         scout: dict[str, Any],
         *,
         fetch_prompt: str,
         prompt_md: str,
+        user_context: str = "",
     ) -> list[tuple[str, str]]:
         """Return list of `(bot_id, instruction)` pairs — pinned or auto-selected from prompt."""
         pinned = _parse_pinned_bot_ids(scout)
@@ -354,7 +469,8 @@ class ScoutService:
             for r in eligible
         ]
         planner_user = (
-            f"Scout Name: {scout['name']}\n"
+            (f"{user_context}\n\n" if user_context else "")
+            + f"Scout Name: {scout['name']}\n"
             f"Fetch Prompt: {fetch_prompt}\n"
             f"Analysis Instructions: {prompt_md[:800]}\n\n"
             "Available Specialists:\n" + "\n".join(roster_lines)
@@ -410,6 +526,7 @@ class ScoutService:
         scout_id: str,
         *,
         dry_run: bool = False,
+        run_as_user_id: str | None = None,
     ) -> dict[str, Any]:
         """Execute a Scout run (or dry-run test) against pinned or auto-selected bot(s)."""
         auto_db = self._cfg.control_db_path("automation")
@@ -425,6 +542,8 @@ class ScoutService:
             t0 = time.monotonic()
             started_at = _iso_utc()
             run_id = new_ulid("srn")
+            tel_bucket = _new_telemetry_bucket()
+            _run_telemetry.set(tel_bucket)
             fetch_prompt = str(scout.get("fetch_prompt") or "").strip() or (
                 "Provide a concise current status and inventory summary."
             )
@@ -432,10 +551,19 @@ class ScoutService:
             prompt_md = str(bot_files.get("prompt_md") or "")
             thinking_mode = str(scout.get("thinking_mode") or "fast")
             bot_think, analysis_think = _resolve_thinking_flags(thinking_mode)
+            effective_user_id = (
+                (run_as_user_id or "").strip()
+                or str(scout.get("owner_user_id") or "").strip()
+                or "usr_primary"
+            )
+            user_context = await self._build_user_context(effective_user_id)
 
             try:
                 target_plan = await self._resolve_target_plan(
-                    scout, fetch_prompt=fetch_prompt, prompt_md=prompt_md
+                    scout,
+                    fetch_prompt=fetch_prompt,
+                    prompt_md=prompt_md,
+                    user_context=user_context,
                 )
             except Exception as exc:  # noqa: BLE001
                 duration_ms = int((time.monotonic() - t0) * 1000)
@@ -465,9 +593,12 @@ class ScoutService:
                 )
                 status = "ok"
                 try:
+                    bot_instruction = (
+                        f"{user_context}\n\n{instruction}" if user_context else instruction
+                    )
                     bot_res = await self._hub.ask_bot(
                         target_agent_id=target_bot,
-                        instruction=instruction,
+                        instruction=bot_instruction,
                         caller_agent_id="master",
                         caller_role="master",
                         hop_count=0,
@@ -534,6 +665,30 @@ class ScoutService:
                     memory_submitted=False,
                     summary="No changes detected since last run.",
                 )
+                await self._log_audit(
+                    run_id=run_id,
+                    scout_id=scout_id,
+                    to_agent_id=",".join(queried_bots) or "auto",
+                    event_type="scout.run_completed",
+                    summary=f"{scout['name']}: unchanged (diff-only skip)",
+                    duration_ms=duration_ms,
+                    metadata={
+                        "status": "unchanged",
+                        "queried_bots": queried_bots,
+                        "diff_changed": False,
+                        "thinking_mode": thinking_mode,
+                        "telemetry": dict(tel_bucket),
+                    },
+                )
+                logger.info(
+                    "scout_run_timing",
+                    scout_id=scout_id,
+                    status="unchanged",
+                    total_ms=duration_ms,
+                    llm_calls=tel_bucket["llm_calls"],
+                    llm_ms=tel_bucket["llm_latency_ms"],
+                    total_tokens=tel_bucket["total_tokens"],
+                )
                 return {
                     "run_id": run_id,
                     "scout_id": scout_id,
@@ -545,6 +700,7 @@ class ScoutService:
                     "diff_changed": False,
                     "notify_butler": False,
                     "publish_attention": False,
+                    "telemetry": dict(tel_bucket),
                     "butler_summary": "",
                     "details_md": "",
                     "details_html": "",
@@ -566,7 +722,8 @@ class ScoutService:
                 )
 
             user_prompt = (
-                f"Scout Name: {scout['name']}\n"
+                (f"{user_context}\n\n" if user_context else "")
+                + f"Scout Name: {scout['name']}\n"
                 f"Queried Bot(s): {', '.join(queried_bots)}\n"
                 f"Scout Instructions:\n{prompt_md}"
                 f"{recent_block}\n\n"
@@ -666,11 +823,38 @@ class ScoutService:
                     memory_submitted=will_submit_memory,
                     summary=parsed["summary"] or "Scout run completed.",
                 )
+                await self._log_audit(
+                    run_id=run_id,
+                    scout_id=scout_id,
+                    to_agent_id=",".join(queried_bots) or "auto",
+                    event_type="scout.run_completed",
+                    summary=parsed["summary"] or f"{scout['name']} run completed.",
+                    duration_ms=duration_ms,
+                    metadata={
+                        "status": "ok",
+                        "queried_bots": queried_bots,
+                        "diff_changed": diff_changed,
+                        "butler_notified": will_publish,
+                        "memory_submitted": will_submit_memory,
+                        "thinking_mode": thinking_mode,
+                        "telemetry": dict(tel_bucket),
+                    },
+                )
                 self._emit_village(
                     "scout.status_changed",
                     {"scout_id": scout_id, "consecutive_failures": 0, "status": "ok"},
                 )
 
+            logger.info(
+                "scout_run_timing",
+                scout_id=scout_id,
+                status="dry_run" if dry_run else "ok",
+                total_ms=duration_ms,
+                llm_calls=tel_bucket["llm_calls"],
+                llm_ms=tel_bucket["llm_latency_ms"],
+                total_tokens=tel_bucket["total_tokens"],
+                tokens_per_sec=tel_bucket["tokens_per_sec"],
+            )
             return {
                 "run_id": run_id,
                 "scout_id": scout_id,
@@ -692,6 +876,7 @@ class ScoutService:
                 "details_html": details_html,
                 "memory_candidate": parsed["memory_candidate"],
                 "summary": parsed["summary"] or "Scout run completed.",
+                "telemetry": dict(tel_bucket),
             }
 
     async def _handle_fetch_error(
@@ -751,6 +936,21 @@ class ScoutService:
                         "visibility": str(scout.get("visibility") or "shared"),
                     },
                 )
+            await self._log_audit(
+                run_id=run_id,
+                scout_id=scout_id,
+                to_agent_id=target_label,
+                event_type="scout.run_failed",
+                summary=f"{scout['name']} failed: {err_msg}",
+                duration_ms=duration_ms,
+                metadata={
+                    "status": "error",
+                    "target_label": target_label,
+                    "consecutive_failures": fails,
+                    "error": err_msg,
+                    "telemetry": dict(_run_telemetry.get() or {}),
+                },
+            )
             self._emit_village(
                 "scout.status_changed",
                 {"scout_id": scout_id, "consecutive_failures": fails, "status": "error"},
@@ -772,4 +972,5 @@ class ScoutService:
             "memory_candidate": None,
             "summary": f"Failed to query {target_label}",
             "error": err_msg,
+            "telemetry": dict(_run_telemetry.get() or {}),
         }

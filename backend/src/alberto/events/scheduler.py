@@ -120,24 +120,42 @@ class DeterministicScheduler:
         title: str | None = None,
         status: str | None = None,
         cron_expr: str | None = None,
+        timezone: str | None = None,
         run_at: str | None = None,
         prompt_or_message: str | None = None,
         thinking_mode: str | None = None,
+        owner_user_id: str | None = None,
     ) -> dict[str, Any] | None:
-        eff_run_at = _normalize_run_at_utc(run_at) if run_at is not None else None
+        eff_run_at = (
+            _normalize_run_at_utc(run_at, timezone or "UTC") if run_at is not None else None
+        )
         eff_next_run: str | None = eff_run_at
-        if cron_expr is not None:
-            eff_next_run = compute_next_cron_utc(cron_expr, "UTC")
+        if cron_expr is not None or timezone is not None:
+            existing = next((j for j in await self.list_jobs() if j["id"] == schedule_id), None)
+            eff_cron = (
+                cron_expr
+                if cron_expr is not None
+                else (str(existing["cron_expr"]) if existing and existing.get("cron_expr") else None)
+            )
+            eff_tz = (
+                timezone
+                if timezone is not None
+                else (str(existing["timezone"]) if existing and existing.get("timezone") else "UTC")
+            )
+            if eff_cron:
+                eff_next_run = compute_next_cron_utc(eff_cron, eff_tz)
         return await patch_scheduled_job(
             self._db,
             schedule_id,
             title=title,
             status=status,
             cron_expr=cron_expr,
+            timezone=timezone,
             run_at=eff_run_at,
             next_run_at=eff_next_run,
             prompt_or_message=prompt_or_message,
             thinking_mode=thinking_mode,
+            owner_user_id=owner_user_id,
         )
 
     async def delete_job(self, schedule_id: str) -> bool:
