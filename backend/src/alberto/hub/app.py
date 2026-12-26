@@ -180,9 +180,8 @@ def create_hub_app(
                     worker_bearer_token=managed.bearer_token,
                     hub_token=managed.hub_token,
                 )
-                village_bus.publish(
-                    "bot.status_changed", {"agent_id": agent_id, "status": "online"}
-                )
+                # Leave status as "working"; callers (core.py chat turn / mesh.py delegation)
+                # emit "online" in finally once the task actually finishes.
                 return reg
             except Exception as exc:  # noqa: BLE001
                 logger.warning("wake_worker_failed", agent_id=agent_id, error=str(exc))
