@@ -612,7 +612,41 @@ BUILTIN_PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
         ],
         setup_hint=(
             "Connects to IPLoom's read-only Streamable HTTP MCP endpoint "
-            "(http://<iploom-host>:8000/mcp/) with 18 network monitoring & IPAM tools."
+            "(http://<iploom-host>:8000/mcp/) with 19 network monitoring & IPAM tools."
+        ),
+    ),
+    ProviderPreset(
+        provider_id="invento",
+        name="Invento (Electronics Inventory)",
+        description=(
+            "Home electronics lab inventory specialist: components, storage boxes, "
+            "categories, vendors, purchase orders, project builds, and stock usage."
+        ),
+        icon="cpu",
+        category="homelab",
+        trust_zone="trusted_local",
+        auth_method="api_key",
+        optional=True,
+        default_display_label="Invento Lab",
+        default_transport="http",
+        default_url="http://192.168.0.7:8000/mcp",
+        default_headers={"X-API-Key": "${INVENTO_API_KEY}"},
+        secret_fields=[
+            ProviderFieldSpec(
+                key="INVENTO_API_KEY",
+                label="Invento API Key",
+                placeholder="your-invento-api-key",
+                required=True,
+                secret=True,
+                help_text=(
+                    "API key sent via the X-API-Key header to Invento's /mcp endpoint. "
+                    "Stored encrypted in vault.db."
+                ),
+            ),
+        ],
+        setup_hint=(
+            "Connects to Invento's Streamable HTTP MCP endpoint "
+            "(http://<invento-host>:8000/mcp) using X-API-Key with 36 inventory tools."
         ),
     ),
     ProviderPreset(
