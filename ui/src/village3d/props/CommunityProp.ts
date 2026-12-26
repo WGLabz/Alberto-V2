@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import {
   ENVIRONMENT_PALETTES,
+  createCivicSignTexture,
   createFramedSignMaterials,
   getRadialGlowTexture,
   getSurfaceBumpTexture,
@@ -168,29 +169,7 @@ function createShopSignTexture(
   borderHex: string,
   textHex: string,
 ): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 64;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.fillStyle = bgHex;
-    ctx.fillRect(0, 0, 256, 64);
-    ctx.strokeStyle = borderHex;
-    ctx.lineWidth = 3;
-    ctx.strokeRect(4, 4, 248, 56);
-    ctx.fillStyle = borderHex;
-    ctx.fillRect(10, 12, 6, 40);
-    ctx.fillStyle = textHex;
-    ctx.font = '700 24px "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, 132, 33, 218);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.minFilter = THREE.LinearFilter;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
+  return createCivicSignTexture(text, '', borderHex, { bgHex, titleHex: textHex });
 }
 
 function createSpeechBubbleTexture(text: string): THREE.CanvasTexture {
@@ -226,14 +205,14 @@ function createSpeechBubbleTexture(text: string): THREE.CanvasTexture {
 export class CommunityProp implements VillageProp {
   readonly id = 'village-community';
   private group = new THREE.Group();
-  private shopWinMats: THREE.MeshLambertMaterial[] = [];
+  private shopWinMats: THREE.MeshStandardMaterial[] = [];
   private shopSpillMats: THREE.MeshBasicMaterial[] = [];
   private signFaceMats: THREE.MeshStandardMaterial[] = [];
-  private headLightMat: THREE.MeshLambertMaterial | null = null;
-  private tailLightMat: THREE.MeshLambertMaterial | null = null;
+  private headLightMat: THREE.MeshStandardMaterial | null = null;
+  private tailLightMat: THREE.MeshStandardMaterial | null = null;
   private isDarkSky = false;
-  private fairyBulbMat: THREE.MeshLambertMaterial | null = null;
-  private clockFaceMat: THREE.MeshLambertMaterial | null = null;
+  private fairyBulbMat: THREE.MeshStandardMaterial | null = null;
+  private clockFaceMat: THREE.MeshStandardMaterial | null = null;
   private lastClockSec = -1;
   private swingLeft: THREE.Group | null = null;
   private swingRight: THREE.Group | null = null;
@@ -479,19 +458,21 @@ export class CommunityProp implements VillageProp {
 
     // Open-view Café Interior Floor + Terracotta Back Wall + Corner Pillars + Glass Front/Sides
     const floorGeo = new THREE.BoxGeometry(3.5, 0.14, 2.5);
-    const floorMat = new THREE.MeshLambertMaterial({
+    const floorMat = new THREE.MeshStandardMaterial({
       color: 0xe7d3b3,
       map: getSurfaceTexture('wood'),
-    });
+      roughness: 0.86,
+      metalness: 0.04,});
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.position.y = 0.07;
     floor.userData.hit = hit;
     bistro.add(floor);
 
-    const wallMat = new THREE.MeshLambertMaterial({
+    const wallMat = new THREE.MeshStandardMaterial({
       color: 0x9a3412,
       map: getSurfaceTexture('brick'),
-    });
+      roughness: 0.86,
+      metalness: 0.04,});
     // Low terracotta wainscoting + top header on South back wall with large panoramic café glass
     // so the default South-facing camera clearly sees diners seated inside on the indoor chairs.
     const backBaseGeo = new THREE.BoxGeometry(3.5, 0.56, 0.16);
@@ -522,11 +503,12 @@ export class CommunityProp implements VillageProp {
     }
 
     // Transparent café glass walls (front left/right flanking open doorway + side panes)
-    const glassMat = new THREE.MeshLambertMaterial({
+    const glassMat = new THREE.MeshStandardMaterial({
       color: 0xfff7ed,
       transparent: true,
       opacity: 0.22,
-    });
+      roughness: 0.86,
+      metalness: 0.04,});
     const frontGlassGeo = new THREE.BoxGeometry(1.12, 1.75, 0.06);
     const fGlassL = new THREE.Mesh(frontGlassGeo, glassMat);
     fGlassL.position.set(-1.06, 1.0, 1.16);
@@ -543,17 +525,18 @@ export class CommunityProp implements VillageProp {
     bistro.add(fGlassL, fGlassR, sGlassL, sGlassR, bGlass);
 
     // Back espresso counter + warm pendant bar light
-    const woodMat = new THREE.MeshLambertMaterial({ color: 0x78350f });
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.86, metalness: 0.04 });
     const counterGeo = new THREE.BoxGeometry(2.6, 0.62, 0.44);
     const counter = new THREE.Mesh(counterGeo, woodMat);
     counter.position.set(0, 0.45, -0.84);
     bistro.add(counter);
 
-    const bistroWinMat = new THREE.MeshLambertMaterial({
+    const bistroWinMat = new THREE.MeshStandardMaterial({
       color: palette.windowOnEmissive,
       emissive: palette.windowOnEmissive,
       emissiveIntensity: palette.windowOnIntensity,
-    });
+      roughness: 0.86,
+      metalness: 0.04,});
     this.shopWinMats.push(bistroWinMat);
     const menuGeo = new THREE.BoxGeometry(1.4, 0.42, 0.06);
     const menuBoard = new THREE.Mesh(menuGeo, bistroWinMat);
@@ -562,15 +545,15 @@ export class CommunityProp implements VillageProp {
 
     // Cream trim roof parapet
     const roofGeo = new THREE.BoxGeometry(3.7, 0.24, 2.7);
-    const roofMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.86, metalness: 0.04 });
     const roof = new THREE.Mesh(roofGeo, roofMat);
     roof.position.y = 2.16;
     roof.userData.hit = hit;
     bistro.add(roof);
 
     // Striped red & cream front awning
-    const redMat = new THREE.MeshLambertMaterial({ color: 0xdc2626 });
-    const creamMat = new THREE.MeshLambertMaterial({ color: 0xfef3c7 });
+    const redMat = new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.86, metalness: 0.04 });
+    const creamMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.86, metalness: 0.04 });
     const stripeGeo = new THREE.BoxGeometry(0.46, 0.09, 0.82);
     for (let i = 0; i < 7; i++) {
       const s = new THREE.Mesh(stripeGeo, i % 2 === 0 ? redMat : creamMat);
@@ -600,7 +583,7 @@ export class CommunityProp implements VillageProp {
     const chairSeatGeo = new THREE.BoxGeometry(0.28, 0.05, 0.28);
     const chairBackGeo = new THREE.BoxGeometry(0.05, 0.3, 0.28);
     const chairLegGeo = new THREE.CylinderGeometry(0.025, 0.03, 0.28, 5);
-    const chairMat = new THREE.MeshLambertMaterial({ color: 0x92400e });
+    const chairMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.86, metalness: 0.04 });
 
     const addChair = (lx: number, ly: number, lz: number, backSideX: -1 | 1) => {
       const seat = new THREE.Mesh(chairSeatGeo, chairMat);
@@ -733,16 +716,17 @@ export class CommunityProp implements VillageProp {
 
     // Open-view Glass-Fronted Shop Interior (visible counter/pastry case or colorful bookshelves!)
     const floorGeo = new THREE.BoxGeometry(2.9, 0.12, 2.2);
-    const floorMat = new THREE.MeshLambertMaterial({ color: 0xe2d5c3 });
+    const floorMat = new THREE.MeshStandardMaterial({ color: 0xe2d5c3, roughness: 0.86, metalness: 0.04 });
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.position.y = 0.06;
     floor.userData.hit = hit;
     shop.add(floor);
 
-    const wallMat = new THREE.MeshLambertMaterial({
+    const wallMat = new THREE.MeshStandardMaterial({
       color: cfg.wallColor,
       map: getSurfaceTexture(cfg.wallTex),
-    });
+      roughness: 0.86,
+      metalness: 0.04,});
     const backWallGeo = new THREE.BoxGeometry(2.9, 1.9, 0.16);
     const backWall = new THREE.Mesh(backWallGeo, wallMat);
     backWall.position.set(0, 1.01, -1.02);
@@ -765,11 +749,12 @@ export class CommunityProp implements VillageProp {
     }
 
     // Transparent storefront display glass (front display window + side panes)
-    const glassMat = new THREE.MeshLambertMaterial({
+    const glassMat = new THREE.MeshStandardMaterial({
       color: 0xf8fafc,
       transparent: true,
       opacity: 0.24,
-    });
+      roughness: 0.86,
+      metalness: 0.04,});
     const frontGlassGeo = new THREE.BoxGeometry(1.56, 1.65, 0.06);
     const fGlass = new THREE.Mesh(frontGlassGeo, glassMat);
     fGlass.position.set(-0.52, 0.96, 1.02);
@@ -781,17 +766,18 @@ export class CommunityProp implements VillageProp {
     shop.add(fGlass, sGlassL, sGlassR);
 
     // Interior fixtures: Bakery pastry display case OR Bookshop colorful bookshelves!
-    const benchMat = new THREE.MeshLambertMaterial({ color: 0x78350f });
+    const benchMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.86, metalness: 0.04 });
     const counterGeo = new THREE.BoxGeometry(2.1, 0.56, 0.44);
     const counter = new THREE.Mesh(counterGeo, benchMat);
     counter.position.set(-0.15, 0.4, -0.68);
     shop.add(counter);
 
-    const winMat = new THREE.MeshLambertMaterial({
+    const winMat = new THREE.MeshStandardMaterial({
       color: palette.windowOnEmissive,
       emissive: palette.windowOnEmissive,
       emissiveIntensity: palette.windowOnIntensity,
-    });
+      roughness: 0.86,
+      metalness: 0.04,});
     this.shopWinMats.push(winMat);
     const backGlowGeo = new THREE.BoxGeometry(1.6, 0.34, 0.06);
     const backGlow = new THREE.Mesh(backGlowGeo, winMat);
@@ -799,8 +785,8 @@ export class CommunityProp implements VillageProp {
     shop.add(backGlow);
 
     const propGeo = new THREE.BoxGeometry(0.24, 0.22, 0.22);
-    const propMatA = new THREE.MeshLambertMaterial({ color: cfg.awningA });
-    const propMatB = new THREE.MeshLambertMaterial({ color: 0xf59e0b });
+    const propMatA = new THREE.MeshStandardMaterial({ color: cfg.awningA, roughness: 0.86, metalness: 0.04 });
+    const propMatB = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.86, metalness: 0.04 });
     for (let i = 0; i < 4; i++) {
       const item = new THREE.Mesh(propGeo, i % 2 === 0 ? propMatA : propMatB);
       item.position.set(-0.85 + i * 0.46, 0.8, -0.68);
@@ -808,17 +794,18 @@ export class CommunityProp implements VillageProp {
     }
 
     const roofGeo = new THREE.BoxGeometry(3.1, 0.24, 2.4);
-    const roofMat = new THREE.MeshLambertMaterial({
+    const roofMat = new THREE.MeshStandardMaterial({
       color: 0x334155,
       map: getSurfaceTexture('shingles'),
-    });
+      roughness: 0.86,
+      metalness: 0.04,});
     const roof = new THREE.Mesh(roofGeo, roofMat);
     roof.position.y = 2.08;
     roof.userData.hit = hit;
     shop.add(roof);
 
-    const matA = new THREE.MeshLambertMaterial({ color: cfg.awningA });
-    const matB = new THREE.MeshLambertMaterial({ color: cfg.awningB });
+    const matA = new THREE.MeshStandardMaterial({ color: cfg.awningA, roughness: 0.86, metalness: 0.04 });
+    const matB = new THREE.MeshStandardMaterial({ color: cfg.awningB, roughness: 0.86, metalness: 0.04 });
     const stripeGeo = new THREE.BoxGeometry(0.45, 0.08, 0.74);
     for (let i = 0; i < 6; i++) {
       const s = new THREE.Mesh(stripeGeo, i % 2 === 0 ? matA : matB);
@@ -891,13 +878,13 @@ export class CommunityProp implements VillageProp {
 
     // Soft sandy play-park pad + timber border
     const sandGeo = new THREE.BoxGeometry(4.4, 0.08, 2.9);
-    const sandMat = new THREE.MeshLambertMaterial({ color: 0xd6b888 });
+    const sandMat = new THREE.MeshStandardMaterial({ color: 0xd6b888, roughness: 0.86, metalness: 0.04 });
     const sand = new THREE.Mesh(sandGeo, sandMat);
     sand.position.y = 0.03;
     sand.userData.hit = hit;
     pg.add(sand);
 
-    const borderMat = new THREE.MeshLambertMaterial({ color: 0x78350f });
+    const borderMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.86, metalness: 0.04 });
     const hBeamGeo = new THREE.BoxGeometry(4.56, 0.14, 0.14);
     const vBeamGeo = new THREE.BoxGeometry(0.14, 0.14, 3.04);
     const bN = new THREE.Mesh(hBeamGeo, borderMat);
@@ -950,7 +937,7 @@ export class CommunityProp implements VillageProp {
     pg.add(topBar);
 
     const ropeGeo = new THREE.CylinderGeometry(0.015, 0.015, 1.0, 5);
-    const ropeMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0 });
+    const ropeMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.86, metalness: 0.04 });
     const seatGeo = new THREE.BoxGeometry(0.32, 0.05, 0.16);
 
     const makeSwing = (xOffset: number) => {
@@ -1015,21 +1002,21 @@ export class CommunityProp implements VillageProp {
     };
 
     const padGeo = new THREE.BoxGeometry(2.7, 0.08, 1.15);
-    const padMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+    const padMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.86, metalness: 0.04 });
     const pad = new THREE.Mesh(padGeo, padMat);
     pad.position.y = 0.04;
     pad.userData.hit = hit;
     dock.add(pad);
 
     const railGeo = new THREE.BoxGeometry(2.35, 0.06, 0.06);
-    const railMat = new THREE.MeshLambertMaterial({ color: 0x38bdf8 });
+    const railMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.86, metalness: 0.04 });
     const rail = new THREE.Mesh(railGeo, railMat);
     rail.position.set(0, 0.34, -0.35);
     dock.add(rail);
 
     // 4 docking bay wheel guides (matches VehicleManager dock slots)
     const bayGeo = new THREE.BoxGeometry(0.14, 0.03, 0.72);
-    const bayMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
+    const bayMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.86, metalness: 0.04 });
     for (const bx of [-0.85, -0.25, 0.35, 0.85]) {
       const bay = new THREE.Mesh(bayGeo, bayMat);
       bay.position.set(bx, 0.09, 0.05);
@@ -1053,13 +1040,14 @@ export class CommunityProp implements VillageProp {
       subtitle: 'Fresh Fruit · Ice Cream · Coffee',
     };
 
-    const woodMat = new THREE.MeshLambertMaterial({
+    const woodMat = new THREE.MeshStandardMaterial({
       color: 0x92400e,
       map: getSurfaceTexture('wood'),
-    });
-    const postMat = new THREE.MeshLambertMaterial({ color: 0x78350f });
-    const stripeAMat = new THREE.MeshLambertMaterial({ color: 0x10b981 });
-    const stripeBMat = new THREE.MeshLambertMaterial({ color: 0xfef3c7 });
+      roughness: 0.86,
+      metalness: 0.04,});
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.86, metalness: 0.04 });
+    const stripeAMat = new THREE.MeshStandardMaterial({ color: 0x10b981, roughness: 0.86, metalness: 0.04 });
+    const stripeBMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.86, metalness: 0.04 });
 
     // Wooden counter base + 4 corner canopy posts
     const counterGeo = new THREE.BoxGeometry(2.3, 0.78, 1.05);
@@ -1094,7 +1082,7 @@ export class CommunityProp implements VillageProp {
     const crateGeo = new THREE.BoxGeometry(0.42, 0.16, 0.38);
     const fruitGeo = new THREE.SphereGeometry(0.075, 6, 6);
     const fruitColors = [0xef4444, 0xf97316, 0x22c55e, 0xfacc15];
-    const fruitMats = fruitColors.map((c) => new THREE.MeshLambertMaterial({ color: c }));
+    const fruitMats = fruitColors.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.86, metalness: 0.04 }));
     fruitColors.forEach((_, idx) => {
       const cx = -0.78 + idx * 0.52;
       const crate = new THREE.Mesh(crateGeo, postMat);
@@ -1174,11 +1162,12 @@ export class CommunityProp implements VillageProp {
 
     const totalBulbs = strands.reduce((sum, s) => sum + s.count, 0);
     const bulbGeo = new THREE.SphereGeometry(0.065, 6, 6);
-    this.fairyBulbMat = new THREE.MeshLambertMaterial({
+    this.fairyBulbMat = new THREE.MeshStandardMaterial({
       color: 0xffedd5,
       emissive: 0xfbbf24,
       emissiveIntensity: palette.isDarkSky ? 1.8 : 0.35,
-    });
+      roughness: 0.86,
+      metalness: 0.04,});
     const bulbs = new THREE.InstancedMesh(bulbGeo, this.fairyBulbMat, totalBulbs);
     bulbs.userData.noShadowCast = true;
     const dummy = new THREE.Object3D();
@@ -1310,11 +1299,12 @@ export class CommunityProp implements VillageProp {
       },
     ];
 
-    const winMat = new THREE.MeshLambertMaterial({
+    const winMat = new THREE.MeshStandardMaterial({
       color: palette.windowOnEmissive,
       emissive: palette.windowOnEmissive,
       emissiveIntensity: palette.windowOnIntensity,
-    });
+      roughness: 0.86,
+      metalness: 0.04,});
     this.shopWinMats.push(winMat);
     const winGeo = new THREE.BoxGeometry(0.42, 0.44, 0.08);
     const winFrameGeo = new THREE.BoxGeometry(0.52, 0.54, 0.05);
@@ -1493,10 +1483,11 @@ export class CommunityProp implements VillageProp {
 
     // Large lavender-slate township district pad with cut-stone paving texture + warm evening glow pools
     const padGeo = new THREE.BoxGeometry(tw, 0.08, td);
-    const padMat = new THREE.MeshLambertMaterial({
+    const padMat = new THREE.MeshStandardMaterial({
       color: 0x322b4d,
       map: getSurfaceTexture('stone'),
-    });
+      roughness: 0.86,
+      metalness: 0.04,});
     const pad = new THREE.Mesh(padGeo, padMat);
     pad.position.y = 0.04;
     pad.userData.hit = hit;
@@ -1517,7 +1508,7 @@ export class CommunityProp implements VillageProp {
     mt.add(plazaGlow);
 
     // 2 parallel East-West Minion Avenues (local z = -4.0 -> world 28.0, local z = +4.2 -> world 36.2) + central N-S spine
-    const aveMat = new THREE.MeshLambertMaterial({ color: 0x3b3355 });
+    const aveMat = new THREE.MeshStandardMaterial({ color: 0x3b3355, roughness: 0.86, metalness: 0.04 });
     const aveGeo = new THREE.BoxGeometry(tw - 1.4, 0.04, 1.85);
     const aveNorth = new THREE.Mesh(aveGeo, aveMat);
     aveNorth.position.set(0, 0.085, -4.0);
@@ -1530,12 +1521,13 @@ export class CommunityProp implements VillageProp {
 
     // Sleek dark architectural slate perimeter rails + warm-amber architectural lantern caps
     const railMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.48, metalness: 0.45 });
-    const trimMat = new THREE.MeshLambertMaterial({
+    const trimMat = new THREE.MeshStandardMaterial({
       color: 0xf59e0b,
       emissive: 0xd97706,
       emissiveIntensity: palette.isDarkSky ? 0.85 : 0.22,
-    });
-    const postMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
+      roughness: 0.86,
+      metalness: 0.04,});
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.86, metalness: 0.04 });
 
     // Low architectural slate perimeter fence (North flanking wide entrance gate, East/West/South borders)
     const sideLenN = hw - 1.8;
@@ -1607,11 +1599,11 @@ export class CommunityProp implements VillageProp {
 
     // Minion Township Mini-Playground (East flank of Central Park so N-S spine stays clear)
     const sandGeo = new THREE.BoxGeometry(1.8, 0.08, 2.2);
-    const sandMat = new THREE.MeshLambertMaterial({ color: 0xd6b888 });
+    const sandMat = new THREE.MeshStandardMaterial({ color: 0xd6b888, roughness: 0.86, metalness: 0.04 });
     const sand = new THREE.Mesh(sandGeo, sandMat);
     sand.position.set(1.35, 0.09, 0.25);
-    const slideMat = new THREE.MeshLambertMaterial({ color: 0xc88a36 });
-    const frameMat = new THREE.MeshLambertMaterial({ color: 0x3b7a8c });
+    const slideMat = new THREE.MeshStandardMaterial({ color: 0xc88a36, roughness: 0.86, metalness: 0.04 });
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x3b7a8c, roughness: 0.86, metalness: 0.04 });
     const miniPostGeo = new THREE.CylinderGeometry(0.035, 0.035, 0.95, 6);
     const mp1 = new THREE.Mesh(miniPostGeo, frameMat);
     mp1.position.set(0.75, 0.56, -0.15);
@@ -1695,10 +1687,11 @@ export class CommunityProp implements VillageProp {
 
     // Warm slate-stone residential terrace pad
     const padGeo = new THREE.BoxGeometry(cw, 0.08, cd);
-    const padMat = new THREE.MeshLambertMaterial({
+    const padMat = new THREE.MeshStandardMaterial({
       color: 0x243447,
       map: getSurfaceTexture('stone'),
-    });
+      roughness: 0.86,
+      metalness: 0.04,});
     const pad = new THREE.Mesh(padGeo, padMat);
     pad.position.y = 0.04;
     pad.userData.hit = hit;
@@ -1720,7 +1713,7 @@ export class CommunityProp implements VillageProp {
     bc.add(glow);
 
     // 2 parallel East-West Bot Avenues (local z = -4.6 -> world 26.2, local z = +4.6 -> world 35.4) + central N-S spine
-    const aveMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+    const aveMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.86, metalness: 0.04 });
     const aveNGeo = new THREE.BoxGeometry(cw - 0.5, 0.04, 1.9);
     const aveGeo = new THREE.BoxGeometry(cw - 1.4, 0.04, 1.9);
     const aveN = new THREE.Mesh(aveNGeo, aveMat);
@@ -1735,12 +1728,13 @@ export class CommunityProp implements VillageProp {
 
     // Sleek dark-slate architectural perimeter rails + warm-amber lantern posts
     const railMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.48, metalness: 0.45 });
-    const trimMat = new THREE.MeshLambertMaterial({
+    const trimMat = new THREE.MeshStandardMaterial({
       color: 0xf59e0b,
       emissive: 0xd97706,
       emissiveIntensity: palette.isDarkSky ? 0.82 : 0.2,
-    });
-    const postMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
+      roughness: 0.86,
+      metalness: 0.04,});
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.86, metalness: 0.04 });
     const sideLenN = hw - 1.85;
     const railNWGeo = new THREE.BoxGeometry(sideLenN, 0.07, 0.07);
     const railVGeo = new THREE.BoxGeometry(0.07, 0.07, cd);
@@ -1819,11 +1813,11 @@ export class CommunityProp implements VillageProp {
 
     // Bot Colony Mini-Playground (East flank of Central Park so N-S spine stays clear)
     const bSandGeo = new THREE.BoxGeometry(1.5, 0.08, 2.2);
-    const bSandMat = new THREE.MeshLambertMaterial({ color: 0xd6b888 });
+    const bSandMat = new THREE.MeshStandardMaterial({ color: 0xd6b888, roughness: 0.86, metalness: 0.04 });
     const bSand = new THREE.Mesh(bSandGeo, bSandMat);
     bSand.position.set(1.25, 0.09, 0.2);
-    const bSlideMat = new THREE.MeshLambertMaterial({ color: 0xc88a36 });
-    const bFrameMat = new THREE.MeshLambertMaterial({ color: 0x3b7a8c });
+    const bSlideMat = new THREE.MeshStandardMaterial({ color: 0xc88a36, roughness: 0.86, metalness: 0.04 });
+    const bFrameMat = new THREE.MeshStandardMaterial({ color: 0x3b7a8c, roughness: 0.86, metalness: 0.04 });
     const bPostGeo = new THREE.CylinderGeometry(0.035, 0.035, 0.95, 6);
     const bp1 = new THREE.Mesh(bPostGeo, bFrameMat);
     bp1.position.set(0.72, 0.56, -0.2);
@@ -1900,10 +1894,11 @@ export class CommunityProp implements VillageProp {
       subtitle: 'Central Town Square · Civic Landmark',
     };
     const stonePadGeo = new THREE.CylinderGeometry(2.35, 2.45, 0.08, 12);
-    const stonePadMat = new THREE.MeshLambertMaterial({
+    const stonePadMat = new THREE.MeshStandardMaterial({
       color: 0x94a3b8,
       map: getSurfaceTexture('stone'),
-    });
+      roughness: 0.86,
+      metalness: 0.04,});
     const stonePad = new THREE.Mesh(stonePadGeo, stonePadMat);
     stonePad.position.y = 0.04;
     stonePad.userData.hit = hit;
@@ -1926,20 +1921,23 @@ export class CommunityProp implements VillageProp {
     f.position.set(x, y, z);
     f.scale.setScalar(scale);
 
-    const stoneMat = new THREE.MeshLambertMaterial({
+    const stoneMat = new THREE.MeshStandardMaterial({
       color: 0xcbd5e1,
       map: getSurfaceTexture('stone'),
-    });
-    const waterMat = new THREE.MeshLambertMaterial({
+      roughness: 0.86,
+      metalness: 0.04,});
+    const waterMat = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x0284c7,
       emissiveIntensity: palette.isDarkSky ? 0.65 : 0.25,
-    });
-    const dropMat = new THREE.MeshLambertMaterial({
+      roughness: 0.86,
+      metalness: 0.04,});
+    const dropMat = new THREE.MeshStandardMaterial({
       color: 0xe0f2fe,
       emissive: 0x7dd3fc,
       emissiveIntensity: 0.55,
-    });
+      roughness: 0.86,
+      metalness: 0.04,});
 
     const basinGeo = new THREE.CylinderGeometry(1.06, 1.16, 0.34, 12);
     const basin = new THREE.Mesh(basinGeo, stoneMat);
@@ -2026,10 +2024,11 @@ export class CommunityProp implements VillageProp {
     const hd = cd / 2;
 
     const padGeo = new THREE.BoxGeometry(cw, 0.08, cd);
-    const padMat = new THREE.MeshLambertMaterial({
+    const padMat = new THREE.MeshStandardMaterial({
       color: 0x1e3336,
       map: getSurfaceTexture('stone'),
-    });
+      roughness: 0.86,
+      metalness: 0.04,});
     const pad = new THREE.Mesh(padGeo, padMat);
     pad.position.y = 0.04;
     pad.userData.hit = hit;
@@ -2051,7 +2050,7 @@ export class CommunityProp implements VillageProp {
     sc.add(glow);
 
     // East-West Scout Avenue (local z = 0 -> world 14.0) + central N-S Scout Gate Spine (local x = 0 -> world 171.0)
-    const aveMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+    const aveMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.86, metalness: 0.04 });
     const aveGeo = new THREE.BoxGeometry(cw - 1.4, 0.04, 1.9);
     const ave = new THREE.Mesh(aveGeo, aveMat);
     ave.position.set(0, 0.085, 0);
@@ -2062,12 +2061,13 @@ export class CommunityProp implements VillageProp {
 
     // Sleek dark-slate architectural perimeter rails + warm-amber lantern posts (split at North & South expansion gates)
     const railMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.48, metalness: 0.45 });
-    const trimMat = new THREE.MeshLambertMaterial({
+    const trimMat = new THREE.MeshStandardMaterial({
       color: 0xf59e0b,
       emissive: 0xd97706,
       emissiveIntensity: palette.isDarkSky ? 0.82 : 0.2,
-    });
-    const postMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
+      roughness: 0.86,
+      metalness: 0.04,});
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.86, metalness: 0.04 });
     const sideLenN = hw - 1.85;
     const railNWGeo = new THREE.BoxGeometry(sideLenN, 0.07, 0.07);
     const railVGeo = new THREE.BoxGeometry(0.07, 0.07, cd);
@@ -2164,8 +2164,8 @@ export class CommunityProp implements VillageProp {
   private addColonySecurityGate(
     parent: THREE.Group,
     hd: number,
-    accentMat: THREE.MeshLambertMaterial,
-    postMat: THREE.MeshLambertMaterial,
+    accentMat: THREE.MeshStandardMaterial,
+    postMat: THREE.MeshStandardMaterial,
     kind: 'minion' | 'bot' | 'scout',
     gateX: number,
     gateZ: number,
@@ -2174,19 +2174,21 @@ export class CommunityProp implements VillageProp {
     const booth = new THREE.Group();
     booth.position.set(-1.55, 0, -hd + 0.72);
 
-    const wallMat = new THREE.MeshLambertMaterial({
+    const wallMat = new THREE.MeshStandardMaterial({
       color: 0x334155,
       map: getSurfaceTexture('metal_panel'),
-    });
-    const glassMat = new THREE.MeshLambertMaterial({
+      roughness: 0.86,
+      metalness: 0.04,});
+    const glassMat = new THREE.MeshStandardMaterial({
       color: 0x93c5fd,
       transparent: true,
       opacity: 0.45,
-    });
-    const redMat = new THREE.MeshLambertMaterial({ color: 0xef4444 });
-    const whiteMat = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
-    const uniformMat = new THREE.MeshLambertMaterial({ color: 0x1e3a8a });
-    const skinMat = new THREE.MeshLambertMaterial({ color: 0xf1c27d });
+      roughness: 0.86,
+      metalness: 0.04,});
+    const redMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.86, metalness: 0.04 });
+    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.86, metalness: 0.04 });
+    const uniformMat = new THREE.MeshStandardMaterial({ color: 0x1e3a8a, roughness: 0.86, metalness: 0.04 });
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xf1c27d, roughness: 0.86, metalness: 0.04 });
 
     const baseGeo = new THREE.BoxGeometry(1.05, 0.72, 1.05);
     const base = new THREE.Mesh(baseGeo, wallMat);
@@ -2254,14 +2256,16 @@ export class CommunityProp implements VillageProp {
   private mountRoadsideBenches() {
     // Instanced wooden-slat & wrought-iron village benches along Boulevard & Uptown curbs
     // Placed strictly clear of crosswalks, driveways, bike racks, and streetlamps.
-    const woodMat = new THREE.MeshLambertMaterial({
+    const woodMat = new THREE.MeshStandardMaterial({
       color: 0x92400e,
       map: getSurfaceTexture('wood'),
-    });
-    const ironMat = new THREE.MeshLambertMaterial({
+      roughness: 0.86,
+      metalness: 0.04,});
+    const ironMat = new THREE.MeshStandardMaterial({
       color: 0x1e293b,
       map: getSurfaceTexture('metal_panel'),
-    });
+      roughness: 0.86,
+      metalness: 0.04,});
     const seatGeo = new THREE.BoxGeometry(1.1, 0.07, 0.36);
     const backGeo = new THREE.BoxGeometry(1.1, 0.28, 0.06);
     const legGeo = new THREE.BoxGeometry(0.08, 0.34, 0.34);
@@ -2437,11 +2441,12 @@ export class CommunityProp implements VillageProp {
     carpet.position.set(0, 0.03, 1.98);
     cinema.add(carpet);
 
-    const winMat = new THREE.MeshLambertMaterial({
+    const winMat = new THREE.MeshStandardMaterial({
       color: palette.windowOnEmissive,
       emissive: palette.windowOnEmissive,
       emissiveIntensity: palette.windowOnIntensity,
-    });
+      roughness: 0.86,
+      metalness: 0.04,});
     this.shopWinMats.push(winMat);
     const foyerGeo = new THREE.BoxGeometry(1.2, 1.4, 0.08);
     const foyer = new THREE.Mesh(foyerGeo, winMat);
@@ -2499,10 +2504,11 @@ export class CommunityProp implements VillageProp {
     };
 
     const baseGeo = new THREE.BoxGeometry(3.2, 2.1, 2.4);
-    const brickMat = new THREE.MeshLambertMaterial({
+    const brickMat = new THREE.MeshStandardMaterial({
       color: 0x7c3f2c,
       map: getSurfaceTexture('brick'),
-    });
+      roughness: 0.86,
+      metalness: 0.04,});
     const base = new THREE.Mesh(baseGeo, brickMat);
     base.position.y = 1.05;
     base.userData.hit = hit;
@@ -2515,20 +2521,22 @@ export class CommunityProp implements VillageProp {
     hall.add(tower);
 
     const spireGeo = new THREE.ConeGeometry(1.18, 1.6, 4);
-    const spireMat = new THREE.MeshLambertMaterial({
+    const spireMat = new THREE.MeshStandardMaterial({
       color: 0x1e3a5f,
       map: getSurfaceTexture('shingles'),
-    });
+      roughness: 0.86,
+      metalness: 0.04,});
     const spire = new THREE.Mesh(spireGeo, spireMat);
     spire.position.set(0, 5.3, 0);
     spire.rotation.y = Math.PI / 4;
     hall.add(spire);
 
-    const faceMat = new THREE.MeshLambertMaterial({
+    const faceMat = new THREE.MeshStandardMaterial({
       color: 0xfef9e7,
       emissive: palette.windowOnEmissive,
       emissiveIntensity: palette.windowOnIntensity * 0.65,
-    });
+      roughness: 0.86,
+      metalness: 0.04,});
     this.clockFaceMat = faceMat;
     const faceGeo = new THREE.CylinderGeometry(0.52, 0.52, 0.08, 20);
     faceGeo.rotateX(Math.PI / 2);
@@ -2537,8 +2545,8 @@ export class CommunityProp implements VillageProp {
 
     // Analog clock rim, 12/3/6/9 hour ticks, and live real-time hour/minute/second hands
     const rimGeo = new THREE.TorusGeometry(0.53, 0.045, 6, 20);
-    const darkHandMat = new THREE.MeshLambertMaterial({ color: 0x0f172a });
-    const pinMat = new THREE.MeshLambertMaterial({ color: 0xf59e0b });
+    const darkHandMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.86, metalness: 0.04 });
+    const pinMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.86, metalness: 0.04 });
     const rim = new THREE.Mesh(rimGeo, darkHandMat);
     rim.position.set(0, 3.65, 0.81);
 
@@ -2603,8 +2611,8 @@ export class CommunityProp implements VillageProp {
 
   private mountTownspeople() {
     // 5 Boulevard townspeople + 2 Office Campus visitors walking in/out of the Office gate & greeting ("Hi!", "Morning!")
-    const skinMat = new THREE.MeshLambertMaterial({ color: 0xf1c27d });
-    const pantsMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xf1c27d, roughness: 0.86, metalness: 0.04 });
+    const pantsMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.86, metalness: 0.04 });
     const legGeo = new THREE.BoxGeometry(0.11, 0.36, 0.11);
     const torsoGeo = new THREE.BoxGeometry(0.34, 0.44, 0.22);
     const armGeo = new THREE.BoxGeometry(0.1, 0.36, 0.1);
@@ -2650,8 +2658,8 @@ export class CommunityProp implements VillageProp {
 
     specs.forEach((s, idx) => {
       const g = new THREE.Group();
-      const shirtMat = new THREE.MeshLambertMaterial({ color: s.shirt });
-      const hairMat = new THREE.MeshLambertMaterial({ color: s.hair });
+      const shirtMat = new THREE.MeshStandardMaterial({ color: s.shirt, roughness: 0.86, metalness: 0.04 });
+      const hairMat = new THREE.MeshStandardMaterial({ color: s.hair, roughness: 0.86, metalness: 0.04 });
       const bubbleMat = new THREE.SpriteMaterial({
         map: greetTextures[idx % greetTextures.length],
         transparent: true,
@@ -2716,16 +2724,18 @@ export class CommunityProp implements VillageProp {
     const bumperMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55, metalness: 0.25 });
     const wheelWellMat = new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.9 });
     const carWindshieldMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.14, metalness: 0.48 });
-    const headLightMat = new THREE.MeshLambertMaterial({
+    const headLightMat = new THREE.MeshStandardMaterial({
       color: 0xfef08a,
       emissive: 0xfef08a,
       emissiveIntensity: 0.15,
-    });
-    const tailLightMat = new THREE.MeshLambertMaterial({
+      roughness: 0.86,
+      metalness: 0.04,});
+    const tailLightMat = new THREE.MeshStandardMaterial({
       color: 0xef4444,
       emissive: 0xef4444,
       emissiveIntensity: 0.22,
-    });
+      roughness: 0.86,
+      metalness: 0.04,});
     this.headLightMat = headLightMat;
     this.tailLightMat = tailLightMat;
 

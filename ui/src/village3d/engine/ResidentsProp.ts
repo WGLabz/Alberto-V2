@@ -527,7 +527,7 @@ export class ResidentsProp implements VillageProp {
     // Residential neighborhood plaza & walkway pad (cleanly east of x=98 road, between Main Blvd & South Park Lane)
     const pad = new THREE.Mesh(
       new THREE.BoxGeometry(26.0, 0.08, 5.5),
-      new THREE.MeshLambertMaterial({ color: '#64748b' }),
+      new THREE.MeshStandardMaterial({ color: '#64748b', roughness: 0.86, metalness: 0.04 }),
     );
     pad.position.set(115.0, 0.02, 4.65);
     pad.receiveShadow = true;

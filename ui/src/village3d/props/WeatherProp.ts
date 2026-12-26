@@ -44,11 +44,14 @@ export class WeatherProp implements VillageProp {
   private lastDramaticSeasons = false;
   private focusX = 12;
   private focusZ = 2;
+  private spanScale = 1;
   private disposables: Array<{ dispose(): void }> = [];
 
-  setFocusCenter(x: number, z: number): void {
+  setFocusCenter(x: number, z: number, cameraDistance = 40): void {
     this.focusX = x;
     this.focusZ = z;
+    // Smoothly widen weather volume when zoomed out so no hard cutoff box appears in overview
+    this.spanScale = Math.max(1, Math.min(3.4, cameraDistance / 42));
   }
 
   getActiveWeather(): ActiveWeather {
@@ -141,6 +144,7 @@ export class WeatherProp implements VillageProp {
     if (this.snowPoints) this.snowPoints.visible = this.activeWeather === 'snow';
 
     this.group.position.set(this.focusX, 0, this.focusZ);
+    this.group.scale.set(this.spanScale, 1, this.spanScale);
     const SPAN = 76;
     const HALF = SPAN * 0.5;
     const stepDt = Math.min(dt, 0.1);

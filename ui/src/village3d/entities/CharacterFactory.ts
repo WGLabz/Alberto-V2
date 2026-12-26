@@ -496,11 +496,12 @@ export function createCharacterMesh(
     // Specialty accessories
     if (kind === 'memory') {
       const shardGeo = new THREE.OctahedronGeometry(0.08, 0);
-      const shardMat = new THREE.MeshLambertMaterial({
+      const shardMat = new THREE.MeshStandardMaterial({
         color: 0x38bdf8,
         emissive: 0x38bdf8,
         emissiveIntensity: 0.8,
-      });
+        roughness: 0.86,
+        metalness: 0.04,});
       for (let i = 0; i < 2; i++) {
         const s = new THREE.Mesh(shardGeo, shardMat);
         s.position.set(i === 0 ? 0.42 : -0.42, 1.16, 0);
@@ -539,11 +540,12 @@ export function createCharacterMesh(
 
   // HITL amber alert diamond above character
   const hitlGeo = new THREE.OctahedronGeometry(0.16, 0);
-  const hitlMat = new THREE.MeshLambertMaterial({
+  const hitlMat = new THREE.MeshStandardMaterial({
     color: 0xf59e0b,
     emissive: 0xf59e0b,
     emissiveIntensity: 1.4,
-  });
+    roughness: 0.86,
+    metalness: 0.04,});
   const hitlBeacon = new THREE.Mesh(hitlGeo, hitlMat);
   const hitlBaseY = kind === 'master' ? 1.88 : kind === 'minion' ? 1.18 : 1.56;
   hitlBeacon.position.y = hitlBaseY;
@@ -782,12 +784,12 @@ export function createCharacterMesh(
 
   const umbrellaGroup = new THREE.Group();
   const umbStickGeo = new THREE.CylinderGeometry(0.02, 0.02, 0.85, 6);
-  const umbStickMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+  const umbStickMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.86, metalness: 0.04 });
   const umbStick = new THREE.Mesh(umbStickGeo, umbStickMat);
   const umbX = kind === 'master' ? 0.36 : kind === 'minion' ? 0.24 : 0.32;
   umbStick.position.set(umbX, headY + 0.12, 0.08);
   const umbCanopyGeo = new THREE.ConeGeometry(0.55, 0.24, 8);
-  const umbCanopyMat = new THREE.MeshLambertMaterial({ color: 0x38bdf8 });
+  const umbCanopyMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.86, metalness: 0.04 });
   const umbCanopy = new THREE.Mesh(umbCanopyGeo, umbCanopyMat);
   umbCanopy.position.set(umbX, headY + 0.56, 0.08);
   umbrellaGroup.add(umbStick, umbCanopy);
@@ -815,11 +817,12 @@ export function createCharacterMesh(
     for (const d of soulAccDisposables) d.dispose();
     soulAccDisposables = [];
     if (acc === 'none') return;
-    const mat = new THREE.MeshLambertMaterial({
+    const mat = new THREE.MeshStandardMaterial({
       color: validHex || 0x38bdf8,
       emissive: validHex || 0x38bdf8,
       emissiveIntensity: 0.45,
-    });
+      roughness: 0.86,
+      metalness: 0.04,});
     soulAccDisposables.push(mat);
     if (acc === 'visor' || acc === 'shades') {
       const g = new THREE.BoxGeometry(0.32, 0.09, 0.06);

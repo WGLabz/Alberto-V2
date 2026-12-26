@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { resolveCityClock } from '../engine/CityClock';
 import { batchStaticMeshes } from '../engine/StaticBatcher';
 import {
+  createCivicSignTexture,
   createFramedSignMaterials,
   getSurfaceBumpTexture,
   getWaterNormalTexture,
@@ -122,29 +123,7 @@ function makeFlowingWaterTexture(): THREE.CanvasTexture {
 }
 
 function makeBannerTexture(title: string, subtitle: string, bg: string, accent: string): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 96;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, 256, 96);
-    ctx.strokeStyle = accent;
-    ctx.lineWidth = 4;
-    ctx.strokeRect(5, 5, 246, 86);
-    ctx.fillStyle = accent;
-    ctx.font = 'bold 28px ui-sans-serif, system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(title, 128, 36, 230);
-    ctx.fillStyle = '#F8FAFC';
-    ctx.font = 'bold 15px ui-monospace, monospace';
-    ctx.fillText(subtitle, 128, 68, 230);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
+  return createCivicSignTexture(title, subtitle, accent, { bgHex: bg });
 }
 
 /**
@@ -287,10 +266,10 @@ export class ZooAndRiverProp implements VillageProp {
     const body = new THREE.Group();
     p.add(body);
 
-    const legMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
-    const shoeMat = new THREE.MeshLambertMaterial({ color: 0x0f172a });
-    const coatMat = new THREE.MeshLambertMaterial({ color: coatHex });
-    const skinMat = new THREE.MeshLambertMaterial({ color: 0xfde68a });
+    const legMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.86, metalness: 0.04 });
+    const shoeMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.86, metalness: 0.04 });
+    const coatMat = new THREE.MeshStandardMaterial({ color: coatHex, roughness: 0.86, metalness: 0.04 });
+    const skinMat = new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.86, metalness: 0.04 });
 
     // Grounded soft contact shadow anchored flush at y = 0.014 so characters never appear floating
     const shadow = new THREE.Mesh(
@@ -346,19 +325,19 @@ export class ZooAndRiverProp implements VillageProp {
     if (hatKind === 'hardhat') {
       const hat = new THREE.Mesh(
         new THREE.SphereGeometry(0.16, 8, 5, 0, Math.PI * 2, 0, Math.PI * 0.55),
-        new THREE.MeshLambertMaterial({ color: 0xfacc15 }),
+        new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.86, metalness: 0.04 }),
       );
       hat.position.y = 1.06;
       body.add(hat);
     } else if (hatKind === 'straw') {
       const brim = new THREE.Mesh(
         new THREE.CylinderGeometry(0.28, 0.3, 0.05, 8),
-        new THREE.MeshLambertMaterial({ color: 0xeab308 }),
+        new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.86, metalness: 0.04 }),
       );
       brim.position.y = 1.11;
       const crown = new THREE.Mesh(
         new THREE.CylinderGeometry(0.13, 0.16, 0.14, 8),
-        new THREE.MeshLambertMaterial({ color: 0xd97706 }),
+        new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.86, metalness: 0.04 }),
       );
       crown.position.y = 1.18;
       body.add(brim, crown);
@@ -1265,15 +1244,15 @@ export class ZooAndRiverProp implements VillageProp {
     };
     const curbRoadMesh = new THREE.Mesh(
       buildRoadStrip(1.42, 0.025, 32),
-      new THREE.MeshLambertMaterial({ color: 0x94a3b8 }),
+      new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.86, metalness: 0.04 }),
     );
     const asphaltRoadMesh = new THREE.Mesh(
       buildRoadStrip(1.15, 0.048, 32),
-      new THREE.MeshLambertMaterial({ color: 0x334155 }),
+      new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.86, metalness: 0.04 }),
     );
     const centerStripeMesh = new THREE.Mesh(
       buildRoadStrip(0.055, 0.06, 32),
-      new THREE.MeshLambertMaterial({ color: 0xfacc15 }),
+      new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.86, metalness: 0.04 }),
     );
     this.group.add(curbRoadMesh, asphaltRoadMesh, centerStripeMesh);
 
@@ -1473,7 +1452,7 @@ export class ZooAndRiverProp implements VillageProp {
     // Instanced Reeds / Sedge Grass
     if (reedTransforms.length > 0) {
       const reedGeo = new THREE.ConeGeometry(0.14, 0.72, 4);
-      const reedMat = new THREE.MeshLambertMaterial({ color: 0x4d7c0f });
+      const reedMat = new THREE.MeshStandardMaterial({ color: 0x4d7c0f, roughness: 0.86, metalness: 0.04 });
       const reedMesh = new THREE.InstancedMesh(reedGeo, reedMat, reedTransforms.length * 2);
       reedMesh.userData.noShadowCast = true;
       reedTransforms.forEach(([x, y, z, sc, yaw], idx) => {
@@ -1499,9 +1478,9 @@ export class ZooAndRiverProp implements VillageProp {
     // Instanced Cattails (green stalk + brown head)
     if (cattailTransforms.length > 0) {
       const stalkGeo = new THREE.CylinderGeometry(0.025, 0.035, 1.05, 5);
-      const stalkMat = new THREE.MeshLambertMaterial({ color: 0x3f6212 });
+      const stalkMat = new THREE.MeshStandardMaterial({ color: 0x3f6212, roughness: 0.86, metalness: 0.04 });
       const headGeo = new THREE.CylinderGeometry(0.055, 0.055, 0.28, 6);
-      const headMat = new THREE.MeshLambertMaterial({ color: 0x5c3a21 });
+      const headMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.86, metalness: 0.04 });
       const stalks = new THREE.InstancedMesh(stalkGeo, stalkMat, cattailTransforms.length);
       const heads = new THREE.InstancedMesh(headGeo, headMat, cattailTransforms.length);
       stalks.userData.noShadowCast = true;
@@ -1527,12 +1506,12 @@ export class ZooAndRiverProp implements VillageProp {
     // Instanced Floating Water Lilies & Lotus Flowers
     if (lilyTransforms.length > 0) {
       const padGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.03, 9);
-      const padMat = new THREE.MeshLambertMaterial({ color: 0x16a34a });
+      const padMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.86, metalness: 0.04 });
       const pads = new THREE.InstancedMesh(padGeo, padMat, lilyTransforms.length);
       pads.userData.noShadowCast = true;
       const blossomIndices = lilyTransforms.filter((l) => l[4]);
       const blossomGeo = new THREE.DodecahedronGeometry(0.11, 0);
-      const blossomMat = new THREE.MeshLambertMaterial({ color: 0xf9a8d4 });
+      const blossomMat = new THREE.MeshStandardMaterial({ color: 0xf9a8d4, roughness: 0.86, metalness: 0.04 });
       const blossoms =
         blossomIndices.length > 0
           ? new THREE.InstancedMesh(blossomGeo, blossomMat, blossomIndices.length)
@@ -1564,7 +1543,7 @@ export class ZooAndRiverProp implements VillageProp {
     // Instanced Riverbank Mossy Boulders & Cobbles
     if (stoneTransforms.length > 0) {
       const stoneGeo = new THREE.DodecahedronGeometry(0.42, 0);
-      const stoneMat = new THREE.MeshLambertMaterial({ color: 0x6b7280 });
+      const stoneMat = new THREE.MeshStandardMaterial({ color: 0x6b7280, roughness: 0.86, metalness: 0.04 });
       const stones = new THREE.InstancedMesh(stoneGeo, stoneMat, stoneTransforms.length);
       stoneTransforms.forEach(([x, y, z, sc, yaw], idx) => {
         dummy.position.set(x, y + 0.12 * sc, z);
@@ -1584,7 +1563,7 @@ export class ZooAndRiverProp implements VillageProp {
     // Instanced Lush Riverbank Shrubs
     if (shrubTransforms.length > 0) {
       const shrubGeo = new THREE.DodecahedronGeometry(0.56, 0);
-      const shrubMat = new THREE.MeshLambertMaterial({ color: 0x228b4e });
+      const shrubMat = new THREE.MeshStandardMaterial({ color: 0x228b4e, roughness: 0.86, metalness: 0.04 });
       const shrubs = new THREE.InstancedMesh(shrubGeo, shrubMat, shrubTransforms.length);
       shrubTransforms.forEach(([x, y, z, sc], idx) => {
         dummy.position.set(x, y + 0.26 * sc, z);
@@ -1604,9 +1583,9 @@ export class ZooAndRiverProp implements VillageProp {
     // Instanced Riverside Weeping Willows
     if (willowCoords.length > 0) {
       const trunkGeo = new THREE.CylinderGeometry(0.13, 0.24, 1.8, 7);
-      const trunkMat = new THREE.MeshLambertMaterial({ color: 0x5c4033 });
+      const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.86, metalness: 0.04 });
       const canopyGeo = new THREE.IcosahedronGeometry(1.1, 1);
-      const canopyMat = new THREE.MeshLambertMaterial({ color: 0x3b9b5c });
+      const canopyMat = new THREE.MeshStandardMaterial({ color: 0x3b9b5c, roughness: 0.86, metalness: 0.04 });
 
       const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, willowCoords.length);
       const canopies = new THREE.InstancedMesh(canopyGeo, canopyMat, willowCoords.length * 3);
@@ -1710,12 +1689,12 @@ export class ZooAndRiverProp implements VillageProp {
     boatHull.position.y = 0.12;
     const mast = new THREE.Mesh(
       new THREE.CylinderGeometry(0.04, 0.04, 1.75, 6),
-      new THREE.MeshLambertMaterial({ color: 0xfef3c7 }),
+      new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.86, metalness: 0.04 }),
     );
     mast.position.y = 1.0;
     const sail = new THREE.Mesh(
       new THREE.ConeGeometry(0.65, 1.35, 3),
-      new THREE.MeshLambertMaterial({ color: 0xf8fafc }),
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.86, metalness: 0.04 }),
     );
     sail.scale.set(0.25, 1, 1);
     sail.position.set(0, 1.05, 0.2);
@@ -1739,7 +1718,7 @@ export class ZooAndRiverProp implements VillageProp {
     kBody.position.y = 0.08;
     const cockpit = new THREE.Mesh(
       new THREE.BoxGeometry(0.32, 0.14, 0.52),
-      new THREE.MeshLambertMaterial({ color: 0x0f172a }),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.86, metalness: 0.04 }),
     );
     cockpit.position.y = 0.15;
     kayak.add(kBody, cockpit);
@@ -1754,8 +1733,8 @@ export class ZooAndRiverProp implements VillageProp {
     });
 
     // 4. Pair of cute yellow river ducks paddling gently along the calm lower curve
-    const duckYellow = new THREE.MeshLambertMaterial({ color: 0xfacc15 });
-    const duckBeak = new THREE.MeshLambertMaterial({ color: 0xf97316 });
+    const duckYellow = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.86, metalness: 0.04 });
+    const duckBeak = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.86, metalness: 0.04 });
     for (let d = 0; d < 2; d++) {
       const duck = new THREE.Group();
       const body = new THREE.Mesh(new THREE.SphereGeometry(0.22, 8, 6), duckYellow);
@@ -1832,7 +1811,7 @@ export class ZooAndRiverProp implements VillageProp {
     for (const sc of schoolCenters) {
       for (let i = 0; i < sc.count; i++) {
         const fish = new THREE.Group();
-        const mat = new THREE.MeshLambertMaterial({ color: fishColors[fishIdx % fishColors.length] });
+        const mat = new THREE.MeshStandardMaterial({ color: fishColors[fishIdx % fishColors.length], roughness: 0.86, metalness: 0.04 });
         const body = new THREE.Mesh(fishBodyGeo, mat);
         body.scale.set(0.55, 0.72, 1.85);
         const tailPivot = new THREE.Group();
@@ -1868,7 +1847,7 @@ export class ZooAndRiverProp implements VillageProp {
       if (!tc) continue;
       for (let i = 0; i < 4; i++) {
         const fish = new THREE.Group();
-        const mat = new THREE.MeshLambertMaterial({ color: fishColors[fishIdx % fishColors.length] });
+        const mat = new THREE.MeshStandardMaterial({ color: fishColors[fishIdx % fishColors.length], roughness: 0.86, metalness: 0.04 });
         const body = new THREE.Mesh(fishBodyGeo, mat);
         body.scale.set(0.55, 0.72, 1.85);
         const tailPivot = new THREE.Group();
@@ -2032,8 +2011,8 @@ export class ZooAndRiverProp implements VillageProp {
     park.position.set(CENTRAL_PARK_POS.x, 0, CENTRAL_PARK_POS.z);
 
     // Lush manicured park lawn pad + stone walkways (deepened for natural night harmony)
-    const lawnMat = new THREE.MeshLambertMaterial({ color: 0x2f7543 });
-    const pathMat = new THREE.MeshLambertMaterial({ color: 0xcbd5e1 });
+    const lawnMat = new THREE.MeshStandardMaterial({ color: 0x2f7543, roughness: 0.86, metalness: 0.04 });
+    const pathMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.86, metalness: 0.04 });
     const pad = new THREE.Mesh(new THREE.BoxGeometry(20, 0.08, 10.5), lawnMat);
     pad.position.y = 0.02;
     park.add(pad);
@@ -2045,8 +2024,8 @@ export class ZooAndRiverProp implements VillageProp {
     park.add(crossNS, crossEW);
 
     // Central Park Gazebo
-    const stoneMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0 });
-    const roofMat = new THREE.MeshLambertMaterial({ color: 0x0f766e });
+    const stoneMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.86, metalness: 0.04 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0x0f766e, roughness: 0.86, metalness: 0.04 });
     const base = new THREE.Mesh(new THREE.CylinderGeometry(2.2, 2.4, 0.26, 8), stoneMat);
     base.position.y = 0.14;
     park.add(base);
@@ -2062,8 +2041,8 @@ export class ZooAndRiverProp implements VillageProp {
 
     // Organic asymmetric garden flowerbeds & mixed bloom clusters across the 4 park quadrants
     const flowerColors = [0xf43f5e, 0xfacc15, 0xa855f7, 0xfb923c, 0x38bdf8, 0xf472b6];
-    const soilBedMat = new THREE.MeshLambertMaterial({ color: 0x5c4033 });
-    const leafShrubMat = new THREE.MeshLambertMaterial({ color: 0x15803d });
+    const soilBedMat = new THREE.MeshStandardMaterial({ color: 0x5c4033, roughness: 0.86, metalness: 0.04 });
+    const leafShrubMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.86, metalness: 0.04 });
     const quadSpecs: Array<[number, number, number, number, number]> = [
       [-5.8, -2.9, 1.9, 1.15, 0.25],
       [5.2, -2.6, 1.65, 1.05, -0.4],
@@ -2086,7 +2065,7 @@ export class ZooAndRiverProp implements VillageProp {
         const mat =
           b % 3 === 0
             ? leafShrubMat
-            : new THREE.MeshLambertMaterial({ color: flowerColors[(i * 2 + b) % flowerColors.length] });
+            : new THREE.MeshStandardMaterial({ color: flowerColors[(i * 2 + b) % flowerColors.length], roughness: 0.86, metalness: 0.04 });
         const bush = new THREE.Mesh(new THREE.DodecahedronGeometry(sc, 0), mat);
         bush.position.set(bx, 0.18 + sc * 0.45, bz);
         bush.rotation.set(b * 0.4, ang, 0);
@@ -2102,9 +2081,9 @@ export class ZooAndRiverProp implements VillageProp {
     zoo.position.set(ZOO_POS.x, 0, ZOO_POS.z);
 
     // Main Zoo ground & central promenade (deepened for natural night harmony)
-    const groundMat = new THREE.MeshLambertMaterial({ color: 0x326e3f });
-    const pathMat = new THREE.MeshLambertMaterial({ color: 0xd6d3d1 });
-    const fenceMat = new THREE.MeshLambertMaterial({ color: 0x78350f });
+    const groundMat = new THREE.MeshStandardMaterial({ color: 0x326e3f, roughness: 0.86, metalness: 0.04 });
+    const pathMat = new THREE.MeshStandardMaterial({ color: 0xd6d3d1, roughness: 0.86, metalness: 0.04 });
+    const fenceMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.86, metalness: 0.04 });
 
     const floor = new THREE.Mesh(new THREE.BoxGeometry(28, 0.08, 17), groundMat);
     floor.position.y = 0.02;
@@ -2211,7 +2190,7 @@ export class ZooAndRiverProp implements VillageProp {
     zoo.add(banner);
 
     // Habitat 1 (NW): Giraffe Savanna (organic overlapping dry-earth savanna patches instead of a sharp box)
-    const savannaMat = new THREE.MeshLambertMaterial({ color: 0xc2a866 });
+    const savannaMat = new THREE.MeshStandardMaterial({ color: 0xc2a866, roughness: 0.86, metalness: 0.04 });
     for (const [sx, sz, rx, rz, yaw] of [
       [-7.8, -4.5, 5.0, 3.0, 0.12],
       [-5.4, -3.6, 3.1, 2.2, -0.22],
@@ -2229,7 +2208,7 @@ export class ZooAndRiverProp implements VillageProp {
     this.addGiraffe(zoo, -7.2, -5.6, 4.7);
 
     // Habitat 2 (NE): Elephant Meadow (organic overlapping meadow patches)
-    const meadowMat = new THREE.MeshLambertMaterial({ color: 0x65a30d });
+    const meadowMat = new THREE.MeshStandardMaterial({ color: 0x65a30d, roughness: 0.86, metalness: 0.04 });
     for (const [mx, mz, rx, rz, yaw] of [
       [7.6, -4.4, 4.8, 2.9, -0.15],
       [9.8, -5.1, 3.0, 2.2, 0.28],
@@ -2250,7 +2229,7 @@ export class ZooAndRiverProp implements VillageProp {
     this.addPanda(zoo, -5.8, 5.1, 1.9);
     this.addPanda(zoo, -10.0, 5.6, 3.5);
     this.addPanda(zoo, -7.1, 3.2, 5.0);
-    const bambooMat = new THREE.MeshLambertMaterial({ color: 0x22c55e });
+    const bambooMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.86, metalness: 0.04 });
     for (let b = 0; b < 8; b++) {
       const stalk = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.08, 2.2 + (b % 3) * 0.4, 5), bambooMat);
       stalk.position.set(-11.5 + (b % 4) * 0.7, 1.1, 3.2 + Math.floor(b / 4) * 2.5);
@@ -2278,7 +2257,7 @@ export class ZooAndRiverProp implements VillageProp {
     // Lion Rock
     const rock = new THREE.Mesh(
       new THREE.DodecahedronGeometry(1.3, 0),
-      new THREE.MeshLambertMaterial({ color: 0x9ca3af }),
+      new THREE.MeshStandardMaterial({ color: 0x9ca3af, roughness: 0.86, metalness: 0.04 }),
     );
     rock.scale.set(1.4, 0.75, 1.1);
     rock.position.set(10.5, 0.55, 4.6);
@@ -2288,10 +2267,10 @@ export class ZooAndRiverProp implements VillageProp {
     this.addLion(zoo, 11.4, 5.6, 4.6);
 
     // Habitat-authentic Zoo Trees (asymmetric, organic placement & varied silhouettes — zero mirror symmetry!)
-    const zooTrunkMat = new THREE.MeshLambertMaterial({ color: 0x6b4423 });
-    const acaciaShades = [0x65a30d, 0x84cc16, 0x4d7c0f].map((c) => new THREE.MeshLambertMaterial({ color: c }));
-    const shadeLeafMats = [0x228b4e, 0x15803d, 0x2e7d32, 0x3f8f4f].map((c) => new THREE.MeshLambertMaterial({ color: c }));
-    const palmLeafMat = new THREE.MeshLambertMaterial({ color: 0x16a34a });
+    const zooTrunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.86, metalness: 0.04 });
+    const acaciaShades = [0x65a30d, 0x84cc16, 0x4d7c0f].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.86, metalness: 0.04 }));
+    const shadeLeafMats = [0x228b4e, 0x15803d, 0x2e7d32, 0x3f8f4f].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.86, metalness: 0.04 }));
+    const palmLeafMat = new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.86, metalness: 0.04 });
 
     // 1. Irregular Flat-Topped African Acacias in Giraffe Savanna (NW)
     const acaciaSpecs: Array<[number, number, number, number, number]> = [
@@ -2372,8 +2351,8 @@ export class ZooAndRiverProp implements VillageProp {
   private addGiraffe(parent: THREE.Group, lx: number, lz: number, phase: number): void {
     const g = new THREE.Group();
     g.position.set(lx, 0.08, lz);
-    const coat = new THREE.MeshLambertMaterial({ color: 0xf59e0b });
-    const spot = new THREE.MeshLambertMaterial({ color: 0x78350f });
+    const coat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.86, metalness: 0.04 });
+    const spot = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.86, metalness: 0.04 });
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.55, 1.15), coat);
     body.position.y = 1.15;
     g.add(body);
@@ -2419,7 +2398,7 @@ export class ZooAndRiverProp implements VillageProp {
   private addElephant(parent: THREE.Group, lx: number, lz: number, phase: number): void {
     const g = new THREE.Group();
     g.position.set(lx, 0.08, lz);
-    const mat = new THREE.MeshLambertMaterial({ color: 0x64748b });
+    const mat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.86, metalness: 0.04 });
     const body = new THREE.Mesh(new THREE.BoxGeometry(1.15, 0.95, 1.55), mat);
     body.position.y = 1.05;
     g.add(body);
@@ -2447,8 +2426,8 @@ export class ZooAndRiverProp implements VillageProp {
   private addPanda(parent: THREE.Group, lx: number, lz: number, phase: number): void {
     const g = new THREE.Group();
     g.position.set(lx, 0.08, lz);
-    const white = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
-    const black = new THREE.MeshLambertMaterial({ color: 0x0f172a });
+    const white = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.86, metalness: 0.04 });
+    const black = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.86, metalness: 0.04 });
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.52, 0.8), white);
     body.position.y = 0.50;
     for (const [ox, oz] of [[-0.20, -0.26], [0.20, -0.26], [-0.20, 0.26], [0.20, 0.26]]) {
@@ -2472,8 +2451,8 @@ export class ZooAndRiverProp implements VillageProp {
   private addFlamingo(parent: THREE.Group, lx: number, lz: number, phase: number): void {
     const g = new THREE.Group();
     g.position.set(lx, 0.1, lz);
-    const pink = new THREE.MeshLambertMaterial({ color: 0xf472b6 });
-    const beakMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+    const pink = new THREE.MeshStandardMaterial({ color: 0xf472b6, roughness: 0.86, metalness: 0.04 });
+    const beakMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.86, metalness: 0.04 });
     const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.024, 0.024, 0.56, 5), pink);
     leg.position.set(-0.04, 0.28, 0);
     const tuckedLeg = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 0.32, 5), pink);
@@ -2505,8 +2484,8 @@ export class ZooAndRiverProp implements VillageProp {
   private addLion(parent: THREE.Group, lx: number, lz: number, phase: number): void {
     const g = new THREE.Group();
     g.position.set(lx, 1.05, lz);
-    const gold = new THREE.MeshLambertMaterial({ color: 0xd97706 });
-    const mane = new THREE.MeshLambertMaterial({ color: 0x78350f });
+    const gold = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.86, metalness: 0.04 });
+    const mane = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.86, metalness: 0.04 });
     const body = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.42, 0.95), gold);
     body.position.y = 0.46;
     for (const [ox, oz] of [[-0.18, -0.32], [0.18, -0.32], [-0.18, 0.32], [0.18, 0.32]]) {
@@ -2563,7 +2542,7 @@ export class ZooAndRiverProp implements VillageProp {
     const roofMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.35 });
     const solarMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.2, metalness: 0.7 });
     const planterMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.8 });
-    const foliageMat = new THREE.MeshLambertMaterial({ color: 0x15803d });
+    const foliageMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.86, metalness: 0.04 });
     const amberGlowMat = new THREE.MeshStandardMaterial({
       color: 0xf59e0b,
       emissive: 0xf59e0b,
@@ -2596,7 +2575,7 @@ export class ZooAndRiverProp implements VillageProp {
     cluster.add(entryWalk);
 
     // Connecting access road from front gate (world z = -3.7) flush to Main Boulevard north curb (world z = -1.73)
-    const asphaltMat = new THREE.MeshLambertMaterial({ color: 0x1f2937 });
+    const asphaltMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.86, metalness: 0.04 });
     const curbMat = new THREE.MeshStandardMaterial({ color: 0x94a3b8, roughness: 0.78 });
     const stripeMat = new THREE.MeshBasicMaterial({ color: 0xf8fafc });
     const roadStartZ = padD * 0.5 - 0.05; // local +4.75 (world -3.75)
@@ -2856,7 +2835,7 @@ export class ZooAndRiverProp implements VillageProp {
     // Neighborhood paved pad & central street
     const pad = new THREE.Mesh(
       new THREE.BoxGeometry(padW, 0.08, padD),
-      new THREE.MeshLambertMaterial({ color: 0x475569 }),
+      new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.86, metalness: 0.04 }),
     );
     pad.position.y = 0.02;
     pad.userData.hit = hit;
@@ -2891,7 +2870,7 @@ export class ZooAndRiverProp implements VillageProp {
     const wallShades = [0xe2e8f0, 0xf1f5f9, 0xe7e5e4, 0xdbeafe];
     const roofMat = new THREE.MeshStandardMaterial({ color: roofHex, roughness: 0.5 });
     const chimneyMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.8 });
-    const gardenBushMat = new THREE.MeshLambertMaterial({ color: 0x228b4e });
+    const gardenBushMat = new THREE.MeshStandardMaterial({ color: 0x228b4e, roughness: 0.86, metalness: 0.04 });
     const winMat = new THREE.MeshStandardMaterial({
       color: new THREE.Color(accentHex),
       emissive: new THREE.Color(accentHex),
@@ -2970,17 +2949,17 @@ export class ZooAndRiverProp implements VillageProp {
       subtitle: 'South Valley Farms, Windmill & Orchard · Click to focus',
     };
 
-    const soilMat = new THREE.MeshLambertMaterial({ color: 0x6b4423 });
-    const wheatMat = new THREE.MeshLambertMaterial({ color: 0xeab308 });
-    const cropGreenMat = new THREE.MeshLambertMaterial({ color: 0x22c55e });
-    const cropDarkMat = new THREE.MeshLambertMaterial({ color: 0x15803d });
-    const hayMat = new THREE.MeshLambertMaterial({ color: 0xfacc15 });
-    const fenceMat = new THREE.MeshLambertMaterial({ color: 0x92400e });
-    const dirtRoadMat = new THREE.MeshLambertMaterial({ color: 0xa16207 });
-    const barnRedMat = new THREE.MeshLambertMaterial({ color: 0xb91c1c });
-    const whiteMat = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
+    const soilMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.86, metalness: 0.04 });
+    const wheatMat = new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.86, metalness: 0.04 });
+    const cropGreenMat = new THREE.MeshStandardMaterial({ color: 0x22c55e, roughness: 0.86, metalness: 0.04 });
+    const cropDarkMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.86, metalness: 0.04 });
+    const hayMat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.86, metalness: 0.04 });
+    const fenceMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.86, metalness: 0.04 });
+    const dirtRoadMat = new THREE.MeshStandardMaterial({ color: 0xa16207, roughness: 0.86, metalness: 0.04 });
+    const barnRedMat = new THREE.MeshStandardMaterial({ color: 0xb91c1c, roughness: 0.86, metalness: 0.04 });
+    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.86, metalness: 0.04 });
     const siloMat = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.4, metalness: 0.35 });
-    const roofDarkMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+    const roofDarkMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.86, metalness: 0.04 });
 
     const paddyWaterMat = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
@@ -3004,7 +2983,7 @@ export class ZooAndRiverProp implements VillageProp {
       cz: number,
       w: number,
       d: number,
-      cropMat: THREE.MeshLambertMaterial,
+      cropMat: THREE.MeshStandardMaterial,
       rows = 6,
       floodedPaddy = false,
     ) => {
@@ -3194,7 +3173,7 @@ export class ZooAndRiverProp implements VillageProp {
       bale.position.set(hx, 0.45, hz);
       farms.add(bale);
     }
-    const trunkMat = new THREE.MeshLambertMaterial({ color: 0x78350f });
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.86, metalness: 0.04 });
     const orchardCoords: Array<[number, number, number]> = [
       [105.6, 47.6, 1.05],
       [109.9, 48.5, 1.18],
@@ -3362,7 +3341,7 @@ export class ZooAndRiverProp implements VillageProp {
     }
 
     // Stone Irrigation Cistern & Distribution Ditch feeding BOTH East Bank Crop Plots (z = 44.0 & z = 52.5)
-    const cisternStoneMat = new THREE.MeshLambertMaterial({ color: 0x64748b });
+    const cisternStoneMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.86, metalness: 0.04 });
     const cistern = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.32, 1.45), cisternStoneMat);
     cistern.position.set(flumeEndX, 0.14, flumeEndZ);
     const cisternWater = new THREE.Mesh(new THREE.BoxGeometry(1.05, 0.08, 1.15), catchWaterMat);

@@ -110,9 +110,9 @@ export class NatureProp implements VillageProp {
   private pineLeafMat: THREE.MeshStandardMaterial | null = null;
   private bushMat: THREE.MeshStandardMaterial | null = null;
   private grassTuftMat: THREE.MeshStandardMaterial | null = null;
-  private mountainMat: THREE.MeshLambertMaterial | null = null;
-  private hillMat: THREE.MeshLambertMaterial | null = null;
-  private tunnelLampMat: THREE.MeshLambertMaterial | null = null;
+  private mountainMat: THREE.MeshStandardMaterial | null = null;
+  private hillMat: THREE.MeshStandardMaterial | null = null;
+  private tunnelLampMat: THREE.MeshStandardMaterial | null = null;
   private poolLightMat: THREE.MeshStandardMaterial | null = null;
   private poolGlowMat: THREE.MeshBasicMaterial | null = null;
   private fountainWaterMat: THREE.MeshStandardMaterial | null = null;
@@ -149,15 +149,17 @@ export class NatureProp implements VillageProp {
     const color = new THREE.Color();
 
     // 0. Natural Sculpted Alpine Mountain Range + Rolling Grassy Foothills framing the Valley
-    this.mountainMat = new THREE.MeshLambertMaterial({
+    this.mountainMat = new THREE.MeshStandardMaterial({
       color: palette.isDarkSky ? 0x64748b : 0xffffff,
       vertexColors: true,
       flatShading: true,
-    });
-    this.hillMat = new THREE.MeshLambertMaterial({
+      roughness: 0.86,
+      metalness: 0.04,});
+    this.hillMat = new THREE.MeshStandardMaterial({
       color: palette.ground,
       flatShading: true,
-    });
+      roughness: 0.86,
+      metalness: 0.04,});
 
     // Soft organic rolling hills strictly OUTSIDE the Mega Cyber-Metropolis perimeter & alpine feeder creek valleys
     const hillSpecs: Array<[number, number, number, number, number]> = [
@@ -817,7 +819,7 @@ export class NatureProp implements VillageProp {
     }
     if (flowerPositions.length > 0) {
       const flowerGeo = new THREE.DodecahedronGeometry(0.14, 0);
-      const flowerMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+      const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86, metalness: 0.04 });
       const flowerPalette = [0xfacc15, 0xf472b6, 0xc084fc, 0xfb923c, 0xfef08a, 0x7dd3fc];
       const flowers = new THREE.InstancedMesh(flowerGeo, flowerMat, flowerPositions.length);
       flowers.userData.noShadowCast = true;
@@ -1063,19 +1065,19 @@ export class NatureProp implements VillageProp {
     cart.rotation.y = Math.PI - 0.3;
 
     const cartBodyGeo = new THREE.BoxGeometry(1.15, 0.72, 0.65);
-    const cartBodyMat = new THREE.MeshLambertMaterial({ color: 0x7c2d12 });
+    const cartBodyMat = new THREE.MeshStandardMaterial({ color: 0x7c2d12, roughness: 0.86, metalness: 0.04 });
     const cartBody = new THREE.Mesh(cartBodyGeo, cartBodyMat);
     cartBody.position.y = 0.42;
     cart.add(cartBody);
 
     const cartRoofGeo = new THREE.BoxGeometry(1.3, 0.12, 0.85);
-    const cartRoofMat = new THREE.MeshLambertMaterial({ color: 0xf59e0b });
+    const cartRoofMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.86, metalness: 0.04 });
     const cartRoof = new THREE.Mesh(cartRoofGeo, cartRoofMat);
     cartRoof.position.y = 1.38;
     cart.add(cartRoof);
 
     const poleGeo = new THREE.CylinderGeometry(0.03, 0.03, 0.7, 6);
-    const poleMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0 });
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.86, metalness: 0.04 });
     const p1 = new THREE.Mesh(poleGeo, poleMat);
     p1.position.set(-0.52, 1.05, 0.28);
     const p2 = new THREE.Mesh(poleGeo, poleMat);
@@ -1083,11 +1085,12 @@ export class NatureProp implements VillageProp {
     cart.add(p1, p2);
 
     const cupGeo = new THREE.CylinderGeometry(0.14, 0.1, 0.22, 8);
-    const cupMat = new THREE.MeshLambertMaterial({
+    const cupMat = new THREE.MeshStandardMaterial({
       color: 0xfef3c7,
       emissive: 0xf59e0b,
       emissiveIntensity: 0.5,
-    });
+      roughness: 0.86,
+      metalness: 0.04,});
     const cup = new THREE.Mesh(cupGeo, cupMat);
     cup.position.y = 1.55;
     cart.add(cup);
@@ -1105,8 +1108,8 @@ export class NatureProp implements VillageProp {
     );
 
     // 7. Wooden Park Benches (Central Lawn, East Pool Viewing Apron, West Playground, Fountain Plaza)
-    const benchWoodMat = new THREE.MeshLambertMaterial({ color: 0x78350f });
-    const benchLegMat = new THREE.MeshLambertMaterial({ color: 0x1e293b });
+    const benchWoodMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.86, metalness: 0.04 });
+    const benchLegMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.86, metalness: 0.04 });
     const bSeatGeo = new THREE.BoxGeometry(1.15, 0.07, 0.36);
     const bBackGeo = new THREE.BoxGeometry(1.15, 0.28, 0.06);
     const bLegGeo = new THREE.BoxGeometry(0.08, 0.28, 0.3);
@@ -1138,7 +1141,7 @@ export class NatureProp implements VillageProp {
     this.birdsGroup.visible = ctx.phase !== 'night';
     const birdBodyGeo = new THREE.BoxGeometry(0.14, 0.08, 0.28);
     const birdWingGeo = new THREE.BoxGeometry(0.32, 0.03, 0.14);
-    const birdMat = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
+    const birdMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.86, metalness: 0.04 });
     const birdSpecs: Array<[number, number, number, number, number, number]> = [
       [-6, -8, 12, 7, 8.8, 0.32],
       [-4, -6, 13, 8, 9.4, 0.29],
@@ -1162,8 +1165,8 @@ export class NatureProp implements VillageProp {
     this.disposables.push(birdBodyGeo, birdWingGeo, birdMat);
 
     // 9. Friendly Village Animals (1 Park Dog + 2 Meadow Bunnies + 2 Grazing Sheep — clear of all roads & water!)
-    const dogMat = new THREE.MeshLambertMaterial({ color: 0xb45309 });
-    const earMat = new THREE.MeshLambertMaterial({ color: 0x78350f });
+    const dogMat = new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.86, metalness: 0.04 });
+    const earMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.86, metalness: 0.04 });
     const dogGroup = new THREE.Group();
     const dBodyGeo = new THREE.BoxGeometry(0.24, 0.2, 0.44);
     const dHeadGeo = new THREE.BoxGeometry(0.2, 0.18, 0.2);
@@ -1200,8 +1203,8 @@ export class NatureProp implements VillageProp {
     });
 
     // 2 Grazing Fluffy Sheep in the West & East Meadows
-    const woolMat = new THREE.MeshLambertMaterial({ color: 0xf8fafc });
-    const faceMat = new THREE.MeshLambertMaterial({ color: 0x334155 });
+    const woolMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.86, metalness: 0.04 });
+    const faceMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.86, metalness: 0.04 });
     const sBodyGeo = new THREE.BoxGeometry(0.42, 0.34, 0.56);
     const sHeadGeo = new THREE.BoxGeometry(0.22, 0.22, 0.24);
     const sheepPlots: Array<[number, number, number]> = [
@@ -1232,7 +1235,7 @@ export class NatureProp implements VillageProp {
     // Hopping Park Bunnies near Playground, South Meadow, Minion Township & Bot Colony!
     const bunnyGeo = new THREE.BoxGeometry(0.18, 0.16, 0.24);
     const bunnyEarGeo = new THREE.BoxGeometry(0.05, 0.14, 0.05);
-    const bunnyMat = new THREE.MeshLambertMaterial({ color: 0xe2e8f0 });
+    const bunnyMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.86, metalness: 0.04 });
     const bunnyPlots: Array<[number, number, number]> = [
       [-16.2, 3.2, 0.7],
       [6.2, 6.8, 3.1],
@@ -1261,10 +1264,10 @@ export class NatureProp implements VillageProp {
     const chickBeakGeo = new THREE.ConeGeometry(0.03, 0.07, 4);
     chickBeakGeo.rotateX(Math.PI / 2);
     const chickCombGeo = new THREE.BoxGeometry(0.03, 0.05, 0.07);
-    const chickWhiteMat = new THREE.MeshLambertMaterial({ color: 0xfefce8 });
-    const chickAmberMat = new THREE.MeshLambertMaterial({ color: 0xd97706 });
-    const chickCombMat = new THREE.MeshLambertMaterial({ color: 0xef4444 });
-    const chickBeakMat = new THREE.MeshLambertMaterial({ color: 0xf59e0b });
+    const chickWhiteMat = new THREE.MeshStandardMaterial({ color: 0xfefce8, roughness: 0.86, metalness: 0.04 });
+    const chickAmberMat = new THREE.MeshStandardMaterial({ color: 0xd97706, roughness: 0.86, metalness: 0.04 });
+    const chickCombMat = new THREE.MeshStandardMaterial({ color: 0xef4444, roughness: 0.86, metalness: 0.04 });
+    const chickBeakMat = new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.86, metalness: 0.04 });
     const chickenPlots: Array<[number, number, number, boolean]> = [
       [-7.2, 16.8, 0.4, true],
       [-6.4, 17.8, 2.3, false],
@@ -1328,23 +1331,27 @@ export class NatureProp implements VillageProp {
   private mountHighwayTunnels(palette: (typeof ENVIRONMENT_PALETTES)[TimeOfDayPhase]) {
     // Twin stone-arched hillside highway tunnels at West (-36) & East (+36) ends of Main Boulevard (z = 0).
     // Cars & motorbikes enter the dark arched bore and emerge cleanly from the opposite valley pass!
-    const stoneMat = new THREE.MeshLambertMaterial({
+    const stoneMat = new THREE.MeshStandardMaterial({
       color: 0x64748b,
       map: getSurfaceTexture('stone'),
-    });
-    const trimStoneMat = new THREE.MeshLambertMaterial({
+      roughness: 0.86,
+      metalness: 0.04,});
+    const trimStoneMat = new THREE.MeshStandardMaterial({
       color: 0x94a3b8,
       map: getSurfaceTexture('stone'),
-    });
-    const interiorMat = new THREE.MeshLambertMaterial({
+      roughness: 0.86,
+      metalness: 0.04,});
+    const interiorMat = new THREE.MeshStandardMaterial({
       color: 0x0f172a,
       side: THREE.DoubleSide,
-    });
-    this.tunnelLampMat = new THREE.MeshLambertMaterial({
+      roughness: 0.86,
+      metalness: 0.04,});
+    this.tunnelLampMat = new THREE.MeshStandardMaterial({
       color: 0xfef08a,
       emissive: 0xf59e0b,
       emissiveIntensity: palette.isDarkSky ? 1.6 : 0.75,
-    });
+      roughness: 0.86,
+      metalness: 0.04,});
 
     const tunnelLen = 8.4;
     const archRadius = 2.05;

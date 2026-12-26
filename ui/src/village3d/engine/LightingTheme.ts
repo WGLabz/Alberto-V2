@@ -119,11 +119,11 @@ export const ENVIRONMENT_PALETTES: Record<TimeOfDayPhase, EnvironmentColors> = {
     road: 0x37465c,
     hemiSky: 0x5274a8,
     hemiGround: 0x1e2a42,
-    hemiIntensity: 0.44,
+    hemiIntensity: 0.56,
     sunColor: 0x9bbce8,
-    sunIntensity: 0.48,
+    sunIntensity: 0.52,
     lampEmissiveIntensity: 2.75,
-    lampHaloOpacity: 0.74,
+    lampHaloOpacity: 0.82,
     windowOnEmissive: 0xffd166,
     windowOnIntensity: 1.45,
     windowOffColor: 0x233147,
@@ -537,7 +537,7 @@ export function getCobblestoneRoadTexture(phase: TimeOfDayPhase): THREE.CanvasTe
   const ctx = canvas.getContext('2d');
   if (ctx) {
     // Base mortar / earth bed
-    ctx.fillStyle = isDark ? '#1e2633' : '#8d96a0';
+    ctx.fillStyle = isDark ? '#344052' : '#8d96a0';
     ctx.fillRect(0, 0, 256, 128);
 
     // Organic staggered cobblestone pavers
@@ -548,7 +548,7 @@ export function getCobblestoneRoadTexture(phase: TimeOfDayPhase): THREE.CanvasTe
       for (let x = -16; x < 272; x += 32) {
         const seed = (r * 37 + x * 13) & 255;
         const shade = isDark
-          ? 44 + (seed % 18)
+          ? 68 + (seed % 24)
           : 158 + (seed % 26);
         const warm = seed % 9;
         ctx.fillStyle = `rgb(${shade + warm}, ${shade + Math.floor(warm / 2)}, ${shade + (isDark ? 10 : -2)})`;
@@ -597,12 +597,12 @@ export function getAsphaltRoadTexture(phase: TimeOfDayPhase): THREE.CanvasTextur
   canvas.height = 128;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    // Deep bitumen black tarmac base
-    ctx.fillStyle = isDark ? '#10141a' : '#1b1f26';
+    // Moonlit blue-slate asphalt at night (prevents crushing to pure black under night lighting)
+    ctx.fillStyle = isDark ? '#2e3748' : '#1b1f26';
     ctx.fillRect(0, 0, 256, 128);
 
     // Subtle dual-lane tire-wear sheen bands
-    ctx.fillStyle = isDark ? 'rgba(255, 255, 255, 0.025)' : 'rgba(255, 255, 255, 0.045)';
+    ctx.fillStyle = isDark ? 'rgba(255, 255, 255, 0.085)' : 'rgba(255, 255, 255, 0.045)';
     ctx.fillRect(0, 22, 256, 26);
     ctx.fillRect(0, 80, 256, 26);
 
@@ -610,21 +610,21 @@ export function getAsphaltRoadTexture(phase: TimeOfDayPhase): THREE.CanvasTextur
     for (let i = 0; i < 650; i++) {
       const x = (i * 73 + (i % 11) * 7) % 256;
       const y = (i * 41 + (i % 7) * 13) % 128;
-      const v = isDark ? 26 + (i % 18) : 36 + (i % 26);
-      ctx.fillStyle = `rgba(${v}, ${v + 2}, ${v + 5}, 0.55)`;
+      const v = isDark ? 56 + (i % 30) : 36 + (i % 26);
+      ctx.fillStyle = `rgba(${v}, ${v + 4}, ${v + 10}, 0.55)`;
       ctx.fillRect(x, y, 2, 2);
     }
 
-    // Crisp dark tar shoulder bevels along North & South curb edges
+    // Crisp shoulder bevels along North & South curb edges
     const topGrad = ctx.createLinearGradient(0, 0, 0, 10);
-    topGrad.addColorStop(0, 'rgba(5, 8, 12, 0.72)');
+    topGrad.addColorStop(0, isDark ? 'rgba(18, 24, 34, 0.45)' : 'rgba(5, 8, 12, 0.72)');
     topGrad.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = topGrad;
     ctx.fillRect(0, 0, 256, 10);
 
     const botGrad = ctx.createLinearGradient(0, 118, 0, 128);
     botGrad.addColorStop(0, 'rgba(0,0,0,0)');
-    botGrad.addColorStop(1, 'rgba(5, 8, 12, 0.72)');
+    botGrad.addColorStop(1, isDark ? 'rgba(18, 24, 34, 0.45)' : 'rgba(5, 8, 12, 0.72)');
     ctx.fillStyle = botGrad;
     ctx.fillRect(0, 118, 256, 10);
   }
@@ -1085,6 +1085,30 @@ export function createFramedSignMaterials(
   frameMat: THREE.Material,
 ): THREE.Material[] {
   return [frameMat, frameMat, frameMat, frameMat, faceMat, faceMat];
+}
+
+/**
+ * Reusable ground contact ambient-occlusion skirt to anchor buildings & landmarks flush to terrain.
+ */
+export function createContactAoSkirt(
+  width: number,
+  depth: number,
+  y = 0.014,
+  opacity = 0.78,
+): THREE.Mesh {
+  const geo = new THREE.PlaneGeometry(width, depth);
+  const mat = new THREE.MeshBasicMaterial({
+    map: getRadialGlowTexture('rgba(0, 0, 0, 0.52)'),
+    transparent: true,
+    opacity,
+    depthWrite: false,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.y = y;
+  mesh.userData.noShadowCast = true;
+  mesh.userData.noBatch = true;
+  return mesh;
 }
 
 export function disposeSharedTextures() {

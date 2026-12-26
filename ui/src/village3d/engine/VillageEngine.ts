@@ -23,6 +23,7 @@ import {
   OFFICE_FLOORS,
   SCOUT_GATE_X,
   setDynamicHomeObstacles,
+  setDynamicPropObstacles,
   type WorldObstacleBox,
 } from '../world/LayoutPlanner';
 import { createTerrain, type TerrainRig } from '../world/TerrainBuilder';
@@ -136,14 +137,33 @@ interface CameraTransition {
   duration: number;
 }
 
-function applyShadowFlags(root: THREE.Object3D, cast: boolean, receive: boolean) {
+function applyShadowFlags(
+  root: THREE.Object3D,
+  cast: boolean,
+  receive: boolean,
+  selectiveProps = false,
+) {
   root.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
       const mat = obj.material;
       const isTransparent =
         !Array.isArray(mat) && Boolean((mat as THREE.Material).transparent);
       const skipCast = Boolean(obj.userData?.noShadowCast);
-      obj.castShadow = cast && !isTransparent && !skipCast;
+      let shouldCast = cast && !isTransparent && !skipCast;
+      if (shouldCast && selectiveProps) {
+        // Only cast shadows from vertical/volumetric structures (buildings, landmarks, trees, piers, trains)
+        const geo = obj.geometry;
+        if (!geo.boundingBox) geo.computeBoundingBox();
+        const bb = geo.boundingBox;
+        if (bb) {
+          const sx = (bb.max.x - bb.min.x) * Math.abs(obj.scale.x);
+          const sy = (bb.max.y - bb.min.y) * Math.abs(obj.scale.y);
+          const sz = (bb.max.z - bb.min.z) * Math.abs(obj.scale.z);
+          if (sy < 0.25 && Math.max(sx, sz) > 1.2) shouldCast = false;
+          if (Math.max(sx, sy, sz) < 0.22) shouldCast = false;
+        }
+      }
+      obj.castShadow = shouldCast;
       obj.receiveShadow = receive && !isTransparent;
     }
   });
@@ -413,7 +433,7 @@ export class VillageEngine {
     this.sunLight = new THREE.DirectionalLight(palette.sunColor, palette.sunIntensity);
     this.sunOffsetVec.copy(sunPositionForHour(this.currentHour));
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.mapSize.set(2048, 2048);
     this.sunLight.shadow.camera.near = 2;
     this.sunLight.shadow.camera.far = 340;
     const d = this.shadowHalfExtent;
@@ -430,10 +450,15 @@ export class VillageEngine {
       [0, 4.2, 0.5, 0xffd166],
       [-33.2, 3.8, -6.5, 0xffb76b],
       [78.0, 4.5, 0.0, 0x93c5fd],
+      // Extended East/West district night fill so outer districts match HQ warmth
+      [-78.0, 5.2, 4.0, 0xa7f3d0],   // Grand Memory Library & Coffee Lab
+      [114.0, 4.5, 4.0, 0xffd6a5],   // Homevale Family City
+      [134.0, 4.5, -10.5, 0xbae6fd], // Zen Garden & Sky Observatory
+      [169.0, 4.5, 4.0, 0xfde68a],   // Town Planning & Scout Town
     ];
     const nightGlow = Math.max(0, palette.lampHaloOpacity);
     for (const [lx, ly, lz, col] of plazaLightCoords) {
-      const pl = new THREE.PointLight(col, nightGlow * 2.2, 22, 1.8);
+      const pl = new THREE.PointLight(col, nightGlow * 2.0, 26, 1.75);
       pl.position.set(lx, ly, lz);
       this.scene.add(pl);
       this.nightPlazaLights.push(pl);
@@ -533,9 +558,9 @@ export class VillageEngine {
       hour: this.currentHour,
       dramaticSeasons: Boolean(initialSnapshot.dramaticSeasons),
     });
-    // Only hero buildings (office, homes, workshop), vehicles & actors cast dynamic shadows;
-    // static city-wide props receive shadows to avoid re-rasterizing thousands of distant vertices every frame.
-    applyShadowFlags(this.propsRoot, false, true);
+    // Selective shadows on props: landmarks, buildings, monorail, bridges & trees cast shadows; flat slabs/tiny decals skip.
+    applyShadowFlags(this.propsRoot, true, true, true);
+    this.syncDynamicPropObstacles();
     this.refreshPickablePropTargets();
 
     // 10. Initial snapshot sync
@@ -970,7 +995,7 @@ export class VillageEngine {
       this.bloomPass.strength = 0.32 * bloomWeight;
     }
     for (const pl of this.nightPlazaLights) {
-      pl.intensity = Math.max(0, p.lampHaloOpacity) * 2.2;
+      pl.intensity = Math.max(0, p.lampHaloOpacity) * 2.0;
     }
     this.hemiLight.color.setHex(p.hemiSky);
     this.hemiLight.groundColor.setHex(p.hemiGround);
@@ -1367,7 +1392,11 @@ export class VillageEngine {
       this.packetTrails.hasActivePackets,
       activeLiftY,
     );
-    this.weatherProp.setFocusCenter(this.controls.target.x, this.controls.target.z);
+    this.weatherProp.setFocusCenter(
+      this.controls.target.x,
+      this.controls.target.z,
+      this.camera.position.distanceTo(this.controls.target),
+    );
     this.propRegistry.update(dt, this.elapsed, this.snapshot);
 
     // Update camera AFTER actors, separation, and props so pinned follow stays phase-locked to rendered positions
@@ -1551,7 +1580,7 @@ export class VillageEngine {
       sc.bottom = -nextExtent;
       sc.updateProjectionMatrix();
     }
-    const texelSize = (this.shadowHalfExtent * 2) / 1024;
+    const texelSize = (this.shadowHalfExtent * 2) / 2048;
     // Project camera target onto the light's orthonormal basis and snap in light-view space
     this.shadowDirVec.copy(this.sunOffsetVec).normalize();
     this.shadowRightVec.set(0, 1, 0).cross(this.shadowDirVec);
@@ -1687,6 +1716,36 @@ export class VillageEngine {
       return;
     }
     this.hoverRing.visible = false;
+  }
+
+  /** Extracts solid building AABBs directly from mounted prop meshes tagged with userData.hit so obstacles never drift. */
+  private syncDynamicPropObstacles() {
+    this.propsRoot.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    const byId = new Map<string, WorldObstacleBox>();
+    const skipTypes = new Set(['agent', 'resident', 'helper', 'office']);
+    const skipIds = new Set(['river-pier-shelter', 'zen-garden', 'station-archive-west', 'station-central-hub', 'station-homevale-east']);
+    this.propsRoot.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const hit = obj.userData?.hit as RaycastHit | undefined;
+      if (!hit || !hit.id || skipTypes.has(hit.type) || skipIds.has(hit.id)) return;
+      box.setFromObject(obj);
+      const sx = box.max.x - box.min.x;
+      const sz = box.max.z - box.min.z;
+      const sy = box.max.y - box.min.y;
+      // Only solid ground-level building cores (ignore flat pads, floating signs & giant park lawns)
+      if (box.min.y > 0.7 || sy < 1.2 || sx < 0.8 || sz < 0.8 || sx > 22 || sz > 16) return;
+      const prev = byId.get(hit.id);
+      if (!prev) {
+        byId.set(hit.id, { id: hit.id, minX: box.min.x, maxX: box.max.x, minZ: box.min.z, maxZ: box.max.z });
+      } else {
+        prev.minX = Math.min(prev.minX, box.min.x);
+        prev.maxX = Math.max(prev.maxX, box.max.x);
+        prev.minZ = Math.min(prev.minZ, box.min.z);
+        prev.maxZ = Math.max(prev.maxZ, box.max.z);
+      }
+    });
+    setDynamicPropObstacles(Array.from(byId.values()));
   }
 
   private refreshPickablePropTargets() {

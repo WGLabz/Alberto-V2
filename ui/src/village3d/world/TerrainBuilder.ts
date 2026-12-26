@@ -660,15 +660,25 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
   const planMullionR = new THREE.Mesh(planMullionGeo, planFrameMat);
   planMullionR.position.set(TOWN_PLANNING_OFFICE_POS.x + 1.5, 1.60, TOWN_PLANNING_OFFICE_POS.z + 1.72);
 
-  const planRoofGeo = new THREE.BoxGeometry(5.5, 0.28, 4.1);
+  const planRoofGeo = new THREE.BoxGeometry(5.5, 0.24, 4.1);
   const planRoofMat = new THREE.MeshStandardMaterial({
-    color: 0xf59e0b,
-    emissive: 0xd97706,
-    emissiveIntensity: 0.35,
-    roughness: 0.3,
+    color: 0x1e293b,
+    roughness: 0.38,
+    metalness: 0.56,
   });
   const planRoof = new THREE.Mesh(planRoofGeo, planRoofMat);
-  planRoof.position.set(TOWN_PLANNING_OFFICE_POS.x, 3.38, TOWN_PLANNING_OFFICE_POS.z);
+  planRoof.position.set(TOWN_PLANNING_OFFICE_POS.x, 3.36, TOWN_PLANNING_OFFICE_POS.z);
+
+  const planTrimGeo = new THREE.BoxGeometry(5.62, 0.08, 4.22);
+  const planTrimMat = new THREE.MeshStandardMaterial({
+    color: 0xf59e0b,
+    emissive: 0xd97706,
+    emissiveIntensity: 0.22,
+    roughness: 0.3,
+    metalness: 0.35,
+  });
+  const planTrim = new THREE.Mesh(planTrimGeo, planTrimMat);
+  planTrim.position.set(TOWN_PLANNING_OFFICE_POS.x, 3.24, TOWN_PLANNING_OFFICE_POS.z);
 
   const planWalkGeo = new THREE.BoxGeometry(1.6, 0.06, 2.2);
   const planWalk = new THREE.Mesh(planWalkGeo, crossWalkMat);
@@ -725,6 +735,7 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
     planMullionL,
     planMullionR,
     planRoof,
+    planTrim,
     planWalk,
     planWin,
     dirDesk,
@@ -746,6 +757,8 @@ export function createTerrain(initialPhase: TimeOfDayPhase): TerrainRig {
     planMullionGeo,
     planRoofGeo,
     planRoofMat,
+    planTrimGeo,
+    planTrimMat,
     planWalkGeo,
     planWinGeo,
     planWinMat,

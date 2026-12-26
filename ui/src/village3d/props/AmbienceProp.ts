@@ -128,7 +128,9 @@ export class AmbienceProp implements VillageProp {
     const puffGeo = new THREE.SphereGeometry(1.15, 14, 10);
     this.cloudMat = new THREE.MeshStandardMaterial({
       color: palette.cloudColor,
-      roughness: 0.95,
+      emissive: ctx.phase === 'dawn' ? 0xffb38a : ctx.phase === 'dusk' ? 0xff8a5b : palette.cloudColor,
+      emissiveIntensity: ctx.phase === 'dawn' || ctx.phase === 'dusk' ? 0.34 : ctx.phase === 'day' ? 0.1 : 0.04,
+      roughness: 0.96,
       metalness: 0.0,
       transparent: true,
       opacity: palette.cloudOpacity,
@@ -285,11 +287,12 @@ export class AmbienceProp implements VillageProp {
       roughness: 0.42,
       metalness: 0.65,
     });
-    const plinthGeo = new THREE.CylinderGeometry(0.1, 0.16, 0.32, 8);
-    const poleGeo = new THREE.CylinderGeometry(0.045, 0.075, 2.25, 8);
+    const plinthGeo = new THREE.CylinderGeometry(0.1, 0.15, 0.32, 10);
+    const poleGeo = new THREE.CylinderGeometry(0.045, 0.072, 2.25, 10);
     const armGeo = new THREE.BoxGeometry(0.06, 0.06, 0.62);
-    const capGeo = new THREE.ConeGeometry(0.22, 0.16, 8);
-    const lanternGeo = new THREE.CylinderGeometry(0.13, 0.09, 0.28, 8);
+    // Sleek flat Neo-Civic luminaire head instead of pointy cone hood
+    const capGeo = new THREE.CylinderGeometry(0.19, 0.25, 0.075, 12);
+    const lanternGeo = new THREE.CylinderGeometry(0.12, 0.10, 0.14, 12);
 
     this.bulbMat = new THREE.MeshStandardMaterial({
       color: 0xffd97d,
@@ -299,20 +302,37 @@ export class AmbienceProp implements VillageProp {
       metalness: 0.0,
     });
 
-    // Subtle volumetric warm light cone beneath lantern at Dusk/Night
-    const coneGeo = new THREE.ConeGeometry(0.78, 1.75, 12, 1, true);
+    // Broad soft vertical-faded downward light wash spanning across roadway
+    const washCanvas = document.createElement('canvas');
+    washCanvas.width = 4;
+    washCanvas.height = 64;
+    const wCtx = washCanvas.getContext('2d');
+    if (wCtx) {
+      const grad = wCtx.createLinearGradient(0, 0, 0, 64);
+      grad.addColorStop(0.0, 'rgba(255, 224, 148, 0.0)');
+      grad.addColorStop(0.14, 'rgba(255, 224, 148, 0.72)');
+      grad.addColorStop(0.58, 'rgba(255, 209, 102, 0.24)');
+      grad.addColorStop(1.0, 'rgba(255, 209, 102, 0.0)');
+      wCtx.fillStyle = grad;
+      wCtx.fillRect(0, 0, 4, 64);
+    }
+    const washTex = new THREE.CanvasTexture(washCanvas);
+    washTex.needsUpdate = true;
+    this.disposables.push(washTex);
+
+    const coneGeo = new THREE.CylinderGeometry(0.28, 2.45, 2.15, 20, 1, true);
     this.coneMat = new THREE.MeshBasicMaterial({
-      color: 0xffd166,
+      map: washTex,
       transparent: true,
-      opacity: palette.lampHaloOpacity * 0.1,
+      opacity: palette.lampHaloOpacity * 0.28,
       side: THREE.DoubleSide,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     });
 
-    const haloGeo = new THREE.PlaneGeometry(3.2, 3.2);
+    const haloGeo = new THREE.PlaneGeometry(6.8, 6.8);
     this.haloMat = new THREE.MeshBasicMaterial({
-      map: getRadialGlowTexture('rgba(255, 209, 102, 0.58)'),
+      map: getRadialGlowTexture('rgba(255, 214, 118, 0.72)'),
       transparent: true,
       opacity: palette.lampHaloOpacity,
       depthWrite: false,
@@ -352,27 +372,27 @@ export class AmbienceProp implements VillageProp {
       dummy.updateMatrix();
       arms.setMatrixAt(i, dummy.matrix);
 
-      // Lantern hood cap
+      // Sleek flat luminaire head
       const lx = x + dx * tipOffset;
       const lz = z + dz * tipOffset;
-      dummy.position.set(lx, 2.34, lz);
+      dummy.position.set(lx, 2.38, lz);
       dummy.rotation.set(0, yaw, 0);
       dummy.updateMatrix();
       caps.setMatrixAt(i, dummy.matrix);
 
-      // Hanging glowing glass lantern
-      dummy.position.set(lx, 2.12, lz);
+      // Flush diffused glass lamp lens
+      dummy.position.set(lx, 2.28, lz);
       dummy.updateMatrix();
       lanterns.setMatrixAt(i, dummy.matrix);
 
-      // Soft downward light cone
-      dummy.position.set(lx, 1.12, lz);
+      // Soft downward light wash (frustum anchored just beneath lens)
+      dummy.position.set(lx, 1.24, lz);
       dummy.rotation.set(0, 0, 0);
       dummy.updateMatrix();
       cones.setMatrixAt(i, dummy.matrix);
 
-      // Ground warm halo pool
-      dummy.position.set(lx, 0.07, lz);
+      // Broad ground warm halo pool centered further across the road lane
+      dummy.position.set(x + dx * (tipOffset + 0.55), 0.072, z + dz * (tipOffset + 0.55));
       dummy.rotation.set(-Math.PI / 2, 0, 0);
       dummy.updateMatrix();
       halos.setMatrixAt(i, dummy.matrix);
@@ -476,11 +496,18 @@ export class AmbienceProp implements VillageProp {
     }
     if (this.starMat) this.starMat.opacity = palette.starOpacity;
     if (this.cloudMat) {
+      const sunPos = sunPositionForHour(hour, clock.sunriseHour, clock.sunsetHour);
+      const lowSunGlow = phase === 'dawn' || phase === 'dusk' ? Math.max(0.22, 1 - Math.abs(sunPos.y - 20) / 50) : 0;
       this.cloudMat.color.setHex(palette.cloudColor);
+      this.cloudMat.emissive.setHex(
+        phase === 'dawn' ? 0xffb38a : phase === 'dusk' ? 0xff8a5b : palette.cloudColor,
+      );
+      this.cloudMat.emissiveIntensity =
+        phase === 'dawn' || phase === 'dusk' ? 0.24 + lowSunGlow * 0.26 : phase === 'day' ? 0.1 : 0.04;
       this.cloudMat.opacity = palette.cloudOpacity;
     }
     if (this.bulbMat) this.bulbMat.emissiveIntensity = palette.lampEmissiveIntensity;
-    if (this.coneMat) this.coneMat.opacity = palette.lampHaloOpacity * 0.1;
+    if (this.coneMat) this.coneMat.opacity = palette.lampHaloOpacity * 0.28;
     if (this.haloMat) this.haloMat.opacity = palette.lampHaloOpacity;
     if (this.fireflyMat) this.fireflyMat.opacity = palette.fireflyOpacity;
   }

@@ -133,15 +133,30 @@ export const SOLID_BUILDING_OBSTACLES: ReadonlyArray<WorldObstacleBox> = [
 ];
 
 let dynamicHomeObstacles: WorldObstacleBox[] = [];
+let dynamicPropObstacles: WorldObstacleBox[] = [];
 
 export function setDynamicHomeObstacles(boxes: WorldObstacleBox[]): void {
   dynamicHomeObstacles = boxes;
 }
 
+/** Auto-registered building footprints extracted directly from mounted 3D prop bounds (prevents drift). */
+export function setDynamicPropObstacles(boxes: WorldObstacleBox[]): void {
+  dynamicPropObstacles = boxes;
+}
+
 export function getAllSolidObstacles(): ReadonlyArray<WorldObstacleBox> {
-  return dynamicHomeObstacles.length > 0
-    ? [...SOLID_BUILDING_OBSTACLES, ...dynamicHomeObstacles]
-    : SOLID_BUILDING_OBSTACLES;
+  if (dynamicHomeObstacles.length === 0 && dynamicPropObstacles.length === 0) {
+    return SOLID_BUILDING_OBSTACLES;
+  }
+  if (dynamicPropObstacles.length === 0) {
+    return [...SOLID_BUILDING_OBSTACLES, ...dynamicHomeObstacles];
+  }
+  const overrideIds = new Set(dynamicPropObstacles.map((b) => b.id));
+  return [
+    ...SOLID_BUILDING_OBSTACLES.filter((b) => !overrideIds.has(b.id)),
+    ...dynamicPropObstacles,
+    ...dynamicHomeObstacles,
+  ];
 }
 
 export function isInsideFamilyApartment(p: Pick<Vec3Tuple, 'x' | 'z'>): boolean {

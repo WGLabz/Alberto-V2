@@ -465,7 +465,7 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
     let inst = this.bookStacksGroup.children[0] as THREE.InstancedMesh | undefined;
     if (!inst) {
       const bookGeo = new THREE.BoxGeometry(0.42, 0.11, 0.30);
-      const bookMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+      const bookMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86, metalness: 0.04 });
       inst = new THREE.InstancedMesh(bookGeo, bookMat, 36);
       inst.castShadow = true;
       const palette = ['#f59e0b', '#38bdf8', '#a855f7', '#10b981', '#f43f5e', '#eab308'];
@@ -634,12 +634,13 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
     if (!bagInst || !envInst) {
       const bagGeo = new THREE.BoxGeometry(0.32, 0.16, 0.24);
       const envGeo = new THREE.BoxGeometry(0.28, 0.08, 0.20);
-      const bagMat = new THREE.MeshLambertMaterial({ color: '#d97706' });
-      const envMat = new THREE.MeshLambertMaterial({
+      const bagMat = new THREE.MeshStandardMaterial({ color: '#d97706', roughness: 0.86, metalness: 0.04 });
+      const envMat = new THREE.MeshStandardMaterial({
         color: '#f8fafc',
         emissive: '#38bdf8',
         emissiveIntensity: 0.25,
-      });
+        roughness: 0.86,
+        metalness: 0.04,});
       bagInst = new THREE.InstancedMesh(bagGeo, bagMat, 9);
       envInst = new THREE.InstancedMesh(envGeo, envMat, 9);
       bagInst.castShadow = true;
@@ -859,22 +860,22 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
     const noonDip = phase === 'day' ? Math.max(0, 1 - Math.abs(hour - 12.5) / 5.5) : 0;
     const signIntensity =
       phase === 'day'
-        ? 0.22 - noonDip * 0.08
+        ? 0.06 - noonDip * 0.04
         : phase === 'dawn'
-          ? 0.52
+          ? 0.36
           : phase === 'dusk'
-            ? 0.86
-            : 0.96;
+            ? 0.72
+            : 0.86;
     const accentIntensity =
       phase === 'day'
-        ? 0.2 - noonDip * 0.06
+        ? 0.08 - noonDip * 0.04
         : phase === 'dawn'
-          ? 0.48
+          ? 0.38
           : phase === 'dusk'
-            ? 0.85
-            : 0.95;
+            ? 0.74
+            : 0.88;
     this.envGlowScale =
-      phase === 'day' ? 0.32 : phase === 'dawn' ? 0.65 : phase === 'dusk' ? 1.0 : 1.1;
+      phase === 'day' ? 0.22 : phase === 'dawn' ? 0.58 : phase === 'dusk' ? 0.95 : 1.05;
 
     for (const mat of this.signGlowMats) {
       mat.emissiveIntensity = signIntensity;

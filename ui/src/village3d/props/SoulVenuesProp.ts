@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { resolveCityClock } from '../engine/CityClock';
 import {
   createCivicSignTexture,
+  createContactAoSkirt,
   createFramedSignMaterials,
   getSurfaceBumpTexture,
   resolveBlendedEnvironment,
@@ -212,6 +213,7 @@ export class SoulVenuesProp implements VillageProp {
     pad.position.y = 0.05;
     pad.userData.hit = hit;
     g.add(pad);
+    g.add(createContactAoSkirt(7.0, 5.0, 0.012, 0.72));
 
     const brickMat = new THREE.MeshStandardMaterial({
       color: 0x7c3f2c,
@@ -312,11 +314,12 @@ export class SoulVenuesProp implements VillageProp {
     // Raked pale gravel garden pad
     const sandPad = new THREE.Mesh(
       new THREE.BoxGeometry(10.0, 0.1, 7.2),
-      new THREE.MeshLambertMaterial({ color: 0xd6cfc2 }),
+      new THREE.MeshStandardMaterial({ color: 0xd6cfc2, roughness: 0.92, metalness: 0.02 }),
     );
     sandPad.position.y = 0.05;
     sandPad.userData.hit = hit;
     g.add(sandPad);
+    g.add(createContactAoSkirt(11.0, 8.2, 0.012, 0.65));
 
     // Timber Tea Pagoda on West half
     const woodMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.68 });
@@ -337,7 +340,7 @@ export class SoulVenuesProp implements VillageProp {
     g.add(pagodaRoof);
 
     // Koi Pond on East half (matches WATER_OBSTACLES['zen-koi-pond'])
-    const rimMat = new THREE.MeshLambertMaterial({ color: 0x64748b });
+    const rimMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.86, metalness: 0.04 });
     const rim = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 1.8, 0.22, 16), rimMat);
     rim.position.set(2.8, 0.14, -0.3);
     const waterMat = new THREE.MeshStandardMaterial({
@@ -352,8 +355,8 @@ export class SoulVenuesProp implements VillageProp {
     g.add(rim, water);
 
     // 3 animated tapered koi fish circling inside the pond
-    const koiMat = new THREE.MeshLambertMaterial({ color: 0xf97316 });
-    const koiWhiteMat = new THREE.MeshLambertMaterial({ color: 0xfef3c7 });
+    const koiMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.86, metalness: 0.04 });
+    const koiWhiteMat = new THREE.MeshStandardMaterial({ color: 0xfef3c7, roughness: 0.86, metalness: 0.04 });
     for (let k = 0; k < 3; k++) {
       const koi = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), k === 1 ? koiWhiteMat : koiMat);
       koi.scale.set(0.65, 0.42, 1.55);
@@ -402,6 +405,7 @@ export class SoulVenuesProp implements VillageProp {
     base.position.y = 0.15;
     base.userData.hit = hit;
     g.add(base);
+    g.add(createContactAoSkirt(8.8, 8.8, 0.014, 0.72));
 
     const drum = new THREE.Mesh(
       new THREE.CylinderGeometry(2.6, 2.8, 3.2, 16),
@@ -457,6 +461,7 @@ export class SoulVenuesProp implements VillageProp {
     pad.position.y = 0.05;
     pad.userData.hit = hit;
     g.add(pad);
+    g.add(createContactAoSkirt(7.4, 4.6, 0.012, 0.72));
 
     const body = new THREE.Mesh(
       new THREE.BoxGeometry(5.6, 2.6, 3.0),
@@ -609,7 +614,7 @@ export class SoulVenuesProp implements VillageProp {
     }
 
     // Audience stone benches facing the stage (aligned with MUSIC_PLAZA_SPOTS)
-    const benchMat = new THREE.MeshLambertMaterial({ color: 0x475569 });
+    const benchMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.86, metalness: 0.04 });
     const bench = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.36, 0.6), benchMat);
     bench.position.set(0, 0.24, -2.6);
     g.add(bench);
@@ -712,16 +717,16 @@ export class SoulVenuesProp implements VillageProp {
     const blended = resolveBlendedEnvironment(hour, clock.season, clock.sunriseHour, clock.sunsetHour);
     const nightGlow = Math.max(0, Math.min(1, blended.lampEmissiveIntensity / 1.9));
     for (const m of this.glowMats) {
-      m.emissiveIntensity = 0.06 + nightGlow * 1.15;
+      m.emissiveIntensity = 0.02 + nightGlow * 0.82;
     }
     // Daytime-focused venues (Cyber Gym) stay subtle in Day, glow warmly in Dusk, and dim at Night
-    const gymIntensity = phase === 'dusk' ? 1.35 : phase === 'night' ? 0.1 : 0.12;
+    const gymIntensity = phase === 'dusk' ? 1.1 : phase === 'night' ? 0.1 : 0.04;
     for (const m of this.daytimeGlowMats) {
       m.emissiveIntensity = gymIntensity;
     }
     // Amphitheater hosts live shows in the evening (dusk) only
     this.isAmphitheaterLive = phase === 'dusk';
-    const stageIntensity = this.isAmphitheaterLive ? 1.25 : 0.05;
+    const stageIntensity = this.isAmphitheaterLive ? 1.15 : 0.03;
     for (const m of this.eveningOnlyGlowMats) {
       m.emissiveIntensity = stageIntensity;
     }

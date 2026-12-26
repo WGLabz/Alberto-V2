@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { resolveCityClock } from '../engine/CityClock';
 import {
   createCivicSignTexture,
+  createContactAoSkirt,
   createFramedSignMaterials,
   resolveBlendedEnvironment,
 } from '../engine/LightingTheme';
@@ -112,6 +113,7 @@ export class CyberCityLandmarksProp implements VillageProp {
     const base = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 2.2, 0.7, 8), baseMat);
     base.position.y = 0.35;
     spire.add(base);
+    spire.add(createContactAoSkirt(5.2, 5.2, 0.02, 0.72));
 
     // Tall sleek central pylon
     const spireHit: RaycastHit = {
@@ -126,12 +128,13 @@ export class CyberCityLandmarksProp implements VillageProp {
     pylon.userData.hit = spireHit;
     spire.add(pylon);
 
-    // Glowing inner core crystal
+    // Glowing inner core crystal (subtle in daylight, brighter dusk/night)
     this.spireCoreMat = new THREE.MeshStandardMaterial({
-      color: 0x38bdf8,
+      color: 0x7dd3fc,
       emissive: 0x0ea5e9,
-      emissiveIntensity: 1.2,
-      roughness: 0.2,
+      emissiveIntensity: 0.35,
+      roughness: 0.18,
+      metalness: 0.25,
     });
     const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.68, 0), this.spireCoreMat);
     core.position.y = 8.9;
@@ -167,24 +170,32 @@ export class CyberCityLandmarksProp implements VillageProp {
       label: 'Memory Relay · Live Graph Node',
       subtitle: 'Click to explore Knowledge Graph & Memories',
     };
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.55, metalness: 0.25 });
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0x263244, roughness: 0.52, metalness: 0.28 });
     const body = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.6, 2.8), wallMat);
     body.position.y = 1.3;
     body.userData.hit = vaultHit;
     vault.add(body);
+    vault.add(createContactAoSkirt(4.9, 3.9, 0.016, 0.74));
 
     const glassMat = new THREE.MeshStandardMaterial({
-      color: 0x10b981,
+      color: 0x34d399,
       emissive: 0x059669,
-      emissiveIntensity: 0.55,
+      emissiveIntensity: 0.14,
       transparent: true,
-      opacity: 0.72,
-      roughness: 0.15,
+      opacity: 0.48,
+      roughness: 0.12,
+      metalness: 0.22,
     });
     this.holoMats.push(glassMat);
-    const facade = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.5, 0.12), glassMat);
+    const facade = new THREE.Mesh(new THREE.BoxGeometry(3.2, 1.5, 0.1), glassMat);
     facade.position.set(0, 1.45, 1.42);
     vault.add(facade);
+    const mullionMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.62 });
+    for (const mx of [-0.8, 0, 0.8]) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(0.06, 1.54, 0.13), mullionMat);
+      m.position.set(mx, 1.45, 1.42);
+      vault.add(m);
+    }
 
     const roof = new THREE.Mesh(
       new THREE.BoxGeometry(4.2, 0.24, 3.2),
@@ -258,6 +269,7 @@ export class CyberCityLandmarksProp implements VillageProp {
       label: 'Cyber Night Market · Ramen Bar',
       subtitle: 'Click to focus evening hangout',
     };
+    market.add(createContactAoSkirt(5.3, 3.8, 0.014, 0.72));
     const backWall = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.5, 1.6), steelMat);
     backWall.position.set(0, 1.25, -0.4);
     backWall.userData.hit = marketHit;
@@ -383,38 +395,45 @@ export class CyberCityLandmarksProp implements VillageProp {
       label: 'Midtown Cyber Arcade',
       subtitle: 'Click to focus Midtown Lounge',
     };
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0x1e1b4b, roughness: 0.45, metalness: 0.35 });
+    arcade.add(createContactAoSkirt(6.2, 4.4, 0.014, 0.76));
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0x263244, roughness: 0.48, metalness: 0.34 });
     const body = new THREE.Mesh(new THREE.BoxGeometry(5.2, 3.0, 3.4), wallMat);
     body.position.y = 1.5;
     body.userData.hit = arcadeHit;
     arcade.add(body);
 
+    // Subtle Neo-Civic roof parapet with thin dusk/night accent strip (not a glowing purple slab)
+    const roofCap = new THREE.Mesh(new THREE.BoxGeometry(5.4, 0.24, 3.6), new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.42, metalness: 0.55 }));
+    roofCap.position.y = 3.1;
     const trimMat = new THREE.MeshStandardMaterial({
-      color: 0xa855f7,
+      color: 0x64748b,
       emissive: 0x9333ea,
-      emissiveIntensity: 0.9,
-      roughness: 0.25,
+      emissiveIntensity: 0.12,
+      roughness: 0.3,
+      metalness: 0.4,
     });
     this.skylineGlowMats.push(trimMat);
-    const roofTrim = new THREE.Mesh(new THREE.BoxGeometry(5.5, 0.22, 3.7), trimMat);
-    roofTrim.position.y = 3.05;
-    const roofCap = new THREE.Mesh(new THREE.BoxGeometry(5.1, 0.14, 3.3), wallMat);
-    roofCap.position.y = 3.12;
+    const roofTrim = new THREE.Mesh(new THREE.BoxGeometry(5.48, 0.07, 3.68), trimMat);
+    roofTrim.position.y = 2.98;
     arcade.add(roofTrim, roofCap);
 
-    // Glowing arcade window panels facing North (-Z toward South Park Lane)
+    // Architectural framed glass storefront bays facing North (-Z toward South Park Lane)
     const winColors = [0x38bdf8, 0xf472b6, 0x22d3ee];
+    const frameMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.42, metalness: 0.6 });
     winColors.forEach((col, i) => {
       const wMat = new THREE.MeshStandardMaterial({
-        color: col,
+        color: 0x1e293b,
         emissive: col,
-        emissiveIntensity: 0.75,
-        roughness: 0.2,
+        emissiveIntensity: 0.08,
+        roughness: 0.14,
+        metalness: 0.38,
       });
       this.skylineGlowMats.push(wMat);
-      const win = new THREE.Mesh(new THREE.BoxGeometry(1.1, 1.35, 0.12), wMat);
+      const winFrame = new THREE.Mesh(new THREE.BoxGeometry(1.24, 1.48, 0.08), frameMat);
+      winFrame.position.set(-1.5 + i * 1.5, 1.3, -1.7);
+      const win = new THREE.Mesh(new THREE.BoxGeometry(1.08, 1.32, 0.11), wMat);
       win.position.set(-1.5 + i * 1.5, 1.3, -1.72);
-      arcade.add(win);
+      arcade.add(winFrame, win);
     });
 
     const signTex = makeNeonSignTexture('CYBER ARCADE', 'MIDTOWN LOUNGE', '#A855F7');
@@ -808,15 +827,11 @@ export class CyberCityLandmarksProp implements VillageProp {
         commutersRoot.add(cGroup);
 
         const track: 'east' | 'west' = i < 2 ? 'east' : 'west';
-        // South-platform (eastbound) commuters use the South stair ramp; North-platform (westbound) commuters wait/board/alight strictly on the North platform (zero midair crossing)
+        // Both South (eastbound) & North (westbound) platform commuters use their respective staircase ramps
         const initState =
-          track === 'east'
-            ? i === 0
-              ? 'waiting'
-              : 'ascending'
-            : i === 2
-              ? 'waiting'
-              : 'aboard';
+          i % 2 === 0
+            ? 'waiting'
+            : 'ascending';
         this.transitCommuters.push({
           group: cGroup,
           leftLeg: lLeg,
@@ -843,11 +858,11 @@ export class CyberCityLandmarksProp implements VillageProp {
     const blended = resolveBlendedEnvironment(hour, clock.season, clock.sunriseHour, clock.sunsetHour);
     // Smooth 0..1 night-glow factor derived continuously from lampEmissiveIntensity
     const nightGlow = Math.max(0, Math.min(1, blended.lampEmissiveIntensity / 1.9));
-    for (const m of this.lanternMats) m.emissiveIntensity = 0.04 + nightGlow * 1.35;
-    for (const m of this.signMats) m.emissiveIntensity = 0.06 + nightGlow * 0.95;
-    this.baseHoloIntensity = 0.2 + nightGlow * 1.05;
+    for (const m of this.lanternMats) m.emissiveIntensity = 0.04 + nightGlow * 1.25;
+    for (const m of this.signMats) m.emissiveIntensity = 0.02 + nightGlow * 0.72;
+    this.baseHoloIntensity = 0.12 + nightGlow * 0.92;
     for (const m of this.holoMats) m.emissiveIntensity = this.baseHoloIntensity;
-    for (const m of this.skylineGlowMats) m.emissiveIntensity = 0.04 + nightGlow * 1.15;
+    for (const m of this.skylineGlowMats) m.emissiveIntensity = 0.03 + nightGlow * 0.95;
   }
 
   private baseHoloIntensity = 0.45;
@@ -905,9 +920,9 @@ export class CyberCityLandmarksProp implements VillageProp {
     const railY = 6.2;
     const railZ = -16.8;
     const platY = railY + 0.22;
-    const stairZ = railZ + 2.35;
     for (const c of this.transitCommuters) {
       const side = c.track === 'east' ? 1 : -1;
+      const stairZ = railZ + side * 2.35;
       const platZ = railZ + side * 1.72;
       const doorZ = railZ + side * 1.02;
       const trainStoppedHere =
@@ -936,12 +951,12 @@ export class CyberCityLandmarksProp implements VillageProp {
           c.group.position.set(x, y, stairZ);
           c.group.rotation.y = -Math.PI * 0.5;
         } else {
-          // Step horizontally from top landing onto the South platform at constant y = platY
+          // Step horizontally from top landing onto platform at constant y = platY
           const t = (c.progress - 0.78) / 0.22;
           const x = c.stationX + 2.8 + (c.slotOffset - 2.8) * t;
           const z = stairZ + (platZ - stairZ) * t;
           c.group.position.set(x, platY, z);
-          c.group.rotation.y = -Math.PI * 0.75;
+          c.group.rotation.y = side === 1 ? -Math.PI * 0.75 : -Math.PI * 0.25;
         }
         if (c.progress >= 1) {
           c.state = 'waiting';
@@ -984,7 +999,7 @@ export class CyberCityLandmarksProp implements VillageProp {
         c.group.position.set(c.stationX + c.slotOffset, platY, z);
         c.group.rotation.y = side === 1 ? 0 : Math.PI;
         if (c.progress >= 1) {
-          c.state = c.track === 'east' ? 'descending' : 'waiting';
+          c.state = 'descending';
           c.progress = 0;
         }
       } else if (c.state === 'descending') {
@@ -992,14 +1007,14 @@ export class CyberCityLandmarksProp implements VillageProp {
         c.group.visible = true;
         c.progress = Math.min(1, c.progress + dt * 0.22);
         if (c.progress < 0.22) {
-          // Walk horizontally from South platform to top stair landing at constant y = platY
+          // Walk horizontally from platform to top stair landing at constant y = platY
           const t = c.progress / 0.22;
           const x = c.stationX + c.slotOffset + (2.8 - c.slotOffset) * t;
           const z = platZ + (stairZ - platZ) * t;
           c.group.position.set(x, platY, z);
-          c.group.rotation.y = Math.PI * 0.25;
+          c.group.rotation.y = side === 1 ? Math.PI * 0.25 : Math.PI * 0.75;
         } else {
-          // Descend strictly on the South ramp centerline (z = stairZ)
+          // Descend strictly on the ramp centerline (z = stairZ)
           const t = (c.progress - 0.22) / 0.78;
           const x = c.stationX + 2.8 + t * 5.2;
           const y = platY - t * (platY - 0.18);
@@ -1060,10 +1075,10 @@ export class CyberCityLandmarksProp implements VillageProp {
     // Approvals Holo-Beacon pulses bright amber when HITL approvals are pending
     const hasActiveTraffic = Object.keys(snapshot.activePackets ?? {}).length > 0;
     const conduitBoost = hasActiveTraffic
-      ? (this.isDarkSky ? 0.68 : 0.30) + Math.sin(elapsed * 4.5) * 0.14
+      ? (this.isDarkSky ? 0.62 : 0.18) + Math.sin(elapsed * 4.5) * 0.1
       : this.isDarkSky
-        ? 0.28
-        : 0.06;
+        ? 0.24
+        : 0.02;
     for (const cm of this.conduitMats) {
       cm.emissiveIntensity = conduitBoost;
     }
@@ -1123,25 +1138,27 @@ export class CyberCityLandmarksProp implements VillageProp {
     const conduits = new THREE.Group();
     conduits.name = 'star-topology-conduits';
 
+    // Routed cleanly along footpath edges (z = ±2.12) & Uptown/plaza channels — never slashing across road lanes
     const routes: Array<{ pts: Array<[number, number]>; color: number }> = [
-      // Central HQ -> Approvals Beacon -> Hub Spire (oMLX Core)
-      { pts: [[24.5, -2.2], [19.8, -2.2], [19.8, -3.4]], color: 0xf59e0b },
-      { pts: [[24.5, -6.6], [4.6, -6.6], [4.6, -10.8]], color: 0x38bdf8 },
-      // Hub Spire -> Memory Relay (Knowledge Graph)
-      { pts: [[3.4, -11.8], [-9.1, -11.8]], color: 0x10b981 },
-      // Central HQ -> Tool Shed Workshop (Helpers/MCP)
-      { pts: [[24.5, -1.7], [5.6, -1.7], [5.6, 2.7]], color: 0xf97316 },
-      // Hub Spire -> Telegram Post Office (External Comms)
-      { pts: [[-10.5, -10.5], [-27.5, -10.5], [-27.5, 2.5]], color: 0x38bdf8 },
+      // Central HQ -> Approvals Beacon (along plaza edge)
+      { pts: [[24.5, -2.18], [19.8, -2.18], [19.8, -3.4]], color: 0xf59e0b },
+      // Central HQ -> Hub Spire (along north plaza edge & Uptown Ave sidewalk)
+      { pts: [[24.5, -6.95], [4.6, -6.95], [4.6, -10.8]], color: 0x38bdf8 },
+      // Hub Spire -> Memory Relay (along Uptown footpath)
+      { pts: [[3.4, -10.6], [-9.1, -10.6]], color: 0x10b981 },
+      // Central HQ -> Tool Shed Workshop (along north footpath -> east crosswalk -> south footpath)
+      { pts: [[24.5, -2.18], [13.2, -2.18], [13.2, 2.18], [5.6, 2.18], [5.6, 2.7]], color: 0xf97316 },
+      // Memory Relay -> Telegram Post Office (along Uptown footpath -> west crosswalk -> south footpath)
+      { pts: [[-10.5, -10.4], [-14.2, -10.4], [-14.2, 2.18], [-27.5, 2.18], [-27.5, 2.5]], color: 0x38bdf8 },
     ];
 
     for (const route of routes) {
       const mat = new THREE.MeshStandardMaterial({
-        color: 0x38bdf8,
+        color: 0x334155,
         emissive: route.color,
-        emissiveIntensity: 0.26,
+        emissiveIntensity: 0.04,
         roughness: 0.35,
-        metalness: 0.45,
+        metalness: 0.55,
       });
       this.conduitMats.push(mat);
 
@@ -1152,8 +1169,8 @@ export class CyberCityLandmarksProp implements VillageProp {
         const dz = z2 - z1;
         const len = Math.hypot(dx, dz);
         if (len < 0.05) continue;
-        const seg = new THREE.Mesh(new THREE.BoxGeometry(len, 0.012, 0.08), mat);
-        seg.position.set((x1 + x2) * 0.5, 0.064, (z1 + z2) * 0.5);
+        const seg = new THREE.Mesh(new THREE.BoxGeometry(len, 0.008, 0.07), mat);
+        seg.position.set((x1 + x2) * 0.5, 0.047, (z1 + z2) * 0.5);
         seg.rotation.y = -Math.atan2(dz, dx);
         seg.userData.noShadowCast = true;
         conduits.add(seg);
