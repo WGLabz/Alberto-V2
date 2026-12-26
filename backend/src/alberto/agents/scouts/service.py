@@ -782,12 +782,36 @@ class ScoutService:
                 f"Fetched Data:\n{fetched_text[:5000]}"
             )
             t_analyze = time.monotonic()
-            raw_analysis = await self._invoke_llm(
-                scout_id,
-                _SCOUT_ANALYSIS_SYSTEM_PROMPT,
-                user_prompt,
-                enable_thinking=analysis_think,
-            )
+            try:
+                raw_analysis = await self._invoke_llm(
+                    scout_id,
+                    _SCOUT_ANALYSIS_SYSTEM_PROMPT,
+                    user_prompt,
+                    enable_thinking=analysis_think,
+                )
+            except Exception as exc:  # noqa: BLE001
+                err_msg = f"{type(exc).__name__}: {str(exc)[:260]}"
+                steps.append(
+                    {
+                        "name": "analyze",
+                        "status": "error",
+                        "duration_ms": int((time.monotonic() - t_analyze) * 1000),
+                        "detail": err_msg[:200],
+                    }
+                )
+                duration_ms = int((time.monotonic() - t0) * 1000)
+                return await self._handle_fetch_error(
+                    auto_db=auto_db,
+                    scout=scout,
+                    scout_id=scout_id,
+                    run_id=run_id,
+                    started_at=started_at,
+                    duration_ms=duration_ms,
+                    target_label="llm-analysis",
+                    err_msg=err_msg,
+                    dry_run=dry_run,
+                    steps=steps,
+                )
             parsed = _parse_analysis_json(raw_analysis, fallback_title=str(scout["name"]))
             duration_ms = int((time.monotonic() - t0) * 1000)
             steps.append(
