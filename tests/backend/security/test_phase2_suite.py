@@ -176,6 +176,82 @@ async def test_p2_01_and_p2_02_drift_quarantine_and_hitl_anti_toctou(tmp_path: P
     assert resumed_calls == [("agt_1", "thr_2", True)]
 
 
+async def test_drift_annotation_update_clears_hitl_and_dedupes_perms(tmp_path: Path) -> None:
+    cfg = Settings(_env_file=None, data_dir=tmp_path / "data", backup_dir=tmp_path / "backups")
+    await migrate_control_databases(cfg)
+
+    async with open_sqlite(cfg.control_db_path("registry")) as conn:
+        await conn.execute(
+            "INSERT INTO integration_instances(id, provider_id, display_label, integration_type, "
+            "auth_method, connection_status, active_manifest_version) VALUES "
+            "('int_inv', 'invento', 'Invento Lab', 'mcp_http', 'api_key', 'healthy', 1)"
+        )
+        await conn.execute(
+            "INSERT INTO integration_manifests(id, integration_instance_id, manifest_version, "
+            "schema_hash) VALUES (1, 'int_inv', 1, 'oldhash')"
+        )
+        await conn.execute(
+            "INSERT INTO integration_tools(id, manifest_id, tool_name, input_schema_json, "
+            "mcp_annotations_json, permission_class) VALUES "
+            "(1, 1, 'inventory_summary', '{}', "
+            "'{\"read_only_hint\": null, \"destructive_hint\": null, \"idempotent_hint\": null}', 'write')"
+        )
+        await conn.execute(
+            "INSERT INTO agents(id, name, role, kind, integration_instance_id, lifecycle_status, "
+            "category, summary, trust_zone, active_prompt_version) VALUES "
+            "('invento-test', 'Invento Bot', 'specialist', 'llm_agent', 'int_inv', 'active', "
+            "'homelab', 'Invento', 'trusted_local', 1)"
+        )
+        await conn.execute(
+            "INSERT INTO agent_tool_permissions(agent_id, tool_id, tool_name, enabled, "
+            "requires_approval, quarantined) VALUES ('invento-test', 1, 'inventory_summary', 1, 1, 0)"
+        )
+
+    drift_svc = IntegrationDriftService.from_settings(cfg)
+    res = await drift_svc.reconcile_drift(
+        integration_instance_id="int_inv",
+        discovered_tools=[
+            DiscoveredMCPTool(
+                server_id="invento",
+                tool_name="inventory_summary",
+                input_schema={},
+                read_only_hint=True,
+                destructive_hint=False,
+            ),
+        ],
+    )
+    assert res.drifted is True
+    assert res.previous_version == 1
+    assert res.new_version == 2
+    assert res.changed_tools == ("inventory_summary",)
+    assert len(res.changed_details) == 1
+    detail = res.changed_details[0]
+    assert detail["prev_class"] == "write"
+    assert detail["new_class"] == "read"
+    assert detail["prev_requires_approval"] is True
+    assert detail["new_requires_approval"] is False
+    assert "permission" in detail["changes"]
+    assert "annotations" in detail["changes"]
+
+    async with open_sqlite(cfg.control_db_path("registry")) as conn:
+        async with conn.execute(
+            "SELECT tool_name, enabled, requires_approval FROM agent_tool_permissions "
+            "WHERE agent_id = 'invento-test'"
+        ) as cur:
+            perms = await cur.fetchall()
+            assert len(perms) == 1
+            assert perms[0]["enabled"] == 1
+            assert perms[0]["requires_approval"] == 0
+        async with conn.execute(
+            "SELECT mcp_annotations_json, permission_class FROM integration_tools "
+            "WHERE manifest_id = (SELECT id FROM integration_manifests WHERE manifest_version = 2)"
+        ) as cur:
+            row = await cur.fetchone()
+            assert row is not None
+            assert row["permission_class"] == "read"
+            assert '"read_only_hint": true' in str(row["mcp_annotations_json"])
+
+
 async def test_p2_03_04_05_scheduler_event_bridge_and_telegram(tmp_path: Path) -> None:
     cfg = Settings(_env_file=None, data_dir=tmp_path / "data", backup_dir=tmp_path / "backups")
     await migrate_control_databases(cfg)
