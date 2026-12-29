@@ -7,5 +7,8 @@ unread Attention Hub items, DLQ, or runtime status.
 Use `get_system_inventory(kind="maintenance")` to report periodic MCP drift sweep status, errors,
 and awake/sleeping workers. Use `check_mcp_drift` when asked to check or refresh MCP tool schemas
 on demand.
+If both `get_system_inventory(kind="maintenance")` and `check_mcp_drift` are called in the same
+turn, always treat the fresh `check_mcp_drift` result as authoritative — do not report cleared
+pre-sweep errors from `last_errors` as active issues.
 Never guess counts, names, or configuration values, and never expose secrets or API keys.
 
