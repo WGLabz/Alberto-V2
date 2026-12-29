@@ -1,6 +1,17 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
-import { ArrowLeft, Pencil, Plug, Plus, Power, Search, Server, Store, Trash2 } from 'lucide-vue-next';
+import {
+  ArrowLeft,
+  Pencil,
+  Plug,
+  Plus,
+  Power,
+  RefreshCw,
+  Search,
+  Server,
+  Store,
+  Trash2,
+} from 'lucide-vue-next';
 import BaseBadge from '@/components/base/BaseBadge.vue';
 import BaseButton from '@/components/base/BaseButton.vue';
 import BaseCard from '@/components/base/BaseCard.vue';
@@ -18,6 +29,41 @@ interface IntegrationRow {
   display_label: string;
   agent_id: string;
   status: string;
+}
+
+interface DriftChangedDetail {
+  tool_name: string;
+  changes: string[];
+  prev_class: string;
+  new_class: string;
+  prev_requires_approval: boolean | null;
+  new_requires_approval: boolean;
+}
+
+interface DriftAddedDetail {
+  tool_name: string;
+  permission_class: string;
+  quarantined: boolean;
+  requires_approval: boolean;
+}
+
+interface IntegrationRefreshResult {
+  integration_id: string;
+  display_label: string;
+  agent_id: string | null;
+  drifted: boolean;
+  previous_version: number;
+  new_version: number;
+  total_tools: number;
+  added_tools: string[];
+  removed_tools: string[];
+  changed_tools: string[];
+  changed_details: DriftChangedDetail[];
+  added_details: DriftAddedDetail[];
+  quarantined_tools: string[];
+  proposed_prompt_version: number | null;
+  invalidated_approvals: number;
+  restarted: boolean;
 }
 
 interface ProviderFieldSpec {
@@ -121,6 +167,10 @@ function removeCustomHeaderRow(idx: number) {
 
 // Disconnect confirmation modal
 const disconnectTarget = ref<IntegrationRow | null>(null);
+
+// Refresh / Drift Report modal
+const refreshingId = ref<string | null>(null);
+const driftReport = ref<IntegrationRefreshResult | null>(null);
 
 // Household member ownership selector
 const auth = useAuthStore();
@@ -568,6 +618,30 @@ async function saveEditIntegration() {
   }
 }
 
+async function refreshIntegrationTools(item: IntegrationRow) {
+  refreshingId.value = item.id;
+  try {
+    const res = await request<IntegrationRefreshResult>(
+      `/api/v1/integrations/${encodeURIComponent(item.id)}/refresh`,
+      { method: 'POST' },
+    );
+    driftReport.value = res;
+    if (res.drifted) {
+      ui.showToast(
+        `${item.display_label}: manifest v${res.previous_version} → v${res.new_version}`,
+        'info',
+      );
+      await loadAll();
+    } else {
+      ui.showToast(`${item.display_label} up to date (${res.total_tools} tools)`, 'success');
+    }
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    refreshingId.value = null;
+  }
+}
+
 async function confirmDisconnect() {
   if (!disconnectTarget.value) return;
   busy.value = true;
@@ -650,6 +724,16 @@ onMounted(() => void loadAll());
           >
             <Power :size="13" />
             Activate
+          </BaseButton>
+          <BaseButton
+            variant="secondary"
+            size="sm"
+            :loading="refreshingId === item.id"
+            :disabled="refreshingId !== null && refreshingId !== item.id"
+            @click="refreshIntegrationTools(item)"
+          >
+            <RefreshCw :size="13" />
+            Refresh Tools
           </BaseButton>
           <BaseButton variant="secondary" size="sm" @click="openEditIntegration(item)">
             <Pencil :size="13" />
@@ -1308,6 +1392,106 @@ onMounted(() => void loadAll());
       </form>
     </BaseModal>
 
+    <!-- Drift Report Modal -->
+    <BaseModal
+      :open="Boolean(driftReport)"
+      :title="`Tool Refresh — ${driftReport?.display_label ?? 'Integration'}`"
+      @close="driftReport = null"
+    >
+      <div v-if="driftReport" class="stack drift-report">
+        <div class="row-between drift-summary">
+          <div class="row">
+            <BaseBadge :tone="driftReport.drifted ? 'approval' : 'online'">
+              {{ driftReport.drifted ? 'Drift detected' : 'Up to date' }}
+            </BaseBadge>
+            <span class="mono muted" style="font-size: var(--text-xs)">
+              <template v-if="driftReport.drifted">
+                v{{ driftReport.previous_version }} → v{{ driftReport.new_version }}
+              </template>
+              <template v-else>v{{ driftReport.new_version }}</template>
+              · {{ driftReport.total_tools }} tools
+            </span>
+          </div>
+          <BaseBadge v-if="driftReport.restarted" tone="neutral">Worker restarted</BaseBadge>
+        </div>
+
+        <p v-if="!driftReport.drifted" class="muted" style="font-size: var(--text-sm)">
+          Live MCP tool manifest matches the active stored version. No changes required.
+        </p>
+
+        <template v-else>
+          <div
+            v-if="driftReport.invalidated_approvals > 0 || driftReport.proposed_prompt_version"
+            class="row muted drift-meta"
+          >
+            <span v-if="driftReport.invalidated_approvals > 0">
+              Invalidated HITL approvals: <strong>{{ driftReport.invalidated_approvals }}</strong>
+            </span>
+            <span v-if="driftReport.proposed_prompt_version">
+              Proposed prompt: <span class="mono">v{{ driftReport.proposed_prompt_version }}</span>
+            </span>
+          </div>
+
+          <div v-if="driftReport.changed_details.length > 0" class="drift-section stack">
+            <div class="drift-section-title">
+              Changed ({{ driftReport.changed_details.length }})
+            </div>
+            <div
+              v-for="ch in driftReport.changed_details"
+              :key="ch.tool_name"
+              class="drift-item row-between"
+            >
+              <div class="drift-item-main">
+                <span class="mono">{{ ch.tool_name }}</span>
+                <span class="muted drift-reasons">{{ ch.changes.join(', ') }}</span>
+              </div>
+              <div class="row drift-tags">
+                <BaseBadge v-if="ch.prev_class !== ch.new_class" tone="neutral">
+                  {{ ch.prev_class }} → {{ ch.new_class }}
+                </BaseBadge>
+                <BaseBadge
+                  v-if="
+                    ch.prev_requires_approval !== null &&
+                    ch.prev_requires_approval !== ch.new_requires_approval
+                  "
+                  :tone="ch.new_requires_approval ? 'approval' : 'online'"
+                >
+                  HITL: {{ ch.prev_requires_approval ? 'on' : 'off' }} →
+                  {{ ch.new_requires_approval ? 'on' : 'off' }}
+                </BaseBadge>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="driftReport.added_details.length > 0" class="drift-section stack">
+            <div class="drift-section-title">Added ({{ driftReport.added_details.length }})</div>
+            <div
+              v-for="ad in driftReport.added_details"
+              :key="ad.tool_name"
+              class="drift-item row-between"
+            >
+              <span class="mono">{{ ad.tool_name }}</span>
+              <div class="row drift-tags">
+                <BaseBadge tone="neutral">{{ ad.permission_class }}</BaseBadge>
+                <BaseBadge v-if="ad.quarantined" tone="approval">Quarantined</BaseBadge>
+              </div>
+            </div>
+          </div>
+
+          <div v-if="driftReport.removed_tools.length > 0" class="drift-section stack">
+            <div class="drift-section-title">Removed ({{ driftReport.removed_tools.length }})</div>
+            <div v-for="rt in driftReport.removed_tools" :key="rt" class="drift-item">
+              <span class="mono muted">{{ rt }}</span>
+            </div>
+          </div>
+        </template>
+
+        <div class="row" style="justify-content: flex-end; margin-top: 4px">
+          <BaseButton variant="primary" size="sm" @click="driftReport = null">Done</BaseButton>
+        </div>
+      </div>
+    </BaseModal>
+
     <!-- Destructive Disconnect Confirmation Modal -->
     <BaseModal
       :open="Boolean(disconnectTarget)"
@@ -1336,6 +1520,44 @@ onMounted(() => void loadAll());
   width: 100%;
   max-width: var(--page-max-width);
   margin: 0 auto;
+}
+.drift-report {
+  gap: var(--space-3);
+}
+.drift-meta {
+  gap: var(--space-4);
+  font-size: var(--text-xs);
+}
+.drift-section {
+  gap: var(--space-1);
+}
+.drift-section-title {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.drift-item {
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface-2, transparent);
+  font-size: var(--text-xs);
+  gap: var(--space-2);
+}
+.drift-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.drift-reasons {
+  font-size: 11px;
+}
+.drift-tags {
+  gap: var(--space-1);
+  flex-shrink: 0;
 }
 .drawer-filter-row {
   display: grid;
