@@ -181,6 +181,10 @@ export interface ManagedVehicle {
   ownerAgentId: string | null;
   idleSec: number;
   settling?: boolean;
+  rebalancePhase?: 'out' | 'in' | null;
+  rebalanceT?: number;
+  pendingDockPos?: Vec3Tuple;
+  pendingDockRotY?: number;
 }
 
 export interface VehicleStorySnapshot {
@@ -356,7 +360,41 @@ export class VehicleManager {
     const safeDt = Math.min(Math.max(dt, 0.001), 0.1);
     const blend = 1 - Math.exp(-9 * safeDt);
     for (const v of this.vehicles.values()) {
-      if (!v.settling || v.zone === 'in_use') continue;
+      if (v.zone === 'in_use') {
+        if (v.rebalancePhase) {
+          v.rebalancePhase = null;
+          v.rig.group.scale.setScalar(1);
+        }
+        continue;
+      }
+      if (v.rebalancePhase === 'out' && v.pendingDockPos) {
+        v.rebalanceT = Math.min(1, (v.rebalanceT ?? 0) + safeDt * 3.0);
+        const s = Math.max(0.01, 1 - v.rebalanceT);
+        v.rig.group.scale.setScalar(s);
+        if (v.rebalanceT >= 1) {
+          v.pos = { ...v.pendingDockPos };
+          v.rotationY = v.pendingDockRotY ?? 0;
+          v.rig.group.position.set(v.pos.x, v.pos.y, v.pos.z);
+          v.rig.group.rotation.y = v.rotationY;
+          v.rig.group.rotation.z = PARKED_KICKSTAND_LEAN;
+          v.pendingDockPos = undefined;
+          v.rebalancePhase = 'in';
+          v.rebalanceT = 0;
+        }
+        continue;
+      }
+      if (v.rebalancePhase === 'in') {
+        v.rebalanceT = Math.min(1, (v.rebalanceT ?? 0) + safeDt * 3.0);
+        const easeOut = 1 - Math.pow(1 - v.rebalanceT, 3);
+        v.rig.group.scale.setScalar(Math.max(0.01, easeOut));
+        if (v.rebalanceT >= 1) {
+          v.rig.group.scale.setScalar(1);
+          v.rebalancePhase = null;
+          v.rebalanceT = 0;
+        }
+        continue;
+      }
+      if (!v.settling) continue;
       const g = v.rig.group;
       g.position.x += (v.pos.x - g.position.x) * blend;
       g.position.y += (v.pos.y - g.position.y) * blend;
@@ -507,8 +545,24 @@ export class VehicleManager {
         continue;
       }
       v.idleSec += dt;
-      if (v.idleSec >= idleThresholdSec) {
-        this.park(v.id, 'dock', v.pos, false);
+      if (v.idleSec >= idleThresholdSec && !v.rebalancePhase) {
+        const { slotIndex, spec } = this.pickFreeSlot('dock', v.id);
+        v.zone = 'dock';
+        v.slotIndex = slotIndex;
+        v.idleSec = 0;
+        v.settling = false;
+        const dist = Math.hypot(v.rig.group.position.x - spec.x, v.rig.group.position.z - spec.z);
+        if (dist <= 4.0) {
+          v.pos = { x: spec.x, y: spec.y, z: spec.z };
+          v.rotationY = spec.rotationY;
+          v.settling = true;
+        } else {
+          // Graceful shrink-out -> relocate -> ease-in at Mobility Dock bay
+          v.pendingDockPos = { x: spec.x, y: spec.y, z: spec.z };
+          v.pendingDockRotY = spec.rotationY;
+          v.rebalancePhase = 'out';
+          v.rebalanceT = 0;
+        }
       }
     }
   }
