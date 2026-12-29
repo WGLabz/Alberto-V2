@@ -6,6 +6,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from typing import Any
+
 from alberto.core.config import Settings, get_settings
 from alberto.models.domain.mcp import DiscoveredMCPTool
 from alberto.provisioning.prompts import (
@@ -28,6 +30,8 @@ class DriftReconcileResult:
     quarantined_tools: tuple[str, ...]
     proposed_prompt_version: int | None
     invalidated_approvals: int
+    changed_details: tuple[dict[str, Any], ...] = ()
+    added_details: tuple[dict[str, Any], ...] = ()
 
 
 class IntegrationDriftService:
@@ -107,4 +111,6 @@ class IntegrationDriftService:
             quarantined_tools=res["quarantined"],
             proposed_prompt_version=res["proposed_prompt_version"],
             invalidated_approvals=invalidated,
+            changed_details=res.get("changed_details", ()),
+            added_details=res.get("added_details", ()),
         )

@@ -290,35 +290,77 @@ async def reconcile_manifest_drift_atomic(
                 "added": (),
                 "removed": (),
                 "changed": (),
+                "changed_details": (),
+                "added_details": (),
                 "quarantined": (),
                 "proposed_prompt_version": None,
                 "linked_agent_id": None,
             }
 
-        prev_tools: dict[str, str] = {}
+        prev_tools: dict[str, dict[str, Any]] = {}
         if prev_manifest is not None:
             async with conn.execute(
-                "SELECT tool_name, input_schema_json FROM integration_tools "
-                "WHERE manifest_id = ?",
+                "SELECT tool_name, input_schema_json, mcp_annotations_json, permission_class "
+                "FROM integration_tools WHERE manifest_id = ?",
                 (prev_manifest["id"],),
             ) as cur:
                 for r in await cur.fetchall():
-                    prev_tools[str(r["tool_name"])] = str(r["input_schema_json"])
+                    raw_ann = r["mcp_annotations_json"]
+                    try:
+                        parsed_ann = json.loads(str(raw_ann)) if raw_ann else {}
+                    except ValueError:
+                        parsed_ann = {}
+                    prev_tools[str(r["tool_name"])] = {
+                        "schema_json": str(r["input_schema_json"]),
+                        "annotations": parsed_ann if isinstance(parsed_ann, dict) else {},
+                        "permission_class": str(r["permission_class"]),
+                    }
 
-        new_tools_map = {t.tool_name: json.dumps(t.input_schema) for t in sorted_tools}
+        new_tools_map: dict[str, dict[str, Any]] = {}
+        for t in sorted_tools:
+            new_ann = {
+                "read_only_hint": t.read_only_hint,
+                "destructive_hint": t.destructive_hint,
+                "idempotent_hint": t.idempotent_hint,
+            }
+            new_tools_map[t.tool_name] = {
+                "schema_json": json.dumps(t.input_schema),
+                "annotations": new_ann,
+                "permission_class": classes[t.tool_name],
+            }
+
         added = tuple(sorted(set(new_tools_map) - set(prev_tools)))
         removed = tuple(sorted(set(prev_tools) - set(new_tools_map)))
-        changed = tuple(
-            sorted(
-                name
-                for name in (set(new_tools_map) & set(prev_tools))
-                if new_tools_map[name] != prev_tools[name]
-            )
-        )
+
+        changed_list: list[str] = []
+        changed_meta: dict[str, dict[str, Any]] = {}
+        for name in sorted(set(new_tools_map) & set(prev_tools)):
+            old_t = prev_tools[name]
+            new_t = new_tools_map[name]
+            reasons: list[str] = []
+            if new_t["schema_json"] != old_t["schema_json"]:
+                reasons.append("schema")
+            if new_t["permission_class"] != old_t["permission_class"]:
+                reasons.append("permission")
+            if new_t["annotations"] != old_t["annotations"]:
+                reasons.append("annotations")
+            if reasons:
+                changed_list.append(name)
+                changed_meta[name] = {
+                    "tool_name": name,
+                    "changes": reasons,
+                    "prev_class": old_t["permission_class"],
+                    "new_class": new_t["permission_class"],
+                    "prev_annotations": old_t["annotations"],
+                    "new_annotations": new_t["annotations"],
+                }
+        changed = tuple(changed_list)
         new_ver = prev_ver + 1
         quarantined: list[str] = []
         proposed_prompt_ver: int | None = None
         linked_agent_id: str | None = None
+        changed_details: list[dict[str, Any]] = []
+        added_details: list[dict[str, Any]] = []
 
         await conn.execute("BEGIN IMMEDIATE;")
         try:
@@ -339,18 +381,20 @@ async def reconcile_manifest_drift_atomic(
 
             new_tool_ids: dict[str, int] = {}
             for tool in sorted_tools:
+                ann_json = json.dumps(new_tools_map[tool.tool_name]["annotations"])
                 tcur = await conn.execute(
                     """
                     INSERT INTO integration_tools(
                         manifest_id, tool_name, description, input_schema_json,
-                        permission_class
-                    ) VALUES (?, ?, ?, ?, ?)
+                        mcp_annotations_json, permission_class
+                    ) VALUES (?, ?, ?, ?, ?, ?)
                     """,
                     (
                         new_manifest_id,
                         tool.tool_name,
                         tool.description,
                         json.dumps(tool.input_schema),
+                        ann_json,
                         classes[tool.tool_name],
                     ),
                 )
@@ -385,19 +429,51 @@ async def reconcile_manifest_drift_atomic(
                         for r in await cur.fetchall()
                     }
 
+                # Replace superseded manifest permissions so Tool Shed never shows duplicates
+                await conn.execute(
+                    "DELETE FROM agent_tool_permissions WHERE agent_id = ?",
+                    (linked_agent_id,),
+                )
+
                 for tool in sorted_tools:
                     tname = tool.tool_name
                     pclass = classes[tname]
+                    prev_req: bool | None = None
                     if tname in added and pclass in ("write", "destructive"):
                         enabled_i, req_i, quar_i = 0, 1, 1
                         quarantined.append(tname)
                     elif tname in prev_perms:
                         enabled_i, req_i = prev_perms[tname]
+                        prev_req = bool(req_i)
                         quar_i = 0
+                        prev_cls = prev_tools.get(tname, {}).get("permission_class")
+                        # Auto-update HITL on explicit upstream safety class transitions
+                        if prev_cls != "read" and pclass == "read" and tool.read_only_hint is True:
+                            req_i = 0
+                        elif prev_cls == "read" and pclass in ("write", "destructive"):
+                            req_i = 1
                     else:
                         enabled_i = 1
                         req_i = 0 if pclass == "read" else 1
                         quar_i = 0
+
+                    if tname in added:
+                        added_details.append(
+                            {
+                                "tool_name": tname,
+                                "permission_class": pclass,
+                                "quarantined": bool(quar_i),
+                                "requires_approval": bool(req_i),
+                            }
+                        )
+                    if tname in changed_meta:
+                        changed_details.append(
+                            {
+                                **changed_meta[tname],
+                                "prev_requires_approval": prev_req,
+                                "new_requires_approval": bool(req_i),
+                            }
+                        )
 
                     await conn.execute(
                         """
@@ -456,6 +532,8 @@ async def reconcile_manifest_drift_atomic(
         "added": added,
         "removed": removed,
         "changed": changed,
+        "changed_details": tuple(changed_details),
+        "added_details": tuple(added_details),
         "quarantined": tuple(quarantined),
         "proposed_prompt_version": proposed_prompt_ver,
         "linked_agent_id": linked_agent_id,

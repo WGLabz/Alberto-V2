@@ -52,12 +52,15 @@ from alberto.models.api.v1 import (
     ScheduleCreateRequest,
     SchedulePatchRequest,
 )
+from alberto.models.domain.mcp import MCPServerConfig
 from alberto.provisioning.catalog import (
     build_preset_server_config,
     catalog_etag,
     get_provider_preset,
     list_provider_presets,
+    resolve_secret_placeholders,
 )
+from alberto.provisioning.drift import IntegrationDriftService
 from alberto.provisioning.service import ProvisioningService
 from alberto.stores.control import (
     get_event_dlq,
@@ -1197,6 +1200,95 @@ def create_core_v1_router(
             **updated,
             "configured_secret_keys": sorted(secret_map.keys()),
             "updated_secret_keys": updated_secret_keys,
+            "restarted": restarted,
+        }
+
+    @router.post("/integrations/{integration_id}/refresh")
+    async def refresh_integration_tools(
+        integration_id: str,
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
+    ) -> dict[str, Any]:
+        viewer = session_user(session)
+        rows = await repo_list_integrations(settings)
+        match = next((r for r in rows if r["id"] == integration_id), None)
+        if match is None:
+            raise _api_error(
+                404, "INTEGRATION_NOT_FOUND", f"Integration '{integration_id}' not found"
+            )
+        if viewer.role == "child" and match.get("owner_user_id") != viewer.id:
+            raise _api_error(
+                403,
+                "INTEGRATION_FORBIDDEN",
+                "You can only refresh your own integrations",
+            )
+
+        raw_cfg = match.get("endpoint_config_json")
+        if not raw_cfg:
+            raise _api_error(
+                400,
+                "MISSING_ENDPOINT_CONFIG",
+                "Integration has no MCP endpoint configuration to refresh",
+            )
+        try:
+            cfg_obj = json.loads(str(raw_cfg)) if isinstance(raw_cfg, str) else dict(raw_cfg)
+        except ValueError as exc:
+            raise _api_error(400, "INVALID_ENDPOINT_CONFIG", f"Bad endpoint config: {exc}") from exc
+
+        secret_map = await vault.get_owner_secrets("integration_instance", integration_id)
+        server_cfg = resolve_secret_placeholders(MCPServerConfig(**cfg_obj), secret_map)
+
+        try:
+            discovered = await provisioning.discover_mcp_tools(server_cfg)
+        except Exception as exc:
+            raise _api_error(
+                502,
+                "MCP_DISCOVERY_FAILED",
+                f"Failed to query MCP server '{match.get('display_label')}': {exc}",
+            ) from exc
+
+        drift_svc = IntegrationDriftService.from_settings(settings)
+        res = await drift_svc.reconcile_drift(
+            integration_instance_id=integration_id,
+            discovered_tools=discovered,
+        )
+
+        # Restart linked worker if drifted & awake so updated tools/permissions apply immediately
+        agent_id = match.get("agent_id")
+        restarted = False
+        if (
+            res.drifted
+            and agent_id
+            and launcher is not None
+            and hub.get_registered(str(agent_id)) is not None
+        ):
+            hub.deregister_worker(str(agent_id))
+            await launcher.stop_worker(str(agent_id))
+            managed = await launcher.spawn_worker(str(agent_id))
+            hub.register_worker(
+                agent_id=str(agent_id),
+                role="specialist",
+                base_url=managed.base_url,
+                worker_bearer_token=managed.bearer_token,
+                hub_token=managed.hub_token,
+            )
+            restarted = True
+
+        return {
+            "integration_id": integration_id,
+            "display_label": match.get("display_label"),
+            "agent_id": agent_id,
+            "drifted": res.drifted,
+            "previous_version": res.previous_version,
+            "new_version": res.new_version,
+            "total_tools": len(discovered),
+            "added_tools": list(res.added_tools),
+            "removed_tools": list(res.removed_tools),
+            "changed_tools": list(res.changed_tools),
+            "changed_details": list(res.changed_details),
+            "added_details": list(res.added_details),
+            "quarantined_tools": list(res.quarantined_tools),
+            "proposed_prompt_version": res.proposed_prompt_version,
+            "invalidated_approvals": res.invalidated_approvals,
             "restarted": restarted,
         }
 
