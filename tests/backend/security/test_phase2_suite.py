@@ -481,3 +481,210 @@ async def test_p2_08_and_p2_09_browser_agent_ssrf_captcha_and_profile(tmp_path: 
     await mgr.clear_profile()
     assert mgr.profile_dir.is_dir()
     assert not (mgr.profile_dir / "cookies.sqlite").exists()
+
+
+async def test_periodic_drift_sweep_attention_and_telemetry(tmp_path: Path) -> None:
+    from alberto.provisioning.drift import (
+        MaintenanceTracker,
+        run_all_integrations_drift_check,
+    )
+    from alberto.stores.automation import list_attention_items
+    from alberto.stores.control import list_activity_delta
+
+    cfg = Settings(_env_file=None, data_dir=tmp_path / "data", backup_dir=tmp_path / "backups")
+    await migrate_control_databases(cfg)
+
+    async with open_sqlite(cfg.control_db_path("registry")) as conn:
+        await conn.execute(
+            "INSERT INTO integration_instances(id, provider_id, display_label, integration_type, "
+            "auth_method, endpoint_config_json, connection_status, active_manifest_version) "
+            "VALUES ('int_ok', 'invento', 'Invento OK', 'mcp_http', 'none', "
+            "'{\"server_id\":\"invento\",\"transport\":\"http\",\"url\":\"http://127.0.0.1:9999/mcp\"}', "
+            "'healthy', 1), "
+            "('int_bad', 'custom_mcp', 'Down MCP', 'mcp_http', 'none', "
+            "'{\"server_id\":\"down\",\"transport\":\"http\",\"url\":\"http://127.0.0.1:9998/mcp\"}', "
+            "'healthy', 1)"
+        )
+        await conn.execute(
+            "INSERT INTO integration_manifests(id, integration_instance_id, manifest_version, "
+            "schema_hash) VALUES (1, 'int_ok', 1, 'oldhash')"
+        )
+        await conn.execute(
+            "INSERT INTO integration_tools(id, manifest_id, tool_name, input_schema_json, "
+            "mcp_annotations_json, permission_class) VALUES "
+            "(1, 1, 'inventory_summary', '{}', '{\"read_only_hint\": null}', 'write')"
+        )
+        await conn.execute(
+            "INSERT INTO agents(id, name, role, kind, integration_instance_id, lifecycle_status, "
+            "category, summary, trust_zone, active_prompt_version) VALUES "
+            "('invento-ok', 'Invento Bot', 'specialist', 'llm_agent', 'int_ok', 'active', "
+            "'homelab', 'Invento', 'trusted_local', 1)"
+        )
+        await conn.execute(
+            "INSERT INTO agent_tool_permissions(agent_id, tool_id, tool_name, enabled, "
+            "requires_approval, quarantined) VALUES ('invento-ok', 1, 'inventory_summary', 1, 1, 0)"
+        )
+
+    class _FakeVault:
+        async def get_owner_secrets(self, _owner_type: str, _owner_id: str) -> dict[str, str]:
+            return {}
+
+    class _FakeProvisioning:
+        async def discover_mcp_tools(self, server_cfg: Any) -> list[DiscoveredMCPTool]:
+            if server_cfg.server_id == "down":
+                raise ConnectionError("connection refused")
+            return [
+                DiscoveredMCPTool(
+                    server_id="invento",
+                    tool_name="inventory_summary",
+                    input_schema={},
+                    read_only_hint=True,
+                    destructive_hint=False,
+                )
+            ]
+
+    tracker = MaintenanceTracker(startup_delay_sec=60.0)
+    assert tracker.should_run_drift_sweep(21600) is False  # respects startup delay
+    state_file = cfg.data_dir / "control" / "maintenance_state.json"
+    tracker = MaintenanceTracker.load(state_file, startup_delay_sec=0.0)
+    assert tracker.should_run_drift_sweep(21600) is True
+
+    published_calls: list[dict[str, Any]] = []
+
+    class _FakeBriefingMinion:
+        async def format_and_publish(self, **kwargs: Any) -> dict[str, Any]:
+            published_calls.append(kwargs)
+            from alberto.core.ids import new_ulid
+            from alberto.stores.automation import insert_attention_item
+
+            item = await insert_attention_item(
+                cfg.control_db_path("automation"),
+                item_id=new_ulid("att"),
+                source_type=kwargs["source_type"],
+                source_id=kwargs["source_id"],
+                source_name=kwargs["source_name"],
+                title=kwargs["title"],
+                summary=kwargs["summary"],
+                details_md=kwargs["details_md"],
+                severity=kwargs["severity"],
+            )
+            return {"item": item, "used_fallback": False}
+
+    briefing = _FakeBriefingMinion()
+
+    # Run 1: int_ok drifts (info attention item via briefing_minion), int_bad fails (1/3)
+    r1 = await run_all_integrations_drift_check(
+        settings=cfg,
+        vault=_FakeVault(),
+        provisioning=_FakeProvisioning(),  # type: ignore[arg-type]
+        tracker=tracker,
+        briefing_minion=briefing,
+        source="maintenance",
+        publish_attention=True,
+        failure_alert_threshold=3,
+    )
+    assert r1["checked"] == 2
+    assert r1["drifted"] == 1
+    assert len(r1["errors"]) == 1
+    assert r1["errors"][0]["consecutive_failures"] == 1
+    assert tracker.should_run_drift_sweep(21600) is False
+    assert state_file.is_file()
+
+    # Reload from disk simulates Hub restart: state & failure counts survive
+    reloaded = MaintenanceTracker.load(state_file, startup_delay_sec=0.0)
+    assert reloaded.last_run_at == tracker.last_run_at
+    assert reloaded.consecutive_failures["int_bad"] == 1
+    assert reloaded.should_run_drift_sweep(21600) is False
+
+    items1 = await list_attention_items(cfg.control_db_path("automation"))
+    assert len(items1) == 1
+    assert items1[0]["source_id"] == "admin-agent"
+    assert items1[0]["severity"] == "info"
+    assert "Invento OK" in items1[0]["title"]
+    assert len(published_calls) == 1
+
+    # Run 2: int_ok clean (no new attention), int_bad fails (2/3 -> still no unreachable alert)
+    r2 = await run_all_integrations_drift_check(
+        settings=cfg,
+        vault=_FakeVault(),
+        provisioning=_FakeProvisioning(),  # type: ignore[arg-type]
+        tracker=reloaded,
+        briefing_minion=briefing,
+        source="maintenance",
+        publish_attention=True,
+        failure_alert_threshold=3,
+    )
+    assert r2["drifted"] == 0
+    assert len(await list_attention_items(cfg.control_db_path("automation"))) == 1
+
+    # Run 3: int_bad fails (3/3 -> publishes warning unreachable item via briefing_minion)
+    await run_all_integrations_drift_check(
+        settings=cfg,
+        vault=_FakeVault(),
+        provisioning=_FakeProvisioning(),  # type: ignore[arg-type]
+        tracker=reloaded,
+        briefing_minion=briefing,
+        source="maintenance",
+        publish_attention=True,
+        failure_alert_threshold=3,
+    )
+    items3 = await list_attention_items(cfg.control_db_path("automation"))
+    assert len(items3) == 2
+    assert len(published_calls) == 2  # BOTH drift and unreachable used briefing_minion
+    assert any(
+        it["severity"] == "warning" and "Down MCP" in it["title"] for it in items3
+    )
+
+    # Telemetry written to audit_logs.db
+    events, _ = await list_activity_delta(0, settings=cfg)
+    ev_types = {e["event_type"] for e in events}
+    assert {"mcp.drift_detected", "mcp.drift_check", "mcp.drift_unreachable"}.issubset(ev_types)
+
+    # Verify /internal/admin/inventory + /internal/admin/mcp-drift/check end-to-end
+    import httpx
+    from fastapi import FastAPI
+
+    from alberto.api.internal.router import create_internal_router
+    from alberto.hub.mesh import MeshHub
+
+    hub = MeshHub(settings=cfg)
+    reg = hub.register_worker(
+        agent_id="admin-agent",
+        role="specialist",
+        base_url="http://127.0.0.1:19999",
+        worker_bearer_token="wtok",
+        hub_token="htok-admin",
+    )
+    assert reg.agent_id == "admin-agent"
+    app = FastAPI()
+    app.include_router(
+        create_internal_router(
+            hub,
+            settings=cfg,
+            maintenance_tracker=reloaded,
+            vault=_FakeVault(),
+            provisioning=_FakeProvisioning(),
+            briefing_minion=briefing,
+        )
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://hub"
+    ) as client:
+        inv_resp = await client.get(
+            "/internal/admin/inventory", headers={"Authorization": "Bearer htok-admin"}
+        )
+        assert inv_resp.status_code == 200
+        inv = inv_resp.json()
+        assert inv["maintenance"]["attention_unread"] == 2
+        assert inv["maintenance"]["dlq_count"] == 0
+        assert inv["maintenance"]["mcp_drift"]["last_checked"] == 2
+
+        chk_resp = await client.post(
+            "/internal/admin/mcp-drift/check",
+            headers={"Authorization": "Bearer htok-admin"},
+            json={},
+        )
+        assert chk_resp.status_code == 200
+        chk = chk_resp.json()
+        assert chk["checked"] == 2
+        assert chk["drifted"] == 0
