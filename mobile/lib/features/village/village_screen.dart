@@ -1127,8 +1127,10 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
     BuildContext context,
     AlbertoColors c,
     List<AgentSummary> allAgents,
-    Set<String> pendingAgentIds,
-  ) {
+    Set<String> pendingAgentIds, {
+    int unreadAttentionCount = 0,
+    String maintenanceStatus = 'clean',
+  }) {
     final online = <AgentSummary>[];
     final working = <AgentSummary>[];
     final sleeping = <AgentSummary>[];
@@ -1219,6 +1221,67 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
                         ),
                       ],
                     ),
+                  ),
+                ),
+              ],
+              if (unreadAttentionCount > 0) ...[
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  child: Text('·', style: TextStyle(fontSize: 11, color: c.textSecondary)),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: const BoxDecoration(
+                          color: Color(0xFFF43F5E),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        '$unreadAttentionCount ',
+                        style: AlbertoTypography.mono(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: c.textPrimary,
+                        ),
+                      ),
+                      Text('attn', style: TextStyle(fontSize: 11, color: c.textSecondary)),
+                    ],
+                  ),
+                ),
+              ],
+              if (maintenanceStatus == 'error' || maintenanceStatus == 'drifted') ...[
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  child: Text('·', style: TextStyle(fontSize: 11, color: c.textSecondary)),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: maintenanceStatus == 'error'
+                              ? const Color(0xFFF85149)
+                              : const Color(0xFFF59E0B),
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        maintenanceStatus == 'error' ? 'MCP err' : 'MCP drift',
+                        style: TextStyle(fontSize: 11, color: c.textSecondary),
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -1513,6 +1576,8 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
                     c,
                     session.agents,
                     {for (final p in session.pendingApprovals) p.agentId},
+                    unreadAttentionCount: session.unreadAttentionCount,
+                    maintenanceStatus: session.maintenanceStatus,
                   ),
                 ),
 

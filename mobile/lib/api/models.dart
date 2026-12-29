@@ -525,18 +525,40 @@ class BootstrapSnapshot {
     required this.agents,
     required this.pendingApprovals,
     required this.latestEventId,
+    this.unreadAttentionCount = 0,
+    this.maintenanceStatus = 'clean',
     this.user,
   });
 
   final List<AgentSummary> agents;
   final List<ApprovalItem> pendingApprovals;
   final int latestEventId;
+  final int unreadAttentionCount;
+  final String maintenanceStatus;
   final UserInfo? user;
 
   factory BootstrapSnapshot.fromJson(Map<String, dynamic> json) {
     final rawAgents = (json['agents'] as List<dynamic>? ?? const []);
     final rawApprovals = (json['pending_approvals'] as List<dynamic>? ?? const []);
     final rawUser = json['user'] as Map<String, dynamic>?;
+    final rawMaint = json['maintenance'] as Map<String, dynamic>?;
+    final rawDrift = rawMaint?['mcp_drift'] as Map<String, dynamic>?;
+    String maintStatus = 'clean';
+    if (rawDrift != null) {
+      final interval = (rawDrift['interval_sec'] as num?)?.toInt() ?? 0;
+      final errs = rawDrift['last_errors'] as List<dynamic>? ?? const [];
+      final drifted = (rawDrift['last_drifted'] as num?)?.toInt() ?? 0;
+      final lastRun = rawDrift['last_run_at'];
+      if (interval <= 0) {
+        maintStatus = 'off';
+      } else if (errs.isNotEmpty) {
+        maintStatus = 'error';
+      } else if (drifted > 0) {
+        maintStatus = 'drifted';
+      } else if (lastRun == null) {
+        maintStatus = 'pending';
+      }
+    }
     return BootstrapSnapshot(
       agents: rawAgents
           .whereType<Map<String, dynamic>>()
@@ -547,6 +569,8 @@ class BootstrapSnapshot {
           .map(ApprovalItem.fromJson)
           .toList(),
       latestEventId: (json['latest_event_id'] as num?)?.toInt() ?? 0,
+      unreadAttentionCount: (json['unread_attention_count'] as num?)?.toInt() ?? 0,
+      maintenanceStatus: maintStatus,
       user: rawUser != null ? UserInfo.fromJson(rawUser) : null,
     );
   }

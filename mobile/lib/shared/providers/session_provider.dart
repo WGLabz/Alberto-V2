@@ -165,6 +165,7 @@ class AppSessionState {
     this.agents = const [],
     this.pendingApprovals = const [],
     this.unreadAttentionCount = 0,
+    this.maintenanceStatus = 'clean',
     this.latestEventId = 0,
     this.currentUser,
     this.error,
@@ -177,6 +178,7 @@ class AppSessionState {
   final List<AgentSummary> agents;
   final List<ApprovalItem> pendingApprovals;
   final int unreadAttentionCount;
+  final String maintenanceStatus;
   final int latestEventId;
   final UserInfo? currentUser;
   final String? error;
@@ -189,6 +191,7 @@ class AppSessionState {
     List<AgentSummary>? agents,
     List<ApprovalItem>? pendingApprovals,
     int? unreadAttentionCount,
+    String? maintenanceStatus,
     int? latestEventId,
     UserInfo? currentUser,
     String? error,
@@ -203,6 +206,7 @@ class AppSessionState {
       agents: agents ?? this.agents,
       pendingApprovals: pendingApprovals ?? this.pendingApprovals,
       unreadAttentionCount: unreadAttentionCount ?? this.unreadAttentionCount,
+      maintenanceStatus: maintenanceStatus ?? this.maintenanceStatus,
       latestEventId: latestEventId ?? this.latestEventId,
       currentUser: clearUser ? null : (currentUser ?? this.currentUser),
       error: clearError ? null : (error ?? this.error),
@@ -402,7 +406,7 @@ class SessionController extends StateNotifier<AppSessionState> {
       } catch (_) {
         // Fallback to bootstrap specialist list if /agents is unavailable.
       }
-      int unreadAttention = state.unreadAttentionCount;
+      int unreadAttention = snap.unreadAttentionCount;
       try {
         final att = await _api.listAttention(status: 'unread', limit: 1);
         unreadAttention = att.unreadCount;
@@ -411,6 +415,7 @@ class SessionController extends StateNotifier<AppSessionState> {
         agents: agents,
         pendingApprovals: snap.pendingApprovals,
         unreadAttentionCount: unreadAttention,
+        maintenanceStatus: snap.maintenanceStatus,
         latestEventId: snap.latestEventId,
         currentUser: snap.user,
         clearError: true,
