@@ -37,10 +37,12 @@ async def seed_builtin_admin_agent(settings: Settings | None = None) -> str:
             "get_system_inventory",
             "list_llm_endpoints",
             "get_memory_config",
+            "check_mcp_drift",
         ],
         summary=(
-            "Inspects Alberto system configuration and live inventory: Master, bots, minions, "
-            "scouts, helpers/tools, LLM endpoints/models, memory reranker, and runtime status."
+            "Inspects Alberto system configuration, live inventory, and maintenance health "
+            "(bots, minions, scouts, helpers/tools, LLM endpoints, memory reranker, Attention Hub "
+            "unread count, DLQ, and on-demand/periodic MCP tool drift checks)."
         ),
         trust_zone="trusted_local",
         runtime_type="langgraph_agent",

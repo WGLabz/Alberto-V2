@@ -76,6 +76,10 @@ from alberto.hub.mesh import MeshHub, RegisteredWorker
 from alberto.hub.soul_director import SoulDirector
 from alberto.launcher.supervisor import WorkerLauncher
 from alberto.notifications import NotificationEngine, create_notifications_v1_router
+from alberto.provisioning.drift import (
+    MaintenanceTracker,
+    run_all_integrations_drift_check,
+)
 from alberto.provisioning.service import ProvisioningService
 from alberto.stores.control import record_event_dlq
 from alberto.stores.registry import list_agents, register_agent, upsert_llm_endpoint
@@ -197,6 +201,10 @@ def create_hub_app(
         wake_worker=_wake_worker if launcher is not None else None,
     )
     provisioning = ProvisioningService.from_settings(cfg)
+    maintenance_tracker = MaintenanceTracker.load(
+        cfg.data_dir / "control" / "maintenance_state.json",
+        startup_delay_sec=60.0,
+    )
     js_runner = helper_runner or JSHelperRunner()
 
     graph = GraphRepository.from_settings(cfg)
@@ -788,6 +796,20 @@ def create_hub_app(
                 graph_minion.check_idle_sleep()
                 synthesizer.check_idle_sleep()
                 compaction_minion.check_idle_sleep()
+                if cfg.env != "test" and maintenance_tracker.should_run_drift_sweep(
+                    cfg.mcp_drift_check_sec
+                ):
+                    await run_all_integrations_drift_check(
+                        settings=cfg,
+                        vault=vault,
+                        provisioning=provisioning,
+                        tracker=maintenance_tracker,
+                        hub=hub,
+                        launcher=launcher,
+                        briefing_minion=briefing_minion,
+                        source="maintenance",
+                        publish_attention=True,
+                    )
             except Exception as exc:  # noqa: BLE001
                 logger.warning("maintenance_loop_failed", error=str(exc))
 
@@ -958,6 +980,7 @@ def create_hub_app(
             settings=cfg,
             auth=auth,
             hub=hub,
+            maintenance_tracker=maintenance_tracker,
             vault=vault,
             provisioning=provisioning,
             launcher=launcher,
@@ -1086,6 +1109,10 @@ def create_hub_app(
             js_runner=js_runner,
             clock_service=clock_service,
             on_clock_changed=_trigger_timer_rearm,
+            maintenance_tracker=maintenance_tracker,
+            vault=vault,
+            provisioning=provisioning,
+            launcher=launcher,
             approvals_svc=ApprovalService.from_settings(
                 cfg,
                 on_event=lambda ev_type, data: village_bus.publish(ev_type, data),  # type: ignore[arg-type]
@@ -1121,6 +1148,7 @@ def create_hub_app(
     app.state.hub = hub
     app.state.vault = vault
     app.state.provisioning = provisioning
+    app.state.maintenance_tracker = maintenance_tracker
     app.state.village_bus = village_bus
     app.state.notification_engine = notification_engine
     app.state.scheduler = scheduler

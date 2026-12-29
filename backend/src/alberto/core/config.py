@@ -107,6 +107,9 @@ class Settings(BaseSettings):
     telegram_hmac_secret: SecretStr = SecretStr("")
     telegram_poll_timeout_sec: int = Field(default=25, ge=1, le=60)
 
+    # Periodic MCP tool drift sweep (0 disables background sweep; default 6h)
+    mcp_drift_check_sec: int = Field(default=21600, ge=0, le=604800)
+
     @model_validator(mode="after")
     def _validate_and_resolve_paths(self) -> Settings:
         if self.worker_port_min > self.worker_port_max:

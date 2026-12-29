@@ -477,6 +477,12 @@ class WorkerLauncher:
                             requires_approval=False,
                             quarantined=False,
                         ),
+                        ToolPermission(
+                            tool_name="check_mcp_drift",
+                            enabled=True,
+                            requires_approval=False,
+                            quarantined=False,
+                        ),
                     ]
 
         if agent_id == "clock-agent" and not mcp_servers:

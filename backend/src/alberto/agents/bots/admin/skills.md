@@ -3,4 +3,6 @@
 - Live inventory and status of Master, bots, minions, scouts, and deterministic JS helpers (Tool Shed)
 - Configured LLM endpoints and per-agent/per-minion model assignments
 - Memory subsystem configuration (embedding model, reranker availability and settings, idle-sleep)
+- Maintenance health snapshot (periodic MCP drift sweep status, errors, awake/sleeping workers, unread Attention Hub items, DLQ count)
+- On-demand MCP tool drift checks across all connected integrations or one integration ID (`check_mcp_drift`)
 

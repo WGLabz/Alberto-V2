@@ -154,6 +154,11 @@ def build_admin_mcp_server(
                 "helpers": inv.get("helpers", []),
                 "deno_available": inv.get("runtime", {}).get("deno_available", False),
             }
+        elif normalized == "maintenance":
+            payload = {
+                "maintenance": inv.get("maintenance", {}),
+                "runtime": inv.get("runtime", {}),
+            }
         else:
             payload = {
                 "summary": inv.get("summary", {}),
@@ -163,8 +168,26 @@ def build_admin_mcp_server(
                 "scouts": inv.get("scouts", []),
                 "helpers": inv.get("helpers", []),
                 "runtime": inv.get("runtime", {}),
+                "maintenance": inv.get("maintenance", {}),
             }
         return json.dumps(payload, sort_keys=True)
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False))
+    async def check_mcp_drift(integration_id: str = "") -> str:
+        """Run live MCP tool drift check across all integrations (or one integration_id)."""
+        if not use_hub_proxy:
+            return json.dumps({"error": "Hub proxy unavailable for MCP drift checks"})
+        body: dict[str, Any] = {}
+        if integration_id.strip():
+            body["integration_id"] = integration_id.strip()
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            resp = await client.post(
+                f"{resolved_hub_url}/internal/admin/mcp-drift/check",
+                headers={"Authorization": f"Bearer {resolved_hub_token}"},
+                json=body,
+            )
+            resp.raise_for_status()
+            return json.dumps(resp.json(), sort_keys=True)
 
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False))
     async def list_llm_endpoints() -> str:

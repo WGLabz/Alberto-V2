@@ -36,12 +36,22 @@ from alberto.hub.approvals import ApprovalService
 from alberto.hub.event_bus import AgentEventBus, TopicPermissionError
 from alberto.hub.mesh import MeshHub, RegisteredWorker, StarTopologyViolationError
 from alberto.hub.visibility import can_access_record
+from alberto.provisioning.drift import (
+    MaintenanceTracker,
+    run_all_integrations_drift_check,
+    run_integration_refresh,
+)
+from alberto.stores.automation import count_unread_attention
+from alberto.stores.control import list_event_dlq
 from alberto.stores.registry import (
     get_helper as repo_get_helper,
 )
 from alberto.stores.registry import list_agents as repo_list_agents
 from alberto.stores.registry import (
     list_helpers as repo_list_helpers,
+)
+from alberto.stores.registry import (
+    list_integrations as repo_list_integrations,
 )
 from alberto.stores.registry import (
     list_llm_endpoints as repo_list_llm_endpoints,
@@ -175,6 +185,10 @@ def create_internal_router(
     js_runner: Any = None,
     clock_service: Any = None,
     on_clock_changed: Callable[[], None] | None = None,
+    maintenance_tracker: MaintenanceTracker | None = None,
+    vault: Any = None,
+    provisioning: Any = None,
+    launcher: Any = None,
     approvals_svc: ApprovalService | None = None,
 ) -> APIRouter:
     """Build /internal router with worker heartbeat & Master-only /internal/mcp/master."""
@@ -730,6 +744,33 @@ def create_internal_router(
             "deno_available": bool(js_runner.is_available) if js_runner is not None else False,
         }
 
+        unread_attention = 0
+        dlq_count = 0
+        if settings is not None:
+            with suppress(Exception):
+                unread_attention = await count_unread_attention(
+                    settings.control_db_path("automation")
+                )
+            with suppress(Exception):
+                dlq_count = len(
+                    await list_event_dlq(settings.control_db_path("runtime_state"))
+                )
+
+        all_agents = bot_rows + minion_rows + scout_rows
+        awake_count = sum(1 for a in all_agents if a["status"] in ("online", "idle", "working"))
+        sleeping_count = sum(1 for a in all_agents if a["status"] == "sleeping")
+        drift_interval = int(settings.mcp_drift_check_sec) if settings else 0
+        maintenance_cfg: dict[str, Any] = {
+            **(
+                maintenance_tracker.snapshot(interval_sec=drift_interval)
+                if maintenance_tracker is not None
+                else {"mcp_drift": {"interval_sec": drift_interval, "last_run_at": None}}
+            ),
+            "workers": {"awake": awake_count, "sleeping": sleeping_count},
+            "attention_unread": unread_attention,
+            "dlq_count": dlq_count,
+        }
+
         total_master = 1 if master_row is not None else 0
         return {
             "summary": {
@@ -750,7 +791,65 @@ def create_internal_router(
             "llm_endpoints": llm_endpoints,
             "memory": memory_cfg,
             "runtime": runtime_cfg,
+            "maintenance": maintenance_cfg,
         }
+
+    @router.post("/admin/mcp-drift/check")
+    async def internal_admin_check_mcp_drift(
+        request: Request,
+        _caller: RegisteredWorker = Depends(_require_admin),  # noqa: B008
+    ) -> dict[str, Any]:
+        """Run on-demand MCP tool drift check for one or all integrations (admin-agent)."""
+        if settings is None or vault is None or provisioning is None:
+            raise HTTPException(
+                status_code=503,
+                detail="MCP drift service unavailable in this Hub instance",
+            )
+        body: dict[str, Any] = {}
+        with suppress(Exception):
+            parsed = await request.json()
+            if isinstance(parsed, dict):
+                body = parsed
+        integration_id = str(body.get("integration_id") or "").strip()
+
+        if integration_id:
+            rows = await repo_list_integrations(settings)
+            match = next((r for r in rows if str(r["id"]) == integration_id), None)
+            if match is None:
+                raise HTTPException(
+                    status_code=404, detail=f"Integration '{integration_id}' not found"
+                )
+            try:
+                rep = await run_integration_refresh(
+                    match,
+                    settings=settings,
+                    vault=vault,
+                    provisioning=provisioning,
+                    hub=hub,
+                    launcher=launcher,
+                    source="admin_agent",
+                )
+            except Exception as exc:
+                raise HTTPException(status_code=502, detail=str(exc)) from exc
+            return {
+                "checked": 1,
+                "drifted": 1 if rep["drifted"] else 0,
+                "errors": [],
+                "reports": [rep],
+            }
+
+        tracker = maintenance_tracker or MaintenanceTracker()
+        return await run_all_integrations_drift_check(
+            settings=settings,
+            vault=vault,
+            provisioning=provisioning,
+            tracker=tracker,
+            hub=hub,
+            launcher=launcher,
+            briefing_minion=briefing_minion,
+            source="admin_agent",
+            publish_attention=True,
+        )
 
     @router.get("/helpers")
     async def internal_list_helpers(

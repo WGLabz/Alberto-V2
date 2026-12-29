@@ -52,15 +52,13 @@ from alberto.models.api.v1 import (
     ScheduleCreateRequest,
     SchedulePatchRequest,
 )
-from alberto.models.domain.mcp import MCPServerConfig
 from alberto.provisioning.catalog import (
     build_preset_server_config,
     catalog_etag,
     get_provider_preset,
     list_provider_presets,
-    resolve_secret_placeholders,
 )
-from alberto.provisioning.drift import IntegrationDriftService
+from alberto.provisioning.drift import MaintenanceTracker, run_integration_refresh
 from alberto.provisioning.service import ProvisioningService
 from alberto.stores.control import (
     get_event_dlq,
@@ -155,6 +153,7 @@ def create_core_v1_router(
     on_chat_turn_end: Callable[[], None] | None = None,
     soul_director: Any = None,
     on_schedule_changed: Callable[[], None] | None = None,
+    maintenance_tracker: MaintenanceTracker | None = None,
 ) -> APIRouter:
     """Create shared /api/v1 core router."""
     router = APIRouter(prefix="/api/v1", tags=["v1"])
@@ -248,6 +247,13 @@ def create_core_v1_router(
 
         residents = [u.model_dump() for u in await auth.list_users(viewer=viewer) if u.is_active]
 
+        drift_interval = int(settings.mcp_drift_check_sec)
+        maintenance_snap = (
+            maintenance_tracker.snapshot(interval_sec=drift_interval)
+            if maintenance_tracker is not None
+            else {"mcp_drift": {"interval_sec": drift_interval, "last_run_at": None}}
+        )
+
         return {
             "user": viewer.model_dump(),
             "residents": residents,
@@ -256,6 +262,7 @@ def create_core_v1_router(
             "active_schedules": schedules,
             "delta_events": events,
             "latest_event_id": latest_event_id,
+            "maintenance": maintenance_snap,
         }
 
     @router.get("/agents")
@@ -1222,75 +1229,24 @@ def create_core_v1_router(
                 "You can only refresh your own integrations",
             )
 
-        raw_cfg = match.get("endpoint_config_json")
-        if not raw_cfg:
-            raise _api_error(
-                400,
-                "MISSING_ENDPOINT_CONFIG",
-                "Integration has no MCP endpoint configuration to refresh",
+        try:
+            return await run_integration_refresh(
+                match,
+                settings=settings,
+                vault=vault,
+                provisioning=provisioning,
+                hub=hub,
+                launcher=launcher,
+                source="manual",
             )
-        try:
-            cfg_obj = json.loads(str(raw_cfg)) if isinstance(raw_cfg, str) else dict(raw_cfg)
         except ValueError as exc:
-            raise _api_error(400, "INVALID_ENDPOINT_CONFIG", f"Bad endpoint config: {exc}") from exc
-
-        secret_map = await vault.get_owner_secrets("integration_instance", integration_id)
-        server_cfg = resolve_secret_placeholders(MCPServerConfig(**cfg_obj), secret_map)
-
-        try:
-            discovered = await provisioning.discover_mcp_tools(server_cfg)
+            raise _api_error(400, "INVALID_ENDPOINT_CONFIG", str(exc)) from exc
         except Exception as exc:
             raise _api_error(
                 502,
                 "MCP_DISCOVERY_FAILED",
                 f"Failed to query MCP server '{match.get('display_label')}': {exc}",
             ) from exc
-
-        drift_svc = IntegrationDriftService.from_settings(settings)
-        res = await drift_svc.reconcile_drift(
-            integration_instance_id=integration_id,
-            discovered_tools=discovered,
-        )
-
-        # Restart linked worker if drifted & awake so updated tools/permissions apply immediately
-        agent_id = match.get("agent_id")
-        restarted = False
-        if (
-            res.drifted
-            and agent_id
-            and launcher is not None
-            and hub.get_registered(str(agent_id)) is not None
-        ):
-            hub.deregister_worker(str(agent_id))
-            await launcher.stop_worker(str(agent_id))
-            managed = await launcher.spawn_worker(str(agent_id))
-            hub.register_worker(
-                agent_id=str(agent_id),
-                role="specialist",
-                base_url=managed.base_url,
-                worker_bearer_token=managed.bearer_token,
-                hub_token=managed.hub_token,
-            )
-            restarted = True
-
-        return {
-            "integration_id": integration_id,
-            "display_label": match.get("display_label"),
-            "agent_id": agent_id,
-            "drifted": res.drifted,
-            "previous_version": res.previous_version,
-            "new_version": res.new_version,
-            "total_tools": len(discovered),
-            "added_tools": list(res.added_tools),
-            "removed_tools": list(res.removed_tools),
-            "changed_tools": list(res.changed_tools),
-            "changed_details": list(res.changed_details),
-            "added_details": list(res.added_details),
-            "quarantined_tools": list(res.quarantined_tools),
-            "proposed_prompt_version": res.proposed_prompt_version,
-            "invalidated_approvals": res.invalidated_approvals,
-            "restarted": restarted,
-        }
 
     @router.delete("/integrations/{integration_id}")
     async def disconnect_integration(
