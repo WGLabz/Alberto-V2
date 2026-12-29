@@ -26,8 +26,19 @@ const ui = useUiStore();
 const auditRows = ref<UnifiedEvent[]>([]);
 const loading = ref(true);
 const search = ref('');
-const category = ref<'all' | 'mesh' | 'scout' | 'memory' | 'approval' | 'error'>('all');
+const category = ref<'all' | 'mesh' | 'scout' | 'memory' | 'approval' | 'maintenance' | 'error'>('all');
 const selectedEvent = ref<UnifiedEvent | null>(null);
+
+interface MaintenanceDrift {
+  interval_sec: number;
+  last_run_at: string | null;
+  last_duration_ms?: number;
+  last_checked?: number;
+  last_drifted?: number;
+  last_errors?: Array<{ integration_id: string; display_label: string; error: string; consecutive_failures: number }>;
+}
+
+const maintenanceDrift = ref<MaintenanceDrift | null>(null);
 
 const onlineAgents = computed(
   () => ws.agents.value.filter((a) => a.status === 'online' || a.status === 'working').length,
@@ -56,7 +67,8 @@ const filteredEvents = computed(() => {
     if (category.value === 'scout' && !ev.type.startsWith('scout.')) return false;
     if (category.value === 'memory' && !ev.type.includes('memory')) return false;
     if (category.value === 'approval' && !ev.type.includes('approval')) return false;
-    if (category.value === 'error' && !ev.type.includes('fail') && !ev.type.includes('error') && !ev.type.includes('alert')) {
+    if (category.value === 'maintenance' && !ev.type.startsWith('mcp.')) return false;
+    if (category.value === 'error' && !ev.type.includes('fail') && !ev.type.includes('error') && !ev.type.includes('alert') && !ev.type.includes('unreachable')) {
       return false;
     }
     if (!q) return true;
@@ -65,8 +77,8 @@ const filteredEvents = computed(() => {
 });
 
 function badgeTone(type: string): 'online' | 'working' | 'approval' | 'danger' | 'neutral' {
-  if (type.includes('fail') || type.includes('error') || type.includes('alert')) return 'danger';
-  if (type.includes('approval')) return 'approval';
+  if (type.includes('fail') || type.includes('error') || type.includes('alert') || type.includes('unreachable')) return 'danger';
+  if (type.includes('approval') || type.includes('drift_detected')) return 'approval';
   if (type.includes('mesh') || type.includes('working')) return 'working';
   if (type.includes('online') || type.includes('completed')) return 'online';
   return 'neutral';
@@ -127,7 +139,9 @@ async function loadAudit() {
   try {
     const boot = await request<{
       delta_events: Array<{ id: number; event_type?: string; summary?: string; created_at?: string } & Record<string, unknown>>;
+      maintenance?: { mcp_drift?: MaintenanceDrift };
     }>('/api/v1/bootstrap');
+    maintenanceDrift.value = boot.maintenance?.mcp_drift ?? null;
     auditRows.value = (boot.delta_events ?? [])
       .slice(-60)
       .reverse()
@@ -186,6 +200,39 @@ onMounted(() => void loadAudit());
         <span class="muted">Captured Events</span>
         <div class="stat-num">{{ allEvents.length }}</div>
       </BaseCard>
+      <BaseCard padding="md">
+        <span class="muted">MCP Drift Watch</span>
+        <div class="row" style="margin-top: 6px; gap: 6px; flex-wrap: wrap">
+          <BaseBadge
+            :tone="
+              !maintenanceDrift || maintenanceDrift.interval_sec <= 0
+                ? 'neutral'
+                : (maintenanceDrift.last_errors?.length ?? 0) > 0
+                  ? 'danger'
+                  : (maintenanceDrift.last_drifted ?? 0) > 0
+                    ? 'approval'
+                    : maintenanceDrift.last_run_at
+                      ? 'online'
+                      : 'neutral'
+            "
+          >
+            {{
+              !maintenanceDrift || maintenanceDrift.interval_sec <= 0
+                ? 'Off'
+                : !maintenanceDrift.last_run_at
+                  ? 'Pending'
+                  : (maintenanceDrift.last_errors?.length ?? 0) > 0
+                    ? `${maintenanceDrift.last_errors!.length} error(s)`
+                    : (maintenanceDrift.last_drifted ?? 0) > 0
+                      ? `${maintenanceDrift.last_drifted} drifted`
+                      : 'Clean'
+            }}
+          </BaseBadge>
+          <span v-if="maintenanceDrift?.last_run_at" class="muted mono" style="font-size: 11px">
+            {{ maintenanceDrift.last_checked ?? 0 }} checked
+          </span>
+        </div>
+      </BaseCard>
     </div>
 
     <!-- Filter Toolbar -->
@@ -198,6 +245,7 @@ onMounted(() => void loadAudit());
             { id: 'scout', label: 'Scouts' },
             { id: 'memory', label: 'Memory' },
             { id: 'approval', label: 'Approvals' },
+            { id: 'maintenance', label: 'Maintenance' },
             { id: 'error', label: 'Alerts & Errors' },
           ]"
           :key="cat.id"
@@ -282,7 +330,7 @@ onMounted(() => void loadAudit());
 }
 .stats-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
   gap: var(--space-3);
 }
 .stat-num {
