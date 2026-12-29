@@ -92,6 +92,23 @@ async def list_activity_delta(
     return events, latest
 
 
+async def get_telegram_post_counts(audit_db: Path) -> dict[str, int]:
+    """Return cumulative Telegram Post Office inbound/outbound counts from audit_logs.db."""
+    async with open_sqlite(audit_db) as conn:
+        async with conn.execute(
+            """
+            SELECT
+                SUM(CASE WHEN event_type = 'telegram.inbound' THEN 1 ELSE 0 END) AS inbound,
+                SUM(CASE WHEN event_type = 'telegram.outbound' THEN 1 ELSE 0 END) AS outbound
+            FROM activity_log
+            """
+        ) as cur:
+            row = await cur.fetchone()
+    if row is None:
+        return {"inbound": 0, "outbound": 0}
+    return {"inbound": int(row["inbound"] or 0), "outbound": int(row["outbound"] or 0)}
+
+
 async def append_activity_log(
     audit_db: Path,
     *,

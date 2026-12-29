@@ -81,7 +81,7 @@ from alberto.provisioning.drift import (
     run_all_integrations_drift_check,
 )
 from alberto.provisioning.service import ProvisioningService
-from alberto.stores.control import record_event_dlq
+from alberto.stores.control import append_activity_log, record_event_dlq
 from alberto.stores.registry import list_agents, register_agent, upsert_llm_endpoint
 
 logger = get_logger(__name__)
@@ -809,6 +809,7 @@ def create_hub_app(
                         briefing_minion=briefing_minion,
                         source="maintenance",
                         publish_attention=True,
+                        on_event=village_bus.publish,
                     )
             except Exception as exc:  # noqa: BLE001
                 logger.warning("maintenance_loop_failed", error=str(exc))
@@ -873,6 +874,16 @@ def create_hub_app(
                         "summary": f"Telegram from {speaker.display_name if speaker else 'Owner'}",
                     },
                 )
+                with suppress(Exception):
+                    await append_activity_log(
+                        cfg.control_db_path("audit_logs"),
+                        request_id=tg_corr_id,
+                        from_agent_id="telegram-post",
+                        to_agent_id=agent_id,
+                        event_type="telegram.inbound",
+                        summary=f"Telegram from {speaker.display_name if speaker else 'Owner'}",
+                        source="telegram",
+                    )
                 try:
                     res = await hub.ask_bot(
                         target_agent_id=agent_id,
@@ -895,6 +906,18 @@ def create_hub_app(
                             ),
                         },
                     )
+                    with suppress(Exception):
+                        await append_activity_log(
+                            cfg.control_db_path("audit_logs"),
+                            request_id=tg_corr_id,
+                            from_agent_id=agent_id,
+                            to_agent_id="telegram-post",
+                            event_type="telegram.outbound",
+                            summary=(
+                                f"Telegram reply to {speaker.display_name if speaker else 'Owner'}"
+                            ),
+                            source="telegram",
+                        )
                     return reply_text
                 except Exception:
                     village_bus.publish(

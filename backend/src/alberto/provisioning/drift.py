@@ -196,6 +196,7 @@ async def _emit_drift_audit(
     metadata: dict[str, Any],
     duration_ms: int | None = None,
     source: str = "maintenance",
+    on_event: Any | None = None,
 ) -> None:
     try:
         await append_activity_log(
@@ -211,6 +212,11 @@ async def _emit_drift_audit(
         )
     except Exception:
         pass
+    if on_event is not None:
+        try:
+            on_event(event_type, {"summary": summary, **metadata})
+        except Exception:
+            pass
 
 
 async def run_integration_refresh(
@@ -222,6 +228,7 @@ async def run_integration_refresh(
     hub: Any | None = None,
     launcher: Any | None = None,
     source: str = "manual",
+    on_event: Any | None = None,
 ) -> dict[str, Any]:
     """Discover live MCP tools for one integration, reconcile drift, restart awake worker, log."""
     integration_id = str(integration_row["id"])
@@ -305,6 +312,7 @@ async def run_integration_refresh(
         },
         duration_ms=duration_ms,
         source=source,
+        on_event=on_event,
     )
     return report
 
@@ -448,6 +456,7 @@ async def run_all_integrations_drift_check(
     source: str = "maintenance",
     publish_attention: bool = True,
     failure_alert_threshold: int = UNREACHABLE_ALERT_THRESHOLD,
+    on_event: Any | None = None,
 ) -> dict[str, Any]:
     """Sweep all active MCP integrations for drift, record telemetry, alert Attention Hub."""
     t0 = time.monotonic()
@@ -470,6 +479,7 @@ async def run_all_integrations_drift_check(
                 hub=hub,
                 launcher=launcher,
                 source=source,
+                on_event=on_event,
             )
             tracker.consecutive_failures[int_id] = 0
             reports.append(rep)
@@ -514,6 +524,7 @@ async def run_all_integrations_drift_check(
                     "error": err_msg[:300],
                 },
                 source=source,
+                on_event=on_event,
             )
             if publish_attention and fail_count == failure_alert_threshold:
                 await _publish_admin_attention(

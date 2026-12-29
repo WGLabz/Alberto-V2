@@ -60,8 +60,10 @@ from alberto.provisioning.catalog import (
 )
 from alberto.provisioning.drift import MaintenanceTracker, run_integration_refresh
 from alberto.provisioning.service import ProvisioningService
+from alberto.stores.automation import count_unread_attention
 from alberto.stores.control import (
     get_event_dlq,
+    get_telegram_post_counts,
     get_uploaded_file,
     list_activity_delta,
     list_event_dlq,
@@ -253,6 +255,20 @@ def create_core_v1_router(
             if maintenance_tracker is not None
             else {"mcp_drift": {"interval_sec": drift_interval, "last_run_at": None}}
         )
+        unread_attention = 0
+        post_office_stats = {"inbound": 0, "outbound": 0}
+        try:
+            unread_attention = await count_unread_attention(
+                settings.control_db_path("automation")
+            )
+        except Exception:
+            unread_attention = 0
+        try:
+            post_office_stats = await get_telegram_post_counts(
+                settings.control_db_path("audit_logs")
+            )
+        except Exception:
+            post_office_stats = {"inbound": 0, "outbound": 0}
 
         return {
             "user": viewer.model_dump(),
@@ -263,6 +279,8 @@ def create_core_v1_router(
             "delta_events": events,
             "latest_event_id": latest_event_id,
             "maintenance": maintenance_snap,
+            "unread_attention_count": unread_attention,
+            "post_office_stats": post_office_stats,
         }
 
     @router.get("/agents")
