@@ -27,6 +27,8 @@ const postOfficeStats = ref<PostOfficeStats>({ inbound: 0, outbound: 0 });
 const villageMapRef = ref<{ focusFamilyCity: () => void } | null>(null);
 const helpers = ref<HelperSummary[]>([]);
 const mcpToolCount = ref<number>(0);
+const maintenanceStatus = ref<'clean' | 'drifted' | 'error' | 'pending' | 'off'>('clean');
+const unreadAttentionCount = ref<number>(0);
 const pendingAgentIds = ref<Set<string>>(new Set());
 const activeChatAgentId = ref<string>(String(route.query.agent ?? 'master'));
 const loading = ref(true);
@@ -51,6 +53,7 @@ function resetSplit() {
 function onPointerMove(ev: PointerEvent) {
   if (!draggingSplit.value || !splitContainerEl.value) return;
   const rect = splitContainerEl.value.getBoundingClientRect();
+  if (rect.width <= 0) return;
   const pct = ((ev.clientX - rect.left) / rect.width) * 100;
   chatWidthPct.value = Math.round(Math.min(72, Math.max(26, pct)));
 }
@@ -112,10 +115,71 @@ async function loadMemoryStats() {
   }
 }
 
+let memStatsTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleLoadMemoryStats() {
+  if (memStatsTimer) return;
+  memStatsTimer = setTimeout(() => {
+    memStatsTimer = null;
+    void loadMemoryStats();
+  }, 800);
+}
+
 watch(
   () => ws.lastGraphPulseTs.value,
   () => {
-    void loadMemoryStats();
+    scheduleLoadMemoryStats();
+  },
+);
+
+watch(
+  () => ws.lastDriftTs.value,
+  () => {
+    void request<{ items: unknown[] }>('/api/v1/tools/mcp')
+      .then((r) => {
+        mcpToolCount.value = r.items?.length ?? 0;
+      })
+      .catch(() => undefined);
+    void request<{
+      maintenance?: { mcp_drift?: { interval_sec?: number; last_run_at?: string | null; last_drifted?: number; last_errors?: unknown[] } };
+    }>('/api/v1/bootstrap')
+      .then((b) => {
+        const md = b.maintenance?.mcp_drift;
+        if (!md || (md.interval_sec ?? 0) <= 0) maintenanceStatus.value = 'off';
+        else if ((md.last_errors?.length ?? 0) > 0) maintenanceStatus.value = 'error';
+        else if ((md.last_drifted ?? 0) > 0) maintenanceStatus.value = 'drifted';
+        else if (md.last_run_at) maintenanceStatus.value = 'clean';
+        else maintenanceStatus.value = 'pending';
+      })
+      .catch(() => undefined);
+  },
+);
+
+watch(
+  () => ws.lastHelperTs.value,
+  () => {
+    void request<{ items: HelperSummary[] }>('/api/v1/helpers')
+      .then((r) => {
+        helpers.value = r.items ?? [];
+      })
+      .catch(() => undefined);
+  },
+);
+
+watch(
+  () => ws.lastSoulRefreshTs.value,
+  () => {
+    void request<{ items: VillageAgent[] }>('/api/v1/agents')
+      .then((r) => {
+        agents.value = r.items;
+      })
+      .catch(() => undefined);
+  },
+);
+
+watch(
+  () => ws.unreadAttentionCount.value,
+  (val) => {
+    unreadAttentionCount.value = val;
   },
 );
 
@@ -124,13 +188,39 @@ async function loadBootstrap() {
   try {
     const [agentRes, boot, helperRes, mcpRes] = await Promise.all([
       request<{ items: VillageAgent[] }>('/api/v1/agents'),
-      request<{ pending_approvals: Array<{ agent_id: string }>; residents?: UserInfo[] }>(
-        '/api/v1/bootstrap',
-      ),
+      request<{
+        pending_approvals: Array<{ agent_id: string }>;
+        residents?: UserInfo[];
+        unread_attention_count?: number;
+        post_office_stats?: PostOfficeStats;
+        maintenance?: {
+          mcp_drift?: {
+            interval_sec?: number;
+            last_run_at?: string | null;
+            last_drifted?: number;
+            last_errors?: unknown[];
+          };
+        };
+      }>('/api/v1/bootstrap'),
       request<{ items: HelperSummary[] }>('/api/v1/helpers').catch(() => ({ items: [] })),
       request<{ items: unknown[] }>('/api/v1/tools/mcp').catch(() => ({ items: [] })),
     ]);
     agents.value = agentRes.items;
+    if (typeof boot.unread_attention_count === 'number') {
+      unreadAttentionCount.value = boot.unread_attention_count;
+      ws.unreadAttentionCount.value = boot.unread_attention_count;
+    }
+    if (boot.post_office_stats) {
+      postOfficeStats.value = boot.post_office_stats;
+    }
+    if (boot.maintenance?.mcp_drift) {
+      const md = boot.maintenance.mcp_drift;
+      if ((md.interval_sec ?? 0) <= 0) maintenanceStatus.value = 'off';
+      else if ((md.last_errors?.length ?? 0) > 0) maintenanceStatus.value = 'error';
+      else if ((md.last_drifted ?? 0) > 0) maintenanceStatus.value = 'drifted';
+      else if (md.last_run_at) maintenanceStatus.value = 'clean';
+      else maintenanceStatus.value = 'pending';
+    }
     residents.value =
       boot.residents && boot.residents.length > 0
         ? boot.residents
@@ -167,11 +257,19 @@ const livePendingAgentIds = computed<Set<string>>(() => {
 const chattingUserId = computed<string | null>(() => {
   const activeAgent = liveAgents.value.find((a) => a.id === activeChatAgentId.value);
   if (!activeAgent || activeAgent.status !== 'working') return null;
-  const hasTelegramPacket = Object.values(ws.activePackets.value).some(
-    (pkt) => pkt.from === 'telegram-post' || pkt.to === 'telegram-post',
+  const pkts = Object.values(ws.activePackets.value);
+  const isBackground = pkts.some(
+    (pkt) =>
+      pkt.from === 'telegram-post' ||
+      pkt.to === 'telegram-post' ||
+      pkt.from.startsWith('scout_') ||
+      pkt.to.startsWith('scout_'),
   );
-  if (hasTelegramPacket) return null;
-  return auth.currentUser?.id ?? null;
+  if (isBackground) return null;
+  const hasDirectOrMasterTraffic =
+    pkts.length === 0 ||
+    pkts.some((pkt) => pkt.to === activeAgent.id || pkt.from === 'master' || pkt.to === 'master');
+  return hasDirectOrMasterTraffic ? (auth.currentUser?.id ?? null) : null;
 });
 
 onMounted(() => {
@@ -182,6 +280,10 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  if (memStatsTimer) {
+    clearTimeout(memStatsTimer);
+    memStatsTimer = null;
+  }
   window.removeEventListener('pointermove', onPointerMove);
   window.removeEventListener('pointerup', onPointerUp);
   window.removeEventListener('pointercancel', onPointerUp);
@@ -227,6 +329,8 @@ onUnmounted(() => {
         :chatting-user-id="chattingUserId"
         :memory-stats="memoryStats"
         :post-office-stats="postOfficeStats"
+        :unread-attention-count="unreadAttentionCount"
+        :maintenance-status="maintenanceStatus"
         :pending-agent-ids="livePendingAgentIds"
         :active-packets="ws.activePackets.value"
         @select="onSelectAgent"
@@ -288,7 +392,10 @@ onUnmounted(() => {
   }
   .chat-pane {
     width: 100% !important;
-    height: 55%;
+    height: 48%;
+  }
+  .village-pane {
+    min-height: 300px;
   }
   .splitter {
     display: none;

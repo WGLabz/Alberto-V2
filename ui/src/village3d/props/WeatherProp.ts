@@ -144,7 +144,10 @@ export class WeatherProp implements VillageProp {
     if (this.snowPoints) this.snowPoints.visible = this.activeWeather === 'snow';
 
     this.group.position.set(this.focusX, 0, this.focusZ);
-    this.group.scale.set(this.spanScale, 1, this.spanScale);
+    if (this.activeWeather !== 'clear') {
+      const s = this.activeWeather === 'rain' ? Math.min(this.spanScale, 2.0) : this.spanScale;
+      this.group.scale.set(s, 1, s);
+    }
     const SPAN = 76;
     const HALF = SPAN * 0.5;
     const stepDt = Math.min(dt, 0.1);

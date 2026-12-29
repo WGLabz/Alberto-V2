@@ -23,6 +23,7 @@ export interface WorkshopRig {
     spark: HelperSpark | null,
     phase: TimeOfDayPhase,
     mcpToolCount?: number,
+    maintenanceStatus?: 'clean' | 'drifted' | 'error' | 'pending' | 'off',
   ): void;
   update(dt: number, elapsed: number): void;
   dispose(): void;
@@ -414,12 +415,31 @@ export function createToolShedWorkshop(
     spark: HelperSpark | null,
     phase: TimeOfDayPhase,
     mcpToolCount = 0,
+    maintenanceStatus: 'clean' | 'drifted' | 'error' | 'pending' | 'off' = 'clean',
   ) {
     const helperText = `${helpers.length} Helper${helpers.length === 1 ? '' : 's'}`;
     const mcpText = mcpToolCount > 0 ? ` · ${mcpToolCount} MCP Tool${mcpToolCount === 1 ? '' : 's'}` : '';
-    hit.subtitle = `${helperText}${mcpText} · Click to open`;
+    const maintText =
+      maintenanceStatus === 'error'
+        ? ' · MCP ERROR'
+        : maintenanceStatus === 'drifted'
+          ? ' · Drift detected'
+          : '';
+    hit.subtitle = `${helperText}${mcpText}${maintText} · Click to open`;
     isSparking = Boolean(spark);
-    sparkMat.opacity = isSparking ? 0.92 : 0;
+    if (isSparking) {
+      sparkMat.color.setHex(0x38bdf8);
+      sparkMat.opacity = 0.92;
+    } else if (maintenanceStatus === 'error') {
+      sparkMat.color.setHex(0xf85149);
+      sparkMat.opacity = 0.55;
+    } else if (maintenanceStatus === 'drifted') {
+      sparkMat.color.setHex(0xf59e0b);
+      sparkMat.opacity = 0.45;
+    } else {
+      sparkMat.color.setHex(0x38bdf8);
+      sparkMat.opacity = 0;
+    }
     helperBot.group.visible = isSparking;
 
     const pegKey = `${helpers.map((h) => `${h.id}:${h.name}`).join('|')}#${mcpToolCount}#${spark?.helperId ?? ''}`;

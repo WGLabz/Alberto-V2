@@ -885,10 +885,10 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
     }
   }
 
-  update(dt: number, elapsed: number, _snapshot: VillageWorldSnapshot): void {
+  update(dt: number, elapsed: number, snapshot: VillageWorldSnapshot): void {
     const safeDt = Math.min(Math.max(dt, 0.001), 0.1);
 
-    // 1. Animate Grand Memory Library (Graph constellation + Vector DB bars)
+    // 1. Animate Grand Memory Library (Graph constellation + Vector DB bars scaled by live vectors)
     const pulsing = this.graphPulseUntil > 0;
     if (pulsing) this.graphPulseUntil = Math.max(0, this.graphPulseUntil - safeDt);
     this.graphConstellation.rotation.y += safeDt * (pulsing ? 1.8 : 0.45);
@@ -896,8 +896,11 @@ export class MemoryLibraryAndPostOfficeProp implements VillageProp {
     for (const mat of this.graphGlowMats) {
       mat.emissiveIntensity = (pulsing ? 2.0 : 0.85) * this.envGlowScale;
     }
+    const vecCount = snapshot.memoryStats?.vectors ?? 0;
+    const baseHeight = 0.45 + Math.min(0.85, Math.log10(vecCount + 1) * 0.28);
+    const amp = pulsing ? 0.35 : 0.12;
     this.vectorBars.forEach((bar, i) => {
-      const s = 0.75 + Math.sin(elapsed * 2.2 + i * 0.7) * 0.35;
+      const s = Math.max(0.25, baseHeight + Math.sin(elapsed * 2.2 + i * 0.7) * amp);
       bar.scale.y = s;
       bar.position.y = 0.65 + s * 0.75;
     });

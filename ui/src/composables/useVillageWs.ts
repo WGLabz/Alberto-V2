@@ -37,7 +37,7 @@ export interface ActivePacket {
 }
 
 const TERMINAL_FLIGHT_MS = 580;
-const ORPHAN_SAFETY_TTL_MS = 60_000;
+const ORPHAN_SAFETY_TTL_MS = 30_000;
 const PING_INTERVAL_MS = 20_000;
 const PONG_TIMEOUT_MS = 8_000;
 
@@ -59,6 +59,10 @@ const lastHelperSpark = ref<{
 } | null>(null);
 const soulIntents = ref<Record<string, SoulIntent>>({});
 const lastGraphPulseTs = ref(0);
+const lastDriftTs = ref(0);
+const lastSoulRefreshTs = ref(0);
+const lastHelperTs = ref(0);
+const unreadAttentionCount = ref(0);
 const tickerItems = ref<Array<{ id: string; text: string; ts: number }>>([]);
 
 function pushTicker(text: string) {
@@ -338,11 +342,39 @@ export function useVillageWs() {
           } else if (msg.type === 'memory.graph_updated') {
             lastGraphPulseTs.value = Date.now();
             pushTicker('Memory Vault updated the Knowledge Graph');
+          } else if (msg.type === 'attention.created') {
+            const count = Number(msg.data.unread_count);
+            if (Number.isFinite(count) && count >= 0) {
+              unreadAttentionCount.value = count;
+            } else {
+              unreadAttentionCount.value += 1;
+            }
+            const title = String(msg.data.title ?? msg.data.summary ?? 'New Attention Hub item');
+            pushTicker(`Attention: ${title}`);
+          } else if (msg.type === 'agent.alert') {
+            const summary = String(msg.data.summary ?? msg.data.message ?? msg.data.title ?? 'Agent alert');
+            const src = String(msg.data.agent_id ?? msg.data.source_id ?? '').trim();
+            pushTicker(src ? `Alert (${src}): ${summary}` : `Alert: ${summary}`);
+          } else if (msg.type === 'activity.appended') {
+            const summary = String(msg.data.summary ?? '').trim();
+            if (summary) pushTicker(summary);
+          } else if (
+            msg.type === 'mcp.drift_detected' ||
+            msg.type === 'mcp.drift_unreachable' ||
+            msg.type === 'mcp.drift_check'
+          ) {
+            lastDriftTs.value = Date.now();
+            if (msg.type !== 'mcp.drift_check') {
+              const summary = String(msg.data.summary ?? msg.type);
+              pushTicker(summary);
+            }
           } else if (msg.type === 'agent.soul_updated') {
             const aid = String(msg.data.agent_id ?? '');
             const traits = msg.data.soul as SoulTraits | undefined;
             if (aid && traits) {
               agents.value = agents.value.map((a) => (a.id === aid ? { ...a, soul: traits } : a));
+            } else {
+              lastSoulRefreshTs.value = Date.now();
             }
           } else if (msg.type === 'agent.renamed') {
             const aid = String(msg.data.agent_id ?? '');
@@ -432,17 +464,23 @@ export function useVillageWs() {
             const item = msg.data as unknown as ApprovalItem;
             if (item?.id && !pendingApprovals.value.some((a) => a.id === item.id)) {
               pendingApprovals.value = [item, ...pendingApprovals.value];
+              pushTicker(`Approval requested: ${String(item.tool_name ?? item.id)}`);
             }
           } else if (msg.type === 'approval.resolved') {
             const id = String(msg.data.approval_id ?? '');
             pendingApprovals.value = pendingApprovals.value.filter((a) => a.id !== id);
           } else if (msg.type === 'helper.invoked') {
+            lastHelperTs.value = Date.now();
+            const helperId = String(msg.data.helper_id ?? '');
             lastHelperSpark.value = {
-              helperId: String(msg.data.helper_id ?? ''),
+              helperId,
               ok: Boolean(msg.data.ok),
               durationMs: Number(msg.data.duration_ms ?? 0),
               ts: Date.now(),
             };
+            if (helperId) {
+              pushTicker(`Helper ${helperId} ${msg.data.ok ? 'ok' : 'failed'} (${Number(msg.data.duration_ms ?? 0)}ms)`);
+            }
             if (sparkTimer) clearTimeout(sparkTimer);
             sparkTimer = setTimeout(() => {
               lastHelperSpark.value = null;
@@ -504,6 +542,10 @@ export function useVillageWs() {
     inFlightRoutes,
     lastHelperSpark,
     lastGraphPulseTs,
+    lastDriftTs,
+    lastSoulRefreshTs,
+    lastHelperTs,
+    unreadAttentionCount,
     soulIntents,
     tickerItems,
     connect,

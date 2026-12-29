@@ -200,17 +200,29 @@ export class BillboardProp implements VillageProp {
       else if (a.status === 'sleeping') sleeping++;
     }
     const hitl = snapshot.pendingAgentIds.size;
+    const attention = snapshot.unreadAttentionCount ?? 0;
+    const vecCount = snapshot.memoryStats?.vectors ?? 0;
+    const toolCount = snapshot.mcpToolCount ?? 0;
+    const maint = snapshot.maintenanceStatus ?? 'clean';
     const pktList = Object.values(snapshot.activePackets);
     const activeLine =
       pktList.length > 0
         ? `${pktList[0].from} -> ${pktList[0].to}${pktList[0].label ? ` (${pktList[0].label})` : ''}`
         : snapshot.lastHelperSpark
           ? `HELPER: ${snapshot.lastHelperSpark.helperId} (${snapshot.lastHelperSpark.durationMs}ms)`
-          : working > 0
-            ? `${working} AGENT${working > 1 ? 'S' : ''} AT CENTRAL OFFICE`
-            : 'VILLAGE CALM · READY FOR ORDERS';
+          : snapshot.tickerHeadline
+            ? snapshot.tickerHeadline
+            : attention > 0
+              ? `${attention} UNREAD IN ATTENTION HUB`
+              : maint === 'error'
+                ? 'MCP DRIFT CHECK: ERROR DETECTED'
+                : working > 0
+                  ? `${working} AGENT${working > 1 ? 'S' : ''} AT CENTRAL OFFICE`
+                  : `MEM ${vecCount} VEC · ${toolCount} MCP TOOLS`;
 
-    const drawKey = `${online}|${working}|${sleeping}|${hitl}|${snapshot.helpers.length}|${activeLine}|${snapshot.theme}`;
+    const masterAgent = snapshot.agents.find((a) => a.id === 'master' || a.role === 'master');
+    const modelTag = masterAgent?.model_name ? ` · ${masterAgent.model_name.slice(0, 18)}` : '';
+    const drawKey = `${online}|${working}|${sleeping}|${hitl}|${attention}|${maint}|${vecCount}|${toolCount}|${modelTag}|${activeLine}|${snapshot.theme}`;
     if (drawKey === this.lastDrawKey) return;
     this.lastDrawKey = drawKey;
 
@@ -223,13 +235,11 @@ export class BillboardProp implements VillageProp {
     ctx.fillRect(0, 0, 512, 256);
 
     // Subtle scanline / grid border
-    ctx.strokeStyle = '#38BDF8';
+    ctx.strokeStyle = maint === 'error' ? '#F85149' : attention > 0 ? '#F43F5E' : '#38BDF8';
     ctx.lineWidth = 4;
     ctx.strokeRect(8, 8, 496, 240);
 
     // Header with active model badge
-    const masterAgent = snapshot.agents.find((a) => a.id === 'master' || a.role === 'master');
-    const modelTag = masterAgent?.model_name ? ` · ${masterAgent.model_name.slice(0, 18)}` : '';
     ctx.fillStyle = '#38BDF8';
     ctx.font = 'bold 23px ui-monospace, monospace';
     ctx.fillText(`ALBERTO HQ${modelTag}`, 26, 44, 460);
@@ -238,7 +248,7 @@ export class BillboardProp implements VillageProp {
     const stats = [
       { label: 'AWAKE', val: String(online), color: '#2EA043' },
       { label: 'OFFICE', val: String(working), color: '#38BDF8' },
-      { label: 'SLEEP', val: String(sleeping), color: '#8B949E' },
+      { label: 'ATTN', val: String(attention), color: attention > 0 ? '#F43F5E' : '#8B949E' },
       { label: 'HITL', val: String(hitl), color: hitl > 0 ? '#F59E0B' : '#64748B' },
     ];
     stats.forEach((s, i) => {

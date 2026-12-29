@@ -45,18 +45,65 @@ function geometryBatchKey(geo: THREE.BufferGeometry): string {
   }
   if (geo instanceof THREE.CylinderGeometry) {
     const p = geo.parameters;
+    geo.computeBoundingBox();
+    const bb = geo.boundingBox;
+    const rMax = Math.max(p.radiusTop, p.radiusBottom);
+    if (
+      bb &&
+      (Math.abs(bb.max.y - p.height * 0.5) > 1e-3 ||
+        Math.abs(bb.min.y + p.height * 0.5) > 1e-3 ||
+        Math.abs(bb.max.x - rMax) > 1e-2 ||
+        Math.abs(bb.max.z - rMax) > 1e-2)
+    ) {
+      return geo.uuid;
+    }
     return `cyl:${p.radiusTop}:${p.radiusBottom}:${p.height}:${p.radialSegments}:${p.heightSegments}:${p.openEnded ? 1 : 0}`;
   }
   if (geo instanceof THREE.SphereGeometry) {
     const p = geo.parameters;
+    geo.computeBoundingBox();
+    const bb = geo.boundingBox;
+    if (
+      bb &&
+      (Math.abs(bb.max.y - p.radius) > 1e-2 ||
+        Math.abs(bb.min.y + p.radius) > 1e-2 ||
+        Math.abs(bb.max.x - p.radius) > 1e-2 ||
+        Math.abs(bb.max.z - p.radius) > 1e-2)
+    ) {
+      return geo.uuid;
+    }
     return `sph:${p.radius}:${p.widthSegments}:${p.heightSegments}`;
   }
   if (geo instanceof THREE.ConeGeometry) {
     const p = geo.parameters;
-    return `cone:${p.radius}:${p.height}:${p.radialSegments}:${p.openEnded ? 1 : 0}`;
+    geo.computeBoundingBox();
+    const bb = geo.boundingBox;
+    if (
+      bb &&
+      (Math.abs(bb.max.y - p.height * 0.5) > 1e-3 ||
+        Math.abs(bb.min.y + p.height * 0.5) > 1e-3 ||
+        Math.abs(bb.max.x - p.radius) > 1e-2 ||
+        Math.abs(bb.max.z - p.radius) > 1e-2)
+    ) {
+      return geo.uuid;
+    }
+    return `cone:${p.radius}:${p.height}:${p.radialSegments}:${p.heightSegments}:${p.openEnded ? 1 : 0}`;
   }
   if (geo instanceof THREE.PlaneGeometry) {
     const p = geo.parameters;
+    geo.computeBoundingBox();
+    const bb = geo.boundingBox;
+    if (
+      bb &&
+      (Math.abs(bb.max.x - p.width * 0.5) > 1e-3 ||
+        Math.abs(bb.min.x + p.width * 0.5) > 1e-3 ||
+        Math.abs(bb.max.y - p.height * 0.5) > 1e-3 ||
+        Math.abs(bb.min.y + p.height * 0.5) > 1e-3 ||
+        Math.abs(bb.max.z) > 1e-3 ||
+        Math.abs(bb.min.z) > 1e-3)
+    ) {
+      return geo.uuid;
+    }
     return `plane:${p.width}:${p.height}:${p.widthSegments}:${p.heightSegments}`;
   }
   return geo.uuid;

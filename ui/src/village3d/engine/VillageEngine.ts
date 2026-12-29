@@ -98,6 +98,7 @@ export interface VillageEngineCallbacks {
   onResidentFollowChange?: (residentId: string | null) => void;
   onAutoTourChange?: (enabled: boolean) => void;
   onMinimapUpdate?: (state: MinimapState) => void;
+  onContextLostChange?: (lost: boolean) => void;
 }
 
 // Default & Reset: balanced hero vantage framing Central HQ + Approvals Beacon + Hub Spire + Tool Shed & Star-Topology Conduits
@@ -291,6 +292,16 @@ export class VillageEngine {
   private liftRidersBuf: AgentActor[] = [];
   private extraCrowdBuf: Array<{ id: string; x: number; y: number; z: number }> = [];
   private fullCrowdBuf: Array<{ id: string; x: number; y: number; z: number }> = [];
+  private actorCrowdPool: Array<{ id: string; x: number; y: number; z: number }> = [];
+  private prefersReducedMotion =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  private resolvePacketTarget = (id: string): THREE.Vector3 | null => {
+    if (id === 'telegram-post') return this.telegramPostVec;
+    const actor = this.actors.get(id);
+    return actor ? actor.currentPosition : null;
+  };
   private visibleLabeledActorsBuf: AgentActor[] = [];
   private lastPersistedStoryJson = '';
 
@@ -381,7 +392,7 @@ export class VillageEngine {
     // 2. Camera (extended far plane for large multi-district Cyber City & distant skyline)
     const width = Math.max(container.clientWidth, 320);
     const height = Math.max(container.clientHeight, 240);
-    this.camera = new THREE.PerspectiveCamera(40, width / height, 0.8, 540);
+    this.camera = new THREE.PerspectiveCamera(40, width / height, 0.8, 900);
     this.camera.position.copy(DEFAULT_CAM_POS);
 
     // 3. Fast WebGLRenderer with standard hardware depth buffer (early-Z) + Filmic ACES Tone Mapping
@@ -419,7 +430,7 @@ export class VillageEngine {
     this.controls.maxPolarAngle = Math.PI * 0.435;
     this.controls.minPolarAngle = 0.2;
     this.controls.minDistance = 5.5;
-    this.controls.maxDistance = 155;
+    this.controls.maxDistance = 320;
     this.controls.addEventListener('start', this.onOrbitStart);
     this.controls.addEventListener('change', this.onOrbitChange);
     this.controls.update();
@@ -672,6 +683,7 @@ export class VillageEngine {
       next.lastHelperSpark,
       this.currentPhase,
       next.mcpToolCount ?? 0,
+      next.maintenanceStatus ?? 'clean',
     );
 
     this.propRegistry.notifySnapshot(next);
@@ -1175,11 +1187,30 @@ export class VillageEngine {
   private onContextLost = (ev: Event) => {
     ev.preventDefault();
     this.contextLost = true;
+    this.callbacks.onContextLostChange?.(true);
     this.evaluateLoopState();
   };
 
   private onContextRestored = () => {
     this.contextLost = false;
+    this.callbacks.onContextLostChange?.(false);
+    // Rebuild GPU render targets invalidated by WebGL context loss
+    this.envPhase = null;
+    this.rebuildSkyEnvironment(this.currentPhase);
+    if (this.composer) {
+      try {
+        const w = Math.max(this.container.clientWidth, 1);
+        const h = Math.max(this.container.clientHeight, 1);
+        const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+        this.renderer.setPixelRatio(dpr);
+        this.composer.setPixelRatio(dpr);
+        this.composer.setSize(w, h);
+        this.bloomPass?.resolution.set(Math.max(1, Math.floor(w / 4)), Math.max(1, Math.floor(h / 4)));
+      } catch {
+        this.composer = null;
+        this.bloomPass = null;
+      }
+    }
     this.evaluateLoopState();
     this.renderSingleFrame();
   };
@@ -1214,7 +1245,7 @@ export class VillageEngine {
     this.rafId = requestAnimationFrame(this.tick);
 
     const highActivity = this.isHighActivity(now);
-    const minFrameMs = highActivity ? 0 : 16;
+    const minFrameMs = highActivity ? (this.prefersReducedMotion ? 33 : 0) : this.prefersReducedMotion ? 66 : 40;
     const rawDtMs = now - this.lastFrameTs;
     if (rawDtMs < minFrameMs) return;
 
@@ -1222,7 +1253,7 @@ export class VillageEngine {
     const dt = Math.min(Math.max(rawDtMs / 1000, 0), 0.1);
     this.elapsed += dt;
 
-    if (this.autoTourEnabled) {
+    if (this.autoTourEnabled && !this.prefersReducedMotion) {
       this.autoTourTimer += dt;
       if (this.autoTourTimer >= 8.5) {
         this.autoTourTimer = 0;
@@ -1326,10 +1357,22 @@ export class VillageEngine {
     const fullCrowd = this.fullCrowdBuf;
     fullCrowd.length = 0;
     for (let i = 0; i < extraCrowd.length; i++) fullCrowd.push(extraCrowd[i]);
+    let poolIdx = 0;
     for (const actor of this.actors.values()) {
       if (!actor.mesh.group.visible) continue;
       const ap = actor.currentPosition;
-      fullCrowd.push({ id: actor.id, x: ap.x, y: ap.y, z: ap.z });
+      let entry = this.actorCrowdPool[poolIdx];
+      if (!entry) {
+        entry = { id: actor.id, x: ap.x, y: ap.y, z: ap.z };
+        this.actorCrowdPool[poolIdx] = entry;
+      } else {
+        entry.id = actor.id;
+        entry.x = ap.x;
+        entry.y = ap.y;
+        entry.z = ap.z;
+      }
+      poolIdx++;
+      fullCrowd.push(entry);
     }
     this.residentsProp.applySeparation(fullCrowd, dt);
     this.communityProp.applyTownspeopleSeparation(fullCrowd, dt);
@@ -1346,13 +1389,7 @@ export class VillageEngine {
       this.vehicleManager.rebalanceIdleVehicles(5.0);
     }
 
-    this.packetTrails.update(this.elapsed, this.snapshot.activePackets, (id) => {
-      if (id === 'telegram-post') {
-        return this.telegramPostVec;
-      }
-      const actor = this.actors.get(id);
-      return actor ? actor.currentPosition : null;
-    });
+    this.packetTrails.update(this.elapsed, this.snapshot.activePackets, this.resolvePacketTarget);
 
     const liftRiders = this.liftRidersBuf;
     liftRiders.length = 0;
@@ -1563,7 +1600,9 @@ export class VillageEngine {
       groundMat.dispose();
       pmrem.dispose();
     } catch {
+      if (this.envRT) this.envRT.dispose();
       this.envRT = null;
+      this.scene.environment = null;
     }
   }
 
@@ -1609,6 +1648,11 @@ export class VillageEngine {
   }
 
   private renderFrame() {
+    if (this.scene.fog instanceof THREE.FogExp2 && this.cachedWeather === 'clear') {
+      const dist = this.camera.position.distanceTo(this.controls.target);
+      const t = Math.max(0, Math.min(1, (dist - 90) / 170));
+      this.scene.fog.density = 0.0044 * (1 - t) + 0.0018 * t;
+    }
     if (this.composer && this.bloomPass?.enabled) {
       this.composer.render();
     } else {
@@ -1652,8 +1696,10 @@ export class VillageEngine {
     const h = Math.max(this.container.clientHeight, 1);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h);
-    this.composer?.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    this.composer?.setPixelRatio(dpr);
     this.composer?.setSize(w, h);
     this.bloomPass?.resolution.set(Math.max(1, Math.floor(w / 4)), Math.max(1, Math.floor(h / 4)));
     this.renderSingleFrame();
@@ -1830,6 +1876,7 @@ export class VillageEngine {
   };
 
   private onPointerUp = (ev: PointerEvent) => {
+    if (ev.button !== 0) return;
     const dist = Math.hypot(
       ev.clientX - this.pointerDownPos.x,
       ev.clientY - this.pointerDownPos.y,

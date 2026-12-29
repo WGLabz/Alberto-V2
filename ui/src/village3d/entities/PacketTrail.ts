@@ -6,6 +6,9 @@ interface BeamSlot {
   arcMat: THREE.MeshBasicMaterial;
   pulse: THREE.Mesh;
   pulseMat: THREE.MeshBasicMaterial;
+  label: THREE.Sprite;
+  labelMat: THREE.SpriteMaterial;
+  lastLabelKey: string;
   curve: THREE.QuadraticBezierCurve3;
   lastStart: THREE.Vector3;
   lastEnd: THREE.Vector3;
@@ -13,7 +16,7 @@ interface BeamSlot {
   pulseT: number;
 }
 
-const MAX_BEAMS = 16;
+const MAX_BEAMS = 32;
 const UP_AXIS = new THREE.Vector3(0, 1, 0);
 const PULSE_SPEED = 18.0; // World units per second (distance-normalized)
 
@@ -24,6 +27,43 @@ export class PacketTrailSystem {
   private pulseGeo: THREE.CapsuleGeometry;
   private activeCount = 0;
   private lastElapsed = 0;
+  private labelTexCache = new Map<string, THREE.CanvasTexture>();
+
+  private getLabelTexture(text: string, colorHex: number): THREE.CanvasTexture {
+    const key = `${colorHex}:${text}`;
+    const existing = this.labelTexCache.get(key);
+    if (existing) return existing;
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 48;
+    const ctx = canvas.getContext('2d');
+    if (ctx) {
+      const hex = `#${colorHex.toString(16).padStart(6, '0')}`;
+      ctx.fillStyle = 'rgba(11, 18, 32, 0.86)';
+      ctx.strokeStyle = hex;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(6, 6, 244, 36, 10);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#E2E8F0';
+      ctx.font = 'bold 17px ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text.slice(0, 22), 128, 25, 224);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    if (this.labelTexCache.size > 48) {
+      const oldest = this.labelTexCache.keys().next().value;
+      if (oldest) {
+        this.labelTexCache.get(oldest)?.dispose();
+        this.labelTexCache.delete(oldest);
+      }
+    }
+    this.labelTexCache.set(key, tex);
+    return tex;
+  }
 
   private readonly startVec = new THREE.Vector3();
   private readonly endVec = new THREE.Vector3();
@@ -59,12 +99,24 @@ export class PacketTrailSystem {
       pulse.visible = false;
       pulse.userData.noShadowCast = true;
 
-      this.group.add(arc, pulse);
+      const labelMat = new THREE.SpriteMaterial({
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+      });
+      const label = new THREE.Sprite(labelMat);
+      label.visible = false;
+      label.scale.set(3.2, 0.6, 1);
+
+      this.group.add(arc, pulse, label);
       this.slots.push({
         arc,
         arcMat,
         pulse,
         pulseMat,
+        label,
+        labelMat,
+        lastLabelKey: '',
         curve: new THREE.QuadraticBezierCurve3(
           new THREE.Vector3(),
           new THREE.Vector3(),
@@ -104,6 +156,7 @@ export class PacketTrailSystem {
         for (let i = 0; i < MAX_BEAMS; i++) {
           this.slots[i].arc.visible = false;
           this.slots[i].pulse.visible = false;
+          this.slots[i].label.visible = false;
         }
       }
       return;
@@ -117,6 +170,7 @@ export class PacketTrailSystem {
       if (!pkt) {
         slot.arc.visible = false;
         slot.pulse.visible = false;
+        slot.label.visible = false;
         continue;
       }
 
@@ -125,6 +179,7 @@ export class PacketTrailSystem {
       if (!fromPos || !toPos) {
         slot.arc.visible = false;
         slot.pulse.visible = false;
+        slot.label.visible = false;
         continue;
       }
 
@@ -134,6 +189,7 @@ export class PacketTrailSystem {
       if (dist < 0.2) {
         slot.arc.visible = false;
         slot.pulse.visible = false;
+        slot.label.visible = false;
         continue;
       }
 
@@ -178,6 +234,19 @@ export class PacketTrailSystem {
       slot.pulseMat.opacity = 0.92 * edgeFade;
       slot.pulse.position.copy(this.ptVec);
       slot.pulse.quaternion.setFromUnitVectors(UP_AXIS, this.tanVec);
+      if (pkt.label) {
+        const lkey = `${colorHex}:${pkt.label}`;
+        if (slot.lastLabelKey !== lkey) {
+          slot.lastLabelKey = lkey;
+          slot.labelMat.map = this.getLabelTexture(pkt.label, colorHex);
+          slot.labelMat.needsUpdate = true;
+        }
+        slot.label.position.set(this.ptVec.x, this.ptVec.y + 0.55, this.ptVec.z);
+        slot.labelMat.opacity = 0.9 * edgeFade;
+        slot.label.visible = edgeFade > 0.1;
+      } else {
+        slot.label.visible = false;
+      }
       const pulseScaleY = Math.min(1.1, Math.max(0.45, dist * 0.04)) * (0.65 + 0.35 * edgeFade);
       slot.pulse.scale.set(1, pulseScaleY, 1);
       slot.pulse.visible = true;
@@ -193,7 +262,12 @@ export class PacketTrailSystem {
       }
       s.arcMat.dispose();
       s.pulseMat.dispose();
+      s.labelMat.dispose();
     }
+    for (const tex of this.labelTexCache.values()) {
+      tex.dispose();
+    }
+    this.labelTexCache.clear();
     this.slots = [];
     this.group.clear();
   }

@@ -72,7 +72,7 @@ export class CyberCityLandmarksProp implements VillageProp {
     phase: number;
   }> = [];
   private skylineGlowMats: THREE.MeshStandardMaterial[] = [];
-  private conduitMats: THREE.MeshStandardMaterial[] = [];
+  private conduitMats: Array<{ key: 'approvals' | 'hub' | 'memory' | 'toolshed' | 'post_office'; mat: THREE.MeshStandardMaterial }> = [];
   private textures: THREE.Texture[] = [];
   private disposables: Array<{ dispose(): void }> = [];
   private isDarkSky = false;
@@ -1072,18 +1072,39 @@ export class CyberCityLandmarksProp implements VillageProp {
       s.mesh.scale.setScalar(scale);
     }
 
-    // Approvals Holo-Beacon pulses bright amber when HITL approvals are pending
-    const hasActiveTraffic = Object.keys(snapshot.activePackets ?? {}).length > 0;
-    const conduitBoost = hasActiveTraffic
-      ? (this.isDarkSky ? 0.62 : 0.18) + Math.sin(elapsed * 4.5) * 0.1
-      : this.isDarkSky
-        ? 0.24
-        : 0.02;
-    for (const cm of this.conduitMats) {
-      cm.emissiveIntensity = conduitBoost;
+    // Per-route Star-Topology conduit glow based on actual live traffic/state
+    const pkts = Object.values(snapshot.activePackets ?? {});
+    const hasAnyTraffic = pkts.length > 0;
+    const hasMemTraffic =
+      pulsingGraph ||
+      pkts.some((p) => p.from.includes('memory') || p.to.includes('memory') || p.from.includes('graph') || p.to.includes('graph'));
+    const hasPostTraffic = pkts.some((p) => p.from === 'telegram-post' || p.to === 'telegram-post');
+    const hasToolTraffic =
+      Boolean(snapshot.lastHelperSpark) ||
+      snapshot.maintenanceStatus === 'error' ||
+      snapshot.maintenanceStatus === 'drifted' ||
+      pkts.some((p) => p.from.includes('admin') || p.to.includes('admin'));
+    const hasPendingApproval = snapshot.pendingAgentIds.size > 0;
+
+    const idleGlow = this.isDarkSky ? 0.14 : 0.02;
+    const activeGlow = (this.isDarkSky ? 0.95 : 0.34) + Math.sin(elapsed * 5.0) * 0.2;
+    for (const { key, mat } of this.conduitMats) {
+      const lit =
+        key === 'approvals'
+          ? hasPendingApproval
+          : key === 'hub'
+            ? hasAnyTraffic
+            : key === 'memory'
+              ? hasMemTraffic
+              : key === 'toolshed'
+                ? hasToolTraffic
+                : hasPostTraffic;
+      mat.emissiveIntensity = lit ? activeGlow : idleGlow;
     }
 
     const hasPending = snapshot.pendingAgentIds.size > 0;
+    const hasAttention = (snapshot.unreadAttentionCount ?? 0) > 0;
+    const hasMaintError = snapshot.maintenanceStatus === 'error';
     if (this.approvalRingMat && this.approvalRing && this.approvalOrb) {
       if (hasPending) {
         this.approvalRingMat.color.setHex(0xf59e0b);
@@ -1091,6 +1112,12 @@ export class CyberCityLandmarksProp implements VillageProp {
         this.approvalRingMat.emissiveIntensity = 1.2 + Math.sin(elapsed * 5.0) * 0.6;
         this.approvalOrb.position.y = 1.65 + Math.sin(elapsed * 3.8) * 0.16;
         this.approvalOrb.rotation.y += dt * 2.2;
+      } else if (hasMaintError || hasAttention) {
+        this.approvalRingMat.color.setHex(hasMaintError ? 0xf85149 : 0xf43f5e);
+        this.approvalRingMat.emissive.setHex(hasMaintError ? 0xdc2626 : 0xe11d48);
+        this.approvalRingMat.emissiveIntensity = 0.95 + Math.sin(elapsed * 3.6) * 0.45;
+        this.approvalOrb.position.y = 1.6 + Math.sin(elapsed * 2.8) * 0.12;
+        this.approvalOrb.rotation.y += dt * 1.4;
       } else {
         this.approvalRingMat.color.setHex(0x38bdf8);
         this.approvalRingMat.emissive.setHex(0x0284c7);
@@ -1139,17 +1166,21 @@ export class CyberCityLandmarksProp implements VillageProp {
     conduits.name = 'star-topology-conduits';
 
     // Routed cleanly along footpath edges (z = ±2.12) & Uptown/plaza channels — never slashing across road lanes
-    const routes: Array<{ pts: Array<[number, number]>; color: number }> = [
+    const routes: Array<{
+      key: 'approvals' | 'hub' | 'memory' | 'toolshed' | 'post_office';
+      pts: Array<[number, number]>;
+      color: number;
+    }> = [
       // Central HQ -> Approvals Beacon (along plaza edge)
-      { pts: [[24.5, -2.18], [19.8, -2.18], [19.8, -3.4]], color: 0xf59e0b },
+      { key: 'approvals', pts: [[24.5, -2.18], [19.8, -2.18], [19.8, -3.4]], color: 0xf59e0b },
       // Central HQ -> Hub Spire (along north plaza edge & Uptown Ave sidewalk)
-      { pts: [[24.5, -6.95], [4.6, -6.95], [4.6, -10.8]], color: 0x38bdf8 },
+      { key: 'hub', pts: [[24.5, -6.95], [4.6, -6.95], [4.6, -10.8]], color: 0x38bdf8 },
       // Hub Spire -> Memory Relay (along Uptown footpath)
-      { pts: [[3.4, -10.6], [-9.1, -10.6]], color: 0x10b981 },
+      { key: 'memory', pts: [[3.4, -10.6], [-9.1, -10.6]], color: 0x10b981 },
       // Central HQ -> Tool Shed Workshop (along north footpath -> east crosswalk -> south footpath)
-      { pts: [[24.5, -2.18], [13.2, -2.18], [13.2, 2.18], [5.6, 2.18], [5.6, 2.7]], color: 0xf97316 },
+      { key: 'toolshed', pts: [[24.5, -2.18], [13.2, -2.18], [13.2, 2.18], [5.6, 2.18], [5.6, 2.7]], color: 0xf97316 },
       // Memory Relay -> Telegram Post Office (along Uptown footpath -> west crosswalk -> south footpath)
-      { pts: [[-10.5, -10.4], [-14.2, -10.4], [-14.2, 2.18], [-27.5, 2.18], [-27.5, 2.5]], color: 0x38bdf8 },
+      { key: 'post_office', pts: [[-10.5, -10.4], [-14.2, -10.4], [-14.2, 2.18], [-27.5, 2.18], [-27.5, 2.5]], color: 0x38bdf8 },
     ];
 
     for (const route of routes) {
@@ -1160,7 +1191,7 @@ export class CyberCityLandmarksProp implements VillageProp {
         roughness: 0.35,
         metalness: 0.55,
       });
-      this.conduitMats.push(mat);
+      this.conduitMats.push({ key: route.key, mat });
 
       for (let i = 0; i < route.pts.length - 1; i++) {
         const [x1, z1] = route.pts[i];

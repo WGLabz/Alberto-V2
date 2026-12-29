@@ -61,6 +61,8 @@ const props = withDefaults(
     chattingUserId?: string | null;
     memoryStats?: MemoryLibraryStats;
     postOfficeStats?: PostOfficeStats;
+    unreadAttentionCount?: number;
+    maintenanceStatus?: 'clean' | 'drifted' | 'error' | 'pending' | 'off';
   }>(),
   {
     activePackets: () => ({}),
@@ -70,6 +72,8 @@ const props = withDefaults(
     chattingUserId: null,
     memoryStats: () => ({ docs: 0, facts: 0, entities: 0, vectors: 0 }),
     postOfficeStats: () => ({ inbound: 0, outbound: 0 }),
+    unreadAttentionCount: 0,
+    maintenanceStatus: 'clean',
   },
 );
 
@@ -137,6 +141,13 @@ function toggleZonesMenu() {
 function toggleSceneMenu() {
   showSceneMenu.value = !showSceneMenu.value;
   if (showSceneMenu.value) showZonesMenu.value = false;
+}
+
+function onDocumentKeyDown(ev: KeyboardEvent) {
+  if (ev.key === 'Escape') {
+    showZonesMenu.value = false;
+    showSceneMenu.value = false;
+  }
 }
 
 function onDocumentClick(ev: MouseEvent) {
@@ -234,6 +245,9 @@ function buildSnapshot(): VillageWorldSnapshot {
     chattingUserId: props.chattingUserId ?? null,
     memoryStats: props.memoryStats,
     postOfficeStats: props.postOfficeStats,
+    unreadAttentionCount: props.unreadAttentionCount,
+    maintenanceStatus: props.maintenanceStatus,
+    tickerHeadline: villageWs.tickerItems.value[0]?.text ?? null,
     pendingAgentIds: props.pendingAgentIds,
     activePackets: props.activePackets ?? {},
     lastHelperSpark: villageWs.lastHelperSpark.value,
@@ -388,6 +402,7 @@ async function mountEngine() {
   if (token !== mountToken || !canvasHost.value) return;
 
   if (!isWebGLSupported()) {
+    loading3D.value = false;
     webglError.value = 'WebGL unavailable — showing compact eco roster.';
     return;
   }
@@ -425,6 +440,9 @@ async function mountEngine() {
       },
       onMinimapUpdate: (state) => {
         minimap.value = state;
+      },
+      onContextLostChange: (lost) => {
+        webglError.value = lost ? 'WebGL context lost — restoring…' : null;
       },
     });
     engine.setPaused(paused.value);
@@ -604,10 +622,13 @@ watch(
     () => props.chattingUserId,
     () => props.memoryStats,
     () => props.postOfficeStats,
+    () => props.unreadAttentionCount,
+    () => props.maintenanceStatus,
     () => props.pendingAgentIds,
     () => props.activePackets,
     () => villageWs.lastHelperSpark.value,
     () => villageWs.lastGraphPulseTs.value,
+    () => villageWs.tickerItems.value,
     () => villageWs.soulIntents.value,
     () => ui.theme,
     () => skyMode.value,
@@ -714,6 +735,7 @@ function followFromLegend(agent: VillageAgent) {
 onMounted(() => {
   void fetchSoulDirectorMode();
   document.addEventListener('click', onDocumentClick);
+  document.addEventListener('keydown', onDocumentKeyDown);
   const win = window as unknown as {
     __albertoSetPaused?: (p: boolean) => void;
     __albertoIsContextLost?: () => boolean;
@@ -732,6 +754,7 @@ onMounted(() => {
     engine?.followAgent(agentId);
   };
   hudClockTimer = setInterval(() => {
+    if (paused.value || document.hidden) return;
     if (skyMode.value !== 'auto' && skyMode.value !== 'realtime') return;
     cityClock.value = resolveCityClock(skyMode.value, new Date(), {
       dramaticSeasons: dramaticSeasons.value,
@@ -744,6 +767,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   document.removeEventListener('click', onDocumentClick);
+  document.removeEventListener('keydown', onDocumentKeyDown);
   const win = window as unknown as {
     __albertoSetPaused?: (p: boolean) => void;
     __albertoIsContextLost?: () => boolean;
@@ -840,7 +864,7 @@ const embedHide = embedHiddenParts().join(' ');
     <!-- Top HUD Header (flex layout prevents 481–620px collision between clock & telemetry) -->
     <div class="hud-top-bar">
       <!-- Top-Left Compact Clock, Phase & Season Badge (dot-free) -->
-      <div class="hud-badge mono" :class="{ paused: !show3D || paused }" aria-hidden="true">
+      <div class="hud-badge mono" :class="{ paused: !show3D || paused }">
         <span
           class="hud-clock"
           :title="`10-min seasonal cycle: ${cityClock.daylightMinutes}m day / ${cityClock.nightMinutes}m night`"
@@ -1497,6 +1521,8 @@ const embedHide = embedHiddenParts().join(' ');
   left: var(--space-3);
   z-index: 20;
   display: inline-flex;
+  flex-wrap: wrap;
+  max-width: calc(100% - 24px);
   align-items: center;
   gap: 4px;
   padding: 3px 5px;
@@ -1950,7 +1976,7 @@ const embedHide = embedHiddenParts().join(' ');
     max-height: 210px;
   }
   .minimap-card {
-    bottom: 50px;
+    bottom: 84px;
     width: 144px;
   }
   .minimap-svg {

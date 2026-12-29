@@ -85,6 +85,9 @@ export interface VillageWorldSnapshot {
   chattingUserId?: string | null;
   memoryStats?: MemoryLibraryStats;
   postOfficeStats?: PostOfficeStats;
+  unreadAttentionCount?: number;
+  tickerHeadline?: string | null;
+  maintenanceStatus?: 'clean' | 'drifted' | 'error' | 'pending' | 'off';
   pendingAgentIds: Set<string>;
   activePackets: Record<string, ActivePacket>;
   lastHelperSpark: HelperSpark | null;
