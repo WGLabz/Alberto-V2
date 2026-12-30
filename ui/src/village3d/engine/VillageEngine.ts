@@ -104,6 +104,8 @@ export interface SoulMovieCandidate {
   x: number;
   z: number;
   baseWeight: number;
+  /** Live activity score: 0 = empty/all asleep (skipped when busier areas exist). */
+  liveActivity?: number;
 }
 
 const DUSK_NIGHT_BOOST_IDS = new Set([
@@ -140,9 +142,13 @@ export function pickSoulDirectedShot(
   if (candidates.length === 0) return null;
   const recentSet = new Set(recentKeys);
   const lastKey = recentKeys.length > 0 ? recentKeys[recentKeys.length - 1] : null;
-  const pool = candidates.length > 1 && lastKey
+  const nonRepeat = candidates.length > 1 && lastKey
     ? candidates.filter((c) => c.key !== lastKey)
     : candidates;
+  // Prioritize active areas: skip dead/sleeping zones (liveActivity === 0) whenever
+  // at least one other candidate has live activity happening.
+  const activePool = nonRepeat.filter((c) => (c.liveActivity ?? 1) > 0);
+  const pool = activePool.length > 0 ? activePool : nonRepeat;
 
   const isDark = phase === 'dusk' || phase === 'night';
   const scored = pool.map((c) => {
@@ -150,6 +156,7 @@ export function pickSoulDirectedShot(
     // Smooth cohesion curve: nearby places feel connected, distant places still reachable organically
     const cohesion = 1 / (1 + Math.pow(dist / 75, 1.35));
     const recency = recentSet.has(c.key) ? 0.14 : 1.0;
+    const activity = Math.max(0.25, 1 + (c.liveActivity ?? 0) * 0.65);
     const id = c.key.startsWith('district:') ? c.key.slice(9) : c.key;
     const moodBoost =
       c.kind === 'agent'
@@ -159,7 +166,7 @@ export function pickSoulDirectedShot(
           : !isDark && DAY_BOOST_IDS.has(id)
             ? 1.35
             : 1.0;
-    const weight = Math.max(0.01, c.baseWeight * cohesion * recency * moodBoost);
+    const weight = Math.max(0.01, c.baseWeight * activity * cohesion * recency * moodBoost);
     return { candidate: c, weight };
   });
 
@@ -1093,17 +1100,56 @@ export class VillageEngine {
     this.movieCutProgress = 0;
     this.movieShotElapsed = 0;
 
-    // Build Soul Director pool: all districts + live working/commuting agents
-    const candidates: SoulMovieCandidate[] = MOVIE_SCENES.map((s) => ({
-      key: `district:${s.id}`,
-      kind: s.kind,
-      x: s.target[0],
-      z: s.target[2],
-      baseWeight: s.kind === 'overview' ? 0.85 : 1.0,
-    }));
+    // Measure real live activity near every district so empty/all-asleep zones are skipped
+    const hasPackets = this.packetTrails.hasActivePackets;
+    const isDark = this.currentPhase === 'dusk' || this.currentPhase === 'night';
+    const resCrowd = this.residentsProp.getCrowdPositions();
+    const candidates: SoulMovieCandidate[] = MOVIE_SCENES.map((s) => {
+      let activity = 0;
+      const zoneRadiusSq = 28 * 28;
+      if (s.kind === 'overview') {
+        activity = hasPackets ? 1.5 : 0.4;
+      } else {
+        for (const ag of this.snapshot.agents) {
+          if (ag.status === 'sleeping' || ag.status === 'offline') continue;
+          const actor = this.actors.get(ag.id);
+          if (!actor) continue;
+          const dx = actor.currentPosition.x - s.target[0];
+          const dz = actor.currentPosition.z - s.target[2];
+          if (dx * dx + dz * dz <= zoneRadiusSq) {
+            activity += ag.status === 'working' ? 3 : actor.isCommuting || actor.isMoving ? 2 : 1;
+          }
+        }
+        if (s.id === 'office' || s.id === 'post-office') {
+          if (hasPackets) activity += 2.5;
+        }
+        if (s.id === 'homevale') {
+          let residentsNear = 0;
+          for (const rp of resCrowd) {
+            const dx = rp.x - s.target[0];
+            const dz = rp.z - s.target[2];
+            if (dx * dx + dz * dz <= zoneRadiusSq) residentsNear++;
+          }
+          if (residentsNear > 0 && this.currentPhase !== 'night') {
+            activity += Math.min(3, residentsNear * 0.8);
+          }
+        }
+        // Evening entertainment venues only count as active during dusk/night (or when agents visit)
+        if ((s.id === 'neon-stage' || s.id === 'night-market') && isDark) {
+          activity += 1.5;
+        }
+      }
+      return {
+        key: `district:${s.id}`,
+        kind: s.kind,
+        x: s.target[0],
+        z: s.target[2],
+        baseWeight: s.kind === 'overview' ? 0.85 : 1.0,
+        liveActivity: activity,
+      };
+    });
 
     if (!preferScenic) {
-      const hasPackets = this.packetTrails.hasActivePackets;
       for (const ag of this.snapshot.agents) {
         const actor = this.actors.get(ag.id);
         if (!actor) continue;
@@ -1116,6 +1162,7 @@ export class VillageEngine {
           x: actor.currentPosition.x,
           z: actor.currentPosition.z,
           baseWeight: isWorking ? (hasPackets ? 2.4 : 1.8) : 1.25,
+          liveActivity: isWorking ? (hasPackets ? 4 : 3) : 2,
         });
       }
     }
