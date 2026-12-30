@@ -585,8 +585,9 @@ BUILTIN_PROVIDER_PRESETS: tuple[ProviderPreset, ...] = (
         provider_id="iploom",
         name="IPLoom (IPAM & Network Monitor)",
         description=(
-            "Read-only home network IPAM & monitoring specialist: devices, WAN health, "
-            "speedtests, DNS/traffic analytics, anomalies, security score, and monitors."
+            "Read-only home network IPAM & monitoring specialist: online/offline/connected "
+            "devices, WAN health, speedtests, DNS/traffic analytics, anomalies, security score, "
+            "and monitors."
         ),
         icon="activity",
         category="homelab",
