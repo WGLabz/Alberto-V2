@@ -186,6 +186,7 @@ def create_internal_router(
     clock_service: Any = None,
     on_clock_changed: Callable[[], None] | None = None,
     maintenance_tracker: MaintenanceTracker | None = None,
+    notification_engine: Any = None,
     vault: Any = None,
     provisioning: Any = None,
     launcher: Any = None,
@@ -847,6 +848,7 @@ def create_internal_router(
             hub=hub,
             launcher=launcher,
             briefing_minion=briefing_minion,
+            notification_engine=notification_engine,
             source="admin_agent",
             publish_attention=True,
         )

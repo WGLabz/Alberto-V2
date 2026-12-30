@@ -321,16 +321,19 @@ async def _publish_admin_attention(
     settings: Settings,
     *,
     briefing_minion: Any | None,
+    notification_engine: Any | None = None,
     title: str,
     summary: str,
     details_md: str,
     severity: str,
     metadata: dict[str, Any],
 ) -> None:
-    """Publish via briefing-minion (HTML + WS + push), falling back to direct DB insert."""
+    """Publish via briefing-minion (HTML + Attention + WS) and notification_engine."""
+    attention_id = ""
+    published = False
     if briefing_minion is not None and hasattr(briefing_minion, "format_and_publish"):
         try:
-            await briefing_minion.format_and_publish(
+            res = await briefing_minion.format_and_publish(
                 source_type="agent",
                 source_id="admin-agent",
                 source_name="Admin Agent",
@@ -341,21 +344,41 @@ async def _publish_admin_attention(
                 metadata=metadata,
                 caller_agent_id="admin-agent",
             )
-            return
+            item = res.get("item") if isinstance(res, dict) else None
+            if isinstance(item, dict) and item.get("id"):
+                attention_id = str(item["id"])
+            published = True
+        except Exception:
+            published = False
+    if not published:
+        item = await insert_attention_item(
+            settings.control_db_path("automation"),
+            item_id=new_ulid("att"),
+            source_type="agent",
+            source_id="admin-agent",
+            source_name="Admin Agent",
+            title=title,
+            summary=summary,
+            details_md=details_md,
+            severity=severity,
+            metadata_json=json.dumps(metadata),
+        )
+        if isinstance(item, dict) and item.get("id"):
+            attention_id = str(item["id"])
+    if notification_engine is not None and hasattr(notification_engine, "publish"):
+        try:
+            notification_engine.publish(
+                kind="alert",
+                severity=severity if severity in ("info", "warning", "urgent") else "info",
+                title=title,
+                body=summary or title,
+                source_id="admin-agent",
+                source_name="Admin Agent",
+                action_route="/attention",
+                attention_id=attention_id,
+            )
         except Exception:
             pass
-    await insert_attention_item(
-        settings.control_db_path("automation"),
-        item_id=new_ulid("att"),
-        source_type="agent",
-        source_id="admin-agent",
-        source_name="Admin Agent",
-        title=title,
-        summary=summary,
-        details_md=details_md,
-        severity=severity,
-        metadata_json=json.dumps(metadata),
-    )
 
 
 @dataclass
@@ -453,6 +476,7 @@ async def run_all_integrations_drift_check(
     hub: Any | None = None,
     launcher: Any | None = None,
     briefing_minion: Any | None = None,
+    notification_engine: Any | None = None,
     source: str = "maintenance",
     publish_attention: bool = True,
     failure_alert_threshold: int = UNREACHABLE_ALERT_THRESHOLD,
@@ -491,6 +515,7 @@ async def run_all_integrations_drift_check(
                     await _publish_admin_attention(
                         settings,
                         briefing_minion=briefing_minion,
+                        notification_engine=notification_engine,
                         title=title,
                         summary=summary,
                         details_md=details_md,
@@ -530,6 +555,7 @@ async def run_all_integrations_drift_check(
                 await _publish_admin_attention(
                     settings,
                     briefing_minion=briefing_minion,
+                    notification_engine=notification_engine,
                     title=f"MCP unreachable: {label}",
                     summary=f"Failed {fail_count} consecutive tool drift checks.",
                     details_md=(
