@@ -71,4 +71,24 @@ describe('CyberCity Movie Mode & District SSOT', () => {
     }
     expect(keys.size).toBeGreaterThanOrEqual(2);
   });
+
+  it('skips inactive/sleeping zones (liveActivity === 0) whenever active areas exist', () => {
+    const candidates: SoulMovieCandidate[] = [
+      { key: 'district:bots', kind: 'district', x: 56, z: 22, baseWeight: 1.0, liveActivity: 0 },
+      { key: 'district:neon-stage', kind: 'district', x: 132, z: 20, baseWeight: 1.0, liveActivity: 0 },
+      { key: 'district:office', kind: 'district', x: 24, z: -4, baseWeight: 1.0, liveActivity: 3 },
+      { key: 'district:central-park', kind: 'district', x: 18, z: 16, baseWeight: 1.0, liveActivity: 1 },
+    ];
+    for (let i = 0; i < 10; i++) {
+      const r = i / 10;
+      const pick = pickSoulDirectedShot(candidates, { x: 56, z: 22 }, [], 'day', () => r);
+      expect(pick).not.toBeNull();
+      expect(pick?.key).not.toBe('district:bots');
+      expect(pick?.key).not.toBe('district:neon-stage');
+    }
+
+    // Fallback: if entire city is quiet (all liveActivity === 0), still returns a valid shot
+    const allQuiet = candidates.map((c) => ({ ...c, liveActivity: 0 }));
+    expect(pickSoulDirectedShot(allQuiet, { x: 24, z: -4 }, [], 'night', () => 0.2)).not.toBeNull();
+  });
 });
