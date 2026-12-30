@@ -52,6 +52,10 @@ const router = createRouter({
       meta: { title: 'Workflows' },
     },
     {
+      path: '/scouts',
+      redirect: '/workflows',
+    },
+    {
       path: '/schedules',
       alias: '/reminders',
       name: 'schedules',
