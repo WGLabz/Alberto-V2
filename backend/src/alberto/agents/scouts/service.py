@@ -124,9 +124,10 @@ _SCOUT_ANALYSIS_SYSTEM_PROMPT = (
     '{"publish_attention": false, "title": "", "severity": "info", "summary": "", '
     '"details_md": "", "memory_candidate": null}\n'
     "Rules:\n"
-    "- publish_attention: true ONLY if there is an actionable briefing, scheduled digest, "
-    "important update, or alert matching the Scout's instructions (and NOT already covered in "
-    "Recently Published Briefings unless something changed).\n"
+    "- publish_attention: true when there is an actionable briefing, important update, or alert "
+    "matching the Scout's instructions (and NOT already covered in Recently Published Briefings "
+    "unless something changed). For scheduled daily digests (e.g. morning briefings), ALWAYS set "
+    "publish_attention: true with a concise summary even on calm days.\n"
     "- title: short crisp headline (<= 80 chars) when publish_attention is true.\n"
     "- severity: 'urgent' (immediate action/deadline/critical failure), 'warning' (needs "
     "attention soon), or 'info' (routine morning/scheduled briefing).\n"
@@ -222,6 +223,7 @@ def _parse_analysis_json(raw: str, *, fallback_title: str = "Scout Briefing") ->
             details_md = str(data.get("details_md") or butler_summary or summary).strip()
             title = str(data.get("title") or fallback_title).strip()[:120]
             return {
+                "parse_ok": True,
                 "publish_attention": publish,
                 "notify_butler": publish,
                 "title": title,
@@ -237,6 +239,7 @@ def _parse_analysis_json(raw: str, *, fallback_title: str = "Scout Briefing") ->
             }
     fallback = raw.strip()[:180] or "Scout analysis completed."
     return {
+        "parse_ok": False,
         "publish_attention": False,
         "notify_butler": False,
         "title": fallback_title,
@@ -813,6 +816,45 @@ class ScoutService:
                     steps=steps,
                 )
             parsed = _parse_analysis_json(raw_analysis, fallback_title=str(scout["name"]))
+            if not parsed.get("parse_ok", True):
+                retry_prompt = (
+                    f"{user_prompt}\n\n"
+                    "IMPORTANT: Your previous response was truncated or invalid JSON. "
+                    "Return ONLY a single complete, valid JSON object with keys "
+                    "publish_attention, title, severity, summary, details_md, memory_candidate. "
+                    "Keep details_md concise so the JSON is not truncated."
+                )
+                with suppress(Exception):
+                    retry_raw = await self._invoke_llm(
+                        scout_id,
+                        _SCOUT_ANALYSIS_SYSTEM_PROMPT,
+                        retry_prompt,
+                        enable_thinking=False,
+                    )
+                    parsed = _parse_analysis_json(retry_raw, fallback_title=str(scout["name"]))
+                if not parsed.get("parse_ok", True):
+                    err_msg = f"Invalid or truncated JSON from analysis LLM: {parsed['summary'][:160]}"
+                    steps.append(
+                        {
+                            "name": "analyze",
+                            "status": "error",
+                            "duration_ms": int((time.monotonic() - t_analyze) * 1000),
+                            "detail": err_msg[:200],
+                        }
+                    )
+                    duration_ms = int((time.monotonic() - t0) * 1000)
+                    return await self._handle_fetch_error(
+                        auto_db=auto_db,
+                        scout=scout,
+                        scout_id=scout_id,
+                        run_id=run_id,
+                        started_at=started_at,
+                        duration_ms=duration_ms,
+                        target_label="llm-analysis-json",
+                        err_msg=err_msg,
+                        dry_run=dry_run,
+                        steps=steps,
+                    )
             duration_ms = int((time.monotonic() - t0) * 1000)
             steps.append(
                 {

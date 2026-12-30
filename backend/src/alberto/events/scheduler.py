@@ -166,25 +166,51 @@ class DeterministicScheduler:
         dispatch_fn: ScheduleDispatchFn,
         *,
         now_utc: datetime | None = None,
+        misfire_grace_sec: int = 3600,
     ) -> list[str]:
-        """Fire all active jobs with next_run_at <= now_utc and advance/complete them."""
+        """Fire all active jobs with next_run_at <= now_utc and advance/complete them.
+
+        Cron jobs overdue by more than ``misfire_grace_sec`` skip stale catch-up dispatch
+        and advance directly to their next future cron occurrence.
+        """
         now = now_utc or datetime.now(UTC)
         now_iso = _iso_utc(now)
         fired: list[str] = []
 
         due_rows = await list_due_scheduled_jobs(self._db, now_iso)
         for job in due_rows:
-            await dispatch_fn(job)
             job_id = str(job["id"])
-            fired.append(job_id)
             if job["schedule_kind"] == "once":
+                await dispatch_fn(job)
+                fired.append(job_id)
                 await mark_scheduled_job_fired(
                     self._db, job_id=job_id, now_iso=now_iso, next_run_at=None, completed=True
                 )
             else:
+                stale_cron = False
+                if misfire_grace_sec > 0 and job.get("next_run_at"):
+                    try:
+                        due_dt = datetime.fromisoformat(
+                            str(job["next_run_at"]).replace("Z", "+00:00")
+                        )
+                        if (now - due_dt).total_seconds() > float(misfire_grace_sec):
+                            stale_cron = True
+                    except ValueError:
+                        stale_cron = False
                 nxt = compute_next_cron_utc(
                     str(job["cron_expr"]), str(job["timezone"]), base_utc=now
                 )
+                if stale_cron:
+                    await mark_scheduled_job_fired(
+                        self._db,
+                        job_id=job_id,
+                        now_iso=str(job.get("last_run_at") or now_iso),
+                        next_run_at=nxt,
+                        completed=False,
+                    )
+                    continue
+                await dispatch_fn(job)
+                fired.append(job_id)
                 await mark_scheduled_job_fired(
                     self._db, job_id=job_id, now_iso=now_iso, next_run_at=nxt, completed=False
                 )

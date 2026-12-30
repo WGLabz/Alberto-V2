@@ -796,6 +796,7 @@ def create_hub_app(
                 graph_minion.check_idle_sleep()
                 synthesizer.check_idle_sleep()
                 compaction_minion.check_idle_sleep()
+                briefing_minion.check_idle_sleep()
                 if cfg.env != "test" and maintenance_tracker.should_run_drift_sweep(
                     cfg.mcp_drift_check_sec
                 ):
