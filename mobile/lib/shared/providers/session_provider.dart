@@ -256,6 +256,7 @@ class SessionController extends StateNotifier<AppSessionState> {
   final AlarmRingService _alarmRing;
   StreamSubscription<Map<String, dynamic>>? _wsSub;
   StreamSubscription<Map<String, dynamic>>? _notifSub;
+  String? _lastNotifiedAttentionId;
 
   void _onPushNotification(Map<String, dynamic> frame) {
     final title = frame['title']?.toString() ?? 'Alberto';
@@ -263,6 +264,10 @@ class SessionController extends StateNotifier<AppSessionState> {
     final severity = frame['severity']?.toString() ?? 'info';
     final kind = frame['kind']?.toString() ?? 'alert';
     final attentionId = frame['attention_id']?.toString();
+    if (attentionId != null && attentionId.isNotEmpty) {
+      if (_lastNotifiedAttentionId == attentionId) return;
+      _lastNotifiedAttentionId = attentionId;
+    }
     unawaited(
       _localNotifs.showNow(
         title: title,
@@ -311,6 +316,23 @@ class SessionController extends StateNotifier<AppSessionState> {
       final cnt = payload['unread_count'];
       final next = cnt is num ? cnt.toInt() : state.unreadAttentionCount + 1;
       state = state.copyWith(unreadAttentionCount: next < 0 ? 0 : next);
+      final attId = payload['id']?.toString() ?? payload['attention_id']?.toString();
+      final title = payload['title']?.toString();
+      final summary = payload['summary']?.toString() ?? '';
+      if (title != null &&
+          title.isNotEmpty &&
+          (attId == null || attId != _lastNotifiedAttentionId)) {
+        if (attId != null && attId.isNotEmpty) _lastNotifiedAttentionId = attId;
+        unawaited(
+          _localNotifs.showNow(
+            title: title,
+            body: summary.isNotEmpty ? summary : title,
+            severity: payload['severity']?.toString() ?? 'info',
+            kind: 'alert',
+            payload: attId,
+          ),
+        );
+      }
     }
   }
 
@@ -410,6 +432,21 @@ class SessionController extends StateNotifier<AppSessionState> {
       try {
         final att = await _api.listAttention(status: 'unread', limit: 1);
         unreadAttention = att.unreadCount;
+        if (att.items.isNotEmpty) {
+          final latest = att.items.first;
+          if (latest.id != _lastNotifiedAttentionId) {
+            _lastNotifiedAttentionId = latest.id;
+            unawaited(
+              _localNotifs.showNow(
+                title: latest.title,
+                body: latest.summary.isNotEmpty ? latest.summary : latest.title,
+                severity: latest.severity,
+                kind: 'alert',
+                payload: latest.id,
+              ),
+            );
+          }
+        }
       } catch (_) {}
       state = state.copyWith(
         agents: agents,
