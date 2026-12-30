@@ -290,6 +290,7 @@ function buildSnapshot(): VillageWorldSnapshot {
     pendingAgentIds: props.pendingAgentIds,
     activePackets: props.activePackets ?? {},
     lastHelperSpark: villageWs.lastHelperSpark.value,
+    lastErrorEvent: villageWs.lastErrorEvent.value,
     lastGraphPulseTs: villageWs.lastGraphPulseTs.value,
     soulIntents: villageWs.soulIntents.value,
     theme: ui.theme,
@@ -578,6 +579,12 @@ function focusPostOffice() { focusDistrict('post-office'); }
 function focusCentralPark() { focusDistrict('central-park'); }
 function focusNightMarket() { focusDistrict('night-market'); }
 function focusArtisanQuarter() { focusDistrict('toolworks'); }
+function triggerFireDrill() {
+  showSceneMenu.value = false;
+  exitMovieMode();
+  engine?.triggerFireDrill();
+}
+
 function focusToolShed() { exitMovieMode(); engine?.focusToolShed(); }
 function focusRiversideBots() { focusDistrict('riverside-bots'); }
 function focusFarmlands() { focusDistrict('farmlands'); }
@@ -626,6 +633,7 @@ watch(
     () => props.pendingAgentIds,
     () => props.activePackets,
     () => villageWs.lastHelperSpark.value,
+    () => villageWs.lastErrorEvent.value,
     () => villageWs.lastGraphPulseTs.value,
     () => villageWs.tickerItems.value,
     () => villageWs.soulIntents.value,
@@ -1057,6 +1065,17 @@ const embedHide = embedHiddenParts().join(' ');
               </button>
             </div>
             <div class="scene-row">
+              <span class="scene-label">Fire Drill</span>
+              <button
+                type="button"
+                class="hud-btn"
+                title="Trigger a temporary rooftop fire drill at Central HQ"
+                @click="triggerFireDrill"
+              >
+                <span>Test</span>
+              </button>
+            </div>
+            <div class="scene-row">
               <span class="scene-label">Radar Map</span>
               <button
                 type="button"
@@ -1143,6 +1162,7 @@ const embedHide = embedHiddenParts().join(' ');
           </div>
           <div class="zones-grid">
             <button type="button" class="hud-btn" title="Tool Shed Workshop" @click="focusToolShed">Tool Shed</button>
+            <button type="button" class="hud-btn" title="Fire Station Emergency Bay" @click="focusDistrict('fire-station')">Fire Station</button>
             <button type="button" class="hud-btn" @click="focusPostOffice">Post Office</button>
             <button type="button" class="hud-btn" @click="focusMemoryLibrary">Library</button>
           </div>
@@ -1316,6 +1336,7 @@ const embedHide = embedHiddenParts().join(' ');
         <line :x1="mapX(78.6)" :y1="mapZ(43.2)" :x2="mapX(84.2)" :y2="mapZ(44.2)" stroke="#38BDF8" stroke-width="1.1" stroke-linecap="round" />
         <!-- Key districts & landmarks -->
         <rect :x="mapX(21.0)" :y="mapZ(-6.8)" :width="mapX(28.0) - mapX(21.0)" :height="mapZ(-2.0) - mapZ(-6.8)" class="mm-office" rx="1.5" />
+        <rect :x="mapX(34.8)" :y="mapZ(-7.0)" :width="mapX(40.8) - mapX(34.8)" :height="mapZ(-2.8) - mapZ(-7.0)" fill="rgba(239, 68, 68, 0.35)" stroke="#EF4444" stroke-width="0.7" rx="1.2" />
         <rect :x="mapX(-63.0)" :y="mapZ(-13.3)" :width="mapX(-45.0) - mapX(-63.0)" :height="mapZ(-3.7) - mapZ(-13.3)" fill="rgba(245, 158, 11, 0.35)" stroke="#F59E0B" stroke-width="0.7" rx="1.5" />
         <rect :x="mapX(154.5)" :y="mapZ(8.5)" :width="mapX(187.5) - mapX(154.5)" :height="mapZ(19.5) - mapZ(8.5)" fill="rgba(20, 184, 166, 0.32)" stroke="#14B8A6" stroke-width="0.8" rx="1.5" />
         <rect :x="mapX(-34.0)" :y="mapZ(24.0)" :width="mapX(-6.0) - mapX(-34.0)" :height="mapZ(39.0) - mapZ(24.0)" class="mm-minions" rx="1.5" />
@@ -1339,6 +1360,7 @@ const embedHide = embedHiddenParts().join(' ');
         <text :x="mapX(115.0)" :y="mapZ(6.2)" font-size="6.8" class="mm-label" text-anchor="middle" font-family="monospace">HOME</text>
         <text :x="mapX(18.0)" :y="mapZ(35.0)" font-size="7.5" class="mm-label" text-anchor="middle" font-family="monospace">ZOO</text>
         <text :x="mapX(24.5)" :y="mapZ(-8.5)" font-size="7.2" class="mm-label" text-anchor="middle" font-family="monospace">HQ</text>
+        <text :x="mapX(37.8)" :y="mapZ(-8.5)" font-size="6.2" class="mm-label" text-anchor="middle" font-family="monospace">FIRE</text>
         <text :x="mapX(-54.0)" :y="mapZ(-7.0)" font-size="6.8" class="mm-label" text-anchor="middle" font-family="monospace">HELP</text>
         <text :x="mapX(98.0)" :y="mapZ(28.0)" font-size="6.8" class="mm-label" text-anchor="middle" font-family="monospace">RIVER</text>
         <text :x="mapX(hydroDamSpec.x + 3.0)" :y="mapZ(hydroDamSpec.z - 4.0)" font-size="6.5" class="mm-label" text-anchor="middle" font-family="monospace">DAM</text>

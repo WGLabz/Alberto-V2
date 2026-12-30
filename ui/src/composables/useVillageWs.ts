@@ -57,6 +57,21 @@ const lastHelperSpark = ref<{
   durationMs: number;
   ts: number;
 } | null>(null);
+const lastErrorEvent = ref<{
+  ts: number;
+  source: string;
+  summary: string;
+} | null>(null);
+let errorEventTimer: ReturnType<typeof setTimeout> | null = null;
+
+function pushErrorEvent(source: string, summary: string) {
+  lastErrorEvent.value = { ts: Date.now(), source, summary };
+  if (errorEventTimer) clearTimeout(errorEventTimer);
+  // Keep pulse active for 48s so the 3D fire truck completes dispatch & auto-extinguish cleanly
+  errorEventTimer = setTimeout(() => {
+    lastErrorEvent.value = null;
+  }, 48_000);
+}
 const soulIntents = ref<Record<string, SoulIntent>>({});
 const lastGraphPulseTs = ref(0);
 const lastDriftTs = ref(0);
@@ -355,6 +370,7 @@ export function useVillageWs() {
             const summary = String(msg.data.summary ?? msg.data.message ?? msg.data.title ?? 'Agent alert');
             const src = String(msg.data.agent_id ?? msg.data.source_id ?? '').trim();
             pushTicker(src ? `Alert (${src}): ${summary}` : `Alert: ${summary}`);
+            pushErrorEvent(src || 'agent', summary);
           } else if (msg.type === 'activity.appended') {
             const summary = String(msg.data.summary ?? '').trim();
             if (summary) pushTicker(summary);
@@ -407,6 +423,9 @@ export function useVillageWs() {
               clearPacketsByCorrelation(corrId, 'sent');
               inFlightByCorrelation.delete(corrId);
               syncInFlightRoutesFromMap(now);
+              if (phase === 'failed') {
+                pushErrorEvent(from || 'a2a', String(msg.data.summary ?? msg.data.label ?? 'Task failed'));
+              }
               if (to) {
                 const pktId = String(
                   msg.data.packet_id ?? `pkt_${now}_${Math.random().toString(36).slice(2, 6)}`,
@@ -481,6 +500,9 @@ export function useVillageWs() {
             if (helperId) {
               pushTicker(`Helper ${helperId} ${msg.data.ok ? 'ok' : 'failed'} (${Number(msg.data.duration_ms ?? 0)}ms)`);
             }
+            if (!msg.data.ok) {
+              pushErrorEvent(helperId || 'helper', `Helper ${helperId || 'task'} failed`);
+            }
             if (sparkTimer) clearTimeout(sparkTimer);
             sparkTimer = setTimeout(() => {
               lastHelperSpark.value = null;
@@ -541,6 +563,7 @@ export function useVillageWs() {
     activePackets,
     inFlightRoutes,
     lastHelperSpark,
+    lastErrorEvent,
     lastGraphPulseTs,
     lastDriftTs,
     lastSoulRefreshTs,

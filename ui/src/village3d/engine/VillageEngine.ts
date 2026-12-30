@@ -54,6 +54,7 @@ import {
 import { ZooAndRiverProp } from '../props/ZooAndRiverProp';
 import { WeatherProp, resolveActiveWeather, type ActiveWeather } from '../props/WeatherProp';
 import { HelperCommuterProp } from '../props/HelperCommuterProp';
+import { FireEmergencyProp } from '../props/FireEmergencyProp';
 import { NatureProp } from '../props/NatureProp';
 import { AmbienceProp } from '../props/AmbienceProp';
 import { VillageAudio } from './VillageAudio';
@@ -214,6 +215,7 @@ export const MOVIE_SCENES: ReadonlyArray<MovieSceneSpec> = [
   { id: 'minions', title: 'Minion Township', subtitle: 'Worker District', kind: 'district', target: [MINION_TOWNSHIP_POS.x, 0.8, MINION_TOWNSHIP_POS.z], radius: 22.0, height: 14.5, heightDrift: -1.8, startAngle: -0.35, sweepAngle: 0.66, camPos: [MINION_TOWNSHIP_POS.x - 5.5, 16.5, MINION_TOWNSHIP_POS.z + 19.5] },
   // Central campus
   { id: 'office', title: 'Central HQ', subtitle: 'Master Campus & Star Hub', kind: 'district', target: [OFFICE_CENTER.x, 4.4, OFFICE_CENTER.z], radius: 22.0, height: 12.8, heightDrift: -1.8, startAngle: 0.35, sweepAngle: 0.72, camPos: [OFFICE_CENTER.x + 9.5, 12.2, OFFICE_CENTER.z + 17.5] },
+  { id: 'fire-station', title: 'Fire Station', subtitle: 'Emergency Response · Bay 1', kind: 'district', target: [37.8, 1.8, -4.9], radius: 14.0, height: 8.6, heightDrift: 1.0, startAngle: 0.15, sweepAngle: 0.65, camPos: [37.8, 8.8, 6.2] },
   { id: 'post-office', title: 'Post Office', subtitle: 'Inbound & Outbound Relay', kind: 'district', target: [POST_OFFICE_POS.x, 1.6, POST_OFFICE_POS.z - 0.5], radius: 13.5, height: 7.8, heightDrift: 1.1, startAngle: 2.5, sweepAngle: 0.68, camPos: [POST_OFFICE_POS.x + 4.5, 8.2, POST_OFFICE_POS.z - 9.8] },
   { id: 'central-park', title: 'Central Park', subtitle: 'Fountain & Promenades', kind: 'district', target: [18.0, 0.8, 16.0], radius: 18.0, height: 12.5, heightDrift: -1.4, startAngle: 0.15, sweepAngle: 0.66, camPos: [18.0, 14.5, 30.5] },
   { id: 'zoo', title: 'Riverfront Zoo', subtitle: 'Wildlife Sanctuary', kind: 'district', target: [18.0, 1.0, 33.5], radius: 21.0, height: 15.0, heightDrift: -1.8, startAngle: -0.35, sweepAngle: 0.64, camPos: [18.0, 17.5, 52.5] },
@@ -327,6 +329,9 @@ export class VillageEngine {
   private workshop: WorkshopRig | null = null;
   private vehicleManager = new VehicleManager();
   private communityProp = new CommunityProp();
+  private fireEmergencyProp = new FireEmergencyProp({
+    onDispatch: () => this.audio.playFireSirenBlip(),
+  });
   private residentsProp = new ResidentsProp();
   private zooAndRiverProp = new ZooAndRiverProp();
   private libraryAndPostProp!: MemoryLibraryAndPostOfficeProp;
@@ -680,6 +685,7 @@ export class VillageEngine {
     // 9. Pluggable Props — mount lightweight core props on Frame 0 so the hero HQ renders instantly,
     // then stagger heavy outer-district props 1 per rAF tick so the main thread never stalls.
     this.propRegistry.register(new BillboardProp());
+    this.propRegistry.register(this.fireEmergencyProp);
     this.propRegistry.register(this.weatherProp);
     this.propRegistry.register(new HelperCommuterProp());
     this.libraryAndPostProp = new MemoryLibraryAndPostOfficeProp({
@@ -1016,6 +1022,11 @@ export class VillageEngine {
     this.libraryAndPostProp?.dispatchDelivery(summary);
   }
 
+  triggerFireDrill(enable?: boolean) {
+    this.fireEmergencyProp.triggerDrill(enable);
+    this.focusDistrict('office');
+  }
+
   focusCentralPark() {
     this.focusDistrict('central-park');
   }
@@ -1122,6 +1133,9 @@ export class VillageEngine {
         }
         if (s.id === 'office' || s.id === 'post-office') {
           if (hasPackets) activity += 2.5;
+        }
+        if (s.id === 'office' && this.fireEmergencyProp.isActive) {
+          activity += 6.0;
         }
         if (s.id === 'homevale') {
           let residentsNear = 0;
@@ -1635,6 +1649,7 @@ export class VillageEngine {
     if (this.pressedKeys.size > 0) return true;
     if (now - this.lastOrbitTs < 700) return true;
     if (this.packetTrails.hasActivePackets) return true;
+    if (this.fireEmergencyProp.isActive) return true;
     if (this.snapshot.lastHelperSpark) return true;
     for (const actor of this.actors.values()) {
       if (actor.isCommuting || (actor.mesh.group.visible && actor.isMoving)) return true;

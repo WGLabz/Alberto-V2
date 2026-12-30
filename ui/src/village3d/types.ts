@@ -91,6 +91,7 @@ export interface VillageWorldSnapshot {
   pendingAgentIds: Set<string>;
   activePackets: Record<string, ActivePacket>;
   lastHelperSpark: HelperSpark | null;
+  lastErrorEvent?: { ts: number; source: string; summary: string } | null;
   lastGraphPulseTs?: number;
   soulIntents?: Record<string, SoulIntent>;
   theme: 'dark' | 'light';

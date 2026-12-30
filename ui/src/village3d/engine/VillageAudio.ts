@@ -199,6 +199,29 @@ export class VillageAudio {
     }
   }
 
+  /** Soft two-tone dispatch chime when the Fire Station truck rolls out (respects enabled flag). */
+  playFireSirenBlip() {
+    if (!this.enabled || !this.ctx || this.ctx.state !== 'running') return;
+    const t0 = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(520, t0);
+    osc.frequency.linearRampToValueAtTime(740, t0 + 0.22);
+    osc.frequency.linearRampToValueAtTime(520, t0 + 0.44);
+    gain.gain.setValueAtTime(0.0001, t0);
+    gain.gain.linearRampToValueAtTime(0.025, t0 + 0.04);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.48);
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.onended = () => {
+      osc.disconnect();
+      gain.disconnect();
+    };
+    osc.start(t0);
+    osc.stop(t0 + 0.5);
+  }
+
   dispose() {
     this.stopLoop();
     this.enabled = false;

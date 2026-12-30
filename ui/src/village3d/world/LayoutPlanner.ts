@@ -116,6 +116,7 @@ export const SOLID_BUILDING_OBSTACLES: ReadonlyArray<WorldObstacleBox> = [
   { id: 'lakeside-inn', minX: 28.1, maxX: 31.5, minZ: 3.5, maxZ: 6.1 },
   // Previously unregistered core structures & landmarks (prevents agents clipping/sticking in walls)
   { id: 'central-office-hq', minX: 21.8, maxX: 27.2, minZ: -6.4, maxZ: -2.4 },
+  { id: 'fire-station', minX: 34.8, maxX: 40.8, minZ: -7.0, maxZ: -2.8 },
   { id: 'farmers-market', minX: -1.1, maxX: 1.5, minZ: 3.6, maxZ: 5.2 },
   { id: 'coffee-cart', minX: 2.1, maxX: 3.6, minZ: 2.8, maxZ: 3.85 },
   { id: 'village-billboard', minX: 4.4, maxX: 8.3, minZ: -4.0, maxZ: -2.8 },
