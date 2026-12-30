@@ -607,7 +607,7 @@ export function getAsphaltRoadTexture(phase: TimeOfDayPhase): THREE.CanvasTextur
     ctx.fillRect(0, 80, 256, 26);
 
     // Fine mineral aggregate bitumen grain
-    for (let i = 0; i < 650; i++) {
+    for (let i = 0; i < 280; i++) {
       const x = (i * 73 + (i % 11) * 7) % 256;
       const y = (i * 41 + (i % 7) * 13) % 128;
       const v = isDark ? 56 + (i % 30) : 36 + (i % 26);
@@ -666,7 +666,7 @@ export function getGrassTexture(phase: TimeOfDayPhase): THREE.CanvasTexture {
     ctx.fillRect(0, 0, size, size);
 
     // 1. Seamless macro meadow patches (sunlit olive, lush clover, deep moss, subtle earth)
-    for (let i = 0; i < 140; i++) {
+    for (let i = 0; i < 72; i++) {
       const cx = hash(i * 3 + 1) * size;
       const cy = hash(i * 3 + 2) * size;
       const rad = 26 + hash(i * 3 + 3) * 58;
@@ -694,7 +694,7 @@ export function getGrassTexture(phase: TimeOfDayPhase): THREE.CanvasTexture {
     }
 
     // 2. Medium organic turf grain & shaded root pockets
-    for (let i = 0; i < 900; i++) {
+    for (let i = 0; i < 360; i++) {
       const x = hash(i * 11 + 2) * size;
       const y = hash(i * 11 + 3) * size;
       const rad = 2.5 + hash(i * 11 + 4) * 7.5;
@@ -708,7 +708,7 @@ export function getGrassTexture(phase: TimeOfDayPhase): THREE.CanvasTexture {
 
     // 3. Dense multi-angled grass blade strokes (fine organic lawn texture)
     ctx.lineCap = 'round';
-    for (let i = 0; i < 2800; i++) {
+    for (let i = 0; i < 960; i++) {
       const x = hash(i * 13 + 7) * size;
       const y = hash(i * 13 + 9) * size;
       const len = 3.5 + hash(i * 13 + 11) * 6.5;
@@ -726,7 +726,7 @@ export function getGrassTexture(phase: TimeOfDayPhase): THREE.CanvasTexture {
     }
 
     // 4. Tiny natural wildflower / dry-grass flecks (very subtle)
-    for (let i = 0; i < 160; i++) {
+    for (let i = 0; i < 80; i++) {
       const x = hash(i * 19 + 3) * size;
       const y = hash(i * 19 + 5) * size;
       ctx.fillStyle =
@@ -980,7 +980,7 @@ export function getSurfaceBumpTexture(kind: 'asphalt' | 'stucco' | 'stone' | 'wo
       return s / 4294967296;
     };
     if (kind === 'asphalt') {
-      for (let i = 0; i < 4200; i++) {
+      for (let i = 0; i < 1500; i++) {
         const v = Math.floor(88 + rand() * 96);
         ctx.fillStyle = `rgb(${v},${v},${v})`;
         ctx.fillRect(rand() * size, rand() * size, 1.8, 1.8);
@@ -1010,7 +1010,7 @@ export function getSurfaceBumpTexture(kind: 'asphalt' | 'stucco' | 'stone' | 'wo
         ctx.fillRect(0, y, size, 2);
       }
     } else {
-      for (let i = 0; i < 2400; i++) {
+      for (let i = 0; i < 900; i++) {
         const v = Math.floor(108 + rand() * 44);
         ctx.fillStyle = `rgb(${v},${v},${v})`;
         ctx.fillRect(rand() * size, rand() * size, 2.5, 2.5);

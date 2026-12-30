@@ -90,13 +90,149 @@ export interface MinimapState {
   }>;
 }
 
+export type GraphicsQuality = 'low' | 'balanced' | 'high';
+
+export interface MovieShot {
+  title: string;
+  subtitle: string;
+  kind: 'overview' | 'district' | 'agent';
+}
+
+export interface SoulMovieCandidate {
+  key: string;
+  kind: 'overview' | 'district' | 'agent';
+  x: number;
+  z: number;
+  baseWeight: number;
+}
+
+const DUSK_NIGHT_BOOST_IDS = new Set([
+  'night-market',
+  'neon-stage',
+  'neon-dojo',
+  'observatory',
+  'office',
+  'homevale',
+]);
+const DAY_BOOST_IDS = new Set([
+  'central-park',
+  'zoo',
+  'farmlands',
+  'coffee-lab',
+  'river-pier',
+  'zen-garden',
+  'overview',
+]);
+
+/**
+ * Pure Soul Director shot picker: no fixed loop order.
+ * Scores candidates by spatial cohesion (smooth zero-jolt flights),
+ * recency penalty (avoids repeats), and mood/time-of-day weight,
+ * then draws randomly from the weighted top pool.
+ */
+export function pickSoulDirectedShot(
+  candidates: ReadonlyArray<SoulMovieCandidate>,
+  currentTarget: { x: number; z: number },
+  recentKeys: ReadonlyArray<string>,
+  phase: TimeOfDayPhase,
+  rng: () => number = Math.random,
+): SoulMovieCandidate | null {
+  if (candidates.length === 0) return null;
+  const recentSet = new Set(recentKeys);
+  const lastKey = recentKeys.length > 0 ? recentKeys[recentKeys.length - 1] : null;
+  const pool = candidates.length > 1 && lastKey
+    ? candidates.filter((c) => c.key !== lastKey)
+    : candidates;
+
+  const isDark = phase === 'dusk' || phase === 'night';
+  const scored = pool.map((c) => {
+    const dist = Math.hypot(c.x - currentTarget.x, c.z - currentTarget.z);
+    // Smooth cohesion curve: nearby places feel connected, distant places still reachable organically
+    const cohesion = 1 / (1 + Math.pow(dist / 75, 1.35));
+    const recency = recentSet.has(c.key) ? 0.14 : 1.0;
+    const id = c.key.startsWith('district:') ? c.key.slice(9) : c.key;
+    const moodBoost =
+      c.kind === 'agent'
+        ? 1.35
+        : isDark && DUSK_NIGHT_BOOST_IDS.has(id)
+          ? 1.55
+          : !isDark && DAY_BOOST_IDS.has(id)
+            ? 1.35
+            : 1.0;
+    const weight = Math.max(0.01, c.baseWeight * cohesion * recency * moodBoost);
+    return { candidate: c, weight };
+  });
+
+  scored.sort((a, b) => b.weight - a.weight);
+  const top = scored.slice(0, Math.min(7, scored.length));
+  const totalWeight = top.reduce((sum, item) => sum + item.weight, 0);
+  let pick = rng() * totalWeight;
+  for (const item of top) {
+    pick -= item.weight;
+    if (pick <= 0) return item.candidate;
+  }
+  return top[top.length - 1]?.candidate ?? pool[0];
+}
+
+export interface MovieSceneSpec {
+  id: string;
+  title: string;
+  subtitle: string;
+  kind: 'overview' | 'district';
+  target: [number, number, number];
+  radius: number;
+  height: number;
+  heightDrift: number;
+  startAngle: number;
+  sweepAngle: number;
+  camPos?: [number, number, number];
+}
+
+const MOVIE_SHOT_DURATION = 11.0;
+const MOVIE_AGENT_DURATION = 9.0;
+const MOVIE_CUT_MIN_SEC = 2.8;
+const MOVIE_CUT_MAX_SEC = 6.0;
+const MOVIE_CUT_SPEED = 22.0; // world units per second average flight speed
+
+// Ordered as a continuous geographical loop (Overview -> West -> Center -> East -> South return)
+// so neighboring shots flow smoothly without cross-map whip-pans.
+// Also acts as the single source of truth for district focus targets.
+export const MOVIE_SCENES: ReadonlyArray<MovieSceneSpec> = [
+  { id: 'overview', title: 'Cyber City', subtitle: 'City Overview', kind: 'overview', target: [14.0, 1.5, 12.0], radius: 92.0, height: 48.0, heightDrift: -8.0, startAngle: 0.25, sweepAngle: 0.42, camPos: [14.0, 56.0, 84.0] },
+  // West wing
+  { id: 'memory-library', title: 'Memory Library', subtitle: 'Archive & Knowledge Vault', kind: 'district', target: [-78.0, 2.2, 6.5], radius: 22.0, height: 13.8, heightDrift: -1.6, startAngle: -0.25, sweepAngle: 0.65, camPos: [-78.0, 16.5, 29.0] },
+  { id: 'coffee-lab', title: 'Coffee Lab', subtitle: 'Roastery & Hangout', kind: 'district', target: [-78.0, 1.2, -5.2], radius: 14.5, height: 8.6, heightDrift: 1.0, startAngle: -0.15, sweepAngle: 0.68, camPos: [-78.0, 9.5, 6.5] },
+  { id: 'toolworks', title: 'Toolworks', subtitle: 'Artisan Quarter · Helpers & MCP', kind: 'district', target: [-54.0, 1.0, -8.5], radius: 20.0, height: 13.5, heightDrift: -1.6, startAngle: -0.3, sweepAngle: 0.65, camPos: [-54.0, 15.0, 10.0] },
+  { id: 'night-market', title: 'Night Market', subtitle: 'Neon Stalls & Lantern Lane', kind: 'district', target: [-33.2, 1.2, -4.2], radius: 16.5, height: 9.2, heightDrift: 1.2, startAngle: 0.05, sweepAngle: 0.68, camPos: [-33.2, 11.0, 10.5] },
+  { id: 'minions', title: 'Minion Township', subtitle: 'Worker District', kind: 'district', target: [MINION_TOWNSHIP_POS.x, 0.8, MINION_TOWNSHIP_POS.z], radius: 22.0, height: 14.5, heightDrift: -1.8, startAngle: -0.35, sweepAngle: 0.66, camPos: [MINION_TOWNSHIP_POS.x - 5.5, 16.5, MINION_TOWNSHIP_POS.z + 19.5] },
+  // Central campus
+  { id: 'office', title: 'Central HQ', subtitle: 'Master Campus & Star Hub', kind: 'district', target: [OFFICE_CENTER.x, 4.4, OFFICE_CENTER.z], radius: 22.0, height: 12.8, heightDrift: -1.8, startAngle: 0.35, sweepAngle: 0.72, camPos: [OFFICE_CENTER.x + 9.5, 12.2, OFFICE_CENTER.z + 17.5] },
+  { id: 'post-office', title: 'Post Office', subtitle: 'Inbound & Outbound Relay', kind: 'district', target: [POST_OFFICE_POS.x, 1.6, POST_OFFICE_POS.z - 0.5], radius: 13.5, height: 7.8, heightDrift: 1.1, startAngle: 2.5, sweepAngle: 0.68, camPos: [POST_OFFICE_POS.x + 4.5, 8.2, POST_OFFICE_POS.z - 9.8] },
+  { id: 'central-park', title: 'Central Park', subtitle: 'Fountain & Promenades', kind: 'district', target: [18.0, 0.8, 16.0], radius: 18.0, height: 12.5, heightDrift: -1.4, startAngle: 0.15, sweepAngle: 0.66, camPos: [18.0, 14.5, 30.5] },
+  { id: 'zoo', title: 'Riverfront Zoo', subtitle: 'Wildlife Sanctuary', kind: 'district', target: [18.0, 1.0, 33.5], radius: 21.0, height: 15.0, heightDrift: -1.8, startAngle: -0.35, sweepAngle: 0.64, camPos: [18.0, 17.5, 52.5] },
+  // East bank & frontier
+  { id: 'bots', title: 'Bot Colony', subtitle: 'Specialist Residences', kind: 'district', target: [BOT_COLONY_POS.x, 0.8, BOT_COLONY_POS.z], radius: 22.0, height: 14.8, heightDrift: -1.6, startAngle: 0.2, sweepAngle: 0.66, camPos: [BOT_COLONY_POS.x + 4.5, 16.8, BOT_COLONY_POS.z + 19.5] },
+  { id: 'river-pier', title: 'River Pier', subtitle: 'Waterfront Crossing', kind: 'district', target: [84.8, 1.0, 14.5], radius: 15.0, height: 8.8, heightDrift: 1.2, startAngle: 0.6, sweepAngle: 0.68, camPos: [96.0, 10.5, 23.0] },
+  { id: 'riverside-bots', title: 'Riverside Bots', subtitle: 'East Bank District', kind: 'district', target: [98.0, 1.0, 26.5], radius: 22.0, height: 15.5, heightDrift: -1.8, startAngle: -0.2, sweepAngle: 0.62, camPos: [98.0, 18.0, 46.0] },
+  { id: 'homevale', title: 'Homevale', subtitle: 'Resident Neighborhood', kind: 'district', target: [114.0, 1.8, 5.0], radius: 18.0, height: 10.5, heightDrift: 1.4, startAngle: 0.05, sweepAngle: 0.68, camPos: [114.0, 11.5, 19.0] },
+  { id: 'zen-garden', title: 'Zen Garden', subtitle: 'Quiet Courtyard', kind: 'district', target: [124.0, 1.2, -10.4], radius: 15.0, height: 9.8, heightDrift: -1.0, startAngle: 0.15, sweepAngle: 0.66, camPos: [124.0, 11.5, 2.5] },
+  { id: 'observatory', title: 'Observatory', subtitle: 'Hilltop Dome', kind: 'district', target: [145.0, 2.2, -10.8], radius: 16.5, height: 10.8, heightDrift: 1.6, startAngle: -0.25, sweepAngle: 0.72, camPos: [145.0, 12.5, 3.0] },
+  { id: 'neon-dojo', title: 'Neon Dojo', subtitle: 'Training Grounds', kind: 'district', target: [137.0, 1.2, 4.8], radius: 14.5, height: 8.6, heightDrift: 1.0, startAngle: 0.2, sweepAngle: 0.66, camPos: [137.0, 9.5, 16.5] },
+  { id: 'neon-stage', title: 'Neon Stage', subtitle: 'Music Plaza', kind: 'district', target: [132.0, 1.4, 20.5], radius: 16.5, height: 11.2, heightDrift: -1.4, startAngle: -0.35, sweepAngle: 0.7, camPos: [132.0, 13.5, 34.0] },
+  { id: 'scout-town', title: 'Scout Town', subtitle: 'Frontier Outpost', kind: 'district', target: [171.0, 1.4, 14.0], radius: 18.0, height: 10.8, heightDrift: 1.4, startAngle: 0.3, sweepAngle: 0.65, camPos: [171.0, 15.0, 32.0] },
+  // South return loop
+  { id: 'farmlands', title: 'Farmlands', subtitle: 'South Agricultural Belt', kind: 'district', target: [48.0, 1.2, 62.5], radius: 24.0, height: 16.0, heightDrift: -1.8, startAngle: 0.1, sweepAngle: 0.62, camPos: [48.0, 18.0, 82.0] },
+];
+
 export interface VillageEngineCallbacks {
   onSelect: (hit: RaycastHit) => void;
   onDoubleClick: (hit: RaycastHit) => void;
   onHover: (hit: RaycastHit | null, screenX: number, screenY: number) => void;
   onFollowChange?: (agentId: string | null) => void;
   onResidentFollowChange?: (residentId: string | null) => void;
-  onAutoTourChange?: (enabled: boolean) => void;
+  onMovieModeChange?: (enabled: boolean) => void;
+  onMovieShotChange?: (shot: MovieShot | null) => void;
+  onDistrictsLoadProgress?: (loaded: number, total: number) => void;
   onMinimapUpdate?: (state: MinimapState) => void;
   onContextLostChange?: (lost: boolean) => void;
 }
@@ -104,30 +240,6 @@ export interface VillageEngineCallbacks {
 // Default & Reset: balanced hero vantage framing Central HQ + Approvals Beacon + Hub Spire + Tool Shed & Star-Topology Conduits
 const DEFAULT_CAM_POS = new THREE.Vector3(OFFICE_CENTER.x - 1.5, 18.5, OFFICE_CENTER.z + 28.0);
 const DEFAULT_CAM_TARGET = new THREE.Vector3(OFFICE_CENTER.x - 3.5, 1.8, OFFICE_CENTER.z + 0.5);
-const OFFICE_CLOSE_POS = new THREE.Vector3(OFFICE_CENTER.x + 9.5, 12.2, OFFICE_CENTER.z + 17.5);
-const OFFICE_CLOSE_TARGET = new THREE.Vector3(OFFICE_CENTER.x, 4.4, OFFICE_CENTER.z);
-const CITY_OVERVIEW_POS = new THREE.Vector3(14.0, 56.0, 84.0);
-const CITY_OVERVIEW_TARGET = new THREE.Vector3(14.0, 1.0, 12.0);
-const MINION_TOWNSHIP_CAM_POS = new THREE.Vector3(
-  MINION_TOWNSHIP_POS.x - 5.5,
-  16.5,
-  MINION_TOWNSHIP_POS.z + 19.5,
-);
-const MINION_TOWNSHIP_CAM_TARGET = new THREE.Vector3(
-  MINION_TOWNSHIP_POS.x,
-  0.8,
-  MINION_TOWNSHIP_POS.z,
-);
-const BOT_COLONY_CAM_POS = new THREE.Vector3(
-  BOT_COLONY_POS.x + 4.5,
-  16.8,
-  BOT_COLONY_POS.z + 19.5,
-);
-const BOT_COLONY_CAM_TARGET = new THREE.Vector3(
-  BOT_COLONY_POS.x,
-  0.8,
-  BOT_COLONY_POS.z,
-);
 
 interface CameraTransition {
   startPos: THREE.Vector3;
@@ -170,10 +282,10 @@ function applyShadowFlags(
   });
 }
 
-const WORLD_MIN_X = -112;
-const WORLD_MAX_X = 232;
-const WORLD_MIN_Z = -58;
-const WORLD_MAX_Z = 66;
+export const WORLD_MIN_X = -112;
+export const WORLD_MAX_X = 232;
+export const WORLD_MIN_Z = -58;
+export const WORLD_MAX_Z = 66;
 
 export class VillageEngine {
   private container: HTMLElement;
@@ -217,8 +329,14 @@ export class VillageEngine {
   private lastMinimapTs = 0;
   private minimapVisible = false;
   private lastPickableSig = '';
-  private steppingAutoTour = false;
   private persistTimer: ReturnType<typeof setInterval> | null = null;
+  private deferredMountRaf: number | null = null;
+  private deferredPropsQueue: import('../types').VillageProp[] = [];
+  private deferredPropsTotal = 0;
+  private deferredPropsLoaded = 0;
+  private pendingFollowResidentId: string | null = null;
+  private pendingTelegramSummary: string | null | undefined = undefined;
+  private quality: GraphicsQuality = 'balanced';
 
   private seatByAgent = new Map<string, number>();
   private venueSpotByAgent = new Map<string, { venue: string; idx: number }>();
@@ -293,10 +411,14 @@ export class VillageEngine {
   private extraCrowdBuf: Array<{ id: string; x: number; y: number; z: number }> = [];
   private fullCrowdBuf: Array<{ id: string; x: number; y: number; z: number }> = [];
   private actorCrowdPool: Array<{ id: string; x: number; y: number; z: number }> = [];
-  private prefersReducedMotion =
-    typeof window !== 'undefined' &&
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  private reducedMotionMql: MediaQueryList | null =
+    typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+      ? window.matchMedia('(prefers-reduced-motion: reduce)')
+      : null;
+  private prefersReducedMotion = Boolean(this.reducedMotionMql?.matches);
+  private onReducedMotionChange = (ev: MediaQueryListEvent) => {
+    this.prefersReducedMotion = ev.matches;
+  };
   private resolvePacketTarget = (id: string): THREE.Vector3 | null => {
     if (id === 'telegram-post') return this.telegramPostVec;
     const actor = this.actors.get(id);
@@ -345,9 +467,23 @@ export class VillageEngine {
   private elapsed = 0;
   private lastOrbitTs = 0;
   private camTransition: CameraTransition | null = null;
-  private autoTourEnabled = false;
-  private autoTourIdx = 0;
-  private autoTourTimer = 0;
+  private movieModeEnabled = false;
+  private movieShotElapsed = 0;
+  private movieShotDuration = MOVIE_SHOT_DURATION;
+  private movieActiveScene: MovieSceneSpec | null = null;
+  private movieActiveAgentId: string | null = null;
+  private movieRecentKeys: string[] = [];
+  private movieAgentAngleStart = 0.4;
+  private movieOrbitDir = 1;
+  private movieRadiusScale = 1;
+  private movieHeightOffset = 0;
+  private movieCutFromPos = new THREE.Vector3();
+  private movieCutFromTarget = new THREE.Vector3();
+  private movieCutProgress = 1;
+  private movieCutDuration = MOVIE_CUT_MIN_SEC;
+  private movieCutArcHeight = 0;
+  private movieGoalPos = new THREE.Vector3();
+  private movieGoalTarget = new THREE.Vector3();
   private followingAgentId: string | null = null;
   private followingResidentId: string | null = null;
   private readonly followTargetVec = new THREE.Vector3();
@@ -534,16 +670,11 @@ export class VillageEngine {
     applyShadowFlags(this.vehicleManager.group, true, false);
     this.worldRoot.add(this.terrain.group, this.office.group);
 
-    // 9. Pluggable Props — mount full 3D city at once so Frame 0 renders complete with zero pop-in
+    // 9. Pluggable Props — mount lightweight core props on Frame 0 so the hero HQ renders instantly,
+    // then stagger heavy outer-district props 1 per rAF tick so the main thread never stalls.
     this.propRegistry.register(new BillboardProp());
-    this.propRegistry.register(this.communityProp);
-    this.propRegistry.register(new CyberCityLandmarksProp());
-    this.propRegistry.register(new SoulVenuesProp());
-    this.propRegistry.register(this.zooAndRiverProp);
     this.propRegistry.register(this.weatherProp);
     this.propRegistry.register(new HelperCommuterProp());
-    this.propRegistry.register(new NatureProp());
-    this.propRegistry.register(this.residentsProp);
     this.libraryAndPostProp = new MemoryLibraryAndPostOfficeProp({
       getMasterPos: () => {
         const master = this.actors.get('master');
@@ -560,8 +691,6 @@ export class VillageEngine {
         return null;
       },
     });
-    this.propRegistry.register(this.libraryAndPostProp);
-    this.propRegistry.register(new AmbienceProp());
     this.propRegistry.mountAll({
       scene: this.scene,
       root: this.propsRoot,
@@ -569,10 +698,24 @@ export class VillageEngine {
       hour: this.currentHour,
       dramaticSeasons: Boolean(initialSnapshot.dramaticSeasons),
     });
-    // Selective shadows on props: landmarks, buildings, monorail, bridges & trees cast shadows; flat slabs/tiny decals skip.
     applyShadowFlags(this.propsRoot, true, true, true);
     this.syncDynamicPropObstacles();
     this.refreshPickablePropTargets();
+
+    this.deferredPropsQueue = [
+      this.communityProp,
+      this.libraryAndPostProp,
+      this.residentsProp,
+      new CyberCityLandmarksProp(),
+      new SoulVenuesProp(),
+      new NatureProp(),
+      new AmbienceProp(),
+      this.zooAndRiverProp,
+    ];
+    this.deferredPropsTotal = this.deferredPropsQueue.length;
+    this.deferredPropsLoaded = 0;
+    this.callbacks.onDistrictsLoadProgress?.(0, this.deferredPropsTotal);
+    this.scheduleNextDeferredProp();
 
     // 10. Initial snapshot sync
     this.audio.setPhase(this.currentPhase);
@@ -620,6 +763,7 @@ export class VillageEngine {
     window.addEventListener('keydown', this.onKeyDown);
     window.addEventListener('keyup', this.onKeyUp);
     window.addEventListener('blur', this.onWindowBlur);
+    this.reducedMotionMql?.addEventListener?.('change', this.onReducedMotionChange);
     const dom = this.renderer.domElement;
     dom.addEventListener('pointerdown', this.onPointerDown);
     dom.addEventListener('pointerup', this.onPointerUp);
@@ -727,8 +871,8 @@ export class VillageEngine {
   }
 
   flyTo(endPos: THREE.Vector3, endTarget: THREE.Vector3, duration = 0.45) {
-    if (!this.steppingAutoTour && this.autoTourEnabled) {
-      this.setAutoTour(false);
+    if (this.movieModeEnabled) {
+      this.setMovieMode(false);
     }
     this.setFollowing(null);
     this.camTransition = {
@@ -759,14 +903,20 @@ export class VillageEngine {
 
   followResident(residentId: string | null) {
     if (!residentId) {
+      this.pendingFollowResidentId = null;
       this.setFollowingResident(null);
       return;
     }
     const p = this.residentsProp.getResidentPosition(residentId);
     if (!p) {
-      this.setFollowingResident(null);
+      if (this.deferredPropsQueue.includes(this.residentsProp)) {
+        this.pendingFollowResidentId = residentId;
+      } else {
+        this.setFollowingResident(null);
+      }
       return;
     }
+    this.pendingFollowResidentId = null;
     this.setFollowing(null);
     this.camTransition = null;
     this.controls.target.set(p.x, p.y + 0.9, p.z);
@@ -796,12 +946,26 @@ export class VillageEngine {
     this.flyTo(DEFAULT_CAM_POS, DEFAULT_CAM_TARGET);
   }
 
+  focusDistrict(id: string) {
+    const spec = MOVIE_SCENES.find((s) => s.id === id);
+    if (!spec) return;
+    const target = new THREE.Vector3(spec.target[0], spec.target[1], spec.target[2]);
+    const pos = spec.camPos
+      ? new THREE.Vector3(spec.camPos[0], spec.camPos[1], spec.camPos[2])
+      : new THREE.Vector3(
+          spec.target[0] + Math.sin(spec.startAngle) * spec.radius,
+          spec.height,
+          spec.target[2] + Math.cos(spec.startAngle) * spec.radius,
+        );
+    this.flyTo(pos, target);
+  }
+
   focusOverview() {
-    this.flyTo(CITY_OVERVIEW_POS, CITY_OVERVIEW_TARGET);
+    this.focusDistrict('overview');
   }
 
   focusOffice() {
-    this.flyTo(OFFICE_CLOSE_POS, OFFICE_CLOSE_TARGET);
+    this.focusDistrict('office');
   }
 
   focusOfficeFloor(floor: number) {
@@ -814,46 +978,47 @@ export class VillageEngine {
   }
 
   focusMinions() {
-    this.flyTo(MINION_TOWNSHIP_CAM_POS, MINION_TOWNSHIP_CAM_TARGET);
+    this.focusDistrict('minions');
   }
 
   focusBots() {
-    this.flyTo(BOT_COLONY_CAM_POS, BOT_COLONY_CAM_TARGET);
+    this.focusDistrict('bots');
   }
 
   focusZoo() {
-    this.flyTo(new THREE.Vector3(18.0, 17.5, 52.5), new THREE.Vector3(18.0, 1.0, 33.5));
+    this.focusDistrict('zoo');
   }
 
   focusFamilyCity() {
-    this.flyTo(new THREE.Vector3(114.0, 11.5, 19.0), new THREE.Vector3(114.0, 1.8, 5.0));
+    this.focusDistrict('homevale');
   }
 
   focusMemoryLibrary() {
-    this.flyTo(new THREE.Vector3(-78.0, 16.5, 29.0), new THREE.Vector3(-78.0, 2.2, 6.5));
+    this.focusDistrict('memory-library');
   }
 
   focusPostOffice() {
-    this.flyTo(
-      new THREE.Vector3(POST_OFFICE_POS.x + 4.5, 8.2, POST_OFFICE_POS.z - 9.8),
-      new THREE.Vector3(POST_OFFICE_POS.x, 1.6, POST_OFFICE_POS.z - 0.5),
-    );
+    this.focusDistrict('post-office');
   }
 
   dispatchTelegramCourier(summary?: string) {
+    if (this.deferredPropsQueue.includes(this.libraryAndPostProp)) {
+      this.pendingTelegramSummary = summary ?? null;
+      return;
+    }
     this.libraryAndPostProp?.dispatchDelivery(summary);
   }
 
   focusCentralPark() {
-    this.flyTo(new THREE.Vector3(18.0, 14.5, 30.5), new THREE.Vector3(18.0, 0.8, 16.0));
+    this.focusDistrict('central-park');
   }
 
   focusNightMarket() {
-    this.flyTo(new THREE.Vector3(-33.2, 11.0, 10.5), new THREE.Vector3(-33.2, 1.2, -4.2));
+    this.focusDistrict('night-market');
   }
 
   focusArtisanQuarter() {
-    this.flyTo(new THREE.Vector3(-54.0, 15.0, 10.0), new THREE.Vector3(-54.0, 1.0, -8.5));
+    this.focusDistrict('toolworks');
   }
 
   focusToolShed() {
@@ -861,81 +1026,197 @@ export class VillageEngine {
   }
 
   focusRiversideBots() {
-    this.flyTo(new THREE.Vector3(98.0, 18.0, 46.0), new THREE.Vector3(98.0, 1.0, 26.5));
+    this.focusDistrict('riverside-bots');
   }
 
   focusFarmlands() {
-    this.flyTo(new THREE.Vector3(48.0, 18.0, 82.0), new THREE.Vector3(48.0, 1.2, 62.5));
+    this.focusDistrict('farmlands');
   }
 
   focusTechCoffeeLab() {
-    this.flyTo(new THREE.Vector3(-78.0, 9.5, 6.5), new THREE.Vector3(-78.0, 1.2, -5.2));
+    this.focusDistrict('coffee-lab');
   }
 
   focusZenGarden() {
-    this.flyTo(new THREE.Vector3(124.0, 11.5, 2.5), new THREE.Vector3(124.0, 1.2, -10.4));
+    this.focusDistrict('zen-garden');
   }
 
   focusObservatory() {
-    this.flyTo(new THREE.Vector3(145.0, 12.5, 3.0), new THREE.Vector3(145.0, 2.2, -10.8));
+    this.focusDistrict('observatory');
   }
 
   focusCyberGym() {
-    this.flyTo(new THREE.Vector3(137.0, 9.5, 16.5), new THREE.Vector3(137.0, 1.2, 4.8));
+    this.focusDistrict('neon-dojo');
   }
 
   focusMusicPlaza() {
-    this.flyTo(new THREE.Vector3(132.0, 13.5, 34.0), new THREE.Vector3(132.0, 1.4, 20.5));
+    this.focusDistrict('neon-stage');
   }
 
   focusRiverPier() {
-    this.flyTo(new THREE.Vector3(96.0, 10.5, 23.0), new THREE.Vector3(84.8, 1.0, 14.5));
+    this.focusDistrict('river-pier');
   }
 
-  setAutoTour(enabled: boolean) {
-    const changed = this.autoTourEnabled !== enabled;
-    this.autoTourEnabled = enabled;
-    this.autoTourTimer = 0;
+  setMovieMode(enabled: boolean) {
+    const changed = this.movieModeEnabled !== enabled;
+    this.movieModeEnabled = enabled;
+    this.movieShotElapsed = 0;
+    this.movieCutProgress = 1;
+    if (!enabled) {
+      this.movieActiveScene = null;
+      this.movieActiveAgentId = null;
+      if (changed) {
+        this.callbacks.onMovieShotChange?.(null);
+        this.callbacks.onMovieModeChange?.(false);
+      }
+      return;
+    }
+    this.camTransition = null;
+    this.setFollowing(null);
+    this.setFollowingResident(null);
+    this.movieRecentKeys = [];
     if (changed) {
-      this.callbacks.onAutoTourChange?.(enabled);
+      this.callbacks.onMovieModeChange?.(true);
     }
-    if (enabled) {
-      this.setFollowing(null);
-      this.setFollowingResident(null);
-      this.stepAutoTour();
+    this.advanceMovieShot(true);
+    if (this.prefersReducedMotion) {
+      this.movieCutProgress = 1;
+      this.computeMovieCameraPose(this.movieGoalPos, this.movieGoalTarget);
+      this.camera.position.copy(this.movieGoalPos);
+      this.controls.target.copy(this.movieGoalTarget);
     }
   }
 
-  private stepAutoTour() {
-    const stops: Array<() => void> = [
-      () => this.focusOverview(),
-      () => this.focusOffice(),
-      () => this.focusNightMarket(),
-      () => this.focusArtisanQuarter(),
-      () => this.focusPostOffice(),
-      () => this.focusCentralPark(),
-      () => this.focusZoo(),
-      () => this.focusMinions(),
-      () => this.focusBots(),
-      () => this.focusRiverPier(),
-      () => this.focusRiversideBots(),
-      () => this.focusFamilyCity(),
-      () => this.focusZenGarden(),
-      () => this.focusObservatory(),
-      () => this.focusCyberGym(),
-      () => this.focusMusicPlaza(),
-      () => this.flyToWorldPoint(171.0, 14.0),
-      () => this.focusMemoryLibrary(),
-      () => this.focusTechCoffeeLab(),
-      () => this.focusFarmlands(),
-    ];
-    this.steppingAutoTour = true;
-    try {
-      stops[this.autoTourIdx % stops.length]();
-    } finally {
-      this.steppingAutoTour = false;
+  private advanceMovieShot(preferScenic = false) {
+    this.movieCutFromPos.copy(this.camera.position);
+    this.movieCutFromTarget.copy(this.controls.target);
+    this.movieCutProgress = 0;
+    this.movieShotElapsed = 0;
+
+    // Build Soul Director pool: all districts + live working/commuting agents
+    const candidates: SoulMovieCandidate[] = MOVIE_SCENES.map((s) => ({
+      key: `district:${s.id}`,
+      kind: s.kind,
+      x: s.target[0],
+      z: s.target[2],
+      baseWeight: s.kind === 'overview' ? 0.85 : 1.0,
+    }));
+
+    if (!preferScenic) {
+      const hasPackets = this.packetTrails.hasActivePackets;
+      for (const ag of this.snapshot.agents) {
+        const actor = this.actors.get(ag.id);
+        if (!actor) continue;
+        const isWorking = ag.status === 'working';
+        const isCommuting = actor.isCommuting;
+        if (!isWorking && !isCommuting) continue;
+        candidates.push({
+          key: `agent:${ag.id}`,
+          kind: 'agent',
+          x: actor.currentPosition.x,
+          z: actor.currentPosition.z,
+          baseWeight: isWorking ? (hasPackets ? 2.4 : 1.8) : 1.25,
+        });
+      }
     }
-    this.autoTourIdx = (this.autoTourIdx + 1) % stops.length;
+
+    const picked = pickSoulDirectedShot(
+      candidates,
+      { x: this.controls.target.x, z: this.controls.target.z },
+      this.movieRecentKeys,
+      this.currentPhase,
+    );
+
+    // Randomize camera personality slightly so returning later never feels canned
+    this.movieOrbitDir = Math.random() < 0.5 ? 1 : -1;
+    this.movieRadiusScale = 0.88 + Math.random() * 0.24;
+    this.movieHeightOffset = (Math.random() - 0.5) * 2.2;
+
+    if (picked?.kind === 'agent') {
+      const agentId = picked.key.slice(6);
+      const ag = this.snapshot.agents.find((a) => a.id === agentId);
+      const actorPos = this.actors.get(agentId)?.currentPosition;
+      this.movieActiveAgentId = agentId;
+      this.movieActiveScene = null;
+      this.movieShotDuration = MOVIE_AGENT_DURATION * (0.85 + Math.random() * 0.35);
+      // Start orbit facing from our current direction to avoid spinning 180° around the agent
+      this.movieAgentAngleStart = actorPos
+        ? Math.atan2(this.camera.position.x - actorPos.x, this.camera.position.z - actorPos.z)
+        : 0.4;
+      const roleLabel = ag?.status === 'working' ? 'Soul Director · Live' : 'Soul Director · En Route';
+      this.callbacks.onMovieShotChange?.({
+        title: ag?.name || agentId,
+        subtitle: roleLabel,
+        kind: 'agent',
+      });
+    } else {
+      const sceneId = picked ? picked.key.slice(9) : 'overview';
+      const scene = MOVIE_SCENES.find((s) => s.id === sceneId) ?? MOVIE_SCENES[0];
+      this.movieActiveScene = scene;
+      this.movieActiveAgentId = null;
+      this.movieShotDuration = MOVIE_SHOT_DURATION * (0.8 + Math.random() * 0.35);
+      this.callbacks.onMovieShotChange?.({
+        title: scene.title,
+        subtitle: scene.subtitle,
+        kind: scene.kind,
+      });
+    }
+
+    if (picked) {
+      this.movieRecentKeys.push(picked.key);
+      if (this.movieRecentKeys.length > 8) {
+        this.movieRecentKeys.shift();
+      }
+    }
+
+    // Distance-scaled duration + subtle aerial arc so every transition glides smoothly over rooftops
+    this.computeMovieCameraPose(this.movieGoalPos, this.movieGoalTarget);
+    const dist = this.movieCutFromPos.distanceTo(this.movieGoalPos);
+    this.movieCutDuration = Math.max(
+      MOVIE_CUT_MIN_SEC,
+      Math.min(MOVIE_CUT_MAX_SEC, dist / MOVIE_CUT_SPEED),
+    );
+    this.movieCutArcHeight = Math.max(0, Math.min(14.0, dist * 0.14));
+  }
+
+  private computeMovieCameraPose(outPos: THREE.Vector3, outTarget: THREE.Vector3) {
+    const rawT = Math.min(1, this.movieShotElapsed / Math.max(this.movieShotDuration, 0.1));
+    // Quintic smootherstep for buttery zero-jerk acceleration/deceleration
+    const t = rawT * rawT * rawT * (rawT * (rawT * 6 - 15) + 10);
+
+    if (this.movieActiveAgentId) {
+      const actor = this.actors.get(this.movieActiveAgentId);
+      if (actor) {
+        const p = actor.currentPosition;
+        outTarget.set(
+          Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, p.x)),
+          Math.max(0.8, Math.min(12.0, p.y + 1.0)),
+          Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, p.z)),
+        );
+        const angle = this.movieAgentAngleStart + t * 0.8 * this.movieOrbitDir;
+        const radius = (10.5 + Math.sin(t * Math.PI) * 1.4) * this.movieRadiusScale;
+        const height = Math.max(3.6, 5.8 + Math.cos(t * Math.PI) * 0.7 + this.movieHeightOffset * 0.4);
+        outPos.set(
+          outTarget.x + Math.sin(angle) * radius,
+          outTarget.y + height,
+          outTarget.z + Math.cos(angle) * radius,
+        );
+        return;
+      }
+      // Agent disappeared mid-shot; advance cleanly next tick
+      this.movieShotElapsed = this.movieShotDuration;
+    }
+
+    const sc = this.movieActiveScene ?? MOVIE_SCENES[0];
+    outTarget.set(sc.target[0], sc.target[1], sc.target[2]);
+    const angle = sc.startAngle + t * sc.sweepAngle * this.movieOrbitDir;
+    const radius = sc.radius * this.movieRadiusScale * (1.0 - 0.06 * Math.sin(t * Math.PI));
+    const height = Math.max(3.8, sc.height + sc.heightDrift * t + this.movieHeightOffset);
+    outPos.set(
+      outTarget.x + Math.sin(angle) * radius,
+      height,
+      outTarget.z + Math.cos(angle) * radius,
+    );
   }
 
   focusMaster() {
@@ -999,11 +1280,11 @@ export class VillageEngine {
         phase === 'day' ? 0.62 : phase === 'night' ? 0.28 : 0.44;
     }
     const bloomWeight = Math.min(1, Math.max(0, p.lampHaloOpacity / 0.74));
-    if (bloomWeight > 0.05 && !this.composer) {
+    if (this.quality !== 'low' && bloomWeight > 0.05 && !this.composer) {
       this.ensureComposer(0.32 * bloomWeight);
     }
     if (this.bloomPass) {
-      this.bloomPass.enabled = bloomWeight > 0.05;
+      this.bloomPass.enabled = this.quality !== 'low' && bloomWeight > 0.05;
       this.bloomPass.strength = 0.32 * bloomWeight;
     }
     for (const pl of this.nightPlazaLights) {
@@ -1163,8 +1444,8 @@ export class VillageEngine {
 
   private onOrbitStart = () => {
     this.camTransition = null;
-    if (this.autoTourEnabled) {
-      this.setAutoTour(false);
+    if (this.movieModeEnabled) {
+      this.setMovieMode(false);
     }
     // Keep followingAgentId active so user can freely rotate/zoom around Master (or any followed villager)!
   };
@@ -1215,6 +1496,79 @@ export class VillageEngine {
     this.renderSingleFrame();
   };
 
+  private scheduleNextDeferredProp() {
+    if (this.disposed || this.deferredPropsQueue.length === 0) return;
+    this.deferredMountRaf = requestAnimationFrame(() => {
+      this.deferredMountRaf = null;
+      if (this.disposed) return;
+      const next = this.deferredPropsQueue.shift();
+      if (!next) return;
+      this.propRegistry.register(next);
+      next.onEnvironment?.(
+        this.currentPhase,
+        this.currentHour,
+        Boolean(this.snapshot.dramaticSeasons),
+      );
+      next.onSnapshot?.(this.snapshot);
+      applyShadowFlags(this.propsRoot, true, true, true);
+      this.syncDynamicPropObstacles();
+      this.refreshPickablePropTargets();
+
+      // Replay any early-frame actions invoked before the prop mounted
+      if (next === this.residentsProp && this.pendingFollowResidentId) {
+        const rid = this.pendingFollowResidentId;
+        this.pendingFollowResidentId = null;
+        this.followResident(rid);
+      }
+      if (next === this.libraryAndPostProp && this.pendingTelegramSummary !== undefined) {
+        const summary = this.pendingTelegramSummary;
+        this.pendingTelegramSummary = undefined;
+        this.libraryAndPostProp.dispatchDelivery(summary ?? undefined);
+      }
+
+      this.deferredPropsLoaded++;
+      this.callbacks.onDistrictsLoadProgress?.(
+        this.deferredPropsLoaded,
+        this.deferredPropsTotal,
+      );
+      this.scheduleNextDeferredProp();
+    });
+  }
+
+  private getDprCap(): number {
+    if (this.quality === 'low') return 1.0;
+    if (this.quality === 'high') return 2.0;
+    return 1.5;
+  }
+
+  setQuality(quality: GraphicsQuality) {
+    this.quality = quality;
+    const dpr = Math.min(window.devicePixelRatio || 1, this.getDprCap());
+    const w = Math.max(this.container.clientWidth, 1);
+    const h = Math.max(this.container.clientHeight, 1);
+    this.renderer.setPixelRatio(dpr);
+    this.renderer.setSize(w, h);
+    this.composer?.setPixelRatio(dpr);
+    this.composer?.setSize(w, h);
+    this.bloomPass?.resolution.set(Math.max(1, Math.floor(w / 4)), Math.max(1, Math.floor(h / 4)));
+
+    const shadowEnabled = quality !== 'low';
+    const shadowSize = quality === 'high' ? 2048 : 1024;
+    this.renderer.shadowMap.enabled = shadowEnabled;
+    if (shadowEnabled && this.sunLight.shadow.mapSize.x !== shadowSize) {
+      this.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
+      this.sunLight.shadow.map?.dispose();
+      this.sunLight.shadow.map = null;
+    }
+    this.sunLight.castShadow = shadowEnabled;
+
+    if (this.bloomPass) {
+      const darkSky = this.currentPhase === 'dusk' || this.currentPhase === 'night';
+      this.bloomPass.enabled = shadowEnabled && darkSky;
+    }
+    this.renderSingleFrame();
+  }
+
   private evaluateLoopState() {
     if (this.disposed) return;
     const shouldRun = !this.paused && !this.contextLost && !document.hidden && this.inViewport;
@@ -1228,6 +1582,7 @@ export class VillageEngine {
   }
 
   private isHighActivity(now: number): boolean {
+    if (this.movieModeEnabled) return true;
     if (this.camTransition !== null) return true;
     if (this.followingAgentId !== null || this.followingResidentId !== null) return true;
     if (this.pressedKeys.size > 0) return true;
@@ -1253,11 +1608,28 @@ export class VillageEngine {
     const dt = Math.min(Math.max(rawDtMs / 1000, 0), 0.1);
     this.elapsed += dt;
 
-    if (this.autoTourEnabled && !this.prefersReducedMotion) {
-      this.autoTourTimer += dt;
-      if (this.autoTourTimer >= 8.5) {
-        this.autoTourTimer = 0;
-        this.stepAutoTour();
+    if (this.movieModeEnabled) {
+      if (this.prefersReducedMotion) {
+        // Static cut mode under reduced motion — still cycles shots without dizzying camera motion
+        this.movieCutProgress = 1;
+        this.movieShotElapsed += dt;
+        if (this.movieShotElapsed >= this.movieShotDuration) {
+          this.advanceMovieShot();
+          this.computeMovieCameraPose(this.movieGoalPos, this.movieGoalTarget);
+          this.camera.position.copy(this.movieGoalPos);
+          this.controls.target.copy(this.movieGoalTarget);
+        }
+      } else {
+        if (this.movieCutProgress < 1) {
+          this.movieCutProgress = Math.min(1, this.movieCutProgress + dt / Math.max(this.movieCutDuration, 0.1));
+          // Advance shot orbit slowly while flying in so the camera arrives smoothly into motion
+          this.movieShotElapsed += dt * 0.25;
+        } else {
+          this.movieShotElapsed += dt;
+        }
+        if (this.movieShotElapsed >= this.movieShotDuration) {
+          this.advanceMovieShot();
+        }
       }
     }
 
@@ -1437,7 +1809,22 @@ export class VillageEngine {
     this.propRegistry.update(dt, this.elapsed, this.snapshot);
 
     // Update camera AFTER actors, separation, and props so pinned follow stays phase-locked to rendered positions
-    if (this.camTransition) {
+    if (this.movieModeEnabled && !this.prefersReducedMotion) {
+      this.computeMovieCameraPose(this.movieGoalPos, this.movieGoalTarget);
+      if (this.movieCutProgress < 1) {
+        const p = this.movieCutProgress;
+        // Quintic smootherstep + gentle aerial arc so long hops glide above rooftops
+        const ease = p * p * p * (p * (p * 6 - 15) + 10);
+        this.camera.position.lerpVectors(this.movieCutFromPos, this.movieGoalPos, ease);
+        this.camera.position.y += Math.sin(ease * Math.PI) * this.movieCutArcHeight;
+        this.controls.target.lerpVectors(this.movieCutFromTarget, this.movieGoalTarget, ease);
+      } else {
+        // Gentle exponential damping keeps live agent turns velvety with zero jitter
+        const alpha = 1 - Math.exp(-dt * 4.5);
+        this.camera.position.lerp(this.movieGoalPos, alpha);
+        this.controls.target.lerp(this.movieGoalTarget, alpha);
+      }
+    } else if (this.camTransition) {
       this.camTransition.progress = Math.min(
         1,
         this.camTransition.progress + dt / this.camTransition.duration,
@@ -1492,6 +1879,9 @@ export class VillageEngine {
     }
 
     if (this.pressedKeys.size > 0) {
+      if (this.movieModeEnabled) {
+        this.setMovieMode(false);
+      }
       this.camTransition = null;
       this.setFollowing(null);
       this.setFollowingResident(null);
@@ -1696,7 +2086,7 @@ export class VillageEngine {
     const h = Math.max(this.container.clientHeight, 1);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    const dpr = Math.min(window.devicePixelRatio || 1, this.getDprCap());
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(w, h);
     this.composer?.setPixelRatio(dpr);
@@ -2020,6 +2410,11 @@ export class VillageEngine {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    if (this.deferredMountRaf !== null) {
+      cancelAnimationFrame(this.deferredMountRaf);
+      this.deferredMountRaf = null;
+    }
+    this.deferredPropsQueue = [];
     if (this.clockTimer !== null) {
       clearInterval(this.clockTimer);
       this.clockTimer = null;
@@ -2036,6 +2431,7 @@ export class VillageEngine {
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
     window.removeEventListener('blur', this.onWindowBlur);
+    this.reducedMotionMql?.removeEventListener?.('change', this.onReducedMotionChange);
 
     const dom = this.renderer.domElement;
     dom.removeEventListener('pointerdown', this.onPointerDown);

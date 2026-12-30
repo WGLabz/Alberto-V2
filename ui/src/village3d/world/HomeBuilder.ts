@@ -238,13 +238,15 @@ export function createAgentHome(
     upper.userData.hit = hit;
     group.add(upper);
 
-    // Cantilevered architectural lower terrace + upper flat titanium-slate roof deck
+    // Cantilevered architectural lower terrace + upper flat matte-slate roof deck
     const roofGeo = new THREE.BoxGeometry(3.75, 0.18, 3.15);
     const roofMat = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
-      map: getSurfaceTexture('metal_panel'),
-      roughness: 0.38,
-      metalness: 0.56,
+      color: 0x263140,
+      map: getSurfaceTexture('shingles'),
+      bumpMap: getSurfaceBumpTexture('asphalt'),
+      bumpScale: 0.03,
+      roughness: 0.84,
+      metalness: 0.08,
     });
     const lowerRoof = new THREE.Mesh(roofGeo, roofMat);
     lowerRoof.position.y = 2.35;
@@ -345,14 +347,14 @@ export function createAgentHome(
     const podMat = new THREE.MeshStandardMaterial({
       color: hullColors[style],
       map: getSurfaceTexture('metal_panel'),
-      roughness: 0.42,
-      metalness: 0.52,
+      roughness: 0.72,
+      metalness: 0.16,
     });
     const domeMat = new THREE.MeshStandardMaterial({
       color: accent,
       map: getSurfaceTexture('metal_panel'),
-      roughness: 0.36,
-      metalness: 0.56,
+      roughness: 0.68,
+      metalness: 0.18,
     });
 
     const geos = getSharedHomeGeos();
@@ -483,15 +485,17 @@ export function createAgentHome(
     group.add(walls);
 
     const roofMat = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
+      color: roofStyle === 0 ? 0x334155 : 0x273240,
       map: getSurfaceTexture(roofStyle === 0 ? 'shingles' : 'metal_panel'),
-      roughness: roofStyle === 0 ? 0.68 : 0.4,
-      metalness: roofStyle === 0 ? 0.12 : 0.5,
+      bumpMap: getSurfaceBumpTexture(roofStyle === 0 ? 'asphalt' : 'stone'),
+      bumpScale: roofStyle === 0 ? 0.045 : 0.025,
+      roughness: roofStyle === 0 ? 0.90 : 0.80,
+      metalness: roofStyle === 0 ? 0.03 : 0.12,
     });
     const roofCapMat = new THREE.MeshStandardMaterial({
       color: accent,
-      roughness: 0.35,
-      metalness: 0.45,
+      roughness: 0.72,
+      metalness: 0.14,
     });
 
     if (roofStyle === 0) {

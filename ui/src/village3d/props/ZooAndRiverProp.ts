@@ -2539,7 +2539,7 @@ export class ZooAndRiverProp implements VillageProp {
     const steelMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.35, metalness: 0.55 });
     const wallMat = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.65 });
     const timberMat = new THREE.MeshStandardMaterial({ color: 0x92400e, roughness: 0.72 });
-    const roofMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.45, metalness: 0.35 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.84, metalness: 0.06 });
     const solarMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.2, metalness: 0.7 });
     const planterMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.8 });
     const foliageMat = new THREE.MeshStandardMaterial({ color: 0x15803d, roughness: 0.86, metalness: 0.04 });
@@ -2868,7 +2868,7 @@ export class ZooAndRiverProp implements VillageProp {
     cluster.add(sign);
 
     const wallShades = [0xe2e8f0, 0xf1f5f9, 0xe7e5e4, 0xdbeafe];
-    const roofMat = new THREE.MeshStandardMaterial({ color: roofHex, roughness: 0.5 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: roofHex, roughness: 0.88, metalness: 0.03 });
     const chimneyMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.8 });
     const gardenBushMat = new THREE.MeshStandardMaterial({ color: 0x228b4e, roughness: 0.86, metalness: 0.04 });
     const winMat = new THREE.MeshStandardMaterial({

@@ -548,18 +548,24 @@ export class ResidentsProp implements VillageProp {
     g.add(archSign);
 
     // Homevale Neighborhood Café & Dining Patio (east of Family Residence)
-    const cafeWood = new THREE.MeshStandardMaterial({ color: '#7c2d12', roughness: 0.65 });
-    const cafeAwning = new THREE.MeshStandardMaterial({ color: '#d97706', roughness: 0.5 });
-    const cafeBody = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.2, 2.8), new THREE.MeshStandardMaterial({ color: '#fef3c7', roughness: 0.7 }));
+    const cafeWood = new THREE.MeshStandardMaterial({ color: '#7c2d12', roughness: 0.78 });
+    const cafeAwning = new THREE.MeshStandardMaterial({ color: '#d97706', roughness: 0.88, metalness: 0.02 });
+    const cafeBody = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.2, 2.8), new THREE.MeshStandardMaterial({ color: '#fef3c7', roughness: 0.82 }));
     cafeBody.position.set(HOMEVALE_CAFE_POS.x, 1.1, HOMEVALE_CAFE_POS.z);
     cafeBody.castShadow = true;
     g.add(cafeBody);
     const cafeRoof = new THREE.Mesh(new THREE.BoxGeometry(4.1, 0.16, 3.1), cafeAwning);
     cafeRoof.position.set(HOMEVALE_CAFE_POS.x, 2.28, HOMEVALE_CAFE_POS.z);
     g.add(cafeRoof);
-    const cafeSign = createDoubleSidedSign(2.4, 0.48, drawSignTexture('HOMEVALE CAFE', '#451a03', '#fbbf24', '#fef3c7'));
-    cafeSign.position.set(HOMEVALE_CAFE_POS.x, 2.66, HOMEVALE_CAFE_POS.z);
+    // Front fascia-mounted café sign (physically anchored above awning edge, not floating on roof)
+    const cafeSign = createDoubleSidedSign(2.4, 0.46, drawSignTexture('HOMEVALE CAFE', '#451a03', '#fbbf24', '#fef3c7'));
+    cafeSign.position.set(HOMEVALE_CAFE_POS.x, 2.28, HOMEVALE_CAFE_POS.z + 1.59);
     g.add(cafeSign);
+    for (const bx of [-0.85, 0.85]) {
+      const br = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.12, 0.14), postMat);
+      br.position.set(HOMEVALE_CAFE_POS.x + bx, 2.28, HOMEVALE_CAFE_POS.z + 1.52);
+      g.add(br);
+    }
 
     // Mini Park Bench & Garden Tree
     const bench = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.12, 0.45), cafeWood);
@@ -580,8 +586,8 @@ export class ResidentsProp implements VillageProp {
     };
     g.userData.hit = hit;
 
-    const wallMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.75 });
-    const trimMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.5, metalness: 0.2 });
+    const wallMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.82 });
+    const trimMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.86, metalness: 0.05 });
     const floorMat = new THREE.MeshStandardMaterial({ color: '#c49a6c', roughness: 0.7 });
     const glassMat = new THREE.MeshStandardMaterial({
       color: '#bae6fd',
@@ -742,11 +748,16 @@ export class ResidentsProp implements VillageProp {
       g.add(lamp);
     });
 
-    // Rooftop sign (back-to-back FrontSide planes so readable left-to-right from both South & North)
+    // Front fascia-mounted residence plaque bolted directly onto the roofline beam (not floating above roof)
     const signTex = drawSignTexture('FAMILY RESIDENCE', '#0f172a', '#38bdf8', '#f8fafc');
-    const sign = createDoubleSidedSign(3.4, 0.68, signTex);
-    sign.position.set(0, 5.15, 0);
+    const sign = createDoubleSidedSign(3.4, 0.54, signTex);
+    sign.position.set(0, 4.65, 2.40);
     g.add(sign);
+    for (const bx of [-1.25, 1.25]) {
+      const bracket = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.16, 0.16), trimMat);
+      bracket.position.set(bx, 4.65, 2.32);
+      g.add(bracket);
+    }
   }
 
   private buildVeggieMarket(): void {
@@ -762,9 +773,9 @@ export class ResidentsProp implements VillageProp {
     };
     g.userData.hit = hit;
 
-    const woodMat = new THREE.MeshStandardMaterial({ color: '#92400e', roughness: 0.75 });
-    const awningGreen = new THREE.MeshStandardMaterial({ color: '#16a34a', roughness: 0.55 });
-    const awningCream = new THREE.MeshStandardMaterial({ color: '#fef9c3', roughness: 0.55 });
+    const woodMat = new THREE.MeshStandardMaterial({ color: '#92400e', roughness: 0.82 });
+    const awningGreen = new THREE.MeshStandardMaterial({ color: '#16a34a', roughness: 0.88, metalness: 0.02 });
+    const awningCream = new THREE.MeshStandardMaterial({ color: '#fef9c3', roughness: 0.88, metalness: 0.02 });
 
     // Market counter & posts
     const counter = new THREE.Mesh(new THREE.BoxGeometry(3.2, 0.82, 1.3), woodMat);
@@ -806,10 +817,16 @@ export class ResidentsProp implements VillageProp {
       }
     });
 
+    // Awning fascia-mounted market sign anchored across the front posts (not floating above awning)
     const signTex = drawSignTexture('FRESH VEGGIES', '#14532d', '#4ade80', '#f0fdf4');
-    const sign = createDoubleSidedSign(2.4, 0.48, signTex);
-    sign.position.set(0, 2.52, 0);
+    const sign = createDoubleSidedSign(2.4, 0.42, signTex);
+    sign.position.set(0, 2.04, 0.88);
     g.add(sign);
+    for (const bx of [-0.95, 0.95]) {
+      const br = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.14, 0.24), woodMat);
+      br.position.set(bx, 2.04, 0.76);
+      g.add(br);
+    }
   }
 
   onEnvironment(phase: TimeOfDayPhase, hour: number): void {

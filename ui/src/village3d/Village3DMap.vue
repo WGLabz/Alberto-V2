@@ -4,9 +4,9 @@ import { useRouter } from 'vue-router';
 import {
   Box,
   CloudRain,
-  Compass,
   Eye,
   EyeOff,
+  Film,
   Map as MapIcon,
   Pause,
   Play,
@@ -34,7 +34,7 @@ import type {
   WeatherMode,
 } from './types';
 import { resolveCityClock } from './engine/CityClock';
-import type { MinimapState, VillageEngine } from './engine/VillageEngine';
+import type { GraphicsQuality, MinimapState, MovieShot, VillageEngine } from './engine/VillageEngine';
 import {
   getHydroDamSpec,
   getRiverBridgeCrossings,
@@ -46,6 +46,10 @@ const VISIBILITY_STORAGE_KEY = 'alberto_village_3d_visible_v1';
 const DRAMATIC_SEASONS_KEY = 'alberto_village_dramatic_seasons_v1';
 const MINIMAP_STORAGE_KEY = 'alberto_village_minimap_visible_v1';
 const SKY_MODE_STORAGE_KEY = 'alberto_village_sky_mode_v1';
+const WEATHER_MODE_STORAGE_KEY = 'alberto_village_weather_mode_v1';
+const SOUND_ENABLED_STORAGE_KEY = 'alberto_village_sound_enabled_v1';
+const QUALITY_STORAGE_KEY = 'alberto_village_quality_v1';
+const QUALITY_CYCLE: GraphicsQuality[] = ['low', 'balanced', 'high'];
 const SKY_MODE_CYCLE: SkyMode[] = ['auto', 'day', 'dusk', 'night', 'dawn', 'realtime'];
 const SOUL_MODE_CYCLE: SoulDirectorMode[] = ['live', 'events_only', 'off'];
 const WEATHER_MODE_CYCLE: WeatherMode[] = ['auto', 'clear', 'rain', 'snow'];
@@ -96,8 +100,15 @@ let engineModulePromise: Promise<typeof import('./engine/VillageEngine')> | null
 const paused = ref(false);
 const savedSky = localStorage.getItem(SKY_MODE_STORAGE_KEY) as SkyMode | null;
 const skyMode = ref<SkyMode>(savedSky && SKY_MODE_CYCLE.includes(savedSky) ? savedSky : 'auto');
-const weatherMode = ref<WeatherMode>('auto');
-const autoTour = ref(false);
+const savedWeather = localStorage.getItem(WEATHER_MODE_STORAGE_KEY) as WeatherMode | null;
+const weatherMode = ref<WeatherMode>(savedWeather && WEATHER_MODE_CYCLE.includes(savedWeather) ? savedWeather : 'auto');
+const movieMode = ref(false);
+const movieShot = ref<MovieShot | null>(null);
+const savedQuality = localStorage.getItem(QUALITY_STORAGE_KEY) as GraphicsQuality | null;
+const quality = ref<GraphicsQuality>(
+  savedQuality && QUALITY_CYCLE.includes(savedQuality) ? savedQuality : 'balanced',
+);
+const districtLoad = ref<{ loaded: number; total: number } | null>(null);
 const dramaticSeasons = ref<boolean>(localStorage.getItem(DRAMATIC_SEASONS_KEY) === 'true');
 const soulMode = ref<SoulDirectorMode>('live');
 const cityClock = ref<CityClockState>(
@@ -110,7 +121,7 @@ const hoverTooltip = ref<{ hit: RaycastHit; x: number; y: number } | null>(null)
 const followingAgentId = ref<string | null>(null);
 const followingResidentId = ref<string | null>(null);
 const lastClickedAgentId = ref<string | null>(null);
-const soundEnabled = ref(false);
+const soundEnabled = ref(localStorage.getItem(SOUND_ENABLED_STORAGE_KEY) === 'true');
 const minimap = ref<MinimapState | null>(null);
 const showMinimap = ref<boolean>(localStorage.getItem(MINIMAP_STORAGE_KEY) === 'true');
 const showZonesMenu = ref(false);
@@ -124,9 +135,17 @@ const hasSceneOverrides = computed(
     weatherMode.value !== 'auto' ||
     dramaticSeasons.value ||
     soundEnabled.value ||
+    quality.value !== 'balanced' ||
     soulMode.value !== 'live' ||
     showMinimap.value,
 );
+
+function cycleQuality() {
+  const idx = QUALITY_CYCLE.indexOf(quality.value);
+  quality.value = QUALITY_CYCLE[(idx + 1) % QUALITY_CYCLE.length];
+  localStorage.setItem(QUALITY_STORAGE_KEY, quality.value);
+  engine?.setQuality(quality.value);
+}
 
 function toggleMinimap() {
   showMinimap.value = !showMinimap.value;
@@ -147,6 +166,25 @@ function onDocumentKeyDown(ev: KeyboardEvent) {
   if (ev.key === 'Escape') {
     showZonesMenu.value = false;
     showSceneMenu.value = false;
+    if (movieMode.value) {
+      exitMovieMode();
+    }
+    return;
+  }
+  if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+  const target = ev.target as HTMLElement | null;
+  const tag = target?.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+  if (!show3D.value || webglError.value) return;
+
+  const key = ev.key.toLowerCase();
+  if (key === ' ') {
+    ev.preventDefault();
+    togglePause();
+  } else if (key === 'm') {
+    toggleMovieMode();
+  } else if (key === 'r') {
+    resetCamera();
   }
 }
 
@@ -222,6 +260,7 @@ function onMinimapClick(ev: MouseEvent) {
 
 function toggleSound() {
   soundEnabled.value = !soundEnabled.value;
+  localStorage.setItem(SOUND_ENABLED_STORAGE_KEY, String(soundEnabled.value));
   engine?.setSoundEnabled(soundEnabled.value);
 }
 
@@ -263,11 +302,24 @@ function buildSnapshot(): VillageWorldSnapshot {
 function cycleWeatherMode() {
   const idx = WEATHER_MODE_CYCLE.indexOf(weatherMode.value);
   weatherMode.value = WEATHER_MODE_CYCLE[(idx + 1) % WEATHER_MODE_CYCLE.length];
+  localStorage.setItem(WEATHER_MODE_STORAGE_KEY, weatherMode.value);
 }
 
-function toggleAutoTour() {
-  autoTour.value = !autoTour.value;
-  engine?.setAutoTour(autoTour.value);
+function toggleMovieMode() {
+  const next = !movieMode.value;
+  movieMode.value = next;
+  showZonesMenu.value = false;
+  showSceneMenu.value = false;
+  hoverTooltip.value = null;
+  if (!next) movieShot.value = null;
+  engine?.setMovieMode(next);
+}
+
+function exitMovieMode() {
+  if (!movieMode.value) return;
+  movieMode.value = false;
+  movieShot.value = null;
+  engine?.setMovieMode(false);
 }
 
 function cycleSkyMode() {
@@ -435,8 +487,15 @@ async function mountEngine() {
       onResidentFollowChange: (id) => {
         followingResidentId.value = id;
       },
-      onAutoTourChange: (enabled) => {
-        autoTour.value = enabled;
+      onMovieModeChange: (enabled) => {
+        movieMode.value = enabled;
+        if (!enabled) movieShot.value = null;
+      },
+      onMovieShotChange: (shot) => {
+        movieShot.value = shot;
+      },
+      onDistrictsLoadProgress: (loaded, total) => {
+        districtLoad.value = loaded < total ? { loaded, total } : null;
       },
       onMinimapUpdate: (state) => {
         minimap.value = state;
@@ -446,6 +505,7 @@ async function mountEngine() {
       },
     });
     engine.setPaused(paused.value);
+    engine.setQuality(quality.value);
     engine.setSoundEnabled(soundEnabled.value);
     engine.setMinimapVisible(showMinimap.value);
   } catch (err) {
@@ -504,95 +564,34 @@ function focusMinions() {
   engine?.focusMinions();
 }
 
-function focusScoutTown() {
-  autoTour.value = false;
-  engine?.flyToWorldPoint(171.0, 14.0);
+function focusDistrict(id: string) {
+  exitMovieMode();
+  engine?.focusDistrict(id);
 }
 
-function focusBots() {
-  autoTour.value = false;
-  engine?.focusBots();
-}
-
-function focusZoo() {
-  autoTour.value = false;
-  engine?.focusZoo();
-}
-
-function focusFamilyCity() {
-  autoTour.value = false;
-  engine?.focusFamilyCity();
-}
-
-function focusMemoryLibrary() {
-  autoTour.value = false;
-  engine?.focusMemoryLibrary();
-}
-
-function focusPostOffice() {
-  autoTour.value = false;
-  engine?.focusPostOffice();
-}
+function focusScoutTown() { focusDistrict('scout-town'); }
+function focusBots() { focusDistrict('bots'); }
+function focusZoo() { focusDistrict('zoo'); }
+function focusFamilyCity() { focusDistrict('homevale'); }
+function focusMemoryLibrary() { focusDistrict('memory-library'); }
+function focusPostOffice() { focusDistrict('post-office'); }
+function focusCentralPark() { focusDistrict('central-park'); }
+function focusNightMarket() { focusDistrict('night-market'); }
+function focusArtisanQuarter() { focusDistrict('toolworks'); }
+function focusToolShed() { exitMovieMode(); engine?.focusToolShed(); }
+function focusRiversideBots() { focusDistrict('riverside-bots'); }
+function focusFarmlands() { focusDistrict('farmlands'); }
+function focusTechCoffeeLab() { focusDistrict('coffee-lab'); }
+function focusZenGarden() { focusDistrict('zen-garden'); }
+function focusObservatory() { focusDistrict('observatory'); }
+function focusCyberGym() { focusDistrict('neon-dojo'); }
+function focusMusicPlaza() { focusDistrict('neon-stage'); }
+function focusRiverPier() { focusDistrict('river-pier'); }
 
 defineExpose({ focusFamilyCity, focusMemoryLibrary, focusPostOffice, focusScoutTown });
 
-function focusCentralPark() {
-  autoTour.value = false;
-  engine?.focusCentralPark();
-}
-
-function focusNightMarket() {
-  autoTour.value = false;
-  engine?.focusNightMarket();
-}
-
-function focusArtisanQuarter() {
-  autoTour.value = false;
-  engine?.focusArtisanQuarter();
-}
-
-function focusToolShed() {
-  autoTour.value = false;
-  engine?.focusToolShed();
-}
-
-function focusRiversideBots() {
-  autoTour.value = false;
-  engine?.focusRiversideBots();
-}
-
-function focusTechCoffeeLab() {
-  autoTour.value = false;
-  engine?.focusTechCoffeeLab();
-}
-
-function focusZenGarden() {
-  autoTour.value = false;
-  engine?.focusZenGarden();
-}
-
-function focusObservatory() {
-  autoTour.value = false;
-  engine?.focusObservatory();
-}
-
-function focusCyberGym() {
-  autoTour.value = false;
-  engine?.focusCyberGym();
-}
-
-function focusMusicPlaza() {
-  autoTour.value = false;
-  engine?.focusMusicPlaza();
-}
-
-function focusRiverPier() {
-  autoTour.value = false;
-  engine?.focusRiverPier();
-}
-
 function followResident(residentId: string) {
-  autoTour.value = false;
+  exitMovieMode();
   if (followingResidentId.value === residentId) {
     engine?.followResident(null);
     followingResidentId.value = null;
@@ -727,7 +726,7 @@ const statusLegendItems = computed(() => {
 });
 
 function followFromLegend(agent: VillageAgent) {
-  autoTour.value = false;
+  exitMovieMode();
   lastClickedAgentId.value = agent.id;
   engine?.followAgent(agent.id);
 }
@@ -747,7 +746,7 @@ onMounted(() => {
   };
   win.__albertoIsContextLost = () => Boolean(engine?.isContextLost);
   win.__albertoFollowAgent = (agentId: string | null) => {
-    autoTour.value = false;
+    exitMovieMode();
     if (agentId) {
       lastClickedAgentId.value = agentId;
     }
@@ -788,7 +787,12 @@ const embedHide = embedHiddenParts().join(' ');
 </script>
 
 <template>
-  <div ref="wrapEl" class="village-3d-wrap" :data-hide="embedHide || undefined">
+  <div
+    ref="wrapEl"
+    class="village-3d-wrap"
+    :class="{ 'movie-mode': movieMode && show3D && !webglError }"
+    :data-hide="embedHide || undefined"
+  >
     <!-- 3D WebGL Canvas (only mounted & rendering when show3D is true) -->
     <div
       v-if="show3D && !webglError"
@@ -796,6 +800,36 @@ const embedHide = embedHiddenParts().join(' ');
       class="canvas-host"
       aria-label="Interactive 3D Agents Village"
     />
+
+    <!-- Cinematic Movie Mode Letterbox, Lower-Third & Subtle Exit -->
+    <div v-if="show3D && !webglError" class="movie-overlay" :class="{ active: movieMode }">
+      <div class="movie-bar movie-bar-top" aria-hidden="true" />
+      <div class="movie-bar movie-bar-bottom" aria-hidden="true" />
+      <transition name="movie-caption-fade" mode="out-in">
+        <div
+          v-if="movieMode && movieShot"
+          :key="`${movieShot.kind}:${movieShot.title}`"
+          class="movie-lower-third"
+          role="status"
+          aria-live="polite"
+        >
+          <div class="movie-caption-title">
+            <span v-if="movieShot.kind === 'agent'" class="movie-live-dot" aria-hidden="true" />
+            <span>{{ movieShot.title }}</span>
+          </div>
+          <div class="movie-caption-sub mono">{{ movieShot.subtitle }}</div>
+        </div>
+      </transition>
+    </div>
+    <button
+      v-if="show3D && !webglError && movieMode"
+      type="button"
+      class="movie-exit-btn mono"
+      title="Exit Movie Mode (Esc or drag camera)"
+      @click="exitMovieMode"
+    >
+      Exit Movie · Esc
+    </button>
 
     <!-- Eco / Hidden-on-Demand Roster View (0% GPU/CPU when 3D is hidden or WebGL unavailable) -->
     <div v-else class="eco-view">
@@ -847,6 +881,16 @@ const embedHide = embedHiddenParts().join(' ');
     <!-- Opaque frosted cover until Frame 0 WebGL shaders finish compiling -->
     <div v-if="loading3D" class="loading-cover" aria-live="polite">
       <div class="loading-pill mono">Loading 3D Cybercity…</div>
+    </div>
+
+    <!-- Subtle non-blocking pill while outer districts finish staggered mounting -->
+    <div
+      v-else-if="show3D && !webglError && districtLoad"
+      class="district-load-pill mono"
+      role="status"
+      aria-live="polite"
+    >
+      Loading districts {{ districtLoad.loaded }}/{{ districtLoad.total }}…
     </div>
 
     <!-- Floating Hover Tooltip -->
@@ -1001,6 +1045,18 @@ const embedHide = embedHiddenParts().join(' ');
               </button>
             </div>
             <div class="scene-row">
+              <span class="scene-label">Quality</span>
+              <button
+                type="button"
+                class="hud-btn"
+                :class="{ primary: quality !== 'balanced' }"
+                title="Cycle 3D rendering quality (Low / Balanced / High)"
+                @click="cycleQuality"
+              >
+                <span>{{ quality.charAt(0).toUpperCase() + quality.slice(1) }}</span>
+              </button>
+            </div>
+            <div class="scene-row">
               <span class="scene-label">Radar Map</span>
               <button
                 type="button"
@@ -1111,6 +1167,7 @@ const embedHide = embedHiddenParts().join(' ');
             <button type="button" class="hud-btn" @click="focusCyberGym">Neon Dojo</button>
             <button type="button" class="hud-btn" @click="focusMusicPlaza">Neon Stage</button>
             <button type="button" class="hud-btn" @click="focusRiverPier">River Pier</button>
+            <button type="button" class="hud-btn" @click="focusFarmlands">Farmlands</button>
           </div>
 
           <div class="zones-section-label">Residents</div>
@@ -1133,12 +1190,12 @@ const embedHide = embedHiddenParts().join(' ');
       <button
         type="button"
         class="hud-btn"
-        :class="{ primary: autoTour }"
-        title="Cinematic Auto-Tour across all Cyber City districts"
-        @click="toggleAutoTour"
+        :class="{ primary: movieMode }"
+        title="Cinematic Movie Mode (M) — letterbox, smooth orbits & live agent cuts"
+        @click="toggleMovieMode"
       >
-        <Compass :size="12" />
-        <span>{{ autoTour ? 'Tour On' : 'Tour' }}</span>
+        <Film :size="12" />
+        <span>{{ movieMode ? 'Movie On' : 'Movie' }}</span>
       </button>
       <button
         v-if="activeFollowResident"
@@ -1317,6 +1374,128 @@ const embedHide = embedHiddenParts().join(' ');
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   overflow: hidden;
+}
+/* Movie Mode: hide HUD, slide in 2.39:1 letterbox bars & lower-third caption */
+.village-3d-wrap.movie-mode .hud-top-bar,
+.village-3d-wrap.movie-mode .city-ticker,
+.village-3d-wrap.movie-mode .cam-bar,
+.village-3d-wrap.movie-mode .minimap-card,
+.village-3d-wrap.movie-mode .hover-tip {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.45s ease;
+}
+.hud-top-bar,
+.city-ticker,
+.cam-bar,
+.minimap-card {
+  transition: opacity 0.4s ease;
+}
+.movie-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 18;
+  overflow: hidden;
+}
+.movie-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: clamp(28px, 10%, 72px);
+  background: #000;
+  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.movie-bar-top {
+  top: 0;
+  transform: translateY(-100%);
+}
+.movie-bar-bottom {
+  bottom: 0;
+  transform: translateY(100%);
+}
+.movie-overlay.active .movie-bar-top,
+.movie-overlay.active .movie-bar-bottom {
+  transform: translateY(0);
+}
+.movie-lower-third {
+  position: absolute;
+  left: clamp(20px, 4vw, 48px);
+  bottom: calc(clamp(28px, 10%, 72px) + 18px);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-shadow: 0 2px 14px rgba(0, 0, 0, 0.85);
+}
+.movie-caption-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: clamp(16px, 2.2vw, 24px);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: rgba(255, 255, 255, 0.94);
+}
+.movie-caption-sub {
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.72);
+}
+.movie-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #38bdf8;
+  box-shadow: 0 0 10px #38bdf8;
+}
+.movie-caption-fade-enter-active,
+.movie-caption-fade-leave-active {
+  transition: opacity 0.5s ease, transform 0.5s ease;
+}
+.movie-caption-fade-enter-from {
+  opacity: 0;
+  transform: translateY(6px);
+}
+.movie-caption-fade-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
+}
+.movie-exit-btn {
+  position: absolute;
+  top: calc(clamp(28px, 10%, 72px) + 12px);
+  right: 16px;
+  z-index: 19;
+  padding: 5px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+  background: rgba(10, 12, 18, 0.55);
+  backdrop-filter: blur(8px);
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 11px;
+  cursor: pointer;
+  opacity: 0.55;
+  transition: opacity 0.2s ease, background 0.2s ease;
+}
+.movie-exit-btn:hover {
+  opacity: 1;
+  background: rgba(10, 12, 18, 0.82);
+  color: #fff;
+}
+.district-load-pill {
+  position: absolute;
+  bottom: 52px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 16;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--bg-glass);
+  border: 1px solid var(--border-subtle);
+  backdrop-filter: blur(8px);
+  color: var(--text-muted);
+  font-size: 11px;
+  pointer-events: none;
 }
 .canvas-host {
   width: 100%;

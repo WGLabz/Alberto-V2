@@ -323,7 +323,7 @@ export class SoulVenuesProp implements VillageProp {
 
     // Timber Tea Pagoda on West half
     const woodMat = new THREE.MeshStandardMaterial({ color: 0x78350f, roughness: 0.68 });
-    const roofMat = new THREE.MeshStandardMaterial({ color: 0x115e59, roughness: 0.45 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0x115e59, roughness: 0.86, metalness: 0.04 });
     const deck = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.24, 3.6), woodMat);
     deck.position.set(-2.0, 0.22, -0.8);
     deck.userData.hit = hit;
@@ -652,7 +652,7 @@ export class SoulVenuesProp implements VillageProp {
     }
 
     // Timber shelter pavilion on East side of boardwalk (matches SOLID_BUILDING_OBSTACLES['river-pier-shelter'])
-    const roofMat = new THREE.MeshStandardMaterial({ color: 0x0f766e, roughness: 0.5 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0x0f766e, roughness: 0.86, metalness: 0.04 });
     for (const [px, pz] of [[0.4, -2.0], [2.2, -2.0], [0.4, 2.0], [2.2, 2.0]]) {
       const post = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.09, 2.2, 6), timberMat);
       post.position.set(px, 1.2, pz);
