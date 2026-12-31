@@ -387,6 +387,12 @@ class WorkerLauncher:
                         enabled=bool(r["enabled"]),
                         requires_approval=bool(r["requires_approval"]),
                         quarantined=bool(r["quarantined"]),
+                        harvest_enabled=bool(r.get("harvest_enabled", 1)),
+                        permission_class=(
+                            str(r["permission_class"])
+                            if r.get("permission_class") is not None
+                            else None
+                        ),
                     )
                     for r in records["tool_permissions"]
                 ]

@@ -295,6 +295,12 @@ class MCPClientManager:
         """Return all discovered MCP tools sorted alphabetically by tool_name."""
         return list(self._discovered.values())
 
+    def get_discovered_tool(self, tool_name: str) -> DiscoveredMCPTool | None:
+        return self._discovered.get(tool_name)
+
+    def permissions_map(self) -> dict[str, ToolPermission] | None:
+        return dict(self._permissions) if self._permissions is not None else None
+
     def _check_permission(self, tool_name: str) -> ToolPermission | None:
         if self._permissions is None:
             return None
@@ -305,7 +311,9 @@ class MCPClientManager:
             )
         return perm
 
-    async def call_tool(self, tool_name: str, args: dict[str, Any]) -> str:
+    async def call_tool(
+        self, tool_name: str, args: dict[str, Any], *, use_cache: bool = True
+    ) -> str:
         """Invoke an allowed MCP tool with deterministic allowlist and timeout enforcement."""
         self._check_permission(tool_name)
         meta = self._discovered.get(tool_name)
@@ -315,7 +323,7 @@ class MCPClientManager:
         clean_args = {k: v for k, v in args.items() if v is not None}
         is_read_only = meta.read_only_hint is True
         cache_key: tuple[str, str] | None = None
-        if is_read_only and self._read_cache.enabled:
+        if use_cache and is_read_only and self._read_cache.enabled:
             cache_key = self._read_cache.make_key(tool_name, clean_args)
             cached = self._read_cache.get(cache_key)
             if cached is not None:

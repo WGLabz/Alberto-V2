@@ -602,7 +602,12 @@ def create_worker_app(
     sessions = SessionStore(bundle.sessions_db_path)
     usage_ledger = UsageLedger(bundle.sessions_db_path)
     ready_event = asyncio.Event()
-    state_box: dict[str, Any] = {"graph": graph_override, "error": None, "recovered_on_boot": 0}
+    state_box: dict[str, Any] = {
+        "graph": graph_override,
+        "mcp_mgr": None,
+        "error": None,
+        "recovered_on_boot": 0,
+    }
 
     async def _get_graph() -> Any:
         await ready_event.wait()
@@ -641,6 +646,7 @@ def create_worker_app(
                         bundle.tool_permissions,
                     )
                     await mcp_mgr.connect()
+                    state_box["mcp_mgr"] = mcp_mgr
                     tools = mcp_mgr.build_langchain_tools()
                 else:
                     tools = []
@@ -826,6 +832,10 @@ def create_worker_app(
             "runtime_ready": ready_event.is_set() and state_box["error"] is None,
             "recovered_on_boot": state_box["recovered_on_boot"],
         }
+
+    from alberto.harvest.worker_routes import build_harvest_worker_router
+
+    app.include_router(build_harvest_worker_router(lambda: state_box.get("mcp_mgr")))
 
     @app.post("/internal/resume/{thread_id}")
     async def resume_checkpoint(thread_id: str, body: ResumeRequest) -> dict[str, Any]:

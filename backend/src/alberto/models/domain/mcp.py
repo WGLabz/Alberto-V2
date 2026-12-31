@@ -40,6 +40,8 @@ class ToolPermission(BaseModel):
     enabled: bool = False
     requires_approval: bool = True
     quarantined: bool = False
+    harvest_enabled: bool = True
+    permission_class: str | None = None
 
 
 class DiscoveredMCPTool(BaseModel):

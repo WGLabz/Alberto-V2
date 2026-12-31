@@ -565,9 +565,21 @@ async def fetch_agent_boot_records(
                 if ir is not None:
                     int_row = dict(ir)
             async with conn.execute(
-                "SELECT tool_name, enabled, requires_approval, quarantined "
-                "FROM agent_tool_permissions WHERE agent_id = ? ORDER BY tool_name",
-                (agent_id,),
+                """
+                SELECT p.tool_name, p.enabled, p.requires_approval, p.quarantined,
+                       p.harvest_enabled, t.permission_class
+                FROM agent_tool_permissions p
+                LEFT JOIN integration_tools t
+                  ON t.tool_name = p.tool_name
+                 AND t.manifest_id = (
+                     SELECT id FROM integration_manifests
+                     WHERE integration_instance_id = ?
+                     ORDER BY manifest_version DESC LIMIT 1
+                 )
+                WHERE p.agent_id = ?
+                ORDER BY p.tool_name
+                """,
+                (int_id, agent_id),
             ) as cur:
                 perm_rows = [dict(r) for r in await cur.fetchall()]
 
