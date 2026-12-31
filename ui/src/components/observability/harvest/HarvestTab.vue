@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import { CheckCircle2, Eye, Play, PowerOff, RefreshCw, Sparkles } from 'lucide-vue-next';
+import { CheckCircle2, Eye, Play, PowerOff, RefreshCw, RotateCcw, Sparkles } from 'lucide-vue-next';
 import BaseBadge from '@/components/base/BaseBadge.vue';
 import BaseButton from '@/components/base/BaseButton.vue';
 import BaseCard from '@/components/base/BaseCard.vue';
@@ -19,6 +19,7 @@ const showLiveLog = ref(true);
 const togglingRecipeId = ref<string | null>(null);
 const bulkConfirmAction = ref<'enable' | 'disable' | null>(null);
 const bulkPending = ref(false);
+const rebuildConfirmOpen = ref(false);
 
 interface LiveLogEntry {
   run_id: string;
@@ -229,6 +230,20 @@ async function onToggleRecipe(rec: HarvestRecipeRow) {
   }
 }
 
+async function onConfirmRebuild() {
+  try {
+    const res = await harvest.rebuildHarvest();
+    rebuildConfirmOpen.value = false;
+    ui.showToast(
+      `Rebuilt harvest: purged ${res.purged_entities ?? 0}E / ${res.purged_facts ?? 0}F, saved ${res.entities_saved ?? 0}E / ${res.facts_saved ?? 0}F`,
+      'success',
+    );
+    await refresh();
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  }
+}
+
 async function onConfirmBulk() {
   if (!bulkConfirmAction.value) return;
   const enabling = bulkConfirmAction.value === 'enable';
@@ -297,6 +312,17 @@ onMounted(() => void refresh());
           </span>
         </div>
         <div class="row" style="gap: 8px">
+          <BaseButton
+            size="sm"
+            variant="ghost"
+            :loading="harvest.triggeringMode.value === 'rebuild'"
+            :disabled="harvest.triggeringMode.value !== null"
+            title="Clear non-locked harvested data & delta cache, then re-sweep cleanly"
+            @click="rebuildConfirmOpen = true"
+          >
+            <RotateCcw :size="14" />
+            Rebuild
+          </BaseButton>
           <BaseButton
             size="sm"
             variant="secondary"
@@ -593,6 +619,37 @@ onMounted(() => void refresh());
         </tbody>
       </table>
     </BaseCard>
+
+    <BaseModal
+      :open="rebuildConfirmOpen"
+      title="Rebuild Harvested Knowledge"
+      destructive
+      @close="rebuildConfirmOpen = false"
+    >
+      <p style="margin: 0; font-size: 13px">
+        Clear all non-locked harvested facts, harvest-only entities, and delta cache, then
+        immediately run a fresh deterministic sweep? Manual/chat memories, Markdown notes,
+        and user-locked overrides are preserved.
+      </p>
+      <template #footer>
+        <BaseButton
+          size="sm"
+          variant="ghost"
+          :disabled="harvest.triggeringMode.value === 'rebuild'"
+          @click="rebuildConfirmOpen = false"
+        >
+          Cancel
+        </BaseButton>
+        <BaseButton
+          size="sm"
+          variant="danger"
+          :loading="harvest.triggeringMode.value === 'rebuild'"
+          @click="onConfirmRebuild"
+        >
+          Rebuild Now
+        </BaseButton>
+      </template>
+    </BaseModal>
 
     <BaseModal
       :open="bulkConfirmAction !== null"

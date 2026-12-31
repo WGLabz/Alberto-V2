@@ -102,7 +102,7 @@ export interface HarvestStatusPayload {
 export function useHarvest() {
   const api = useApi();
   const loading = ref(false);
-  const triggeringMode = ref<'dry' | 'live' | null>(null);
+  const triggeringMode = ref<'dry' | 'live' | 'rebuild' | null>(null);
   const status = ref<HarvestStatusPayload | null>(null);
   const runs = ref<HarvestRunSummary[]>([]);
   const recipes = ref<HarvestRecipeRow[]>([]);
@@ -159,6 +159,18 @@ export function useHarvest() {
     }
   }
 
+  async function rebuildHarvest(agentId?: string) {
+    triggeringMode.value = 'rebuild';
+    try {
+      return await api.request<Record<string, unknown>>('/api/v1/harvest/rebuild', {
+        method: 'POST',
+        body: JSON.stringify(agentId ? { agent_id: agentId } : {}),
+      });
+    } finally {
+      triggeringMode.value = null;
+    }
+  }
+
   async function setEnabled(enabled: boolean) {
     await api.request('/api/v1/harvest/settings', {
       method: 'PATCH',
@@ -204,6 +216,7 @@ export function useHarvest() {
     refreshAll,
     inspectRun,
     triggerRun,
+    rebuildHarvest,
     setEnabled,
     patchRecipe,
     bulkToggleRecipes,
