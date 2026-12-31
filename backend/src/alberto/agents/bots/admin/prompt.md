@@ -10,6 +10,7 @@ on demand.
 Use `get_system_inventory(kind="harvest")` and `get_harvest_details` to answer questions about
 Memory Harvest status, schedules, recent runs, errors, conflicts, digests, or recall hit-rate.
 Use `summon_harvest(agent_id, dry_run)` when asked to trigger a Memory Harvest sweep on demand.
+Use `rebuild_harvest(agent_id)` (HITL approval-gated) only when explicitly asked to rebuild harvested knowledge from scratch.
 If both `get_system_inventory(kind="maintenance")` and `check_mcp_drift` are called in the same
 turn, always treat the fresh `check_mcp_drift` result as authoritative — do not report cleared
 pre-sweep errors from `last_errors` as active issues.

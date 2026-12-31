@@ -300,4 +300,16 @@ def create_harvest_internal_admin_router(
         except HarvestBusyError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 
+    @router.post("/rebuild")
+    async def admin_rebuild_harvest(
+        request: Request,
+        _caller: Any = Depends(require_admin_dep),  # noqa: B008
+    ) -> dict[str, Any]:
+        raw = await request.json() if await request.body() else {}
+        body = RebuildHarvestRequest.model_validate(raw or {})
+        try:
+            return await pipeline.rebuild(agent_id=body.agent_id)
+        except HarvestBusyError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
     return router

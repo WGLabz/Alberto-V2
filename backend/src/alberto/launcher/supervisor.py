@@ -489,6 +489,24 @@ class WorkerLauncher:
                             requires_approval=False,
                             quarantined=False,
                         ),
+                        ToolPermission(
+                            tool_name="get_harvest_details",
+                            enabled=True,
+                            requires_approval=False,
+                            quarantined=False,
+                        ),
+                        ToolPermission(
+                            tool_name="summon_harvest",
+                            enabled=True,
+                            requires_approval=False,
+                            quarantined=False,
+                        ),
+                        ToolPermission(
+                            tool_name="rebuild_harvest",
+                            enabled=True,
+                            requires_approval=True,
+                            quarantined=False,
+                        ),
                     ]
 
         if agent_id == "clock-agent" and not mcp_servers:

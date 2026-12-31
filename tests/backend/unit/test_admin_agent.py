@@ -163,6 +163,7 @@ async def test_admin_mcp_tools_and_supervisor_bundle(tmp_path: Path) -> None:
         "check_mcp_drift",
         "get_harvest_details",
         "summon_harvest",
+        "rebuild_harvest",
     }
 
     # Verify minions & scouts queries

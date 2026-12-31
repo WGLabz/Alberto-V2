@@ -229,6 +229,23 @@ def build_admin_mcp_server(
             resp.raise_for_status()
             return json.dumps(resp.json(), sort_keys=True)
 
+    @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True))
+    async def rebuild_harvest(agent_id: str = "") -> str:
+        """Purge non-locked harvested data & delta cache, then run a fresh sweep (HITL-gated)."""
+        if not use_hub_proxy:
+            return json.dumps({"error": "Hub proxy unavailable to rebuild Memory Harvest"})
+        body: dict[str, Any] = {}
+        if agent_id.strip():
+            body["agent_id"] = agent_id.strip()
+        async with httpx.AsyncClient(timeout=180.0) as client:
+            resp = await client.post(
+                f"{resolved_hub_url}/internal/admin/harvest/rebuild",
+                headers={"Authorization": f"Bearer {resolved_hub_token}"},
+                json=body,
+            )
+            resp.raise_for_status()
+            return json.dumps(resp.json(), sort_keys=True)
+
     @server.tool(annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False))
     async def list_llm_endpoints() -> str:
         """Return sanitized LLM endpoints and per-agent/per-minion model assignments."""
