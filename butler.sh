@@ -69,8 +69,15 @@ cmd_dev() {
     echo ""
     echo "[dev] Stopping backend and UI..."
     if [[ "${OSTYPE:-}" == msys* || "${OSTYPE:-}" == cygwin* ]]; then
-      [[ -n "${ui_pid}" ]] && taskkill //PID "${ui_pid}" //T //F >/dev/null 2>&1 || true
-      [[ -n "${backend_pid}" ]] && taskkill //PID "${backend_pid}" //T //F >/dev/null 2>&1 || true
+      local p winpid port_pid
+      for p in "${ui_pid}" "${backend_pid}"; do
+        [[ -z "${p}" ]] && continue
+        winpid="$(cat "/proc/${p}/winpid" 2>/dev/null || echo "${p}")"
+        taskkill //PID "${winpid}" //T //F >/dev/null 2>&1 || true
+      done
+      # Catch re-parented WindowsApps python3.x stub children still holding Hub port
+      port_pid="$(netstat -ano 2>/dev/null | awk -v port=":${ALBERTO_PORT:-8000}" '$2 ~ port"$" && $4 == "LISTENING" {print $5; exit}' || true)"
+      [[ -n "${port_pid}" && "${port_pid}" != "0" ]] && taskkill //PID "${port_pid}" //T //F >/dev/null 2>&1 || true
     else
       [[ -n "${ui_pid}" ]] && kill -TERM "${ui_pid}" 2>/dev/null || true
       [[ -n "${backend_pid}" ]] && kill -TERM "${backend_pid}" 2>/dev/null || true
