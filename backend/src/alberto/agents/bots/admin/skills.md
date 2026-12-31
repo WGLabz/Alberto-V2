@@ -5,4 +5,5 @@
 - Memory subsystem configuration (embedding model, reranker availability and settings, idle-sleep)
 - Maintenance health snapshot (periodic MCP drift sweep status, errors, awake/sleeping workers, unread Attention Hub items, DLQ count)
 - On-demand MCP tool drift checks across all connected integrations or one integration ID (`check_mcp_drift`)
+- Live Memory Harvest introspection (`get_system_inventory(kind="harvest")`, `get_harvest_details`) and on-demand sweep summoning (`summon_harvest`)
 

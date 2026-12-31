@@ -410,11 +410,17 @@ def create_core_v1_router(
                         min_vector_score=0.52,
                     )
                     hits = mem.get("items") or mem.get("results") or []
-                    lines = [
-                        f"- {h.get('statement') or h.get('text')}"
-                        for h in hits[:4]
-                        if h.get("statement") or h.get("text")
-                    ]
+                    from alberto.harvest.recall_format import (
+                        format_memory_context,
+                        recall_hit_tracker,
+                    )
+
+                    lines, had_harvest = format_memory_context(
+                        hits,
+                        graph=getattr(retrieval, "_graph", None),
+                        max_tokens=400,
+                    )
+                    recall_hit_tracker.record(had_harvest=had_harvest)
                     speaker_hdr = _build_speaker_block()
                     if lines:
                         outbound_text = (

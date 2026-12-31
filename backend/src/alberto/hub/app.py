@@ -274,6 +274,8 @@ def create_hub_app(
         "briefing-minion": briefing_minion,
     }
 
+    from alberto.harvest.register import register_harvest
+
     soul_director = SoulDirector(
         settings=cfg,
         village_bus=village_bus,
@@ -611,6 +613,17 @@ def create_hub_app(
         timeout_sec=60.0,
         max_retries=0,
     )
+    harvest_rt = register_harvest(
+        settings=cfg,
+        hub=hub,
+        graph=graph,
+        village_bus=village_bus,
+        chat_idle_event=chat_idle_event,
+        observer_lock=observer_lock,
+        wake_worker=_wake_worker,
+        auth=auth,
+        vector=vector,
+    )
 
     async def _boot_active_workers() -> None:
         if launcher is None:
@@ -797,6 +810,7 @@ def create_hub_app(
                 synthesizer.check_idle_sleep()
                 compaction_minion.check_idle_sleep()
                 briefing_minion.check_idle_sleep()
+                await harvest_rt.tick()
                 if cfg.env != "test" and maintenance_tracker.should_run_drift_sweep(
                     cfg.mcp_drift_check_sec
                 ):
@@ -827,9 +841,11 @@ def create_hub_app(
         await seed_builtin_helpers(cfg)
         await seed_builtin_minions(cfg)
         await seed_builtin_soul_agent(cfg)
-        event_bus.start()
         if cfg.env != "test":
             await sync_all_users_to_graph(auth, memory_api, graph)
+        await harvest_rt.on_startup()
+        event_bus.start()
+        if cfg.env != "test":
             soul_director.start()
         telegram_runner: TelegramPollingRunner | None = None
         tg_token = cfg.telegram_bot_token.get_secret_value().strip()
@@ -1006,7 +1022,6 @@ def create_hub_app(
             auth=auth,
             hub=hub,
             maintenance_tracker=maintenance_tracker,
-            notification_engine=notification_engine,
             vault=vault,
             provisioning=provisioning,
             launcher=launcher,
@@ -1115,6 +1130,8 @@ def create_hub_app(
             vault=vault,
         )
     )
+    if harvest_rt.v1_router is not None:
+        app.include_router(harvest_rt.v1_router)
     app.include_router(
         create_internal_router(
             hub,
@@ -1137,6 +1154,8 @@ def create_hub_app(
             on_clock_changed=_trigger_timer_rearm,
             maintenance_tracker=maintenance_tracker,
             notification_engine=notification_engine,
+            harvest_status_fn=harvest_rt.status_summary,
+            harvest_pipeline=harvest_rt.pipeline,
             vault=vault,
             provisioning=provisioning,
             launcher=launcher,

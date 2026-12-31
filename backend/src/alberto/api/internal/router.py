@@ -191,6 +191,8 @@ def create_internal_router(
     provisioning: Any = None,
     launcher: Any = None,
     approvals_svc: ApprovalService | None = None,
+    harvest_status_fn: Callable[[], Any] | None = None,
+    harvest_pipeline: Any = None,
 ) -> APIRouter:
     """Build /internal router with worker heartbeat & Master-only /internal/mcp/master."""
     router = APIRouter(prefix="/internal", include_in_schema=False)
@@ -772,6 +774,11 @@ def create_internal_router(
             "dlq_count": dlq_count,
         }
 
+        harvest_cfg: dict[str, Any] = {}
+        if harvest_status_fn is not None:
+            with suppress(Exception):
+                harvest_cfg = dict(await harvest_status_fn())
+
         total_master = 1 if master_row is not None else 0
         return {
             "summary": {
@@ -793,6 +800,7 @@ def create_internal_router(
             "memory": memory_cfg,
             "runtime": runtime_cfg,
             "maintenance": maintenance_cfg,
+            "harvest": harvest_cfg,
         }
 
     @router.post("/admin/mcp-drift/check")
@@ -1013,5 +1021,16 @@ def create_internal_router(
         if on_clock_changed is not None:
             on_clock_changed()
         return {"deleted": True, "id": item_id}
+
+    if settings is not None and harvest_pipeline is not None:
+        from alberto.harvest.api import create_harvest_internal_admin_router
+
+        router.include_router(
+            create_harvest_internal_admin_router(
+                settings=settings,
+                pipeline=harvest_pipeline,
+                require_admin_dep=_require_admin,
+            )
+        )
 
     return router
