@@ -156,7 +156,14 @@ async def test_admin_mcp_tools_and_supervisor_bundle(tmp_path: Path) -> None:
     server = mod.build_admin_mcp_server(cfg.data_dir)
     tools = await server.list_tools()
     tool_names = {t.name for t in tools}
-    assert tool_names == {"get_memory_config", "get_system_inventory", "list_llm_endpoints"}
+    assert tool_names == {
+        "get_memory_config",
+        "get_system_inventory",
+        "list_llm_endpoints",
+        "check_mcp_drift",
+        "get_harvest_details",
+        "summon_harvest",
+    }
 
     # Verify minions & scouts queries
     raw_minions = await server.call_tool("get_system_inventory", {"kind": "minions"})
