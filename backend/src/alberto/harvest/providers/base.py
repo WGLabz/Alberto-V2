@@ -222,16 +222,25 @@ class HarvestContext:
                 break
             raw_list = payload.get(list_key)
             if isinstance(raw_list, list):
-                items.extend(x for x in raw_list if isinstance(x, dict))
+                page_items = [x for x in raw_list if isinstance(x, dict)]
             else:
-                items.extend(as_record_list(payload, list_key, "items", "results", "data"))
-            # Check offset pagination
+                page_items = as_record_list(payload, list_key, "items", "results", "data")
+            items.extend(page_items)
+            # Check offset pagination (has_more + next_offset, or total > len(items))
             if payload.get("has_more") is True and payload.get("next_offset") is not None:
                 nxt = str(payload["next_offset"])
                 if nxt in seen_tokens:
                     break
                 seen_tokens.add(nxt)
                 args[offset_arg] = payload["next_offset"]
+                continue
+            total_val = payload.get("total")
+            if isinstance(total_val, int) and page_items and len(items) < total_val:
+                nxt = str(len(items))
+                if nxt in seen_tokens:
+                    break
+                seen_tokens.add(nxt)
+                args[offset_arg] = len(items)
                 continue
             # Check cursor/token pagination
             if cursor_key and cursor_arg and payload.get(cursor_key):

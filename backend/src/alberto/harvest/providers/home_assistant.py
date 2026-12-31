@@ -22,21 +22,31 @@ class HomeAssistantHarvester(ProviderHarvester):
         res = ProviderHarvestResult()
         area_key_by_id: dict[str, tuple[str, str]] = {}
 
-        # 1. Floors & Areas
+        # 1. Floors & Areas (supports top-level areas, unassigned_areas, and floor-nested areas)
         fa = await ctx.call_tool("ha_list_floors_areas", {})
         if isinstance(fa, dict):
             floor_names: dict[str, str] = {}
+            all_areas: list[dict[str, object]] = []
             for fl in fa.get("floors") or []:
                 if isinstance(fl, dict) and fl.get("floor_id"):
-                    floor_names[str(fl["floor_id"])] = str(fl.get("name") or fl["floor_id"])
-            for area in fa.get("areas") or []:
-                if not isinstance(area, dict):
-                    continue
+                    fid = str(fl["floor_id"])
+                    floor_names[fid] = str(fl.get("name") or fid)
+                    for nested in fl.get("areas") or []:
+                        if isinstance(nested, dict):
+                            all_areas.append({**nested, "floor_id": nested.get("floor_id") or fid})
+            for key in ("areas", "unassigned_areas"):
+                for area in fa.get(key) or []:
+                    if isinstance(area, dict):
+                        all_areas.append(area)
+            seen_areas: set[str] = set()
+            for area in all_areas:
                 aid = str(area.get("area_id") or area.get("id") or "").strip()
                 name = str(area.get("name") or aid).strip()
-                if not name:
+                dedup = aid or slugify(name)
+                if not name or dedup in seen_areas:
                     continue
-                akey = f"ha_area:{aid or slugify(name)}"
+                seen_areas.add(dedup)
+                akey = f"ha_area:{dedup}"
                 floor_id = str(area.get("floor_id") or "")
                 ent = HarvestEntity(
                     key=akey,
@@ -44,11 +54,11 @@ class HomeAssistantHarvester(ProviderHarvester):
                     canonical_name=name,
                     summary=f"Home Assistant area ({floor_names.get(floor_id, 'Home')})",
                     properties={
-                        "area_id": aid or slugify(name),
+                        "area_id": dedup,
                         "floor": floor_names.get(floor_id) or None,
                     },
-                    aliases={"ha_area": aid or slugify(name)},
-                    item_key=f"area:{aid or slugify(name)}",
+                    aliases={"ha_area": dedup},
+                    item_key=f"area:{dedup}",
                 )
                 res.entities.append(ent)
                 res.item_shas[ent.item_key or akey] = ent.content_sha()

@@ -23,21 +23,33 @@ class InventoHarvester(ProviderHarvester):
         res = ProviderHarvestResult()
 
         for box in as_record_list(await ctx.call_tool("list_boxes", {}), "boxes", "items"):
-            bid = str(box.get("id") or box.get("box_id") or "").strip()
-            name = str(box.get("name") or box.get("label") or bid).strip()
+            bid = str(box.get("box_id") or box.get("id") or "").strip()
+            name = str(
+                box.get("box_label")
+                or box.get("name")
+                or box.get("label")
+                or box.get("box_code")
+                or bid
+            ).strip()
             if not name:
                 continue
             bkey = f"invento_box:{bid or slugify(name)}"
+            box_summary = str(
+                box.get("description") or f"Storage box {box.get('box_code') or ''}"
+            ).strip()[:200]
             ent = HarvestEntity(
                 key=bkey,
                 entity_type="StorageBox",
                 canonical_name=name,
-                summary=str(box.get("description") or "Invento storage box")[:200],
+                summary=box_summary,
                 properties={
                     "location": box.get("location"),
                     "category": box.get("category"),
-                    "item_count": box.get("component_count") or box.get("item_count"),
-                    "label": box.get("label"),
+                    "item_count": box.get("component_count")
+                    if box.get("component_count") is not None
+                    else box.get("item_count"),
+                    "label": box.get("box_code") or box.get("label"),
+                    "box_size": box.get("box_size"),
                 },
                 aliases={"invento_box": bid or slugify(name)},
                 item_key=f"box:{bid or slugify(name)}",
@@ -46,8 +58,8 @@ class InventoHarvester(ProviderHarvester):
             res.item_shas[ent.item_key or bkey] = ent.content_sha()
 
         for proj in as_record_list(await ctx.call_tool("list_projects", {}), "projects", "items"):
-            pid = str(proj.get("id") or proj.get("project_id") or "").strip()
-            name = str(proj.get("name") or pid).strip()
+            pid = str(proj.get("project_id") or proj.get("id") or "").strip()
+            name = str(proj.get("project_name") or proj.get("name") or pid).strip()
             if not name:
                 continue
             pkey = f"invento_proj:{pid or slugify(name)}"
@@ -55,8 +67,14 @@ class InventoHarvester(ProviderHarvester):
                 key=pkey,
                 entity_type="Project",
                 canonical_name=name,
-                summary=str(proj.get("description") or "Invento electronics project")[:200],
-                properties={"status": proj.get("status"), "category": "electronics"},
+                summary=str(proj.get("description") or "Invento electronics project").strip()[:200],
+                properties={
+                    "status": proj.get("status"),
+                    "category": "electronics",
+                    "repository_url": proj.get("git_repository") or proj.get("repository_url"),
+                    "start_date": proj.get("start_date"),
+                    "end_date": proj.get("end_date"),
+                },
                 aliases={"invento_project": pid or slugify(name)},
                 item_key=f"project:{pid or slugify(name)}",
             )
@@ -72,8 +90,8 @@ class InventoHarvester(ProviderHarvester):
             )
 
         for vend in as_record_list(await ctx.call_tool("list_vendors", {}), "vendors", "items"):
-            vid = str(vend.get("id") or "").strip()
-            name = str(vend.get("name") or vid).strip()
+            vid = str(vend.get("vendor_id") or vend.get("id") or "").strip()
+            name = str(vend.get("vendor_name") or vend.get("name") or vid).strip()
             if not name:
                 continue
             vkey = f"invento_vendor:{vid or slugify(name)}"
@@ -82,7 +100,12 @@ class InventoHarvester(ProviderHarvester):
                 entity_type="Vendor",
                 canonical_name=name,
                 summary="Component supplier",
-                properties={"website": vend.get("website") or vend.get("url")},
+                properties={
+                    "website": vend.get("website") or vend.get("url"),
+                    "contact": vend.get("contact_email") or vend.get("phone_number"),
+                    "order_count": vend.get("order_count"),
+                    "total_spent": vend.get("total_spent"),
+                },
                 aliases={"invento_vendor": vid or slugify(name)},
                 item_key=f"vendor:{vid or slugify(name)}",
             )
