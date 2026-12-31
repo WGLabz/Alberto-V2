@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+import secrets
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, cast
 
@@ -16,6 +18,8 @@ from langgraph.graph.state import CompiledStateGraph
 from alberto.agents.butler.master_graph import (
     AskBotFn,
     DiscoverAgentsFn,
+    ListActiveGoalsFn,
+    ManageGoalsFn,
     build_master_graph,
 )
 from alberto.core.compaction_ctx import (
@@ -161,29 +165,122 @@ def _apply_compaction_to_request(request: ModelRequest[Any]) -> ModelRequest[Any
     return request.override(messages=cast(Any, final_msgs))
 
 
+_GEMMA_TOOL_CALL_RE = re.compile(
+    r"<\|tool_call>call:([A-Za-z0-9_.-]+)\{(.*?)\}<tool_call\|>",
+    re.DOTALL,
+)
+_GEMMA_ARG_RE = re.compile(
+    r'([A-Za-z0-9_.-]+)\s*:\s*(?:<\|"\|>(.*?)<\|"\|>|"([^"]*)"|(true|false|null|-?\d+(?:\.\d+)?))',
+    re.DOTALL,
+)
+
+
+def _parse_gemma_raw_tool_calls(text: str) -> tuple[list[dict[str, Any]], str]:
+    """Recover Gemma 4 `<|tool_call>call:name{...}<tool_call|>` leaked into plain text."""
+    calls: list[dict[str, Any]] = []
+    for idx, m in enumerate(_GEMMA_TOOL_CALL_RE.finditer(text)):
+        fn_name = m.group(1).strip()
+        raw_body = m.group(2)
+        args: dict[str, Any] = {}
+        for am in _GEMMA_ARG_RE.finditer(raw_body):
+            key = am.group(1)
+            if am.group(2) is not None:
+                args[key] = am.group(2)
+            elif am.group(3) is not None:
+                args[key] = am.group(3)
+            else:
+                lit = am.group(4)
+                if lit == "true":
+                    args[key] = True
+                elif lit == "false":
+                    args[key] = False
+                elif lit == "null":
+                    args[key] = None
+                else:
+                    args[key] = float(lit) if "." in lit else int(lit)
+        calls.append(
+            {
+                "name": fn_name,
+                "args": args,
+                "id": f"gemma_tc_{secrets.token_hex(4)}_{idx}",
+                "type": "tool_call",
+            }
+        )
+    if not calls:
+        return [], text
+    cleaned = _GEMMA_TOOL_CALL_RE.sub("", text).strip()
+    return calls, cleaned
+
+
+def _normalize_invoke_tool_args(args: dict[str, Any]) -> dict[str, Any]:
+    """Fold flattened top-level keys into `arguments` when model omits nesting on `invoke_tool`."""
+    extra = {k: v for k, v in args.items() if k not in ("tool_name", "arguments")}
+    if not extra:
+        return args
+    nested = dict(args.get("arguments") or {}) if isinstance(args.get("arguments"), dict) else {}
+    nested.update(extra)
+    return {
+        "tool_name": args.get("tool_name", ""),
+        "arguments": nested,
+    }
+
+
+def _extract_bound_tool_names(tools: Any) -> set[str]:
+    names: set[str] = set()
+    for t in tools or ():
+        if isinstance(t, dict):
+            fn = t.get("function") if isinstance(t.get("function"), dict) else {}
+            n = str(t.get("name") or fn.get("name") or "")
+        else:
+            n = str(getattr(t, "name", "") or "")
+        if n:
+            names.add(n)
+    return names
+
+
 def _rewrite_deferred_tool_calls(
     request: ModelRequest[Any],
     response: ModelResponse[Any],
 ) -> ModelResponse[Any]:
-    """Route direct calls to deferred MCP tools through `invoke_tool` transparently."""
-    bound_names = {getattr(t, "name", "") for t in (request.tools or ())}
-    if "invoke_tool" not in bound_names:
-        return response
+    """Recover leaked Gemma `<|tool_call>` tags and route deferred MCP tools through `invoke_tool`."""
+    bound_names = _extract_bound_tool_names(request.tools)
     new_result: list[BaseMessage] = []
     changed = False
     for msg in response.result:
-        if isinstance(msg, AIMessage) and msg.tool_calls:
+        if not isinstance(msg, AIMessage):
+            new_result.append(msg)
+            continue
+
+        tool_calls = list(msg.tool_calls or [])
+        content = msg.content
+        msg_changed = False
+
+        if not tool_calls and isinstance(content, str) and "<|tool_call>" in content:
+            recovered, cleaned = _parse_gemma_raw_tool_calls(content)
+            if recovered:
+                tool_calls = recovered
+                content = cleaned
+                msg_changed = True
+
+        if tool_calls:
             rewritten = []
-            msg_changed = False
-            for tc in msg.tool_calls:
+            for tc in tool_calls:
                 name = str(tc.get("name") or "")
-                if name and name not in bound_names:
+                raw_args = dict(tc.get("args") or {})
+                if name == "invoke_tool":
+                    norm = _normalize_invoke_tool_args(raw_args)
+                    if norm != raw_args:
+                        rewritten.append({**tc, "args": norm})
+                        msg_changed = True
+                    else:
+                        rewritten.append(tc)
+                elif "invoke_tool" in bound_names and name and name not in bound_names:
                     rewritten.append(
                         {
                             "name": "invoke_tool",
                             "args": {
                                 "tool_name": name,
-                                "arguments": dict(tc.get("args") or {}),
+                                "arguments": raw_args,
                             },
                             "id": tc.get("id"),
                             "type": tc.get("type", "tool_call"),
@@ -192,11 +289,15 @@ def _rewrite_deferred_tool_calls(
                     msg_changed = True
                 else:
                     rewritten.append(tc)
-            if msg_changed:
-                new_result.append(msg.model_copy(update={"tool_calls": rewritten}))
-                changed = True
-                continue
-        new_result.append(msg)
+            tool_calls = rewritten
+
+        if msg_changed:
+            new_result.append(
+                msg.model_copy(update={"content": content, "tool_calls": tool_calls})
+            )
+            changed = True
+        else:
+            new_result.append(msg)
     if not changed:
         return response
     return ModelResponse(result=new_result, structured_response=response.structured_response)
@@ -249,6 +350,8 @@ def build_runtime_graph(
     checkpointer: Any = None,
     discover_agents: DiscoverAgentsFn | None = None,
     ask_bot: AskBotFn | None = None,
+    manage_goals: ManageGoalsFn | None = None,
+    list_active_goals: ListActiveGoalsFn | None = None,
 ) -> CompiledStateGraph[Any, Any, Any, Any]:
     """Dispatch runtime_type ('master_graph' | 'langgraph_agent') to its compiled graph."""
     if bundle.runtime_type == "master_graph":
@@ -261,6 +364,8 @@ def build_runtime_graph(
             max_parallel_delegations=bundle.max_parallel_delegations,
             system_prompt=bundle.system_prompt,
             checkpointer=checkpointer,
+            manage_goals=manage_goals,
+            list_active_goals=list_active_goals,
         )
 
     return build_specialist_graph(

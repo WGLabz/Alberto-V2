@@ -34,6 +34,8 @@ logger = get_logger(__name__)
 
 DiscoverAgentsFn = Callable[[], Awaitable[list[CandidateAgentMeta]]]
 AskBotFn = Callable[[str, str], Awaitable[str]]
+ManageGoalsFn = Callable[[dict[str, Any]], Awaitable[str]]
+ListActiveGoalsFn = Callable[[], Awaitable[list[dict[str, Any]]]]
 
 # Byte-static Layer 1 Master routing prompt (maximizes oMLX KV-cache prefix hits)
 MASTER_LAYER1_PROMPT = (
@@ -62,6 +64,8 @@ MASTER_LAYER1_PROMPT = (
     "alongside a domain specialist unless asked.\n"
     "- Only explain unavailability if the needed specialist is offline, unconfigured, "
     "or detached.\n"
+    "- Only call `manage_goals` when the user explicitly asks to create, review, update, "
+    "or complete a multi-day goal/project checklist (never on ordinary Q&A).\n"
     "Never invent agent_ids not present in the roster."
 )
 
@@ -113,6 +117,57 @@ _DELEGATE_TOOL_SCHEMA: dict[str, Any] = {
                 }
             },
             "required": ["subtasks"],
+        },
+    },
+}
+
+
+_MANAGE_GOALS_TOOL_SCHEMA: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "manage_goals",
+        "description": (
+            "Create, list, update, complete, or archive persistent multi-day user goals "
+            "and checklists."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": ["list", "create", "update", "complete", "archive"],
+                    "description": "Goal action to perform.",
+                },
+                "goal_id": {
+                    "type": "string",
+                    "description": "Target goal ID (required for update/complete/archive).",
+                },
+                "title": {
+                    "type": "string",
+                    "description": "Concise goal title (required for create).",
+                },
+                "notes_md": {
+                    "type": "string",
+                    "description": "Optional Markdown notes for the goal.",
+                },
+                "checklist": {
+                    "type": "array",
+                    "description": "Optional list of checklist items ({text, done}).",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "text": {"type": "string"},
+                            "done": {"type": "boolean"},
+                        },
+                        "required": ["text"],
+                    },
+                },
+                "target_date": {
+                    "type": "string",
+                    "description": "Optional target date in YYYY-MM-DD format.",
+                },
+            },
+            "required": ["action"],
         },
     },
 }
@@ -253,6 +308,42 @@ def _extract_delegation_subtasks(msg: BaseMessage) -> list[DelegationSubtask]:
     return _coalesce_subtasks(subtasks)
 
 
+def _extract_manage_goals_call(msg: BaseMessage) -> dict[str, Any] | None:
+    tool_calls = list(getattr(msg, "tool_calls", None) or [])
+    invalid_calls = list(getattr(msg, "invalid_tool_calls", None) or [])
+    for tc in (*tool_calls, *invalid_calls):
+        if not isinstance(tc, dict):
+            continue
+        if str(tc.get("name") or "") != "manage_goals":
+            continue
+        raw_args = tc.get("args")
+        if isinstance(raw_args, str):
+            try:
+                raw_args = json.loads(raw_args)
+            except json.JSONDecodeError:
+                return None
+        if isinstance(raw_args, dict):
+            return raw_args
+    return None
+
+
+def _format_active_goals_line(goals: list[dict[str, Any]]) -> str:
+    if not goals:
+        return ""
+    parts: list[str] = []
+    for g in goals[:5]:
+        gid = str(g.get("id") or "")
+        title = str(g.get("title") or "").strip()[:50]
+        total = int(g.get("total_count") or 0)
+        done = int(g.get("done_count") or 0)
+        due = str(g.get("target_date") or "").strip()
+        meta = f"{done}/{total}" if total else "open"
+        if due:
+            meta = f"{meta}, due {due}"
+        parts.append(f"{gid}: {title} ({meta})")
+    return "[Active Goals] " + "; ".join(parts)
+
+
 _ALIAS_CLEAN_RE = re.compile(r"[^a-z0-9]+")
 
 
@@ -314,6 +405,8 @@ def build_master_graph(
     max_parallel_delegations: int = 2,
     system_prompt: str = "",
     checkpointer: Any = None,
+    manage_goals: ManageGoalsFn | None = None,
+    list_active_goals: ListActiveGoalsFn | None = None,
 ) -> CompiledStateGraph[Any, Any, Any, Any]:
     """Compile the 4-node metadata-driven Butler master_graph with native streaming."""
     routing_system = (
@@ -321,7 +414,12 @@ def build_master_graph(
         if system_prompt
         else MASTER_LAYER1_PROMPT
     )
-    routed_model = model.bind_tools([_DELEGATE_TOOL_SCHEMA])
+    bound_schemas = (
+        [_DELEGATE_TOOL_SCHEMA, _MANAGE_GOALS_TOOL_SCHEMA]
+        if manage_goals is not None
+        else [_DELEGATE_TOOL_SCHEMA]
+    )
+    routed_model = model.bind_tools(bound_schemas)
 
     async def discover_candidates(_state: MasterGraphState) -> dict[str, Any]:
         roster = await discover_agents()
@@ -363,6 +461,14 @@ def build_master_graph(
         ]
         if compacted_summary:
             sys_parts.append(f"[Conversation Summary]\n{compacted_summary}")
+        if list_active_goals is not None:
+            try:
+                active_goals = await list_active_goals()
+                goals_line = _format_active_goals_line(active_goals)
+                if goals_line:
+                    sys_parts.append(goals_line)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("master_active_goals_fetch_failed", error=type(exc).__name__)
         if turn_context:
             sys_parts.append(turn_context)
 
@@ -373,6 +479,22 @@ def build_master_graph(
                 HumanMessage(content=clean_user_text),
             ]
         )
+
+        goal_call = _extract_manage_goals_call(ai_msg) if manage_goals is not None else None
+        if goal_call is not None and manage_goals is not None:
+            try:
+                goal_reply = await manage_goals(goal_call)
+            except Exception as exc:  # noqa: BLE001
+                goal_reply = f"Could not update goal: {exc}"
+            plan = RoutingPlan(
+                action="direct_reply",
+                direct_response=goal_reply,
+                rationale="Managed persistent goal",
+            )
+            return {
+                "routing_plan": plan.model_dump(),
+                "messages": [AIMessage(content=goal_reply)],
+            }
 
         raw_subtasks = _extract_delegation_subtasks(ai_msg)
         if raw_subtasks:

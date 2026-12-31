@@ -28,6 +28,7 @@ DEFAULT_PUBLISH_ACL: dict[str, frozenset[str]] = {
     "memory.graph_requested": frozenset({"hub", "master", "memory-agent"}),
     "memory.graph_updated": frozenset({"hub", "graph-minion"}),
     "scout.memory_candidate": frozenset({"hub", "master"}),
+    "bot.memory_candidate": frozenset({"hub", "master"}),
     "agent.alert": frozenset({"*"}),
 }
 

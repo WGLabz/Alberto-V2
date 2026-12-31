@@ -156,6 +156,7 @@ def create_core_v1_router(
     soul_director: Any = None,
     on_schedule_changed: Callable[[], None] | None = None,
     maintenance_tracker: MaintenanceTracker | None = None,
+    bot_notes_svc: Any = None,
 ) -> APIRouter:
     """Create shared /api/v1 core router."""
     router = APIRouter(prefix="/api/v1", tags=["v1"])
@@ -1302,6 +1303,8 @@ def create_core_v1_router(
             hub.deregister_worker(detached_agent_id)
             if launcher is not None:
                 await launcher.stop_worker(detached_agent_id)
+            if bot_notes_svc is not None:
+                await bot_notes_svc.delete_note(detached_agent_id)
         return {
             "disconnected": True,
             "integration_id": integration_id,

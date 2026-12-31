@@ -28,6 +28,7 @@ from zoneinfo import ZoneInfo
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import SecretStr
 
+from alberto.agents.bots.memory.scrubber import SecretScrubber
 from alberto.agents.minions.briefing.service import markdown_to_safe_html
 from alberto.core.bot_files import read_bot_prompt_files
 from alberto.core.config import Settings
@@ -118,11 +119,13 @@ _SCOUT_PLANNER_SYSTEM_PROMPT = (
     "Never include markdown fences or extra text."
 )
 
+_SCOUT_WORKING_STATE_MAX_CHARS = 1_500
+
 _SCOUT_ANALYSIS_SYSTEM_PROMPT = (
     "You are an autonomous Alberto Scout analyzing fresh data fetched from the user's "
     "integrations. Follow the Scout's instructions carefully and output ONLY valid JSON matching:\n"
     '{"publish_attention": false, "title": "", "severity": "info", "summary": "", '
-    '"details_md": "", "memory_candidate": null}\n'
+    '"details_md": "", "memory_candidate": null, "working_state_md": null}\n'
     "Rules:\n"
     "- publish_attention: true when there is an actionable briefing, important update, or alert "
     "matching the Scout's instructions (and NOT already covered in Recently Published Briefings "
@@ -136,6 +139,9 @@ _SCOUT_ANALYSIS_SYSTEM_PROMPT = (
     "names, and items for the Attention Hub detail page.\n"
     "- memory_candidate: concise durable personal facts/entities/preferences worth remembering "
     "long-term, or null if only transient telemetry.\n"
+    "- working_state_md: optional concise Markdown baseline/checklist (<= 1200 chars) for THIS "
+    "Scout's next run (e.g. tracked baselines, pending checks, already-seen items), or null to "
+    "keep existing working state unchanged.\n"
     "Never include markdown fences or extra text."
 )
 
@@ -235,6 +241,11 @@ def _parse_analysis_json(raw: str, *, fallback_title: str = "Scout Briefing") ->
                     if data.get("memory_candidate")
                     else None
                 ),
+                "working_state_md": (
+                    str(data.get("working_state_md")).strip()[:_SCOUT_WORKING_STATE_MAX_CHARS]
+                    if data.get("working_state_md") is not None
+                    else None
+                ),
                 "summary": summary[:180],
             }
     fallback = raw.strip()[:180] or "Scout analysis completed."
@@ -247,6 +258,7 @@ def _parse_analysis_json(raw: str, *, fallback_title: str = "Scout Briefing") ->
         "butler_summary": "",
         "details_md": "",
         "memory_candidate": None,
+        "working_state_md": None,
         "summary": fallback,
     }
 
@@ -841,12 +853,21 @@ class ScoutService:
                         }
                     )
 
+            existing_working_state = str(scout.get("working_state_md") or "").strip()[
+                :_SCOUT_WORKING_STATE_MAX_CHARS
+            ]
+            working_state_block = (
+                f"\n\n[Scout Working State]\n{existing_working_state}"
+                if existing_working_state
+                else ""
+            )
             user_prompt = (
                 (f"{user_context}\n\n" if user_context else "")
                 + f"Scout Name: {scout['name']}\n"
                 f"Queried Bot(s): {', '.join(queried_bots)}\n"
                 f"Scout Instructions:\n{prompt_md}"
                 f"{recent_block}"
+                f"{working_state_block}"
                 f"{memory_block}\n\n"
                 f"Fetched Data:\n{fetched_text[:5000]}"
             )
@@ -995,6 +1016,15 @@ class ScoutService:
                         },
                     )
 
+                new_working_state: str | None = None
+                raw_ws = parsed.get("working_state_md")
+                if raw_ws is not None:
+                    scrubbed_ws = SecretScrubber().scrub(str(raw_ws)).scrubbed_text.strip()[
+                        :_SCOUT_WORKING_STATE_MAX_CHARS
+                    ]
+                    if scrubbed_ws != existing_working_state:
+                        new_working_state = scrubbed_ws
+
                 await update_scout(
                     auto_db,
                     scout_id,
@@ -1003,6 +1033,7 @@ class ScoutService:
                     last_run_status="ok",
                     last_run_summary=parsed["summary"] or "Scout run completed.",
                     consecutive_failures=0,
+                    working_state_md=new_working_state,
                 )
                 await record_scout_run(
                     auto_db,

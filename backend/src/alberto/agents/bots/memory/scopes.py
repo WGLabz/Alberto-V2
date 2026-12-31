@@ -57,6 +57,21 @@ def scope_token_for_user(
     )
 
 
+def agent_private_scope(agent_id: str) -> str:
+    """Return the canonical `agent_private:<agent_id>` scope key (excluded from household recall)."""
+    return f"agent_private:{agent_id.strip()}"
+
+
+def scope_token_for_agent_private(target_agent_id: str) -> CallerScopeToken:
+    """Build a Hub-internal CallerScopeToken restricted strictly to one bot's private notes."""
+    return CallerScopeToken(
+        caller_role="master",
+        caller_agent_id="master",
+        authorized_scope_keys=frozenset({agent_private_scope(target_agent_id)}),
+        include_restricted=False,
+    )
+
+
 def default_owner_scope_token(
     caller_agent_id: str,
     *,

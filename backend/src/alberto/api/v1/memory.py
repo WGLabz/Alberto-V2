@@ -323,6 +323,11 @@ def create_memory_v1_router(
             "conflict_ids": list(res.conflict_ids),
         }
 
+    def _can_access_doc(session: ClientSessionInfo, token: CallerScopeToken, scope: str, owner_id: str) -> bool:
+        if scope == "agent_private":
+            return session_user(session).role in ("owner", "adult")
+        return f"{scope}:{owner_id}" in token.authorized_scope_keys
+
     @router.get("/documents")
     async def list_documents(
         session: ClientSessionInfo = Depends(require_user),  # noqa: B008
@@ -331,7 +336,7 @@ def create_memory_v1_router(
         docs = [
             d
             for d in markdown.list_documents()
-            if f"{d.scope}:{d.owner_id}" in token.authorized_scope_keys
+            if _can_access_doc(session, token, d.scope, d.owner_id)
         ]
         return {
             "items": [
@@ -359,7 +364,7 @@ def create_memory_v1_router(
         if doc is None:
             raise HTTPException(status_code=404, detail=f"Document '{rel_path}' not found")
         token = await _user_token(session)
-        if f"{doc.scope}:{doc.owner_id}" not in token.authorized_scope_keys:
+        if not _can_access_doc(session, token, doc.scope, doc.owner_id):
             raise HTTPException(status_code=403, detail="Document scope forbidden for user")
         return {
             "doc_id": doc.doc_id,
@@ -379,7 +384,7 @@ def create_memory_v1_router(
         session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
         token = await _user_token(session)
-        if f"{body.scope}:{body.owner_id}" not in token.authorized_scope_keys:
+        if not _can_access_doc(session, token, body.scope, body.owner_id):
             raise HTTPException(status_code=403, detail="Document scope forbidden for user")
         try:
             doc = markdown.write_document(
@@ -396,14 +401,19 @@ def create_memory_v1_router(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except OptimisticConcurrencyError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        await vector.upsert(
-            vec_id=f"vec_{doc.doc_id}",
-            source_id=doc.doc_id,
-            source_kind="markdown",
-            scope_key=f"{doc.scope}:{doc.owner_id}",
-            document_text=f"{doc.title}\n{doc.body}",
-            metadata={"rel_path": doc.rel_path, "source_tier": 1},
-        )
+        await vector.delete_by_source_id(doc.doc_id)
+        from alberto.agents.bots.memory.markdown import split_markdown_sections
+
+        sections = split_markdown_sections(doc.body, default_heading=doc.title)
+        for sec in sections:
+            await vector.upsert(
+                vec_id=f"vec_{doc.doc_id}_{sec.anchor}",
+                source_id=doc.doc_id,
+                source_kind="markdown",
+                scope_key=f"{doc.scope}:{doc.owner_id}",
+                document_text=f"{doc.title} — {sec.heading}\n{sec.text}",
+                metadata={"rel_path": doc.rel_path, "heading": sec.heading, "source_tier": 1},
+            )
         return {
             "doc_id": doc.doc_id,
             "rel_path": doc.rel_path,

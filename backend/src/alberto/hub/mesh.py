@@ -56,15 +56,40 @@ class MeshHub:
         http_client: httpx.AsyncClient | None = None,
         on_event: Callable[[str, dict[str, Any]], Any] | None = None,
         wake_worker: Callable[[str], Awaitable[RegisteredWorker | None]] | None = None,
+        bot_notes_provider: Callable[[str, str], Awaitable[str | None]] | None = None,
+        on_delegation_completed: Callable[[str, str, str], Any] | None = None,
     ) -> None:
         self._settings = settings or get_settings()
         self._heartbeat_ttl_sec = heartbeat_ttl_sec
         self._http_client = http_client
         self._on_event = on_event
         self._wake_worker = wake_worker
+        self._bot_notes_provider = bot_notes_provider
+        self._on_delegation_completed = on_delegation_completed
         self._workers: dict[str, RegisteredWorker] = {}
         self._active_speakers: dict[str, Any] = {}
         self._active_locations: dict[str, tuple[str | None, dict[str, float]]] = {}
+
+    def set_bot_notes_provider(
+        self, provider: Callable[[str, str], Awaitable[str | None]] | None
+    ) -> None:
+        self._bot_notes_provider = provider
+
+    def set_on_delegation_completed(
+        self, callback: Callable[[str, str, str], Any] | None
+    ) -> None:
+        self._on_delegation_completed = callback
+
+    def resolve_agent_by_hub_token(self, token: str) -> str | None:
+        """Resolve registered worker agent_id from its Hub bearer token (constant-time)."""
+        if not token:
+            return None
+        import hmac
+
+        for agent_id, reg in self._workers.items():
+            if reg.hub_token and hmac.compare_digest(reg.hub_token, token):
+                return agent_id
+        return None
 
     def set_active_speaker(self, session_id: str, user: Any) -> None:
         self._active_speakers[session_id] = user
@@ -425,11 +450,19 @@ class MeshHub:
         reg = self._workers[target_agent_id]
         reg.last_activity_monotonic = time.monotonic()
         t0 = time.perf_counter()
+        effective_instruction = instruction
+        if self._bot_notes_provider is not None:
+            try:
+                bot_notes = await self._bot_notes_provider(target_agent_id, instruction)
+                if bot_notes:
+                    effective_instruction = f"{bot_notes}\n\n{instruction}"
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("bot_notes_inject_failed", agent_id=target_agent_id, error=str(exc))
         msg_payload: dict[str, Any] = {
             "messageId": new_ulid("msg"),
             "contextId": context_id or new_ulid("ctx"),
             "role": "ROLE_USER",
-            "parts": [{"text": instruction}],
+            "parts": [{"text": effective_instruction}],
         }
         if enable_thinking is not None:
             msg_payload["metadata"] = {"enable_thinking": bool(enable_thinking)}
@@ -559,6 +592,16 @@ class MeshHub:
             },
             duration_ms=duration_ms,
         )
+        if (
+            self._on_delegation_completed is not None
+            and reply_text.strip()
+            and task_status.get("state") in ("TASK_STATE_COMPLETED", "completed", None)
+        ):
+            try:
+                self._on_delegation_completed(target_agent_id, instruction, reply_text)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("delegation_observer_hook_failed", error=str(exc))
+
         return {
             "status": "online",
             "a2a_state": task_status.get("state"),
