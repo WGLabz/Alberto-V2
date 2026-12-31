@@ -36,7 +36,110 @@ interface ClockRow {
 const { request } = useApi();
 const ui = useUiStore();
 
-const activeTab = ref<'reminders' | 'alarms' | 'stopwatch'>('reminders');
+const activeTab = ref<'reminders' | 'alarms' | 'stopwatch' | 'goals'>('reminders');
+
+interface GoalChecklistItem {
+  id: string;
+  text: string;
+  done: boolean;
+}
+
+interface GoalRow {
+  id: string;
+  title: string;
+  status: 'active' | 'paused' | 'completed' | 'archived';
+  notes_md: string;
+  checklist: GoalChecklistItem[];
+  done_count: number;
+  total_count: number;
+  target_date?: string | null;
+}
+
+const goals = ref<GoalRow[]>([]);
+const loadingGoals = ref(false);
+const newGoalTitle = ref('');
+const newGoalTargetDate = ref('');
+const newGoalChecklistText = ref('');
+const savingGoal = ref(false);
+
+async function loadGoals() {
+  loadingGoals.value = true;
+  try {
+    const res = await request<{ items: GoalRow[] }>('/api/v1/goals');
+    goals.value = res.items ?? [];
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    loadingGoals.value = false;
+  }
+}
+
+async function createGoalQuick() {
+  const title = newGoalTitle.value.trim();
+  if (!title) return;
+  savingGoal.value = true;
+  const checklist = newGoalChecklistText.value
+    .split('\n')
+    .map((ln) => ln.trim())
+    .filter(Boolean)
+    .map((text) => ({ text, done: false }));
+  try {
+    await request('/api/v1/goals', {
+      method: 'POST',
+      body: JSON.stringify({
+        title,
+        target_date: newGoalTargetDate.value.trim() || null,
+        checklist,
+      }),
+    });
+    newGoalTitle.value = '';
+    newGoalTargetDate.value = '';
+    newGoalChecklistText.value = '';
+    await loadGoals();
+    ui.showToast('Goal created', 'success');
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    savingGoal.value = false;
+  }
+}
+
+async function toggleGoalChecklistItem(goal: GoalRow, itemId: string) {
+  const updatedChecklist = goal.checklist.map((c) =>
+    c.id === itemId ? { ...c, done: !c.done } : c,
+  );
+  try {
+    await request(`/api/v1/goals/${encodeURIComponent(goal.id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ checklist: updatedChecklist }),
+    });
+    await loadGoals();
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  }
+}
+
+async function setGoalStatus(goal: GoalRow, status: GoalRow['status']) {
+  try {
+    await request(`/api/v1/goals/${encodeURIComponent(goal.id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ status }),
+    });
+    await loadGoals();
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  }
+}
+
+async function deleteGoalItem(goal: GoalRow) {
+  try {
+    await request(`/api/v1/goals/${encodeURIComponent(goal.id)}`, { method: 'DELETE' });
+    await loadGoals();
+    ui.showToast('Goal deleted', 'success');
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  }
+}
 
 const schedules = ref<ClockRow[]>([]);
 const loadingSchedules = ref(true);
@@ -403,6 +506,7 @@ function formatStopwatch(ms: number): string {
 
 onMounted(() => {
   void loadSchedules();
+  void loadGoals();
   countdownTimer = setInterval(() => {
     nowTickMs.value = Date.now();
   }, 1000);
@@ -483,6 +587,13 @@ onUnmounted(() => {
       >
         <Timer :size="13" />
         Stopwatch
+      </button>
+      <button
+        class="segmented-btn"
+        :class="{ active: activeTab === 'goals' }"
+        @click="activeTab = 'goals'"
+      >
+        Goals ({{ goals.filter((g) => g.status === 'active').length }})
       </button>
     </div>
 
@@ -632,7 +743,7 @@ onUnmounted(() => {
     </template>
 
     <!-- STOPWATCH WITH LAPS TAB -->
-    <template v-else>
+    <template v-else-if="activeTab === 'stopwatch'">
       <BaseCard padding="lg">
         <div class="stopwatch-panel">
           <div class="stopwatch-display mono">
@@ -690,6 +801,97 @@ onUnmounted(() => {
           </div>
         </div>
       </BaseCard>
+    </template>
+
+    <!-- GOALS TAB -->
+    <template v-else-if="activeTab === 'goals'">
+      <BaseCard>
+        <form class="stack" @submit.prevent="createGoalQuick">
+          <div class="row-between" style="gap: 8px; flex-wrap: wrap">
+            <BaseInput
+              v-model="newGoalTitle"
+              placeholder="New multi-day goal (e.g., Plan Goa trip)"
+              style="flex: 2; min-width: 200px"
+            />
+            <input
+              v-model="newGoalTargetDate"
+              type="date"
+              class="field-input"
+              aria-label="Target date"
+              style="max-width: 165px"
+            />
+            <BaseButton type="submit" variant="primary" size="sm" :loading="savingGoal">
+              <Plus :size="14" />
+              Add Goal
+            </BaseButton>
+          </div>
+          <textarea
+            v-model="newGoalChecklistText"
+            class="field-input"
+            rows="2"
+            placeholder="Optional checklist items (one per line)..."
+          />
+        </form>
+      </BaseCard>
+
+      <div v-if="loadingGoals" class="empty-sub">Loading goals…</div>
+      <div v-else-if="goals.length === 0" class="empty-sub">
+        No goals yet. Add one above or ask Butler in Chat to track a multi-day goal.
+      </div>
+      <div v-else class="stack">
+        <BaseCard v-for="g in goals" :key="g.id">
+          <div class="row-between" style="gap: 8px; margin-bottom: 6px">
+            <div class="row" style="gap: 8px; align-items: center">
+              <strong>{{ g.title }}</strong>
+              <BaseBadge :tone="g.status === 'active' ? 'online' : 'neutral'">
+                {{ g.status }}
+              </BaseBadge>
+              <span v-if="g.target_date" class="mono" style="font-size: 12px; opacity: 0.75">
+                Due {{ g.target_date }}
+              </span>
+              <span v-if="g.total_count > 0" style="font-size: 12px; opacity: 0.75">
+                {{ g.done_count }}/{{ g.total_count }}
+              </span>
+            </div>
+            <div class="row" style="gap: 6px">
+              <BaseButton
+                v-if="g.status === 'active'"
+                size="sm"
+                @click="setGoalStatus(g, 'completed')"
+              >
+                Complete
+              </BaseButton>
+              <BaseButton
+                v-else
+                size="sm"
+                @click="setGoalStatus(g, 'active')"
+              >
+                Reopen
+              </BaseButton>
+              <BaseButton size="sm" variant="danger" @click="deleteGoalItem(g)">
+                Delete
+              </BaseButton>
+            </div>
+          </div>
+          <div v-if="g.checklist.length > 0" class="stack" style="gap: 4px; margin-top: 6px">
+            <label
+              v-for="item in g.checklist"
+              :key="item.id"
+              class="row"
+              style="gap: 8px; align-items: center; cursor: pointer"
+            >
+              <input
+                type="checkbox"
+                :checked="item.done"
+                @change="toggleGoalChecklistItem(g, item.id)"
+              />
+              <span :style="item.done ? 'text-decoration: line-through; opacity: 0.6' : ''">
+                {{ item.text }}
+              </span>
+            </label>
+          </div>
+        </BaseCard>
+      </div>
     </template>
 
     <!-- CREATE TIMER / REMINDER MODAL -->

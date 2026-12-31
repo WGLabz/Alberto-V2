@@ -126,6 +126,32 @@ const selectedEntityId = ref<string | null>(null);
 const inspectorTab = ref<'props' | 'facts' | 'timeline'>('props');
 const focusedEntityId = ref<string | null>(null);
 const selectedDocId = ref<string | null>(null);
+const agentNameById = ref<Record<string, string>>({});
+
+async function loadAgentNames() {
+  try {
+    const res = await request<{ items: Array<{ id: string; name: string }> }>('/api/v1/agents');
+    const map: Record<string, string> = {};
+    for (const a of res.items ?? []) {
+      map[a.id] = a.name || a.id;
+    }
+    agentNameById.value = map;
+  } catch {
+    // Non-fatal; fallback to owner_id
+  }
+}
+
+function docOwnerLabel(doc: { scope?: string; owner_id?: string }): string | null {
+  if (doc.scope !== 'agent_private' || !doc.owner_id) return null;
+  return agentNameById.value[doc.owner_id] ?? doc.owner_id;
+}
+
+const householdDocuments = computed(() =>
+  documents.value.filter((d) => d.scope !== 'agent_private'),
+);
+const botDocuments = computed(() =>
+  documents.value.filter((d) => d.scope === 'agent_private'),
+);
 
 // Hybrid Search
 const searchQuery = ref('');
@@ -136,6 +162,8 @@ const hasSearched = ref(false);
 // Markdown Note Editor
 const noteDocId = ref<string>('');
 const noteRelPath = ref('global/profile.md');
+const noteScope = ref<string>('global');
+const noteOwnerId = ref<string>('system');
 const noteTitle = ref('Owner Profile');
 const noteBody = ref('# Owner Profile\n\nWrite durable notes here...');
 const noteHash = ref<string | undefined>(undefined);
@@ -352,6 +380,8 @@ async function openDocument(relPath: string) {
     noteDocId.value = doc.doc_id;
     selectedDocId.value = doc.doc_id;
     noteRelPath.value = doc.rel_path;
+    noteScope.value = doc.scope || 'global';
+    noteOwnerId.value = doc.owner_id || 'system';
     noteTitle.value = doc.title;
     noteBody.value = doc.body;
     noteHash.value = doc.content_hash;
@@ -365,6 +395,8 @@ function startNewNote() {
   selectedDocId.value = null;
   noteDocId.value = '';
   noteRelPath.value = `global/note-${Date.now().toString(36)}.md`;
+  noteScope.value = 'global';
+  noteOwnerId.value = 'system';
   noteTitle.value = 'Untitled Note';
   noteBody.value = '# Untitled Note\n\n';
   noteHash.value = undefined;
@@ -384,6 +416,8 @@ async function saveNote() {
         body: JSON.stringify({
           rel_path: noteRelPath.value.trim(),
           title: noteTitle.value.trim() || 'Untitled',
+          scope: noteScope.value,
+          owner_id: noteOwnerId.value,
           body: noteBody.value,
           if_match_hash: noteHash.value,
         }),
@@ -409,8 +443,8 @@ async function forgetCurrentNote() {
   try {
     const qs = new URLSearchParams({
       target_kind: 'document',
-      scope: 'global',
-      owner_id: 'system',
+      scope: noteScope.value,
+      owner_id: noteOwnerId.value,
       rel_path: noteRelPath.value,
     });
     await request(`/api/v1/memory/records/${encodeURIComponent(noteDocId.value)}?${qs.toString()}`, {
@@ -630,6 +664,7 @@ onMounted(() => {
   void loadInitialSnapshot();
   void loadDocuments();
   void loadVectors();
+  void loadAgentNames();
   window.addEventListener('mousemove', onPointerMove);
   window.addEventListener('mouseup', onPointerUp);
 });
@@ -859,7 +894,12 @@ onUnmounted(() => {
               >
                 <FileText :size="13" class="tree-icon" />
                 <div class="tree-meta">
-                  <span class="tree-title">{{ doc.title }}</span>
+                  <span class="tree-title">
+                    {{ doc.title }}
+                    <BaseBadge v-if="docOwnerLabel(doc)" tone="neutral" style="margin-left: 6px">
+                      Bot: {{ docOwnerLabel(doc) }}
+                    </BaseBadge>
+                  </span>
                   <span class="mono tree-sub">{{ doc.rel_path }}</span>
                 </div>
               </button>
@@ -881,51 +921,88 @@ onUnmounted(() => {
         />
       </div>
 
-      <!-- Mode 2: Markdown Note Editor -->
-      <div v-else-if="centerMode === 'note'" class="center-body note-pane">
-        <div class="row-between" style="gap: 8px">
-          <select
-            class="note-select"
-            :value="noteRelPath"
-            aria-label="Select markdown note"
-            @change="(e) => { const v = (e.target as HTMLSelectElement).value; if (v) openDocument(v); }"
-          >
-            <option value="">— Select a note ({{ documents.length }}) —</option>
-            <option v-for="doc in documents" :key="doc.doc_id" :value="doc.rel_path">
-              {{ doc.title }} ({{ doc.rel_path }})
-            </option>
-          </select>
-          <BaseButton size="sm" variant="secondary" @click="startNewNote">
-            <Plus :size="13" />
-            New Note
-          </BaseButton>
-        </div>
-        <div class="note-header">
-          <BaseInput v-model="noteTitle" label="Title" style="flex: 1" />
-          <BaseInput v-model="noteRelPath" label="Vault Path" monospace style="flex: 1" />
-        </div>
-        <MarkdownViewer
-          v-model:content="noteBody"
-          editable
-          :if-match-hash="noteHash"
-          :conflict-banner="conflictBanner"
-          @reload-disk="openDocument(noteRelPath)"
-        />
-        <div class="row-between">
-          <BaseButton
-            v-if="noteDocId"
-            variant="danger"
-            size="sm"
-            @click="forgetCurrentNote"
-          >
-            <Trash2 :size="13" />
-            Forget Note
-          </BaseButton>
-          <span v-else class="mono muted">New unsaved note</span>
-          <BaseButton variant="primary" size="sm" :loading="savingNote" @click="saveNote">
-            <Save :size="13" />
-            Save Note
-          </BaseButton>
+      <!-- Mode 2: Markdown Note Editor with Notes Index Sidebar -->
+      <div v-else-if="centerMode === 'note'" class="center-body note-layout">
+        <aside class="notes-index" aria-label="Notes index">
+          <div class="notes-index-head">
+            <span class="notes-index-title">Notes ({{ documents.length }})</span>
+            <button type="button" class="link-btn" @click="startNewNote">
+              <Plus :size="12" /> New
+            </button>
+          </div>
+          <div class="notes-index-scroll">
+            <div class="notes-index-group">
+              <div class="notes-index-label">Household ({{ householdDocuments.length }})</div>
+              <div v-if="householdDocuments.length === 0" class="muted notes-index-empty">
+                No household notes yet.
+              </div>
+              <button
+                v-for="doc in householdDocuments"
+                :key="doc.doc_id"
+                type="button"
+                class="notes-index-item"
+                :class="{ active: doc.rel_path === noteRelPath }"
+                @click="openDocument(doc.rel_path)"
+              >
+                <FileText :size="12" class="tree-icon" />
+                <div class="tree-meta">
+                  <span class="tree-title">{{ doc.title }}</span>
+                  <span class="mono tree-sub">{{ doc.rel_path }}</span>
+                </div>
+              </button>
+            </div>
+
+            <div class="notes-index-group">
+              <div class="notes-index-label">Bot Notes ({{ botDocuments.length }})</div>
+              <div v-if="botDocuments.length === 0" class="muted notes-index-empty">
+                No bot notes yet.
+              </div>
+              <button
+                v-for="doc in botDocuments"
+                :key="doc.doc_id"
+                type="button"
+                class="notes-index-item"
+                :class="{ active: doc.rel_path === noteRelPath }"
+                @click="openDocument(doc.rel_path)"
+              >
+                <FileText :size="12" class="tree-icon" />
+                <div class="tree-meta">
+                  <span class="tree-title">{{ docOwnerLabel(doc) || doc.title }}</span>
+                  <span class="mono tree-sub">{{ doc.rel_path }}</span>
+                </div>
+              </button>
+            </div>
+          </div>
+        </aside>
+
+        <div class="note-editor-col">
+          <div class="note-header">
+            <BaseInput v-model="noteTitle" label="Title" style="flex: 1" />
+            <BaseInput v-model="noteRelPath" label="Vault Path" monospace style="flex: 1" />
+          </div>
+          <MarkdownViewer
+            v-model:content="noteBody"
+            editable
+            :if-match-hash="noteHash"
+            :conflict-banner="conflictBanner"
+            @reload-disk="openDocument(noteRelPath)"
+          />
+          <div class="row-between">
+            <BaseButton
+              v-if="noteDocId"
+              variant="danger"
+              size="sm"
+              @click="forgetCurrentNote"
+            >
+              <Trash2 :size="13" />
+              Forget Note
+            </BaseButton>
+            <span v-else class="mono muted">New unsaved note</span>
+            <BaseButton variant="primary" size="sm" :loading="savingNote" @click="saveNote">
+              <Save :size="13" />
+              Save Note
+            </BaseButton>
+          </div>
         </div>
       </div>
 
@@ -1624,6 +1701,87 @@ onUnmounted(() => {
 }
 .note-pane,
 .facts-pane {
+  gap: var(--space-3);
+}
+.note-layout {
+  display: flex;
+  flex-direction: row;
+  gap: var(--space-3);
+  min-height: 0;
+  height: 100%;
+}
+.notes-index {
+  width: 220px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  overflow: hidden;
+}
+.notes-index-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.notes-index-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.notes-index-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.notes-index-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.notes-index-label {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+  padding: 2px 6px 4px;
+}
+.notes-index-empty {
+  font-size: 11px;
+  padding: 2px 6px;
+}
+.notes-index-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: var(--text-primary);
+}
+.notes-index-item:hover {
+  background: var(--bg-hover, rgba(128, 128, 128, 0.08));
+}
+.notes-index-item.active {
+  background: var(--bg-canvas);
+  border-color: var(--accent-primary);
+}
+.note-editor-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
   gap: var(--space-3);
 }
 .note-header {

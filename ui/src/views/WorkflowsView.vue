@@ -56,6 +56,7 @@ interface ScoutRow {
   quiet_hours?: QuietHours | null;
   llm_endpoint_id?: string | null;
   model_name?: string | null;
+  working_state_md?: string;
 }
 
 interface ScoutPromptAnalysis {
@@ -308,6 +309,7 @@ const sAnalysisPrompt = ref(
   'Analyze the fetched data. Publish an Attention Hub briefing if actionable. Extract durable personal facts (devices, rooms, preferences, projects) for Memory.',
 );
 const sSoulMd = ref('');
+const sWorkingState = ref('');
 const sDiffOnly = ref(true);
 const sEnabled = ref(true);
 const sQuietEnabled = ref(true);
@@ -557,6 +559,7 @@ function openEditScout(scout: ScoutRow) {
   sFetchPrompt.value = scout.fetch_prompt || '';
   sAnalysisPrompt.value = scout.analysis_prompt || '';
   sSoulMd.value = scout.soul_md || '';
+  sWorkingState.value = scout.working_state_md || '';
   sDiffOnly.value = scout.diff_only;
   sEnabled.value = scout.enabled;
   sQuietEnabled.value = Boolean(scout.quiet_hours?.enabled);
@@ -607,7 +610,10 @@ async function saveScout() {
     if (editingScoutId.value) {
       await request(`/api/v1/scouts/${encodeURIComponent(editingScoutId.value)}`, {
         method: 'PUT',
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          ...payload,
+          working_state_md: sWorkingState.value,
+        }),
       });
       if (sSoulMd.value.trim()) {
         await request(`/api/v1/scouts/${encodeURIComponent(editingScoutId.value)}/soul`, {
@@ -1104,6 +1110,27 @@ onMounted(() => {
               <span>to</span>
               <input v-model="sQuietEnd" type="time" class="field-input time-in" />
             </div>
+          </div>
+
+          <div v-if="editingScoutId" class="field">
+            <div class="row-between">
+              <label class="field-label">Working State (cross-run notebook, max 1500 chars)</label>
+              <BaseButton
+                v-if="sWorkingState.trim()"
+                type="button"
+                size="sm"
+                @click="sWorkingState = ''"
+              >
+                Clear State
+              </BaseButton>
+            </div>
+            <textarea
+              v-model="sWorkingState"
+              class="field-input"
+              rows="4"
+              maxlength="1500"
+              placeholder="Tracks baselines, seen alerts, or pending checks across runs..."
+            />
           </div>
 
           <div class="field">
