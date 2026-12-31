@@ -21,6 +21,7 @@ from alberto.models.api.harvest import (
     PatchHarvestSettingsRequest,
     PatchRecipeRequest,
     PurgeHarvestDataRequest,
+    RebuildHarvestRequest,
     TriggerHarvestRequest,
 )
 from alberto.stores import harvest as store
@@ -209,6 +210,16 @@ def create_harvest_v1_router(
                 agent_id=body.agent_id,
                 recipe_ids=body.recipe_ids,
             )
+        except HarvestBusyError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @router.post("/harvest/rebuild")
+    async def rebuild_harvest(
+        body: RebuildHarvestRequest,
+        _sess: ClientSessionInfo = Depends(_require_adult_or_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        try:
+            return await pipeline.rebuild(agent_id=body.agent_id)
         except HarvestBusyError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
 

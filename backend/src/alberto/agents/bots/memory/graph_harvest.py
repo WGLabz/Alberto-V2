@@ -198,18 +198,19 @@ class GraphHarvestMixin:
         self._conn.commit()
         return int(cur.rowcount or 0)
 
-    def purge_harvested_facts(self, *, agent_id: str) -> list[str]:
-        """Delete non-locked harvested facts for an agent_id (respects user_locked)."""
-        src_tag = f"integration:{agent_id}"
+    def purge_harvested_facts(self, *, agent_id: str | None = None) -> list[str]:
+        """Delete non-locked harvested facts (for one agent_id or all; respects user_locked)."""
+        clauses = ["source_type = 'harvest'", "COALESCE(user_locked, 0) = 0"]
+        params: list[Any] = []
+        if agent_id:
+            src_tag = f"integration:{agent_id}"
+            clauses.append("(source_ref = ? OR source_ref LIKE ? OR sources_json LIKE ?)")
+            params.extend([src_tag, f"%{agent_id}%", f"%{agent_id}%"])
+        where = " AND ".join(clauses)
         rows = self._conn.execute(
-            """
-            SELECT id, subject_id, object_id, predicate, scope, owner_id, status
-            FROM Fact
-            WHERE source_type = 'harvest'
-              AND COALESCE(user_locked, 0) = 0
-              AND (source_ref = ? OR source_ref LIKE ? OR sources_json LIKE ?)
-            """,
-            (src_tag, f"%{agent_id}%", f"%{agent_id}%"),
+            f"SELECT id, subject_id, object_id, predicate, scope, owner_id, status "  # noqa: S608
+            f"FROM Fact WHERE {where}",
+            params,
         ).fetchall()
         ids = [str(r["id"]) for r in rows]
         if not ids:
@@ -223,6 +224,48 @@ class GraphHarvestMixin:
             self._decrement_related_for_facts(active_rows)
         self._conn.commit()
         return ids
+
+    def purge_harvest_only_entities(self, *, agent_id: str | None = None) -> int:
+        """Delete unlocked harvest-only non-Person entities with no remaining facts."""
+        if agent_id:
+            self._conn.execute(
+                "DELETE FROM EntityAlias WHERE kind = ?",
+                (f"item:{agent_id}",),
+            )
+        else:
+            self._conn.execute("DELETE FROM EntityAlias WHERE kind LIKE 'item:%'")
+
+        rows = self._conn.execute(
+            "SELECT id, sources_json, locked_fields_json FROM Entity WHERE entity_type != 'Person'"
+        ).fetchall()
+        target_tag = f"integration:{agent_id}" if agent_id else None
+        del_eids: list[str] = []
+        for r in rows:
+            eid = str(r["id"])
+            try:
+                srcs = json.loads(str(r["sources_json"] or "[]"))
+                locks = json.loads(str(r["locked_fields_json"] or "[]"))
+            except ValueError:
+                continue
+            if locks or not srcs:
+                continue
+            if target_tag is not None:
+                if srcs != [target_tag]:
+                    continue
+            elif not all(str(s).startswith(("integration:", "harvest:", "harvest_")) for s in srcs):
+                continue
+            ref = self._conn.execute(
+                "SELECT 1 FROM Fact WHERE subject_id = ? OR object_id = ? LIMIT 1",
+                (eid, eid),
+            ).fetchone()
+            if ref is None:
+                del_eids.append(eid)
+
+        for eid in del_eids:
+            self._conn.execute("DELETE FROM EntityAlias WHERE entity_id = ?", (eid,))
+            self._conn.execute("DELETE FROM Entity WHERE id = ?", (eid,))
+        self._conn.commit()
+        return len(del_eids)
 
     def release_lock(
         self,

@@ -29,6 +29,10 @@ class PurgeHarvestDataRequest(BaseModel):
     agent_id: str = Field(..., min_length=1, max_length=128)
 
 
+class RebuildHarvestRequest(BaseModel):
+    agent_id: str | None = Field(default=None, max_length=128)
+
+
 class ReleaseLockRequest(BaseModel):
     target_type: Literal["entity", "fact"]
     target_id: str = Field(..., min_length=1, max_length=128)

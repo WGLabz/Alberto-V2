@@ -442,6 +442,32 @@ async def delete_recipes_for_agent(db: Path, agent_id: str) -> int:
 # ---------------------------------------------------------------------------
 
 
+async def clear_harvest_items(db: Path, *, agent_id: str | None = None) -> int:
+    """Clear cached delta snapshots in harvest_items (all or for one agent_id)."""
+    async with open_sqlite(db) as conn:
+        await conn.execute("BEGIN IMMEDIATE;")
+        try:
+            if agent_id:
+                cur = await conn.execute(
+                    """
+                    DELETE FROM harvest_items
+                    WHERE recipe_id IN (
+                        SELECT recipe_id FROM harvest_recipes WHERE agent_id = ?
+                    )
+                    """,
+                    (agent_id,),
+                )
+            else:
+                cur = await conn.execute("DELETE FROM harvest_items")
+            count = int(cur.rowcount or 0)
+            await conn.execute("COMMIT;")
+            return count
+        except Exception:
+            if conn.in_transaction:
+                await conn.execute("ROLLBACK;")
+            raise
+
+
 async def get_recipe_items(db: Path, recipe_id: str) -> dict[str, dict[str, Any]]:
     async with open_sqlite(db) as conn:
         async with conn.execute(

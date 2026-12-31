@@ -459,3 +459,26 @@ async def test_partial_tool_failure_preserves_harvest_items_and_global_scope_vis
     assert r2["removed"] == 0
     active_keys = await store.list_active_item_keys_by_agent(auto_db)
     assert "device:d1" in active_keys.get("ha-1", set())
+
+    # Rebuild: lock one property on Desk Lamp, then rebuild -> purges & re-sweeps while keeping lock
+    caller.fail_devices = False
+    lamp = next(n for n in snap["nodes"] if n["label"] == "Desk Lamp")
+    await graph.upsert_entity(
+        entity_type="Device",
+        canonical_name="Desk Lamp",
+        scope="global",
+        owner_id="system",
+        entity_id=lamp["id"],
+        properties={"ip_address": "192.168.0.250"},
+        origin="user",
+    )
+    reb = await pipeline.rebuild()
+    assert reb["status"] == "ok"
+    assert reb["purged_facts"] >= 2
+    assert reb["cleared_items"] >= 2
+    assert reb["entities_saved"] == 2
+    import json
+
+    lamp_after = graph.get_entity_detail(lamp["id"])
+    assert lamp_after is not None
+    assert json.loads(lamp_after["properties_json"])["ip_address"] == "192.168.0.250"

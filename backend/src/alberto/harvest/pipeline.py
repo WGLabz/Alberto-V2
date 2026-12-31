@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -80,6 +81,32 @@ class HarvestPipeline:
                 agent_id=agent_id,
                 now=now,
             )
+
+    async def rebuild(self, *, agent_id: str | None = None) -> dict[str, Any]:
+        """Purge non-locked harvested data & delta cache, then run a fresh deterministic sweep."""
+        if self.is_running:
+            raise HarvestBusyError("A Memory Harvest run is already in progress")
+        async with self._run_lock:
+            graph = self._writer._graph  # noqa: SLF001
+            vector = self._writer._vector  # noqa: SLF001
+            purged_fact_ids = graph.purge_harvested_facts(agent_id=agent_id)
+            if vector is not None:
+                for fid in purged_fact_ids:
+                    with suppress(Exception):
+                        await vector.delete_by_source_id(fid)
+            purged_entities = graph.purge_harvest_only_entities(agent_id=agent_id)
+            cleared_items = await store.clear_harvest_items(self._db, agent_id=agent_id)
+            res = await self._execute_locked(
+                trigger="manual",
+                dry_run=False,
+                recipe_ids=None,
+                agent_id=agent_id,
+                now=None,
+            )
+            res["purged_facts"] = len(purged_fact_ids)
+            res["purged_entities"] = purged_entities
+            res["cleared_items"] = cleared_items
+            return res
 
     async def _execute_locked(
         self,
