@@ -764,6 +764,21 @@ async def prune_old_runs(db: Path, *, retention_days: int = 14, max_runs: int = 
 # ---------------------------------------------------------------------------
 
 
+async def list_stale_agent_ids(db: Path) -> set[str]:
+    """Return agent_ids whose harvest recipes are auth_required or auto-disabled after failures."""
+    try:
+        async with open_sqlite(db, read_only=True) as conn:
+            async with conn.execute(
+                """
+                SELECT DISTINCT agent_id FROM harvest_recipes
+                WHERE status = 'auth_required' OR (status = 'disabled' AND fail_count > 0)
+                """
+            ) as cur:
+                return {str(r["agent_id"]) for r in await cur.fetchall()}
+    except Exception:  # noqa: BLE001
+        return set()
+
+
 async def list_active_item_keys_by_agent(db: Path) -> dict[str, set[str]]:
     """Return {agent_id: {item_key, ...}} for all currently active harvested items."""
     out: dict[str, set[str]] = {}

@@ -181,3 +181,93 @@ async def test_recall_format_extracts_integration_source_and_entity_card(tmp_pat
     assert had_harvest is True
     assert "[home-assistant-1, as of 2026-12-30]" in lines[0]
     assert any("LAB Lamp (Device):" in ln and "ip_address=192.168.0.45" in ln for ln in lines)
+
+    # Stale source marker appends ', not refreshed'
+    stale_lines, _ = format_memory_context(
+        [
+            {
+                "statement": "LAB Lamp is located in LAB",
+                "subject_id": "dev_lamp",
+                "source_type": "harvest",
+                "source_ref": "integration:home-assistant-1",
+                "last_confirmed_at": "2026-12-30T10:00:00Z",
+            }
+        ],
+        graph=graph,
+        stale_sources={"home-assistant-1"},
+    )
+    assert "not refreshed" in stale_lines[0]
+
+
+@pytest.mark.asyncio
+async def test_entity_vector_card_tombstone_guard_and_markdown_reconcile(tmp_path: Path) -> None:
+    """Verify entity-card vector indexing, tombstone anti-resurrection, and Markdown sync."""
+    from alberto.agents.bots.memory.embeddings import LocalHashEmbeddingProvider
+    from alberto.agents.bots.memory.markdown import MarkdownManager
+    from alberto.agents.bots.memory.ops_db import write_tombstone
+    from alberto.agents.bots.memory.reconciler import MarkdownReconciler
+    from alberto.agents.bots.memory.vector import VectorRepository
+    from alberto.harvest.providers.base import HarvestEntity, ProviderHarvestResult
+    from alberto.harvest.writer import HarvestWriter
+
+    settings = Settings(data_dir=tmp_path)
+    await migrate_control_databases(settings)
+    await migrate_memory_ops(settings)
+    await seed_baseline_type_registry(settings)
+    graph = GraphRepository.from_settings(settings)
+    vector = VectorRepository.from_settings(LocalHashEmbeddingProvider(), settings=settings)
+    writer = HarvestWriter(settings=settings, graph=graph, vector=vector)
+
+    # Tombstone one StorageBox ID so HarvestWriter must skip it
+    await write_tombstone(
+        settings,
+        target_id="storagebox_forgotten_box",
+        target_kind="entity",
+        scope="user",
+        owner_id="usr_primary",
+    )
+
+    res = ProviderHarvestResult(
+        entities=[
+            HarvestEntity(
+                key="box:1",
+                entity_type="StorageBox",
+                canonical_name="Antennas and Related",
+                summary="Storage box XL-118",
+                properties={"label": "XL-118", "item_count": 3},
+                item_key="box:1",
+            ),
+            HarvestEntity(
+                key="box:2",
+                entity_type="StorageBox",
+                canonical_name="Forgotten Box",
+                summary="Should stay tombstoned",
+                properties={"label": "XL-999"},
+                item_key="box:2",
+            ),
+        ]
+    )
+    out = await writer.write_result(res, agent_id="invento-1", scope="user", owner_id="usr_primary")
+    assert out.entities_saved == 1
+    assert graph.get_entity_detail("storagebox_forgotten_box") is None
+
+    # Entity card was indexed into VectorRepository for pure-property recall
+    ov = vector.get_vector_overview(limit=20)
+    assert any(
+        e["source_kind"] == "entity" and "Antennas and Related" in e["document_text"]
+        for e in ov["entries"]
+    )
+
+    # Direct on-disk Markdown note is discovered and indexed by MarkdownReconciler.reconcile_all()
+    md = MarkdownManager.from_settings(settings)
+    md_dir = settings.data_dir / "memory" / "markdown"
+    md_dir.mkdir(parents=True, exist_ok=True)
+    (md_dir / "router_guide.md").write_text(
+        "---\ntitle: Router Guide\nscope: global\nowner_id: system\n---\n\nReset via 192.168.0.1\n",
+        encoding="utf-8",
+    )
+    reconciler = MarkdownReconciler(settings=settings, markdown=md, vector=vector)
+    sync_res = await reconciler.reconcile_all()
+    assert sync_res["synced"] == 1
+    ov2 = vector.get_vector_overview(limit=20)
+    assert any("192.168.0.1" in e["document_text"] for e in ov2["entries"])

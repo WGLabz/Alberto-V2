@@ -225,7 +225,7 @@ class GraphHarvestMixin:
         self._conn.commit()
         return ids
 
-    def purge_harvest_only_entities(self, *, agent_id: str | None = None) -> int:
+    def purge_harvest_only_entities(self, *, agent_id: str | None = None) -> list[str]:
         """Delete unlocked harvest-only non-Person entities with no remaining facts."""
         if agent_id:
             self._conn.execute(
@@ -265,7 +265,7 @@ class GraphHarvestMixin:
             self._conn.execute("DELETE FROM EntityAlias WHERE entity_id = ?", (eid,))
             self._conn.execute("DELETE FROM Entity WHERE id = ?", (eid,))
         self._conn.commit()
-        return len(del_eids)
+        return del_eids
 
     def release_lock(
         self,

@@ -56,6 +56,39 @@ def _source_label(source_type: str | None, source_ref: str | None) -> str:
     return ""
 
 
+def format_entity_vector_card(
+    *,
+    entity_type: str,
+    canonical_name: str,
+    summary: str = "",
+    properties: dict[str, Any] | None = None,
+    max_props: int = 8,
+) -> str:
+    """Format an entity + its canonical properties into a compact 1-line text for vector recall."""
+    head = f"{canonical_name} ({entity_type})"
+    parts: list[str] = []
+    if summary and summary.strip():
+        parts.append(summary.strip()[:180])
+    props = properties or {}
+    shown = 0
+    for k, v in props.items():
+        if k in ("synced_at", "as_of", "ha_device_id", "iploom_device_id") or v is None:
+            continue
+        if isinstance(v, list):
+            if not v:
+                continue
+            val_s = "; ".join(str(x) for x in v[:6])
+        else:
+            val_s = str(v).strip()
+            if not val_s:
+                continue
+        parts.append(f"{k}={val_s[:160]}")
+        shown += 1
+        if shown >= max_props:
+            break
+    return f"{head}: " + ", ".join(parts) if parts else head
+
+
 def format_memory_context(
     hits: list[dict[str, Any]],
     *,
@@ -103,6 +136,13 @@ def format_memory_context(
             break
         lines.append(bullet)
         used_chars += len(bullet) + 1
+
+        # If hit is already an entity vector card, mark its entity_id seen to prevent duplicate card
+        if str(h.get("kind") or "") == "entity":
+            eid = str(h.get("entity_id") or h.get("item_id") or "").strip()
+            if eid:
+                seen_entities.add(eid)
+            continue
 
         # Optional 1-line entity card from Entity.properties_json (deduped per entity)
         subj_id = str(h.get("subject_id") or "").strip()

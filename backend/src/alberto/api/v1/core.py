@@ -414,10 +414,20 @@ def create_core_v1_router(
                         format_memory_context,
                         recall_hit_tracker,
                     )
+                    from alberto.stores.harvest import list_stale_agent_ids
+
+                    stale_sources: set[str] = set()
+                    try:
+                        stale_sources = await list_stale_agent_ids(
+                            settings.control_db_path("automation")
+                        )
+                    except Exception:  # noqa: BLE001
+                        stale_sources = set()
 
                     lines, had_harvest = format_memory_context(
                         hits,
                         graph=getattr(retrieval, "_graph", None),
+                        stale_sources=stale_sources,
                         max_tokens=400,
                     )
                     recall_hit_tracker.record(had_harvest=had_harvest)

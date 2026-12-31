@@ -11,13 +11,15 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 from typing import Any
 
-from alberto.agents.bots.memory.graph import GraphRepository
+from alberto.agents.bots.memory.graph import GraphRepository, compute_fact_fingerprint
 from alberto.agents.bots.memory.ops_db import (
     ensure_entity_type_registered,
     ensure_predicate_registered,
+    is_tombstoned,
 )
 from alberto.core.config import Settings
 from alberto.harvest.providers.base import HarvestEntity, ProviderHarvestResult
+from alberto.harvest.recall_format import format_entity_vector_card
 from alberto.harvest.schemas import normalize_entity_properties, slugify
 
 # Priority order for resolving existing entities across integrations
@@ -107,6 +109,8 @@ class HarvestWriter:
                 self._resolve_existing_entity_id(ent, scope=scope, owner_id=owner_id)
             )
             eid = existing_eid or f"{slugify(ent.entity_type)}_{slugify(ent.canonical_name)}"
+            if await is_tombstoned(self._settings, target_id=eid):
+                continue
 
             conflicts_out: list[dict[str, Any]] = []
             saved_eid = await self._graph.upsert_entity(
@@ -124,6 +128,29 @@ class HarvestWriter:
             outcome.key_to_entity_id[ent.key] = saved_eid
             outcome.entities_saved += 1
             outcome.conflicts.extend(conflicts_out)
+
+            if self._vector is not None and (clean_props or ent.summary):
+                card_text = format_entity_vector_card(
+                    entity_type=etype,
+                    canonical_name=ent.canonical_name,
+                    summary=ent.summary,
+                    properties=clean_props,
+                )
+                with suppress(Exception):
+                    await self._vector.upsert(
+                        vec_id=f"vec_{saved_eid}",
+                        source_id=saved_eid,
+                        source_kind="entity",
+                        scope_key=f"{scope}:{owner_id}",
+                        document_text=card_text,
+                        metadata={
+                            "entity_id": saved_eid,
+                            "entity_type": etype,
+                            "source_tier": 2,
+                            "source_type": "harvest",
+                            "source_ref": source_tag,
+                        },
+                    )
 
             # Register all strong aliases + item provenance alias for midnight reverse-vetting
             for kind, val in ent.aliases.items():
@@ -151,6 +178,17 @@ class HarvestWriter:
             if not subj_id or not obj_id or subj_id == obj_id:
                 continue
             pred = await ensure_predicate_registered(self._settings, edge.predicate.upper())
+            fp = compute_fact_fingerprint(
+                scope=scope,
+                owner_id=owner_id,
+                subject_id=subj_id,
+                predicate=pred,
+                object_id=obj_id,
+                value_json="",
+                statement=edge.statement,
+            )
+            if await is_tombstoned(self._settings, content_fingerprint=fp):
+                continue
             fres = await self._graph.upsert_fact(
                 predicate=pred,
                 subject_id=subj_id,

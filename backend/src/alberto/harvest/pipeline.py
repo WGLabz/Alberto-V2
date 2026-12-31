@@ -94,7 +94,11 @@ class HarvestPipeline:
                 for fid in purged_fact_ids:
                     with suppress(Exception):
                         await vector.delete_by_source_id(fid)
-            purged_entities = graph.purge_harvest_only_entities(agent_id=agent_id)
+            purged_entity_ids = graph.purge_harvest_only_entities(agent_id=agent_id)
+            if vector is not None:
+                for eid in purged_entity_ids:
+                    with suppress(Exception):
+                        await vector.delete_by_source_id(eid)
             cleared_items = await store.clear_harvest_items(self._db, agent_id=agent_id)
             res = await self._execute_locked(
                 trigger="manual",
@@ -104,7 +108,7 @@ class HarvestPipeline:
                 now=None,
             )
             res["purged_facts"] = len(purged_fact_ids)
-            res["purged_entities"] = purged_entities
+            res["purged_entities"] = len(purged_entity_ids)
             res["cleared_items"] = cleared_items
             return res
 
