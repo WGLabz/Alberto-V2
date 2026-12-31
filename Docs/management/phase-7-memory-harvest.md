@@ -1,7 +1,7 @@
 # Phase 7 Tracker — Memory Harvest (Deterministic v2)
 
 **Goal:** Build the OOB **Deterministic Memory Harvest** subsystem (`backend/src/alberto/harvest/`) that periodically sweeps explicit read-only MCP tools across connected OOB integrations with **zero LLM hops**, validates scalar properties through canonical Pydantic schemas (`harvest/schemas.py`), fuses cross-integration entities via strong `EntityAlias` keys (`mac`, `ip`, `email`, provider IDs), enforces user-override locks, runs daily midnight reverse-vetting, integrates Town Planner (`admin-agent`), and ships run telemetry in **Observability -> Harvest**.
-**Spec References:** [harvest-design.md](../architecture/harvest-design.md) · [adding-an-integration.md](../architecture/adding-an-integration.md) · [memory-architecture.md](../architecture/memory-architecture.md)
+**Spec References:** [harvest-design.md](../architecture/harvest-design.md) · [entity-data-model.md](../architecture/entity-data-model.md) · [adding-an-integration.md](../architecture/adding-an-integration.md) · [memory-architecture.md](../architecture/memory-architecture.md)
 
 ---
 
@@ -14,6 +14,6 @@
 - [x] **`P7-06` Pipeline, Scheduler & Midnight Reverse-Vetting:** Implement `harvest/pipeline.py` (single-flight lock, per-item SHA delta, timeout/page caps, dry-run), `harvest/scheduler.py` (`paused_hours`, `chat_idle_event`, fair round-robin, 180-day retention), `harvest/vetting.py` (scoped per-agent anti-drift closure), and `harvest/register.py` (ownership sync + Hub wiring).
 
 ## 7.2 Recall, API, Town Planner & UI
-- [x] **`P7-07` Recall Property Cards & Freshness:** Extend `retrieval.py`, implement `harvest/recall_format.py` (`format_memory_context` with entity cards, `[source, as of]` tags, hit-rate KPI), wire into `api/v1/core.py`, and update Butler `prompt.md`.
-- [x] **`P7-08` Telemetry, REST API & Town Planner (`admin-agent`):** Implement `harvest/telemetry.py` (`RunRecorder` + `SecretScrubber` + WS `harvest.run_progress`), `models/api/harvest.py`, `/api/v1/harvest/*` (adult/owner only; child `403`), `/internal/admin/harvest/*`, and `admin-mcp` tools (`get_harvest_details`, `summon_harvest`).
-- [x] **`P7-09` UI Observability Harvest Tab & Memory Inspector Editor:** Ship `Observability -> Harvest` (`HarvestTab.vue`, `HarvestRunDrawer.vue`, `useHarvest.ts`) and schema-driven inline property editing + lock release in `MemoryView.vue`.
+- [x] **`P7-07` Recall Property Cards, Reranker Cutoff & Scout Recall:** Extend `retrieval.py` (`kind="entity"`, `min_rerank_score=0.25` noise cutoff), implement `harvest/recall_format.py` (`format_entity_vector_card`, `format_memory_context` with entity-card dedup, `[source, as of]` + `, not refreshed` stale tags, hit-rate KPI), wire into `api/v1/core.py` + `ScoutService` pre-analysis recall, index UI Markdown saves + periodic `MarkdownReconciler.reconcile_all()`, and update Butler `prompt.md`.
+- [x] **`P7-08` Telemetry, REST API, Rebuild & Town Planner (`admin-agent`):** Implement `harvest/telemetry.py` (`RunRecorder` + `SecretScrubber` + WS `harvest.run_progress`), `models/api/harvest.py`, `/api/v1/harvest/*` (adult/owner only; child `403`, incl. atomic lock-safe `POST /api/v1/harvest/rebuild`), `POST /api/v1/memory/locks/release`, `/internal/admin/harvest/*`, and `admin-mcp` tools (`get_system_inventory(kind="harvest")`, `get_harvest_details`, `summon_harvest`, HITL-gated `rebuild_harvest`).
+- [x] **`P7-09` UI Observability Harvest Tab & Memory Inspector Editor:** Ship `Observability -> Harvest` (`HarvestTab.vue` incl. **Rebuild** confirmation modal, `HarvestRunDrawer.vue`, `useHarvest.ts`) and modular schema-driven inline property editor (`EntityPropertyEditor.vue`) + lock release in `MemoryView.vue`.

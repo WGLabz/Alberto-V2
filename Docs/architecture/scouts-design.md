@@ -7,8 +7,19 @@
 - **First-Class Autonomous Scouts & Auto Multi-Bot Routing:** `DeterministicScheduler` (`automation.db`) dispatches `scout_*` jobs to `ScoutService` inside the Hub. Scouts default to **Auto (from prompt)** — running a fast (`enable_thinking=False`) roster planner to select 1–3 matching specialist bots (or querying optional pinned bot(s)) via `hub.ask_bot(caller_agent_id="master")` without touching Master Butler's chat session.
 - **Thinking Mode Policy (`BKL-05`):** Every Scout & Scheduled Job stores `thinking_mode` (`fast` | `butler` | `deep`, default `fast` = `enable_thinking=False` for both bot fetch & analysis; `butler` = analysis only; `deep` = bot + analysis).
 - **OOB `briefing-minion` & Attention Hub:** Scouts publish rich briefings (`title`, `severity`, `summary`, `details_md`) via `agent.alert` -> `briefing-minion` (`agents/minions/briefing/`, OOB tools: `format_briefing_html`, `publish_attention_item`, `send_push_alert`, `analyze_scout_prompt`). `briefing-minion` converts content to sanitized semantic HTML (`details_html`), persists to `attention_items` (`0005_attention_hub.sql`, 30-day auto-prune of unpinned read/archived rows), broadcasts `attention.created`, and relays Mobile Push (`ntfy`/`FCM`) with `attention_id`. Quiet Hours save `info`/`warning` silently to Attention Hub while muting push (`urgent` breaks through).
-- **Single Memory Gatekeeper:** Scouts never write directly to LadybugDB, Markdown, or Chroma. They emit `scout.memory_candidate` on `AgentEventBus`, and `memory-agent` (`enable_thinking=False`) decides whether to call `extract_to_graph`, `save_note`, or ignore.
+- **Single Memory Gatekeeper & Pre-Analysis Recall:** Scouts never write directly to LadybugDB, Markdown, or Chroma. Before analysis, `ScoutService` runs scoped pre-analysis Memory Vault recall (`RetrievalEngine` + `format_memory_context` + `stale_sources`, 400-token budget, owner/adult/child ACLs) so every Scout receives fused entity identity (e.g. HA <-> IPLoom device mappings) and user preferences (`memory_recall` telemetry step). To persist durable discoveries, Scouts emit `scout.memory_candidate` on `AgentEventBus`, and `memory-agent` (`enable_thinking=False`) decides whether to call `extract_to_graph`, `save_note`, or ignore.
 - **Idle-safe, Diff-only & Anti-Spam:** Scouts wait for `chat_idle_event`, skip analysis when `diff_only=true` and SHA-256 is unchanged, receive their last 3 published Attention titles/summaries to avoid repeat spam, and emit a single alert after 3 consecutive failures.
+
+```mermaid
+flowchart LR
+    CRON["DeterministicScheduler (cron)"] --> SVC["ScoutService (Hub, idle-safe)"]
+    SVC --> BOTS["Specialist Bots via Hub A2A (1-3 bots)"]
+    SVC --> MEM["Memory Vault Recall (RetrievalEngine + Reranker, 400 tok)"]
+    BOTS --> LLM["Scout Analysis LLM (thinking_mode)"]
+    MEM --> LLM
+    LLM -->|"agent.alert"| BRIEF["briefing-minion (HTML + Attention Hub + Push)"]
+    LLM -->|"scout.memory_candidate"| MAGT["memory-agent -> graph-minion"]
+```
 
 ## Storage & API
 - `backend/migrations/control/automation/0003_scouts.sql`, `0004_thinking_mode.sql`, `0005_attention_hub.sql`: `scouts`, `scout_runs`, `attention_items`.

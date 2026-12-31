@@ -194,6 +194,23 @@ Served to Web/Mobile via `GET /api/v1/memory/schemas`. Empty strings and `None` 
 
 ## 4. Canonical Harvested Relationships (`Fact`)
 
+```mermaid
+erDiagram
+    Person ||--o{ Place : LIVES_AT
+    Person ||--o{ Organization : WORKS_AT
+    Organization ||--o{ Place : LOCATED_AT
+    Person ||--o{ Integration : USES_INTEGRATION
+    Person ||--o{ Project : WORKS_ON
+    Person ||--o{ Repository : CONTRIBUTES_TO
+    Person ||--o{ Document : NOTES_IN
+    Person ||--o{ FinancialGoal : HAS_GOAL
+    Person ||--o{ RecurringBill : PAYS
+    Device }o--o| Area : IN_AREA
+    Device }o--o| NetworkGroup : IN_GROUP
+    Device }o--|| Integration : MONITORED_BY
+    Device }o--|| Integration : TRACKED_BY
+```
+
 | Subject | Predicate | Object | Producer |
 |---|---|---|---|
 | `Person` | `LIVES_AT` | `Place` | `home_assistant` (`Home` zone), User / Chat |
