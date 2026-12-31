@@ -274,6 +274,8 @@ class ScoutService:
         chat_idle_event: asyncio.Event | None = None,
         llm_invoker: LLMInvoker | None = None,
         briefing_minion: Any | None = None,
+        retrieval: Any | None = None,
+        auth: Any | None = None,
     ) -> None:
         self._cfg = settings
         self._hub = hub
@@ -282,6 +284,8 @@ class ScoutService:
         self._chat_idle_event = chat_idle_event
         self._llm_invoker = llm_invoker
         self._briefing_minion = briefing_minion
+        self._retrieval = retrieval
+        self._auth = auth
         self._run_locks: dict[str, asyncio.Lock] = {}
 
     def _lock_for(self, scout_id: str) -> asyncio.Lock:
@@ -776,12 +780,74 @@ class ScoutService:
                     + "\n".join(lines)
                 )
 
+            memory_block = ""
+            if self._retrieval is not None:
+                t_mem = time.monotonic()
+                try:
+                    from alberto.agents.bots.memory import scope_token_for_user
+                    from alberto.harvest.recall_format import format_memory_context
+                    from alberto.stores.harvest import list_stale_agent_ids
+
+                    owner_uid = str(scout.get("owner_user_id") or "usr_primary")
+                    owner_role = "owner" if owner_uid == "usr_primary" else "adult"
+                    all_uids = [owner_uid]
+                    if self._auth is not None and hasattr(self._auth, "list_users"):
+                        users = await self._auth.list_users()
+                        for u in users:
+                            if str(u.id) == owner_uid:
+                                owner_role = str(getattr(u, "role", owner_role) or owner_role)
+                        if owner_role in ("owner", "adult"):
+                            all_uids = [str(u.id) for u in users]
+                    mem_tok = scope_token_for_user(
+                        owner_uid,
+                        role=owner_role,
+                        caller_agent_id=scout_id,
+                        all_user_ids=all_uids,
+                    )
+                    recall_q = f"{scout['name']} {prompt_md[:400]} {fetched_text[:400]}"
+                    mem_res = await self._retrieval.retrieve(
+                        mem_tok,
+                        query=recall_q,
+                        max_tokens=400,
+                        min_vector_score=0.52,
+                    )
+                    hits = mem_res.get("items") or mem_res.get("results") or []
+                    stale_sources = await list_stale_agent_ids(
+                        self._cfg.control_db_path("automation")
+                    )
+                    mem_lines, _ = format_memory_context(
+                        hits,
+                        graph=getattr(self._retrieval, "_graph", None),
+                        stale_sources=stale_sources,
+                        max_tokens=400,
+                    )
+                    if mem_lines:
+                        memory_block = "\n\n[Relevant Memory Context]\n" + "\n".join(mem_lines)
+                    steps.append(
+                        {
+                            "name": "memory_recall",
+                            "status": "ok",
+                            "duration_ms": int((time.monotonic() - t_mem) * 1000),
+                            "detail": f"{len(mem_lines)} context line(s)",
+                        }
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    steps.append(
+                        {
+                            "name": "memory_recall",
+                            "status": "skipped",
+                            "duration_ms": int((time.monotonic() - t_mem) * 1000),
+                            "detail": type(exc).__name__,
+                        }
+                    )
+
             user_prompt = (
                 (f"{user_context}\n\n" if user_context else "")
                 + f"Scout Name: {scout['name']}\n"
                 f"Queried Bot(s): {', '.join(queried_bots)}\n"
                 f"Scout Instructions:\n{prompt_md}"
-                f"{recent_block}\n\n"
+                f"{recent_block}"
+                f"{memory_block}\n\n"
                 f"Fetched Data:\n{fetched_text[:5000]}"
             )
             t_analyze = time.monotonic()

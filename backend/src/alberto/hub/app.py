@@ -550,6 +550,8 @@ def create_hub_app(
         village_bus=village_bus,
         chat_idle_event=chat_idle_event,
         briefing_minion=briefing_minion,
+        retrieval=retrieval,
+        auth=auth,
     )
 
     async def _on_scout_memory_candidate(ev: AgentEvent) -> None:
