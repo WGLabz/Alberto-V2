@@ -153,14 +153,14 @@ function statusTone(status: string): 'online' | 'working' | 'offline' | 'neutral
         </div>
       </section>
 
-      <!-- 5. Minion / Memory-Agent / Graph-Minion -->
+      <!-- 5. Deterministic Write Outcomes -->
       <section class="hrd-section">
         <h3 class="hrd-heading">Memory Pipeline Outcomes</h3>
         <div class="hrd-card">
-          <div><strong>memory-agent:</strong> {{ run.memory_decision || '—' }}</div>
+          <div><strong>Decision:</strong> {{ run.memory_decision || '—' }}</div>
           <div>
-            <strong>graph-minion:</strong> {{ run.entities_saved }} entities, {{ run.facts_saved }} facts,
-            {{ run.conflicts }} conflicts, {{ run.backlog_clusters }} backlog clusters
+            <strong>Vault write:</strong> {{ run.entities_saved }} entities, {{ run.facts_saved }} facts,
+            {{ run.conflicts }} conflicts
           </div>
           <pre v-if="minionStep?.sample_json" class="hrd-pre">{{ JSON.stringify(safeParse(minionStep.sample_json), null, 2) }}</pre>
         </div>

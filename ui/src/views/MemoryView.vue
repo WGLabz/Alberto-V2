@@ -22,6 +22,9 @@ import BaseButton from '@/components/base/BaseButton.vue';
 import BaseInput from '@/components/base/BaseInput.vue';
 import BaseModal from '@/components/base/BaseModal.vue';
 import MarkdownViewer from '@/components/base/MarkdownViewer.vue';
+import EntityPropertyEditor, {
+  type EntityPropSchemaField,
+} from '@/components/memory/EntityPropertyEditor.vue';
 import KnowledgeGraphExplorer, {
   type GraphEdgeItem,
   type GraphFactItem,
@@ -180,6 +183,19 @@ function openGraphForType(entityType: string) {
   centerMode.value = 'graph';
 }
 
+const entitySchemas = ref<Record<string, EntityPropSchemaField[]>>({});
+
+async function loadEntitySchemas() {
+  try {
+    const res = await request<{ schemas: Record<string, EntityPropSchemaField[]> }>(
+      '/api/v1/memory/schemas',
+    );
+    entitySchemas.value = res.schemas ?? {};
+  } catch {
+    // Non-fatal; inspector still renders raw properties
+  }
+}
+
 async function loadInitialSnapshot() {
   try {
     const snap = await request<GraphSnapshotResponse>('/api/v1/memory/graph?include_historical=true');
@@ -189,16 +205,37 @@ async function loadInitialSnapshot() {
   }
 }
 
-const selectedEntityProps = computed(() => {
-  const props = selectedEntity.value?.properties;
-  if (!props || typeof props !== 'object') return [];
-  const locked = new Set(selectedEntity.value?.locked_fields ?? []);
-  return Object.entries(props).map(([key, value]) => ({
-    key,
-    value: Array.isArray(value) ? value.join(', ') : String(value ?? ''),
-    locked: locked.has(`properties.${key}`) || locked.has(key),
-  }));
+const selectedEntitySchemaFields = computed(() => {
+  const ent = selectedEntity.value;
+  return ent ? (entitySchemas.value[ent.entity_type] ?? []) : [];
 });
+
+const selectedEntityPropSummary = computed(() => {
+  const ent = selectedEntity.value;
+  if (!ent) return { filled: 0, total: 0 };
+  const props = ent.properties && typeof ent.properties === 'object' ? ent.properties : {};
+  const keys = new Set<string>([
+    ...selectedEntitySchemaFields.value.map((f) => f.key),
+    ...Object.keys(props),
+  ]);
+  let filled = 0;
+  for (const k of keys) {
+    const raw = (props as Record<string, unknown>)[k];
+    if (
+      raw !== undefined &&
+      raw !== null &&
+      (Array.isArray(raw) ? raw.length > 0 : String(raw).trim() !== '')
+    ) {
+      filled += 1;
+    }
+  }
+  return { filled, total: keys.size };
+});
+
+async function onEntityPropertiesUpdated() {
+  graphRefreshTick.value += 1;
+  await loadInitialSnapshot();
+}
 
 async function releaseLock(targetType: 'entity' | 'fact', targetId: string, field?: string) {
   try {
@@ -589,6 +626,7 @@ function onPointerUp() {
 }
 
 onMounted(() => {
+  void loadEntitySchemas();
   void loadInitialSnapshot();
   void loadDocuments();
   void loadVectors();
@@ -1101,7 +1139,7 @@ onUnmounted(() => {
             :class="{ active: inspectorTab === 'props' }"
             @click="inspectorTab = 'props'"
           >
-            Properties ({{ selectedEntityProps.length }})
+            Properties ({{ selectedEntityPropSummary.filled }}/{{ selectedEntityPropSummary.total }})
           </button>
           <button
             type="button"
@@ -1123,28 +1161,13 @@ onUnmounted(() => {
           </button>
         </div>
 
-        <div v-if="inspectorTab === 'props'" class="inspector-scroll">
-          <div v-if="selectedEntityProps.length === 0" class="muted empty-hint">
-            No key-value properties yet.
-          </div>
-          <div v-else class="insp-props">
-            <div v-for="prop in selectedEntityProps" :key="prop.key" class="prop-row">
-              <span class="mono muted prop-key">{{ prop.key }}</span>
-              <span class="prop-val">
-                {{ prop.value }}
-                <button
-                  v-if="prop.locked"
-                  type="button"
-                  class="icon-btn"
-                  title="User-locked (protected from Harvest). Click to unlock."
-                  @click="releaseLock('entity', selectedEntity.id, `properties.${prop.key}`)"
-                >
-                  <Lock :size="11" />
-                </button>
-              </span>
-            </div>
-          </div>
-        </div>
+        <EntityPropertyEditor
+          v-if="inspectorTab === 'props'"
+          :entity="selectedEntity"
+          :schema-fields="selectedEntitySchemaFields"
+          @updated="onEntityPropertiesUpdated"
+          @release-lock="(field) => releaseLock('entity', selectedEntity!.id, field)"
+        />
 
         <div v-else-if="inspectorTab === 'facts'" class="inspector-scroll">
           <div v-if="inspectorFacts.length === 0" class="muted empty-hint">No active facts for this entity.</div>
