@@ -277,6 +277,9 @@ class RetrievalEngine:
         fact_ids = [r.item_id for r in ranked if r.kind == "fact"]
         conflicts = self._graph.get_open_conflicts_for(fact_ids)
 
+        # Fetch additive provenance/freshness metadata for fact hits in one batch query
+        fact_meta = self._graph.get_facts_provenance_meta(fact_ids)
+
         # Token-budgeted context packing (~4 chars/token conservative estimate)
         char_budget = max(max_tokens, 200) * 4
         used_chars = 0
@@ -286,16 +289,17 @@ class RetrievalEngine:
             if used_chars + cost > char_budget and packed_items:
                 break
             used_chars += cost
-            packed_items.append(
-                {
-                    "item_id": item.item_id,
-                    "kind": item.kind,
-                    "text": item.text,
-                    "status": item.status,
-                    "scope_key": item.scope_key,
-                    "score_breakdown": item.score_breakdown,
-                }
-            )
+            packed: dict[str, Any] = {
+                "item_id": item.item_id,
+                "kind": item.kind,
+                "text": item.text,
+                "status": item.status,
+                "scope_key": item.scope_key,
+                "score_breakdown": item.score_breakdown,
+            }
+            if item.item_id in fact_meta:
+                packed.update(fact_meta[item.item_id])
+            packed_items.append(packed)
 
         return {
             "intent": resolved_intent,

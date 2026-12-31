@@ -10,6 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from alberto.agents.bots.memory.graph_harvest import GraphHarvestMixin
 from alberto.agents.bots.memory.ops_db import (
     get_predicate_cardinality,
     validate_entity_type,
@@ -150,6 +151,17 @@ CREATE TABLE IF NOT EXISTS EXTRACTED_FROM (
     extraction_method TEXT NOT NULL DEFAULT 'llm',
     PRIMARY KEY (fact_id, episode_id)
 );
+
+CREATE TABLE IF NOT EXISTS EntityAlias (
+    entity_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    value TEXT NOT NULL,
+    scope TEXT NOT NULL,
+    owner_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (kind, value, scope, owner_id)
+);
+CREATE INDEX IF NOT EXISTS idx_entity_alias_eid ON EntityAlias(entity_id);
 """
 
 
@@ -196,9 +208,10 @@ class FactWriteResult:
     fact_fingerprint: str
     superseded_ids: tuple[str, ...] = ()
     conflict_ids: tuple[str, ...] = ()
+    locked_conflict: dict[str, Any] | None = None
 
 
-class GraphRepository:
+class GraphRepository(GraphHarvestMixin):
     """Bi-temporal 4-Node / 7-Rel graph store (SQLite WAL fallback per R-02).
 
     ponytail: uses SQLite WAL 4-Node/7-Rel schema with recursive-CTE neighborhood queries
@@ -213,6 +226,7 @@ class GraphRepository:
         self._conn = sqlite3.connect(str(graph_path), check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._conn.executescript(_SQLITE_GRAPH_DDL)
+        self._ensure_harvest_columns()
         self._conn.commit()
         self.deduplicate_active_facts()
 
@@ -274,20 +288,125 @@ class GraphRepository:
         summary: str = "",
         properties: dict[str, Any] | None = None,
         sensitivity: str = "standard",
+        origin: str = "chat",
+        source: str | None = None,
+        conflicts_out: list[dict[str, Any]] | None = None,
     ) -> str:
         await validate_entity_type(self._settings, entity_type)
         eid = entity_id or new_ulid("ent")
-        slug = "-".join(canonical_name.lower().split())
-        norm_key = f"{entity_type.lower()}:{slug}"
         now = _iso_now()
+
+        existing = self._conn.execute(
+            "SELECT entity_type, canonical_name, summary, properties_json, "
+            "locked_fields_json, sources_json, scope, owner_id FROM Entity WHERE id = ?",
+            (eid,),
+        ).fetchone()
+
+        eff_type = entity_type
+        eff_name = canonical_name
+        eff_summary = summary
+        eff_scope = scope
+        eff_owner_id = owner_id
+        eff_props: dict[str, Any] = dict(properties or {})
+        locked_fields: set[str] = set()
+        sources: set[str] = set()
+
+        if existing is not None:
+            locked_fields = set(json.loads(str(existing["locked_fields_json"] or "[]")))
+            sources = set(json.loads(str(existing["sources_json"] or "[]")))
+            prev_props = json.loads(str(existing["properties_json"] or "{}"))
+            if not isinstance(prev_props, dict):
+                prev_props = {}
+
+            if origin == "user":
+                if eff_type != str(existing["entity_type"]):
+                    locked_fields.add("entity_type")
+                if eff_name != str(existing["canonical_name"]):
+                    locked_fields.add("canonical_name")
+                if eff_summary and eff_summary != str(existing["summary"]):
+                    locked_fields.add("summary")
+                for pk, pv in eff_props.items():
+                    if prev_props.get(pk) != pv:
+                        locked_fields.add(f"properties.{pk}")
+                merged_props = {**prev_props, **eff_props}
+            elif origin == "harvest":
+                eff_scope = str(existing["scope"])
+                eff_owner_id = str(existing["owner_id"])
+                if "entity_type" in locked_fields and eff_type != str(existing["entity_type"]):
+                    if conflicts_out is not None:
+                        conflicts_out.append(
+                            {
+                                "entity_id": eid,
+                                "field": "entity_type",
+                                "locked_value": existing["entity_type"],
+                                "proposed_value": eff_type,
+                                "source": source or "",
+                            }
+                        )
+                    eff_type = str(existing["entity_type"])
+                if "canonical_name" in locked_fields and eff_name != str(
+                    existing["canonical_name"]
+                ):
+                    if conflicts_out is not None:
+                        conflicts_out.append(
+                            {
+                                "entity_id": eid,
+                                "field": "canonical_name",
+                                "locked_value": existing["canonical_name"],
+                                "proposed_value": eff_name,
+                                "source": source or "",
+                            }
+                        )
+                    eff_name = str(existing["canonical_name"])
+                if (
+                    "summary" in locked_fields
+                    and eff_summary
+                    and eff_summary != str(existing["summary"])
+                ):
+                    if conflicts_out is not None:
+                        conflicts_out.append(
+                            {
+                                "entity_id": eid,
+                                "field": "summary",
+                                "locked_value": existing["summary"],
+                                "proposed_value": eff_summary,
+                                "source": source or "",
+                            }
+                        )
+                    eff_summary = str(existing["summary"])
+                merged_props = dict(prev_props)
+                for pk, pv in eff_props.items():
+                    if f"properties.{pk}" in locked_fields and prev_props.get(pk) != pv:
+                        if conflicts_out is not None:
+                            conflicts_out.append(
+                                {
+                                    "entity_id": eid,
+                                    "field": f"properties.{pk}",
+                                    "locked_value": prev_props.get(pk),
+                                    "proposed_value": pv,
+                                    "source": source or "",
+                                }
+                            )
+                        continue
+                    merged_props[pk] = pv
+            else:
+                merged_props = {**prev_props, **eff_props} if eff_props else prev_props
+            eff_props = merged_props
+
+        if source:
+            sources.add(source)
+
+        slug = "-".join(eff_name.lower().split())
+        norm_key = f"{eff_type.lower()}:{slug}"
 
         self._conn.execute(
             """
             INSERT INTO Entity(
                 id, entity_type, canonical_name, normalized_key, aliases_json,
-                summary, properties_json, scope, owner_id, sensitivity,
+                summary, properties_json, locked_fields_json, sources_json,
+                scope, owner_id, sensitivity,
                 status, merged_into_id, type_version, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', '', 1, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', '', 1, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 entity_type = excluded.entity_type,
                 canonical_name = excluded.canonical_name,
@@ -298,20 +417,24 @@ class GraphRepository:
                     ELSE Entity.summary
                 END,
                 properties_json = excluded.properties_json,
+                locked_fields_json = excluded.locked_fields_json,
+                sources_json = excluded.sources_json,
                 scope = excluded.scope,
                 owner_id = excluded.owner_id,
                 updated_at = excluded.updated_at
             """,
             (
                 eid,
-                entity_type,
-                canonical_name,
+                eff_type,
+                eff_name,
                 norm_key,
                 json.dumps(list(aliases or [])),
-                summary,
-                json.dumps(properties or {}, sort_keys=True),
-                scope,
-                owner_id,
+                eff_summary,
+                json.dumps(eff_props, sort_keys=True),
+                json.dumps(sorted(locked_fields)),
+                json.dumps(sorted(sources)),
+                eff_scope,
+                eff_owner_id,
                 sensitivity,
                 now,
                 now,
@@ -347,8 +470,10 @@ class GraphRepository:
         source_ref: str = "",
         sensitivity: str = "standard",
         valid_from: datetime | None = None,
+        origin: str = "chat",
+        source: str | None = None,
     ) -> FactWriteResult:
-        """Insert/merge a bi-temporal Fact applying single_active supersession/conflict rules."""
+        """Insert/merge bi-temporal Fact with supersession, conflict & lock rules."""
         cardinality = await get_predicate_cardinality(self._settings, predicate)
         fid = fact_id or new_ulid("fct")
         now = _iso_now()
@@ -367,7 +492,8 @@ class GraphRepository:
         norm_stmt = _normalize_statement(statement)
         active_matches = self._conn.execute(
             """
-            SELECT id, fact_fingerprint, statement, confidence, source_tier
+            SELECT id, fact_fingerprint, statement, confidence, source_tier,
+                   user_locked, sources_json
             FROM Fact
             WHERE subject_id = ? AND predicate = ? AND scope = ? AND owner_id = ?
               AND status = 'active'
@@ -380,12 +506,40 @@ class GraphRepository:
             same_stmt = _normalize_statement(str(existing["statement"])) == norm_stmt
             if same_fp or same_stmt:
                 existing_id = str(existing["id"])
+                if origin == "harvest" and int(existing["user_locked"] or 0) == 1 and not same_stmt:
+                    return FactWriteResult(
+                        fact_id=existing_id,
+                        status="locked_conflict",
+                        fact_fingerprint=fp,
+                        locked_conflict={
+                            "fact_id": existing_id,
+                            "subject_id": subject_id,
+                            "predicate": predicate,
+                            "locked_value": str(existing["statement"]),
+                            "proposed_value": statement,
+                            "source": source or "",
+                        },
+                    )
+                srcs = set(json.loads(str(existing["sources_json"] or "[]")))
+                if source:
+                    srcs.add(source)
                 best_conf = max(float(existing["confidence"]), float(confidence))
+                if len(srcs) >= 2:
+                    best_conf = max(best_conf, 0.95)
                 best_tier = min(int(existing["source_tier"]), int(source_tier))
+                new_locked = 1 if origin == "user" else int(existing["user_locked"] or 0)
                 self._conn.execute(
-                    "UPDATE Fact SET confidence = ?, source_tier = ?, fact_fingerprint = ? "
-                    "WHERE id = ?",
-                    (best_conf, best_tier, fp, existing_id),
+                    "UPDATE Fact SET confidence = ?, source_tier = ?, fact_fingerprint = ?, "
+                    "last_confirmed_at = ?, sources_json = ?, user_locked = ? WHERE id = ?",
+                    (
+                        best_conf,
+                        best_tier,
+                        fp,
+                        now,
+                        json.dumps(sorted(srcs)),
+                        new_locked,
+                        existing_id,
+                    ),
                 )
                 self._conn.commit()
                 return FactWriteResult(
@@ -393,6 +547,32 @@ class GraphRepository:
                     status="active",
                     fact_fingerprint=fp,
                 )
+
+        # User-override lock guard for harvest origin (Python-enforced, D11)
+        if origin == "harvest":
+            locked_rows = self._conn.execute(
+                """
+                SELECT id, object_id, statement, status FROM Fact
+                WHERE subject_id = ? AND predicate = ? AND scope = ? AND owner_id = ?
+                  AND user_locked = 1
+                """,
+                (subject_id, predicate, scope, owner_id),
+            ).fetchall()
+            for lrow in locked_rows:
+                if cardinality == "single_active" or str(lrow["object_id"] or "") == object_id:
+                    return FactWriteResult(
+                        fact_id=str(lrow["id"]),
+                        status="locked_conflict",
+                        fact_fingerprint=fp,
+                        locked_conflict={
+                            "fact_id": str(lrow["id"]),
+                            "subject_id": subject_id,
+                            "predicate": predicate,
+                            "locked_value": str(lrow["statement"]),
+                            "proposed_value": statement,
+                            "source": source or "",
+                        },
+                    )
 
         superseded_ids: list[str] = []
         conflict_ids: list[str] = []
@@ -416,21 +596,29 @@ class GraphRepository:
                     conflict_ids.append(str(row["id"]))
                     new_status = "disputed"
 
+        init_sources = json.dumps([source] if source else [])
+        init_locked = 1 if origin == "user" else 0
         self._conn.execute(
             """
             INSERT INTO Fact(
                 id, predicate, subject_id, object_id, value_json, statement,
                 fact_fingerprint, valid_from, valid_to, recorded_at, superseded_at,
                 status, confidence, source_tier, source_type, source_ref,
-                cardinality_mode, scope, owner_id, sensitivity, type_version
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
+                cardinality_mode, scope, owner_id, sensitivity, type_version,
+                user_locked, last_confirmed_at, sources_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 statement = excluded.statement,
                 value_json = excluded.value_json,
                 status = excluded.status,
                 confidence = excluded.confidence,
                 source_tier = excluded.source_tier,
-                recorded_at = excluded.recorded_at
+                recorded_at = excluded.recorded_at,
+                last_confirmed_at = excluded.last_confirmed_at,
+                user_locked = CASE
+                    WHEN excluded.user_locked = 1 THEN 1
+                    ELSE Fact.user_locked
+                END
             """,
             (
                 fid,
@@ -445,12 +633,15 @@ class GraphRepository:
                 new_status,
                 float(confidence),
                 int(source_tier),
-                source_type,
-                source_ref,
+                source_type if origin != "harvest" else "harvest",
+                source or source_ref,
                 cardinality,
                 scope,
                 owner_id,
                 sensitivity,
+                init_locked,
+                now,
+                init_sources,
             ),
         )
 
@@ -779,7 +970,8 @@ class GraphRepository:
     ) -> dict[str, Any]:
         """Return interactive knowledge graph nodes, edges, facts, and bi-temporal timeline."""
         ent_rows = self._conn.execute(
-            "SELECT id, entity_type, canonical_name, summary, scope, owner_id, status "
+            "SELECT id, entity_type, canonical_name, summary, properties_json, "
+            "locked_fields_json, scope, owner_id, status "
             "FROM Entity WHERE status = 'active' ORDER BY updated_at DESC LIMIT ?",
             (limit_entities,),
         ).fetchall()
@@ -787,11 +979,21 @@ class GraphRepository:
         for r in ent_rows:
             if f"{r['scope']}:{r['owner_id']}" not in authorized_scope_keys:
                 continue
+            try:
+                props_val = json.loads(str(r["properties_json"] or "{}"))
+            except ValueError:
+                props_val = {}
+            try:
+                locked_val = json.loads(str(r["locked_fields_json"] or "[]"))
+            except ValueError:
+                locked_val = []
             entities_by_id[str(r["id"])] = {
                 "id": str(r["id"]),
                 "label": str(r["canonical_name"]),
                 "entity_type": str(r["entity_type"]),
                 "summary": str(r["summary"] or ""),
+                "properties": props_val if isinstance(props_val, dict) else {},
+                "locked_fields": locked_val if isinstance(locked_val, list) else [],
                 "fact_count": 0,
                 "active_fact_count": 0,
             }
@@ -799,7 +1001,7 @@ class GraphRepository:
         fact_rows = self._conn.execute(
             "SELECT id, predicate, subject_id, object_id, statement, status, "
             "source_tier, confidence, valid_from, valid_to, recorded_at, superseded_at, "
-            "scope, owner_id FROM Fact ORDER BY recorded_at DESC LIMIT ?",
+            "user_locked, scope, owner_id FROM Fact ORDER BY recorded_at DESC LIMIT ?",
             (limit_facts,),
         ).fetchall()
 
@@ -855,20 +1057,57 @@ class GraphRepository:
                 "recorded_at": str(fact["recorded_at"]),
                 "superseded_at": fact["superseded_at"],
                 "active_at_as_of": active_now,
+                "user_locked": bool(fact.get("user_locked")),
             }
             filtered_facts.append(fact_out)
 
-            # Ensure synthetic nodes exist for facts whose subject/object lacks an Entity row
-            for nid in (fact_out["subject_id"], fact_out["object_id"]):
-                if nid and nid not in entities_by_id:
-                    entities_by_id[nid] = {
-                        "id": nid,
-                        "label": nid,
-                        "entity_type": "Concept",
-                        "summary": "",
-                        "fact_count": 0,
-                        "active_fact_count": 0,
-                    }
+        # Hydrate any entities referenced by facts that fell outside limit_entities
+        # (also handles case-insensitive ID matches like lowercase ULIDs)
+        lower_to_canonical: dict[str, str] = {eid.lower(): eid for eid in entities_by_id}
+        missing_lower = {
+            nid.lower()
+            for f in filtered_facts
+            for nid in (f["subject_id"], f["object_id"])
+            if nid and nid.lower() not in lower_to_canonical
+        }
+        if missing_lower:
+            ph = ",".join("?" for _ in missing_lower)
+            cols = (
+                "id, entity_type, canonical_name, summary, properties_json, "
+                "locked_fields_json, scope, owner_id"
+            )
+            extra_sql = f"SELECT {cols} FROM Entity WHERE status = 'active' AND LOWER(id) IN ({ph})"  # noqa: S608, E501
+            extra_rows = self._conn.execute(extra_sql, tuple(missing_lower)).fetchall()
+            for r in extra_rows:
+                if f"{r['scope']}:{r['owner_id']}" not in authorized_scope_keys:
+                    continue
+                eid = str(r["id"])
+                try:
+                    props_val = json.loads(str(r["properties_json"] or "{}"))
+                except ValueError:
+                    props_val = {}
+                try:
+                    locked_val = json.loads(str(r["locked_fields_json"] or "[]"))
+                except ValueError:
+                    locked_val = []
+                entities_by_id[eid] = {
+                    "id": eid,
+                    "label": str(r["canonical_name"]),
+                    "entity_type": str(r["entity_type"]),
+                    "summary": str(r["summary"] or ""),
+                    "properties": props_val if isinstance(props_val, dict) else {},
+                    "locked_fields": locked_val if isinstance(locked_val, list) else [],
+                    "fact_count": 0,
+                    "active_fact_count": 0,
+                }
+                lower_to_canonical[eid.lower()] = eid
+
+        # Normalize fact subject/object IDs to their canonical Entity IDs
+        for f in filtered_facts:
+            if f["subject_id"] and f["subject_id"].lower() in lower_to_canonical:
+                f["subject_id"] = lower_to_canonical[f["subject_id"].lower()]
+            if f["object_id"] and f["object_id"].lower() in lower_to_canonical:
+                f["object_id"] = lower_to_canonical[f["object_id"].lower()]
 
         # Aggregate edges from RELATED + entity-to-entity facts
         edge_map: dict[tuple[str, str, str], dict[str, Any]] = {}

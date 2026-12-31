@@ -25,9 +25,16 @@ from alberto.agents.bots.memory import (
 )
 from alberto.api.v1.auth import make_require_owner, make_require_user
 from alberto.core.ids import new_ulid
+from alberto.harvest.schemas import get_entity_property_schemas, normalize_entity_properties
 from alberto.hub.auth import AuthService
 from alberto.hub.visibility import session_user
 from alberto.models.api.auth import ClientSessionInfo
+from alberto.models.api.harvest import ReleaseLockRequest
+
+
+class EntityPropertiesUpdateRequest(BaseModel):
+    properties: dict[str, Any] = Field(default_factory=dict)
+    summary: str | None = None
 
 
 class FactUpsertRequest(BaseModel):
@@ -191,6 +198,12 @@ def create_memory_v1_router(
             include_historical=include_historical,
         )
 
+    @router.get("/schemas")
+    async def get_entity_schemas(
+        _session: ClientSessionInfo = Depends(require_user),  # noqa: B008
+    ) -> dict[str, Any]:
+        return {"schemas": get_entity_property_schemas()}
+
     @router.get("/entities/{entity_id}")
     async def get_entity(
         entity_id: str,
@@ -204,6 +217,57 @@ def create_memory_v1_router(
         if detail is None:
             raise HTTPException(status_code=404, detail=f"Entity '{entity_id}' not found")
         return detail
+
+    @router.patch("/entities/{entity_id}/properties")
+    async def update_entity_properties(
+        entity_id: str,
+        body: EntityPropertiesUpdateRequest,
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
+    ) -> dict[str, Any]:
+        token = await _user_token(session)
+        detail = graph.get_entity_detail(
+            entity_id,
+            authorized_scope_keys=set(token.authorized_scope_keys),
+        )
+        if detail is None:
+            raise HTTPException(status_code=404, detail=f"Entity '{entity_id}' not found")
+        etype = str(detail["entity_type"])
+        clean_props = normalize_entity_properties(etype, body.properties)
+        await graph.upsert_entity(
+            entity_type=etype,
+            canonical_name=str(detail["canonical_name"]),
+            scope=str(detail["scope"]),
+            owner_id=str(detail["owner_id"]),
+            entity_id=entity_id,
+            summary=body.summary if body.summary is not None else detail.get("summary"),
+            properties=clean_props,
+            origin="user",
+            source=f"user:{session_user(session).id}",
+        )
+        updated = graph.get_entity_detail(
+            entity_id,
+            authorized_scope_keys=set(token.authorized_scope_keys),
+        )
+        return updated or detail
+
+    @router.post("/locks/release")
+    async def release_memory_lock(
+        body: ReleaseLockRequest,
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
+    ) -> dict[str, Any]:
+        viewer = session_user(session)
+        if viewer.role not in ("owner", "adult"):
+            raise HTTPException(
+                status_code=403, detail="Lock release requires adult/owner role"
+            )
+        released = graph.release_lock(
+            target_type=body.target_type,
+            target_id=body.target_id,
+            field=body.field,
+        )
+        if not released:
+            raise HTTPException(status_code=404, detail="Target entity/fact not found")
+        return {"ok": True, "released": True}
 
     @router.post("/facts")
     async def upsert_fact(

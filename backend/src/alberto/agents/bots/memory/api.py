@@ -113,6 +113,8 @@ class MemoryAPI:
         confidence: float = 0.95,
         sensitivity: str = "standard",
         fact_id: str | None = None,
+        origin: str = "chat",
+        source: str | None = None,
     ) -> FactWriteResult:
         """Synchronous Tier 1/2 fact commit with scope ACL, SecretScrubber, and tombstone guard."""
         scope_key = f"{scope}:{owner_id}"
@@ -147,6 +149,8 @@ class MemoryAPI:
             source_tier=source_tier,
             confidence=confidence,
             sensitivity=sensitivity,
+            origin=origin,
+            source=source,
         )
         await record_operation(
             self._settings,

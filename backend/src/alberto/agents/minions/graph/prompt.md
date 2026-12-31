@@ -16,8 +16,10 @@ organizations, pets, or decisions worth remembering across sessions.
    `"HasMeetingSchedule"`, and never attach one entity's specs to another entity).
 4. Put binary connections between two distinct entities mentioned in `Input:` in `relationships`
    (`source_id` -> `predicate` -> `target_id`), using concise `UPPER_SNAKE_CASE` predicates.
-5. Use clear PascalCase `entity_type` names (Person, Place, Project, Organization, Device, Tool,
-   System, Preference, Decision, or new domain types as needed).
+5. Use clear, concrete PascalCase `entity_type` names (Person, Place, Area, Zone, Project,
+   Organization, Device, Tool, System, Preference, Decision, Automation, Event, IntegrationDigest,
+   or specific domain types). NEVER use generic or meta node types like `Concept`, `Relationship`,
+   `Edge`, `Link`, or `*Collection` (represent connections as `relationships` edges, not nodes).
 6. Normalize typos, casing, and grammar in `canonical_name`, `attributes`, and `statement` into
    clean, concise English while preserving proper nouns, brand names, and technical terms.
 7. NEVER extract passwords, API keys, tokens, secrets, or internal system/approval/session IDs
