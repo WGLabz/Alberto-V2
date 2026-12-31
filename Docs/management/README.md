@@ -16,6 +16,7 @@
 | [phase-4-advanced-and-demand-driven.md](./phase-4-advanced-and-demand-driven.md) | Deno `--allow-none` JS Helpers, Memory `M4` Graph Explorer/Deep Synthesis, `ntfy`/FCM Push & `/api/v1/audio` STT/TTS (`P4-02` Remote A2A deferred post-Phase 8) | **Complete (`4/4` active)** | Demand-driven post-Phase 3 stability |
 | [phase-5-adhoc-buffer.md](./phase-5-adhoc-buffer.md) | Ad-hoc enhancements: 3D Agents Village (`P5-01`), Memory observer cold-wake (`P5-02`), Integrations & oMLX hardening (`P5-03`), Cybercity Overhaul (`P5-04`), & buffer | **In Progress (`4/5`)** | Populated on demand |
 | [phase-6-flutter-mobile.md](./phase-6-flutter-mobile.md) | `mobile/` Flutter App (iOS & Android) over identical `/api/v1` + 1-scan QR pairing + lock-screen SSE resume | **Complete (`5/5`)** | `flutter test` contract & reconnect suite |
+| [phase-7-memory-harvest.md](./phase-7-memory-harvest.md) | OOB **Memory Harvest** (`alberto/harvest/`): LLM-free MCP sweep, digests, cross-integration merge, `harvest-minion`, user locks, recall/freshness, Town Planner, Observability Harvest tab | **Complete (`18/18`)** | Sliced A->B->C E2E + UI Harvest tab smoke |
 | [backlog.md](./backlog.md) | Prioritized feature backlog, technical debt queue, deferred ideas & active risk/POC register | Living | Reviewed at each phase boundary |
 
 ---
