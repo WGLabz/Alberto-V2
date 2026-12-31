@@ -4,8 +4,10 @@ import {
   Database,
   FileText,
   Focus,
+  LayoutGrid,
   Link2,
   List,
+  Lock,
   Network,
   Plus,
   RefreshCw,
@@ -26,6 +28,7 @@ import KnowledgeGraphExplorer, {
   type GraphNodeItem,
   type GraphSnapshotResponse,
 } from '@/components/memory/KnowledgeGraphExplorer.vue';
+import { entityTypeColor } from '@/components/memory/entityTypeColors';
 import { ApiError, useApi } from '@/composables/useApi';
 import { useAuthStore } from '@/stores/auth';
 import { useUiStore } from '@/stores/ui';
@@ -104,7 +107,8 @@ const auth = useAuthStore();
 const ui = useUiStore();
 
 // Center workspace mode
-const centerMode = ref<'graph' | 'note' | 'facts' | 'vectors'>('graph');
+const centerMode = ref<'overview' | 'graph' | 'note' | 'facts' | 'vectors'>('overview');
+const graphTypeFilter = ref<string>('ALL');
 const graphRefreshTick = ref(0);
 
 // Vault data
@@ -116,6 +120,7 @@ const vectorOverview = ref<VectorOverviewResponse | null>(null);
 
 // Selection & Focus
 const selectedEntityId = ref<string | null>(null);
+const inspectorTab = ref<'props' | 'facts' | 'timeline'>('props');
 const focusedEntityId = ref<string | null>(null);
 const selectedDocId = ref<string | null>(null);
 
@@ -157,8 +162,90 @@ const selectedEntity = computed(
   () => entities.value.find((e) => e.id === selectedEntityId.value) ?? null,
 );
 
+const activeFactCount = computed(() => facts.value.filter((f) => f.active_at_as_of).length);
+
+const entityTypeSummary = computed(() => {
+  const counts = new Map<string, number>();
+  for (const e of entities.value) {
+    const t = e.entity_type || 'Entity';
+    counts.set(t, (counts.get(t) ?? 0) + 1);
+  }
+  return Array.from(counts.entries())
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([type, count]) => ({ type, count, color: entityTypeColor(type) }));
+});
+
+function openGraphForType(entityType: string) {
+  graphTypeFilter.value = entityType;
+  centerMode.value = 'graph';
+}
+
+async function loadInitialSnapshot() {
+  try {
+    const snap = await request<GraphSnapshotResponse>('/api/v1/memory/graph?include_historical=true');
+    onSnapshotLoaded(snap);
+  } catch {
+    // Graph tab will retry on mount
+  }
+}
+
+const selectedEntityProps = computed(() => {
+  const props = selectedEntity.value?.properties;
+  if (!props || typeof props !== 'object') return [];
+  const locked = new Set(selectedEntity.value?.locked_fields ?? []);
+  return Object.entries(props).map(([key, value]) => ({
+    key,
+    value: Array.isArray(value) ? value.join(', ') : String(value ?? ''),
+    locked: locked.has(`properties.${key}`) || locked.has(key),
+  }));
+});
+
+async function releaseLock(targetType: 'entity' | 'fact', targetId: string, field?: string) {
+  try {
+    await request('/api/v1/memory/locks/release', {
+      method: 'POST',
+      body: JSON.stringify({
+        target_type: targetType,
+        target_id: targetId,
+        ...(field ? { field } : {}),
+      }),
+    });
+    ui.showToast('Lock released — Harvest can update this value again', 'success');
+    graphRefreshTick.value += 1;
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  }
+}
+
+const entityLabelMap = computed(() => {
+  const map = new Map<string, string>();
+  for (const e of entities.value) {
+    map.set(e.id, e.label);
+    map.set(e.id.toLowerCase(), e.label);
+  }
+  return map;
+});
+
+function entityLabel(id: string): string {
+  if (!id) return '';
+  return entityLabelMap.value.get(id) ?? entityLabelMap.value.get(id.toLowerCase()) ?? id;
+}
+
+function cleanStatement(stmt: string): string {
+  return stmt.replace(/\bent_[0-9A-Za-z]{10,}\b/g, (m) => entityLabel(m));
+}
+
 const inspectorFacts = computed(() => {
-  if (!selectedEntityId.value) return facts.value.slice(0, 12);
+  if (!selectedEntityId.value) return [];
+  return facts.value.filter(
+    (f) =>
+      f.active_at_as_of &&
+      (f.subject_id === selectedEntityId.value || f.object_id === selectedEntityId.value),
+  );
+});
+
+const inspectorTimelineFacts = computed(() => {
+  if (!selectedEntityId.value) return [];
   return facts.value.filter(
     (f) => f.subject_id === selectedEntityId.value || f.object_id === selectedEntityId.value,
   );
@@ -184,8 +271,6 @@ const ledgerFacts = computed(() => {
   if (factFilter.value === 'historical') return list.filter((f) => !f.active_at_as_of);
   return list;
 });
-
-const activeFactCount = computed(() => facts.value.filter((f) => f.active_at_as_of).length);
 
 async function loadDocuments() {
   try {
@@ -504,6 +589,7 @@ function onPointerUp() {
 }
 
 onMounted(() => {
+  void loadInitialSnapshot();
   void loadDocuments();
   void loadVectors();
   window.addEventListener('mousemove', onPointerMove);
@@ -520,116 +606,24 @@ onUnmounted(() => {
   <div
     ref="workspaceEl"
     class="vault-workspace"
-    :class="{ dragging: Boolean(draggingPane) }"
-    :style="{ '--mem-left-w': `${sidebarWidth}px`, '--mem-right-w': `${inspectorWidth}px` }"
+    :class="{ dragging: Boolean(draggingPane), 'has-inspector': Boolean(selectedEntity) }"
+    :style="{ '--mem-right-w': `${inspectorWidth}px` }"
   >
-    <!-- LEFT PANE: Vault Explorer (Search + Notes + Entities) -->
-    <aside class="vault-sidebar" aria-label="Memory vault explorer">
-      <form class="vault-search" @submit.prevent="runSearch">
-        <Search :size="14" class="muted" />
-        <input
-          v-model="searchQuery"
-          type="text"
-          class="vault-search-input"
-          placeholder="Search memory..."
-          data-testid="vault-search-input"
-        />
-        <button
-          v-if="searchQuery"
-          type="button"
-          class="icon-btn"
-          aria-label="Clear search"
-          @click="clearSearch"
-        >
-          <X :size="13" />
-        </button>
-      </form>
-
-      <!-- Live Search Results Mode -->
-      <div v-if="hasSearched" class="vault-section vault-scroll">
-        <div class="section-head">
-          <span>Search Hits ({{ searchResults.length }})</span>
-          <button type="button" class="link-btn" @click="clearSearch">Back</button>
-        </div>
-        <div v-if="searching" class="muted empty-hint">Searching…</div>
-        <div v-else-if="searchResults.length === 0" class="muted empty-hint">No matching memories.</div>
-        <div v-for="(hit, idx) in searchResults" :key="hit.id ?? idx" class="search-hit">
-          <div class="row-between">
-            <BaseBadge :tone="hit.conflict ? 'approval' : 'online'">Tier {{ hit.source_tier ?? 2 }}</BaseBadge>
-            <span v-if="hit.score !== undefined" class="mono muted score-txt">{{ hit.score.toFixed(2) }}</span>
-          </div>
-          <p class="hit-text">{{ hit.statement || hit.text }}</p>
-        </div>
-      </div>
-
-      <!-- Vault Tree (Notes + Entities) -->
-      <div v-else class="vault-scroll">
-        <div class="vault-section">
-          <div class="section-head">
-            <span>Notes ({{ documents.length }})</span>
-            <button type="button" class="link-btn" data-testid="new-note-btn" @click="startNewNote">
-              <Plus :size="12" /> New
-            </button>
-          </div>
-          <div v-if="documents.length === 0" class="muted empty-hint">No Markdown notes yet.</div>
-          <button
-            v-for="doc in documents"
-            :key="doc.doc_id"
-            type="button"
-            class="tree-item"
-            :class="{ active: centerMode === 'note' && selectedDocId === doc.doc_id }"
-            @click="openDocument(doc.rel_path)"
-          >
-            <FileText :size="13" class="tree-icon" />
-            <div class="tree-meta">
-              <span class="tree-title">{{ doc.title }}</span>
-              <span class="mono tree-sub">{{ doc.rel_path }}</span>
-            </div>
-          </button>
-        </div>
-
-        <div class="vault-section">
-          <div class="section-head">
-            <span>Entities ({{ entities.length }})</span>
-            <button type="button" class="link-btn" @click="openFactComposer()">
-              <Plus :size="12" /> Fact
-            </button>
-          </div>
-          <div v-if="entities.length === 0" class="muted empty-hint">No entities recorded yet.</div>
-          <button
-            v-for="ent in entities"
-            :key="ent.id"
-            type="button"
-            class="tree-item"
-            :class="{ active: selectedEntityId === ent.id }"
-            @click="selectEntity(ent)"
-          >
-            <Sparkles :size="13" class="tree-icon" />
-            <div class="tree-meta">
-              <span class="tree-title">{{ ent.label }}</span>
-              <span class="mono tree-sub">{{ ent.entity_type }} · {{ ent.active_fact_count }}/{{ ent.fact_count }}</span>
-            </div>
-          </button>
-        </div>
-      </div>
-    </aside>
-
-    <div
-      class="splitter"
-      role="separator"
-      aria-orientation="vertical"
-      aria-label="Resize vault explorer and center pane"
-      title="Drag to resize · Double-click to reset"
-      @mousedown="startResize('left')"
-      @dblclick="resetPaneWidth('left')"
-    >
-      <div class="drag-grip" />
-    </div>
-
-    <!-- CENTER PANE: Mode Switcher + Graph / Note / Facts Canvas -->
+    <!-- CENTER PANE: Mode Switcher + Overview / Graph / Note / Facts / Vectors -->
     <section class="vault-center">
       <header class="center-bar">
         <div class="mode-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            class="mode-tab"
+            :class="{ active: centerMode === 'overview' }"
+            data-testid="tab-overview"
+            @click="centerMode = 'overview'"
+          >
+            <LayoutGrid :size="14" />
+            Overview
+          </button>
           <button
             type="button"
             role="tab"
@@ -650,7 +644,7 @@ onUnmounted(() => {
             @click="centerMode = 'note'"
           >
             <FileText :size="14" />
-            Note
+            Notes ({{ documents.length }})
           </button>
           <button
             type="button"
@@ -694,11 +688,154 @@ onUnmounted(() => {
         </div>
       </header>
 
+      <!-- Mode 0: Vault Overview Landing Page -->
+      <div v-if="centerMode === 'overview'" class="center-body overview-pane">
+        <form class="vault-search ov-search" @submit.prevent="runSearch">
+          <Search :size="14" class="muted" />
+          <input
+            v-model="searchQuery"
+            type="text"
+            class="vault-search-input"
+            placeholder="Search across entities, facts, and notes..."
+            data-testid="vault-search-input"
+          />
+          <button
+            v-if="searchQuery"
+            type="button"
+            class="icon-btn"
+            aria-label="Clear search"
+            @click="clearSearch"
+          >
+            <X :size="13" />
+          </button>
+        </form>
+
+        <div v-if="hasSearched" class="ov-section">
+          <div class="section-head">
+            <span>Search Results ({{ searchResults.length }})</span>
+            <button type="button" class="link-btn" @click="clearSearch">Clear</button>
+          </div>
+          <div v-if="searching" class="muted empty-hint">Searching hybrid index…</div>
+          <div v-else-if="searchResults.length === 0" class="muted empty-hint">No matching memories found.</div>
+          <div v-else class="ov-hits">
+            <div v-for="(hit, idx) in searchResults" :key="hit.id ?? idx" class="search-hit">
+              <div class="row-between">
+                <BaseBadge :tone="hit.conflict ? 'approval' : 'online'">Tier {{ hit.source_tier ?? 2 }}</BaseBadge>
+                <span v-if="hit.score !== undefined" class="mono muted score-txt">{{ hit.score.toFixed(2) }}</span>
+              </div>
+              <p class="hit-text">{{ hit.statement || hit.text }}</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="ov-kpis">
+          <div class="ov-kpi" @click="openGraphForType('ALL')">
+            <span class="ov-kpi-lbl">Entities</span>
+            <span class="ov-kpi-val mono">{{ entities.length }}</span>
+          </div>
+          <div class="ov-kpi" @click="centerMode = 'facts'">
+            <span class="ov-kpi-lbl">Active Facts</span>
+            <span class="ov-kpi-val mono">{{ activeFactCount }}</span>
+          </div>
+          <div class="ov-kpi" @click="openGraphForType('ALL')">
+            <span class="ov-kpi-lbl">Relationships</span>
+            <span class="ov-kpi-val mono">{{ edges.length }}</span>
+          </div>
+          <div class="ov-kpi" @click="centerMode = 'note'">
+            <span class="ov-kpi-lbl">Notes</span>
+            <span class="ov-kpi-val mono">{{ documents.length }}</span>
+          </div>
+          <div v-if="auth.isOwner" class="ov-kpi" @click="centerMode = 'vectors'; loadVectors()">
+            <span class="ov-kpi-lbl">Vectors</span>
+            <span class="ov-kpi-val mono">{{ vectorOverview?.total_vectors ?? 0 }}</span>
+          </div>
+        </div>
+
+        <div v-if="entityTypeSummary.length" class="ov-section">
+          <div class="section-head">
+            <span>Entity Types ({{ entityTypeSummary.length }})</span>
+            <button type="button" class="link-btn" @click="openGraphForType('ALL')">Open full graph</button>
+          </div>
+          <div class="ov-type-grid">
+            <button
+              v-for="tc in entityTypeSummary"
+              :key="tc.type"
+              type="button"
+              class="ov-type-card"
+              @click="openGraphForType(tc.type)"
+            >
+              <span class="entity-type-dot" :style="{ background: tc.color }" />
+              <span class="ov-type-name">{{ tc.type }}</span>
+              <span class="mono muted">{{ tc.count }}</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="ov-two-col">
+          <div class="ov-card">
+            <div class="section-head">
+              <span>Recent Entities ({{ entities.length }})</span>
+              <button type="button" class="link-btn" @click="openFactComposer()">
+                <Plus :size="12" /> Add Fact
+              </button>
+            </div>
+            <div v-if="entities.length === 0" class="muted empty-hint">No entities recorded yet.</div>
+            <div v-else class="ov-list">
+              <button
+                v-for="ent in entities.slice(0, 24)"
+                :key="ent.id"
+                type="button"
+                class="tree-item"
+                :class="{ active: selectedEntityId === ent.id }"
+                @click="selectEntity(ent)"
+              >
+                <span
+                  class="entity-type-dot"
+                  :style="{ background: entityTypeColor(ent.entity_type) }"
+                />
+                <div class="tree-meta">
+                  <span class="tree-title">{{ ent.label }}</span>
+                  <span class="tree-sub">
+                    {{ ent.entity_type }} · {{ ent.active_fact_count }} facts
+                  </span>
+                </div>
+              </button>
+            </div>
+          </div>
+
+          <div class="ov-card">
+            <div class="section-head">
+              <span>Markdown Notes ({{ documents.length }})</span>
+              <button type="button" class="link-btn" data-testid="new-note-btn" @click="startNewNote">
+                <Plus :size="12" /> New Note
+              </button>
+            </div>
+            <div v-if="documents.length === 0" class="muted empty-hint">No Markdown notes yet.</div>
+            <div v-else class="ov-list">
+              <button
+                v-for="doc in documents"
+                :key="doc.doc_id"
+                type="button"
+                class="tree-item"
+                @click="openDocument(doc.rel_path)"
+              >
+                <FileText :size="13" class="tree-icon" />
+                <div class="tree-meta">
+                  <span class="tree-title">{{ doc.title }}</span>
+                  <span class="mono tree-sub">{{ doc.rel_path }}</span>
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
       <!-- Mode 1: Interactive Knowledge Graph -->
-      <div v-if="centerMode === 'graph'" class="center-body">
+      <div v-else-if="centerMode === 'graph'" class="center-body">
         <KnowledgeGraphExplorer
           :selected-entity-id="selectedEntityId"
           :focused-entity-id="focusedEntityId"
+          :initial-type-filter="graphTypeFilter"
           :refresh-tick="graphRefreshTick"
           @select-entity="selectEntity"
           @clear-focus="focusedEntityId = null"
@@ -708,6 +845,23 @@ onUnmounted(() => {
 
       <!-- Mode 2: Markdown Note Editor -->
       <div v-else-if="centerMode === 'note'" class="center-body note-pane">
+        <div class="row-between" style="gap: 8px">
+          <select
+            class="note-select"
+            :value="noteRelPath"
+            aria-label="Select markdown note"
+            @change="(e) => { const v = (e.target as HTMLSelectElement).value; if (v) openDocument(v); }"
+          >
+            <option value="">— Select a note ({{ documents.length }}) —</option>
+            <option v-for="doc in documents" :key="doc.doc_id" :value="doc.rel_path">
+              {{ doc.title }} ({{ doc.rel_path }})
+            </option>
+          </select>
+          <BaseButton size="sm" variant="secondary" @click="startNewNote">
+            <Plus :size="13" />
+            New Note
+          </BaseButton>
+        </div>
         <div class="note-header">
           <BaseInput v-model="noteTitle" label="Title" style="flex: 1" />
           <BaseInput v-model="noteRelPath" label="Vault Path" monospace style="flex: 1" />
@@ -808,18 +962,29 @@ onUnmounted(() => {
                   {{ fact.active_at_as_of ? 'Active' : fact.status }}
                 </BaseBadge>
                 <BaseBadge tone="neutral">Tier {{ fact.source_tier }}</BaseBadge>
-                <span class="mono muted pred-chip">{{ fact.subject_id }} · {{ fact.predicate }}</span>
+                <span class="pred-chip">{{ entityLabel(fact.subject_id) }} · {{ fact.predicate }}</span>
               </div>
-              <button
-                type="button"
-                class="icon-btn danger-hover"
-                title="Forget (tombstone) fact"
-                @click="forgetFact(fact.id)"
-              >
-                <Trash2 :size="13" />
-              </button>
+              <div class="row" style="gap: 4px">
+                <button
+                  v-if="fact.user_locked"
+                  type="button"
+                  class="icon-btn"
+                  title="User-locked (protected from Harvest). Click to unlock."
+                  @click="releaseLock('fact', fact.id)"
+                >
+                  <Lock :size="13" />
+                </button>
+                <button
+                  type="button"
+                  class="icon-btn danger-hover"
+                  title="Forget (tombstone) fact"
+                  @click="forgetFact(fact.id)"
+                >
+                  <Trash2 :size="13" />
+                </button>
+              </div>
             </div>
-            <p class="fact-stmt">{{ fact.statement }}</p>
+            <p class="fact-stmt">{{ cleanStatement(fact.statement) }}</p>
             <div class="mono muted fact-dates">
               rec: {{ fact.recorded_at.slice(0, 19) }}
               <span v-if="fact.superseded_at"> · sup: {{ fact.superseded_at.slice(0, 19) }}</span>
@@ -867,7 +1032,11 @@ onUnmounted(() => {
                 @click="jumpToVectorSource(entry)"
               >
                 <Link2 :size="12" />
-                {{ entry.metadata?.subject_id || entry.metadata?.rel_path || entry.source_id }}
+                {{
+                  entry.metadata?.subject_id
+                    ? entityLabel(String(entry.metadata.subject_id))
+                    : entry.metadata?.rel_path || entry.source_id
+                }}
               </button>
             </div>
             <p class="fact-stmt">{{ entry.document_text }}</p>
@@ -880,6 +1049,7 @@ onUnmounted(() => {
     </section>
 
     <div
+      v-if="selectedEntity"
       class="splitter"
       role="separator"
       aria-orientation="vertical"
@@ -891,13 +1061,19 @@ onUnmounted(() => {
       <div class="drag-grip" />
     </div>
 
-    <!-- RIGHT PANE: Context Inspector -->
-    <aside class="vault-inspector" aria-label="Memory inspector">
-      <template v-if="selectedEntity">
+    <!-- RIGHT PANE: Entity Inspector (opens on click) -->
+    <aside v-if="selectedEntity" class="vault-inspector" aria-label="Memory inspector">
         <div class="inspector-head">
           <div>
-            <strong>{{ selectedEntity.label }}</strong>
-            <div class="mono muted insp-sub">{{ selectedEntity.entity_type }} · {{ selectedEntity.id }}</div>
+            <strong :title="selectedEntity.id">{{ selectedEntity.label }}</strong>
+            <div class="insp-type-line">
+              <span
+                class="entity-type-dot"
+                :style="{ background: entityTypeColor(selectedEntity.entity_type) }"
+              />
+              <span class="insp-type-label">{{ selectedEntity.entity_type }}</span>
+              <span class="muted">· {{ selectedEntity.active_fact_count }} active facts</span>
+            </div>
           </div>
           <button type="button" class="icon-btn" aria-label="Close entity" @click="selectedEntityId = null">
             <X :size="14" />
@@ -917,13 +1093,98 @@ onUnmounted(() => {
           </BaseButton>
         </div>
 
-        <div class="section-head">
-          <span>Entity Timeline ({{ inspectorFacts.length }})</span>
+        <div class="insp-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            class="insp-tab"
+            :class="{ active: inspectorTab === 'props' }"
+            @click="inspectorTab = 'props'"
+          >
+            Properties ({{ selectedEntityProps.length }})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="insp-tab"
+            :class="{ active: inspectorTab === 'facts' }"
+            @click="inspectorTab = 'facts'"
+          >
+            Facts ({{ inspectorFacts.length }})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="insp-tab"
+            :class="{ active: inspectorTab === 'timeline' }"
+            @click="inspectorTab = 'timeline'"
+          >
+            Timeline ({{ inspectorTimelineFacts.length }})
+          </button>
         </div>
-        <div class="inspector-scroll">
-          <div v-if="inspectorFacts.length === 0" class="muted empty-hint">No facts for this entity.</div>
+
+        <div v-if="inspectorTab === 'props'" class="inspector-scroll">
+          <div v-if="selectedEntityProps.length === 0" class="muted empty-hint">
+            No key-value properties yet.
+          </div>
+          <div v-else class="insp-props">
+            <div v-for="prop in selectedEntityProps" :key="prop.key" class="prop-row">
+              <span class="mono muted prop-key">{{ prop.key }}</span>
+              <span class="prop-val">
+                {{ prop.value }}
+                <button
+                  v-if="prop.locked"
+                  type="button"
+                  class="icon-btn"
+                  title="User-locked (protected from Harvest). Click to unlock."
+                  @click="releaseLock('entity', selectedEntity.id, `properties.${prop.key}`)"
+                >
+                  <Lock :size="11" />
+                </button>
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div v-else-if="inspectorTab === 'facts'" class="inspector-scroll">
+          <div v-if="inspectorFacts.length === 0" class="muted empty-hint">No active facts for this entity.</div>
           <div
             v-for="fact in inspectorFacts"
+            :key="fact.id"
+            class="fact-row"
+          >
+            <div class="row-between">
+              <BaseBadge tone="online">
+                {{ fact.predicate }}
+              </BaseBadge>
+              <div class="row" style="gap: 4px">
+                <button
+                  v-if="fact.user_locked"
+                  type="button"
+                  class="icon-btn"
+                  title="User-locked (protected from Harvest). Click to unlock."
+                  @click="releaseLock('fact', fact.id)"
+                >
+                  <Lock :size="12" />
+                </button>
+                <button
+                  type="button"
+                  class="icon-btn danger-hover"
+                  title="Forget fact"
+                  @click="forgetFact(fact.id)"
+                >
+                  <Trash2 :size="12" />
+                </button>
+              </div>
+            </div>
+            <p class="fact-stmt">{{ cleanStatement(fact.statement) }}</p>
+          </div>
+        </div>
+
+        <div v-else class="inspector-scroll">
+          <div v-if="inspectorTimelineFacts.length === 0" class="muted empty-hint">No history for this entity.</div>
+          <div
+            v-for="fact in inspectorTimelineFacts"
             :key="fact.id"
             class="fact-row"
             :class="{ historical: !fact.active_at_as_of }"
@@ -932,79 +1193,17 @@ onUnmounted(() => {
               <BaseBadge :tone="fact.active_at_as_of ? 'online' : 'offline'">
                 {{ fact.predicate }}
               </BaseBadge>
-              <button
-                type="button"
-                class="icon-btn danger-hover"
-                title="Forget fact"
-                @click="forgetFact(fact.id)"
-              >
-                <Trash2 :size="12" />
-              </button>
-            </div>
-            <p class="fact-stmt">{{ fact.statement }}</p>
-            <div class="mono muted fact-dates">{{ fact.recorded_at.slice(0, 19) }}</div>
-          </div>
-        </div>
-      </template>
-
-      <template v-else>
-        <div class="inspector-head">
-          <strong>Vault Overview</strong>
-          <BaseBadge tone="online">SoT Live</BaseBadge>
-        </div>
-
-        <div class="stat-grid">
-          <div class="stat-tile">
-            <span class="stat-val mono">{{ documents.length }}</span>
-            <span class="stat-lbl">Notes</span>
-          </div>
-          <div class="stat-tile">
-            <span class="stat-val mono">{{ entities.length }}</span>
-            <span class="stat-lbl">Entities</span>
-          </div>
-          <div class="stat-tile">
-            <span class="stat-val mono">{{ activeFactCount }}</span>
-            <span class="stat-lbl">Active Facts</span>
-          </div>
-          <div class="stat-tile">
-            <span class="stat-val mono">{{ edges.length }}</span>
-            <span class="stat-lbl">Links</span>
-          </div>
-          <div class="stat-tile" style="grid-column: 1 / -1">
-            <div class="row-between">
-              <span class="stat-lbl">Vectors ({{ vectorOverview?.model_name ?? 'bge-m3' }})</span>
-              <span class="stat-val mono" style="font-size: var(--text-base)">
-                {{ vectorOverview?.total_vectors ?? 0 }}
+              <span class="mono muted" style="font-size: 10px">
+                {{ fact.active_at_as_of ? 'active' : fact.status }}
               </span>
             </div>
-          </div>
-        </div>
-
-        <div class="section-head">
-          <span>Recent Facts</span>
-        </div>
-        <div class="inspector-scroll">
-          <div v-if="facts.length === 0" class="muted empty-hint">
-            Memory graph is empty. Chat with Butler or add a fact to begin.
-          </div>
-          <div v-for="fact in inspectorFacts" :key="fact.id" class="fact-row">
-            <div class="row-between">
-              <span class="mono muted pred-chip">{{ fact.subject_id }} · {{ fact.predicate }}</span>
-              <BaseBadge :tone="fact.active_at_as_of ? 'online' : 'offline'">
-                T{{ fact.source_tier }}
-              </BaseBadge>
+            <p class="fact-stmt">{{ cleanStatement(fact.statement) }}</p>
+            <div class="mono muted fact-dates">
+              {{ fact.recorded_at.slice(0, 19).replace('T', ' ') }}
+              <span v-if="fact.superseded_at"> · sup {{ fact.superseded_at.slice(0, 10) }}</span>
             </div>
-            <p class="fact-stmt">{{ fact.statement }}</p>
           </div>
         </div>
-
-        <div v-if="auth.isOwner" class="inspector-footer">
-          <BaseButton size="sm" variant="secondary" :loading="rebuildingVectors" @click="rebuildVectors">
-            <RefreshCw :size="13" />
-            Rebuild Vector Index
-          </BaseButton>
-        </div>
-      </template>
     </aside>
 
     <!-- Opt-In Deep Knowledge Synthesis Modal (P4-M4-02) -->
@@ -1081,11 +1280,120 @@ onUnmounted(() => {
 <style scoped>
 .vault-workspace {
   display: grid;
-  grid-template-columns: var(--mem-left-w, 220px) 10px minmax(0, 1fr) 10px var(--mem-right-w, 272px);
+  grid-template-columns: minmax(0, 1fr);
   gap: 0;
   flex: 1;
   height: 100%;
   min-height: 520px;
+}
+.vault-workspace.has-inspector {
+  grid-template-columns: minmax(0, 1fr) 10px var(--mem-right-w, 300px);
+}
+.overview-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.ov-search {
+  max-width: 480px;
+}
+.ov-kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 10px;
+}
+.ov-kpi {
+  padding: 12px 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  cursor: pointer;
+}
+.ov-kpi:hover {
+  border-color: var(--border-strong);
+}
+.ov-kpi-lbl {
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+.ov-kpi-val {
+  font-size: 20px;
+  font-weight: 700;
+}
+.ov-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ov-type-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+.ov-type-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+.ov-type-card:hover {
+  border-color: var(--accent-primary);
+}
+.ov-type-name {
+  flex: 1;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ov-two-col {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 12px;
+  min-height: 0;
+}
+.ov-card {
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ov-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+.note-select {
+  flex: 1;
+  max-width: 380px;
+  padding: 5px 8px;
+  font-size: 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+}
+.ov-hits {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 8px;
 }
 .vault-workspace.dragging {
   user-select: none;
@@ -1393,9 +1701,73 @@ onUnmounted(() => {
 .insp-sub {
   font-size: 11px;
 }
+.entity-type-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.insp-type-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+  font-size: 11px;
+}
+.insp-type-label {
+  font-weight: 600;
+  color: var(--text-primary);
+}
 .insp-summary {
   margin: 0;
   font-size: var(--text-xs);
+}
+.insp-props {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+.insp-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 6px;
+}
+.insp-tab {
+  flex: 1;
+  padding: 5px 8px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.insp-tab.active {
+  background: var(--bg-elevated);
+  border-color: var(--border-subtle);
+  color: var(--text-primary);
+}
+.prop-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  padding: 2px 0;
+}
+.prop-key {
+  flex-shrink: 0;
+}
+.prop-val {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  text-align: right;
+  word-break: break-word;
 }
 .stat-grid {
   display: grid;
