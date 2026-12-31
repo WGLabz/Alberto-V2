@@ -133,6 +133,8 @@ async def test_omlx_reranker_promotes_relevant_hit_and_preserves_explainability(
         assert "90 days" in top_item["text"]
         assert top_item["score_breakdown"]["rerank_score"] == 0.97
         assert top_item["score_breakdown"]["rerank_multiplier"] > 1.4
+        # Low-relevance noise (0.12 < 0.25 default min_rerank_score) is filtered out
+        assert all("General deployment" not in it["text"] for it in reranked_res["items"])
 
 
 async def test_omlx_reranker_unreachable_falls_back_cleanly_to_rrf(tmp_path: Path) -> None:

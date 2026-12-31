@@ -793,6 +793,11 @@ def create_hub_app(
         except RuntimeError:
             pass
 
+    from alberto.agents.bots.memory.reconciler import MarkdownReconciler
+
+    md_reconciler = MarkdownReconciler(settings=cfg, markdown=markdown, vector=vector)
+    _md_ticks = {"n": 0}
+
     async def _maintenance_loop() -> None:
         while True:
             await asyncio.sleep(15.0)
@@ -811,6 +816,9 @@ def create_hub_app(
                 compaction_minion.check_idle_sleep()
                 briefing_minion.check_idle_sleep()
                 await harvest_rt.tick()
+                _md_ticks["n"] += 1
+                if _md_ticks["n"] % 4 == 0:
+                    await md_reconciler.reconcile_all()
                 if cfg.env != "test" and maintenance_tracker.should_run_drift_sweep(
                     cfg.mcp_drift_check_sec
                 ):
@@ -844,6 +852,7 @@ def create_hub_app(
         if cfg.env != "test":
             await sync_all_users_to_graph(auth, memory_api, graph)
         await harvest_rt.on_startup()
+        await md_reconciler.reconcile_all()
         event_bus.start()
         if cfg.env != "test":
             soul_director.start()

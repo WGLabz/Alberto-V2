@@ -113,7 +113,8 @@ class MarkdownReconciler:
                 "findings": list(scrub.findings),
             }
 
-        # 5. Upsert section vectors & mark synced
+        # 5. Replace old vectors for this doc & upsert fresh section vectors
+        await self._vector.delete_by_source_id(doc.doc_id)
         sections = split_markdown_sections(doc.body, default_heading=doc.title)
         scope_key = f"{doc.scope}:{doc.owner_id}"
         for sec in sections:
@@ -159,6 +160,14 @@ class MarkdownReconciler:
             return p.resolve().relative_to(md_root.resolve()).as_posix()
         except ValueError:
             return None
+
+    async def reconcile_all(self) -> dict[str, int]:
+        """Scan data/memory/markdown/**/*.md and reconcile any new/changed on-disk notes."""
+        results = await self.boot_delta_scan()
+        return {
+            "checked": len(results),
+            "synced": sum(1 for r in results if r.get("status") == "synced"),
+        }
 
     async def watch_loop(self, stop_event: asyncio.Event, *, debounce_ms: int = 500) -> None:
         """Live watchfiles daemon with 500ms debounce."""

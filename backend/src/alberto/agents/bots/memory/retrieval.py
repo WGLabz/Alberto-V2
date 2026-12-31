@@ -72,7 +72,7 @@ def _temp_multiplier(status: str, intent: QueryIntent) -> float:
 @dataclass(frozen=True)
 class RankedMemoryItem:
     item_id: str
-    kind: Literal["fact", "markdown_section"]
+    kind: Literal["fact", "entity", "markdown_section"]
     text: str
     status: str
     scope_key: str
@@ -105,6 +105,7 @@ class RetrievalEngine:
         max_tokens: int = 1800,
         rerank: bool | None = None,
         min_vector_score: float = 0.0,
+        min_rerank_score: float = 0.25,
     ) -> dict[str, Any]:
         resolved_intent = classify_query_intent(query, explicit=intent)
         hist = include_historical or resolved_intent == "historical_timeline"
@@ -155,18 +156,27 @@ class RetrievalEngine:
 
         for rank, vh in enumerate(vector_hits, start=1):
             cid = vh.source_id
+            kind_val = (
+                "fact"
+                if vh.source_kind == "fact"
+                else ("entity" if vh.source_kind == "entity" else "markdown_section")
+            )
+            default_tier = 2 if vh.source_kind == "entity" else 3
             entry = candidates.setdefault(
                 cid,
                 {
                     "item_id": cid,
-                    "kind": "fact" if vh.source_kind == "fact" else "markdown_section",
+                    "kind": kind_val,
                     "text": vh.document_text,
                     "status": str(vh.metadata.get("status", "active")),
                     "scope_key": vh.scope_key,
-                    "source_tier": int(vh.metadata.get("source_tier", 3)),
+                    "source_tier": int(vh.metadata.get("source_tier", default_tier)),
                     "confidence": float(vh.metadata.get("confidence", 0.85)),
                     "rrf": 0.0,
                     "channels": [],
+                    "source_type": str(vh.metadata.get("source_type") or ""),
+                    "source_ref": str(vh.metadata.get("source_ref") or ""),
+                    "entity_id": str(vh.metadata.get("entity_id") or ""),
                 },
             )
             entry["rrf"] += w_v / (RRF_K + rank)
@@ -236,7 +246,6 @@ class RetrievalEngine:
         if should_rerank and self._reranker is not None:
             top_k = max(1, self._reranker.top_k)
             head = ranked[:top_k]
-            tail = ranked[top_k:]
             scores = await self._reranker.rerank(
                 query, [item.text for item in head], top_n=len(head)
             )
@@ -246,6 +255,8 @@ class RetrievalEngine:
                 for idx, item in enumerate(head):
                     if idx in score_by_idx:
                         rel = score_by_idx[idx]
+                        if min_rerank_score > 0.0 and rel < min_rerank_score:
+                            continue
                         r_mult = round(0.75 + 0.75 * rel, 4)
                         base_final = float(item.score_breakdown["final_score"])
                         updated_bd = {
@@ -264,9 +275,7 @@ class RetrievalEngine:
                                 score_breakdown=updated_bd,
                             )
                         )
-                    else:
-                        rescored_head.append(item)
-                ranked = rescored_head + tail
+                ranked = rescored_head
                 ranked.sort(
                     key=lambda item: float(item.score_breakdown["final_score"]), reverse=True
                 )
@@ -299,6 +308,11 @@ class RetrievalEngine:
             }
             if item.item_id in fact_meta:
                 packed.update(fact_meta[item.item_id])
+            elif item.kind == "entity" and item.item_id in candidates:
+                cmeta = candidates[item.item_id]
+                for k in ("entity_id", "source_type", "source_ref"):
+                    if cmeta.get(k):
+                        packed[k] = cmeta[k]
             packed_items.append(packed)
 
         return {

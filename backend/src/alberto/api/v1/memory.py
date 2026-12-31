@@ -248,7 +248,31 @@ def create_memory_v1_router(
             entity_id,
             authorized_scope_keys=set(token.authorized_scope_keys),
         )
-        return updated or detail
+        eff = updated or detail
+        from alberto.harvest.recall_format import format_entity_vector_card
+
+        merged_props = graph.get_entity_card_info(entity_id)
+        if merged_props is not None:
+            card_text = format_entity_vector_card(
+                entity_type=etype,
+                canonical_name=str(eff["canonical_name"]),
+                summary=str(eff.get("summary") or ""),
+                properties=merged_props.get("properties") or {},
+            )
+            await vector.upsert(
+                vec_id=f"vec_{entity_id}",
+                source_id=entity_id,
+                source_kind="entity",
+                scope_key=f"{eff['scope']}:{eff['owner_id']}",
+                document_text=card_text,
+                metadata={
+                    "entity_id": entity_id,
+                    "entity_type": etype,
+                    "source_tier": 1,
+                    "source_type": "user",
+                },
+            )
+        return eff
 
     @router.post("/locks/release")
     async def release_memory_lock(
