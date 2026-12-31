@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
-import { VueFlow, type Edge, type Node, type NodeMouseEvent } from '@vue-flow/core';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
+import { VueFlow, useVueFlow, type Edge, type Node, type NodeMouseEvent } from '@vue-flow/core';
 import { Background } from '@vue-flow/background';
 import { Controls } from '@vue-flow/controls';
-import { Clock, RefreshCw, RotateCcw, Search } from 'lucide-vue-next';
-import BaseBadge from '@/components/base/BaseBadge.vue';
+import { RefreshCw, RotateCcw, Search } from 'lucide-vue-next';
 import BaseButton from '@/components/base/BaseButton.vue';
 import KnowledgeGraphNode from './KnowledgeGraphNode.vue';
+import { entityTypeColor } from './entityTypeColors';
 import { useApi } from '@/composables/useApi';
 import { useUiStore } from '@/stores/ui';
 
@@ -19,6 +19,8 @@ export interface GraphNodeItem {
   label: string;
   entity_type: string;
   summary: string;
+  properties?: Record<string, unknown>;
+  locked_fields?: string[];
   fact_count: number;
   active_fact_count: number;
 }
@@ -46,6 +48,7 @@ export interface GraphFactItem {
   recorded_at: string;
   superseded_at?: string | null;
   active_at_as_of: boolean;
+  user_locked?: boolean;
 }
 
 export interface GraphSnapshotResponse {
@@ -61,11 +64,13 @@ const props = withDefaults(
   defineProps<{
     selectedEntityId?: string | null;
     focusedEntityId?: string | null;
+    initialTypeFilter?: string;
     refreshTick?: number;
   }>(),
   {
     selectedEntityId: null,
     focusedEntityId: null,
+    initialTypeFilter: 'ALL',
     refreshTick: 0,
   },
 );
@@ -78,107 +83,254 @@ const emit = defineEmits<{
 
 const { request } = useApi();
 const ui = useUiStore();
+const { fitView } = useVueFlow();
 
 const loading = ref(false);
 const rawNodes = ref<GraphNodeItem[]>([]);
 const rawEdges = ref<GraphEdgeItem[]>([]);
 const facts = ref<GraphFactItem[]>([]);
-const timelinePoints = ref<string[]>([]);
 
-const sliderIndex = ref<number>(0);
-const isLive = ref<boolean>(true);
-const includeHistorical = ref<boolean>(true);
-const typeFilter = ref<string>('ALL');
+const typeFilter = ref<string>(props.initialTypeFilter || 'ALL');
 const filterQuery = ref<string>('');
 
-const activeAsOf = computed<string | null>(() => {
-  if (isLive.value || timelinePoints.value.length === 0) return null;
-  const idx = Math.min(Math.max(0, sliderIndex.value), timelinePoints.value.length - 1);
-  return timelinePoints.value[idx] ?? null;
-});
+watch(
+  () => props.initialTypeFilter,
+  (val) => {
+    if (val) typeFilter.value = val;
+  },
+);
 
-const displayTimestamp = computed(() => {
-  if (!activeAsOf.value) return 'Live (Now)';
-  return activeAsOf.value.replace('T', ' ').slice(0, 19) + 'Z';
-});
-
-const entityTypes = computed(() => {
-  const set = new Set<string>();
-  for (const n of rawNodes.value) set.add(n.entity_type || 'Concept');
-  return ['ALL', ...Array.from(set).sort()];
+const entityTypeCounts = computed(() => {
+  const counts = new Map<string, number>();
+  for (const n of rawNodes.value) {
+    const t = n.entity_type || 'Entity';
+    counts.set(t, (counts.get(t) ?? 0) + 1);
+  }
+  return Array.from(counts.entries())
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .map(([type, count]) => ({ type, count, color: entityTypeColor(type) }));
 });
 
 const filteredNodes = computed(() => {
   const q = filterQuery.value.trim().toLowerCase();
   return rawNodes.value.filter((n) => {
     if (typeFilter.value !== 'ALL' && n.entity_type !== typeFilter.value) return false;
-    if (q && !n.label.toLowerCase().includes(q) && !n.id.toLowerCase().includes(q)) return false;
+    if (q && !n.label.toLowerCase().includes(q) && !n.entity_type.toLowerCase().includes(q)) return false;
     return true;
   });
 });
 
 const filteredNodeIds = computed(() => new Set(filteredNodes.value.map((n) => n.id)));
 
-const flowNodes = computed<Node[]>(() => {
-  const list = filteredNodes.value;
-  if (list.length === 0) return [];
-  const centerX = 340;
-  const centerY = 230;
-  const radius = Math.max(250, Math.min(420, list.length * 46));
+const activeHighlightId = computed(() => props.selectedEntityId ?? null);
 
-  return list.map((item, idx) => {
-    let x = centerX;
-    let y = centerY;
-    if (props.focusedEntityId && item.id === props.focusedEntityId) {
-      x = centerX;
-      y = centerY;
-    } else if (list.length > 1) {
-      const angle = (2 * Math.PI * idx) / list.length - Math.PI / 2;
-      x = Math.round(centerX + radius * Math.cos(angle));
-      y = Math.round(centerY + radius * Math.sin(angle));
+const highlightedNeighbors = computed(() => {
+  const focus = activeHighlightId.value;
+  if (!focus) return new Set<string>();
+  const set = new Set<string>([focus]);
+  for (const e of rawEdges.value) {
+    if (e.source === focus) set.add(e.target);
+    if (e.target === focus) set.add(e.source);
+  }
+  return set;
+});
+
+/** Deterministic force-directed spring layout grouping connected hubs into clean constellations. */
+function computeForcePositions(
+  nodes: GraphNodeItem[],
+  edges: GraphEdgeItem[],
+): Map<string, { x: number; y: number }> {
+  const pos = new Map<string, { x: number; y: number }>();
+  if (nodes.length === 0) return pos;
+
+  // Seed by entity_type sector so same-type islands start separated
+  const types = Array.from(new Set(nodes.map((n) => n.entity_type || 'Entity'))).sort();
+  const typeIndex = new Map(types.map((t, i) => [t, i]));
+  const sectorCount = Math.max(1, types.length);
+  const perTypeIdx = new Map<string, number>();
+
+  for (const n of nodes) {
+    const t = n.entity_type || 'Entity';
+    const sIdx = typeIndex.get(t) ?? 0;
+    const localIdx = perTypeIdx.get(t) ?? 0;
+    perTypeIdx.set(t, localIdx + 1);
+    const sectorAngle = (2 * Math.PI * sIdx) / sectorCount;
+    const ringR = 260 + Math.floor(localIdx / 6) * 140;
+    const jitterAngle = sectorAngle + ((localIdx % 6) - 2.5) * 0.22;
+    pos.set(n.id, {
+      x: Math.cos(jitterAngle) * ringR,
+      y: Math.sin(jitterAngle) * ringR,
+    });
+  }
+
+  const idSet = new Set(nodes.map((n) => n.id));
+  const validEdges = edges.filter((e) => idSet.has(e.source) && idSet.has(e.target));
+  const vx = new Map<string, number>(nodes.map((n) => [n.id, 0]));
+  const vy = new Map<string, number>(nodes.map((n) => [n.id, 0]));
+
+  const iterations = Math.min(40, Math.max(25, 65 - Math.floor(nodes.length / 2)));
+  const repulseK = 36000;
+  const springLen = 210;
+  const springK = 0.045;
+  const gravityK = 0.012;
+
+  for (let iter = 0; iter < iterations; iter += 1) {
+    // Pairwise repulsion (prevents pill overlap)
+    for (let i = 0; i < nodes.length; i += 1) {
+      const a = nodes[i];
+      const pa = pos.get(a.id)!;
+      for (let j = i + 1; j < nodes.length; j += 1) {
+        const b = nodes[j];
+        const pb = pos.get(b.id)!;
+        let dx = pa.x - pb.x;
+        let dy = pa.y - pb.y;
+        const distSq = dx * dx + dy * dy + 1;
+        const dist = Math.sqrt(distSq);
+        // Stronger horizontal separation since pills are wider than tall
+        const force = repulseK / distSq;
+        dx = (dx / dist) * force * 1.35;
+        dy = (dy / dist) * force * 0.9;
+        vx.set(a.id, vx.get(a.id)! + dx);
+        vy.set(a.id, vy.get(a.id)! + dy);
+        vx.set(b.id, vx.get(b.id)! - dx);
+        vy.set(b.id, vy.get(b.id)! - dy);
+      }
     }
+
+    // Edge springs (pulls connected entities into clean constellations)
+    for (const e of validEdges) {
+      const pa = pos.get(e.source)!;
+      const pb = pos.get(e.target)!;
+      const dx = pb.x - pa.x;
+      const dy = pb.y - pa.y;
+      const dist = Math.sqrt(dx * dx + dy * dy) || 1;
+      const pull = (dist - springLen) * springK;
+      const fx = (dx / dist) * pull;
+      const fy = (dy / dist) * pull;
+      vx.set(e.source, vx.get(e.source)! + fx);
+      vy.set(e.source, vy.get(e.source)! + fy);
+      vx.set(e.target, vx.get(e.target)! - fx);
+      vy.set(e.target, vy.get(e.target)! - fy);
+    }
+
+    // Gentle gravity + damped step
+    const damping = 0.72;
+    for (const n of nodes) {
+      const p = pos.get(n.id)!;
+      const nx = (vx.get(n.id)! - p.x * gravityK) * damping;
+      const ny = (vy.get(n.id)! - p.y * gravityK) * damping;
+      const cap = 42;
+      p.x += Math.max(-cap, Math.min(cap, nx));
+      p.y += Math.max(-cap, Math.min(cap, ny));
+      vx.set(n.id, 0);
+      vy.set(n.id, 0);
+    }
+  }
+
+  // Final overlap-clearance pass so no two pills ever touch
+  for (let pass = 0; pass < 3; pass += 1) {
+    for (let i = 0; i < nodes.length; i += 1) {
+      const pa = pos.get(nodes[i].id)!;
+      for (let j = i + 1; j < nodes.length; j += 1) {
+        const pb = pos.get(nodes[j].id)!;
+        const dx = pb.x - pa.x;
+        const dy = pb.y - pa.y;
+        const minX = 215;
+        const minY = 64;
+        if (Math.abs(dx) < minX && Math.abs(dy) < minY) {
+          const pushX = ((dx >= 0 ? 1 : -1) * (minX - Math.abs(dx))) / 2;
+          const pushY = ((dy >= 0 ? 1 : -1) * (minY - Math.abs(dy))) / 2;
+          if (Math.abs(pushX) < Math.abs(pushY)) {
+            pa.x -= pushX;
+            pb.x += pushX;
+          } else {
+            pa.y -= pushY;
+            pb.y += pushY;
+          }
+        }
+      }
+    }
+  }
+
+  return pos;
+}
+
+const layoutPositions = computed(() => {
+  const list = filteredNodes.value;
+  if (props.focusedEntityId) {
+    const pos = new Map<string, { x: number; y: number }>();
+    const others = list.filter((n) => n.id !== props.focusedEntityId);
+    const radius = Math.max(240, Math.min(460, others.length * 44));
+    pos.set(props.focusedEntityId, { x: 0, y: 0 });
+    others.forEach((n, idx) => {
+      const angle = (2 * Math.PI * idx) / Math.max(1, others.length) - Math.PI / 2;
+      pos.set(n.id, {
+        x: Math.round(Math.cos(angle) * radius),
+        y: Math.round(Math.sin(angle) * radius),
+      });
+    });
+    return pos;
+  }
+  return computeForcePositions(list, rawEdges.value);
+});
+
+const flowNodes = computed<Node[]>(() => {
+  const focus = activeHighlightId.value;
+  const neighbors = highlightedNeighbors.value;
+  return filteredNodes.value.map((item) => {
+    const p = layoutPositions.value.get(item.id) ?? { x: 0, y: 0 };
+    const isConnected = !focus || neighbors.has(item.id);
     return {
       id: item.id,
       type: 'kg',
-      position: { x, y },
+      position: { x: Math.round(p.x), y: Math.round(p.y) },
       data: {
         ...item,
         selected: item.id === props.selectedEntityId,
         focused: item.id === props.focusedEntityId,
+        highlighted: Boolean(focus && neighbors.has(item.id) && item.id !== focus),
+        dimmed: Boolean(focus && !isConnected),
       },
     };
   });
 });
 
-const flowEdges = computed<Edge[]>(() =>
-  rawEdges.value
-    .filter((e) => filteredNodeIds.value.has(e.source) && filteredNodeIds.value.has(e.target))
-    .map((e) => ({
-      id: e.id,
-      source: e.source,
-      target: e.target,
-      label: e.predicate,
-      animated: e.active,
-      class: e.active ? 'kg-edge-active' : 'kg-edge-inactive',
-    })),
-);
+const flowEdges = computed<Edge[]>(() => {
+  const focus = activeHighlightId.value;
+  return rawEdges.value
+    .filter((e) => e.active && filteredNodeIds.value.has(e.source) && filteredNodeIds.value.has(e.target))
+    .map((e) => {
+      const isHi = Boolean(focus && (e.source === focus || e.target === focus));
+      const showLabel = isHi || Boolean(props.focusedEntityId);
+      return {
+        id: e.id,
+        source: e.source,
+        target: e.target,
+        type: 'straight',
+        label: showLabel ? e.predicate : undefined,
+        animated: isHi,
+        class: isHi
+          ? 'kg-edge-highlight'
+          : focus
+            ? 'kg-edge-dim'
+            : e.active
+              ? 'kg-edge-active'
+              : 'kg-edge-inactive',
+      };
+    });
+});
 
 async function loadGraph() {
   loading.value = true;
   try {
     const params = new URLSearchParams();
-    params.set('include_historical', String(includeHistorical.value));
-    if (activeAsOf.value) params.set('as_of', activeAsOf.value);
+    params.set('include_historical', 'true');
     if (props.focusedEntityId) params.set('entity_id', props.focusedEntityId);
 
     const res = await request<GraphSnapshotResponse>(`/api/v1/memory/graph?${params.toString()}`);
     rawNodes.value = res.nodes;
     rawEdges.value = res.edges;
     facts.value = res.facts;
-    timelinePoints.value = res.timeline_points;
-    if (isLive.value) {
-      sliderIndex.value = res.timeline_points.length;
-    }
     emit('snapshot-loaded', res);
   } catch (err) {
     ui.showToast((err as Error).message, 'danger');
@@ -187,28 +339,18 @@ async function loadGraph() {
   }
 }
 
-function onSliderInput(ev: Event) {
-  const val = Number((ev.target as HTMLInputElement).value);
-  sliderIndex.value = val;
-  isLive.value = val >= timelinePoints.value.length;
-  void loadGraph();
-}
-
-function jumpToLive() {
-  isLive.value = true;
-  sliderIndex.value = timelinePoints.value.length;
-  void loadGraph();
-}
-
-function toggleHistorical() {
-  includeHistorical.value = !includeHistorical.value;
-  void loadGraph();
-}
-
 function onNodeClick(ev: NodeMouseEvent) {
   const found = rawNodes.value.find((n) => n.id === ev.node.id) ?? null;
   emit('select-entity', found);
 }
+
+watch(
+  () => [typeFilter.value, props.focusedEntityId, rawNodes.value.length],
+  async () => {
+    await nextTick();
+    void fitView({ padding: 0.16, duration: 0 });
+  },
+);
 
 watch(
   () => [props.focusedEntityId, props.refreshTick],
@@ -233,27 +375,20 @@ onMounted(() => void loadGraph());
         />
       </div>
 
-      <div class="kg-type-chips">
-        <button
-          v-for="t in entityTypes"
-          :key="t"
-          type="button"
-          class="type-chip mono"
-          :class="{ active: typeFilter === t }"
-          @click="typeFilter = t"
-        >
-          {{ t }}
-        </button>
-      </div>
+      <select
+        v-model="typeFilter"
+        class="kg-type-select"
+        aria-label="Filter by entity type"
+      >
+        <option value="ALL">All types ({{ rawNodes.length }})</option>
+        <option v-for="tc in entityTypeCounts" :key="tc.type" :value="tc.type">
+          {{ tc.type }} ({{ tc.count }})
+        </option>
+      </select>
+
+      <div style="flex: 1" />
 
       <div class="row">
-        <BaseButton
-          size="sm"
-          :variant="includeHistorical ? 'secondary' : 'ghost'"
-          @click="toggleHistorical"
-        >
-          {{ includeHistorical ? 'History: On' : 'History: Off' }}
-        </BaseButton>
         <BaseButton
           v-if="focusedEntityId"
           size="sm"
@@ -279,9 +414,10 @@ onMounted(() => void loadGraph());
         v-else
         :nodes="flowNodes"
         :edges="flowEdges"
-        :min-zoom="0.3"
+        :min-zoom="0.12"
         :max-zoom="1.6"
         :nodes-connectable="false"
+        :only-render-visible-elements="true"
         fit-view-on-init
         @node-click="onNodeClick"
       >
@@ -294,34 +430,6 @@ onMounted(() => void loadGraph());
 
       <div class="kg-stats mono">
         {{ filteredNodes.length }} entities · {{ flowEdges.length }} links · {{ facts.length }} facts
-      </div>
-
-      <!-- Floating Bottom Bi-Temporal Scrubber -->
-      <div class="kg-scrubber">
-        <div class="row">
-          <Clock :size="13" />
-          <BaseBadge :tone="isLive ? 'online' : 'working'" data-testid="timeline-readout">
-            {{ displayTimestamp }}
-          </BaseBadge>
-        </div>
-        <span class="mono muted bound">
-          {{ timelinePoints[0] ? timelinePoints[0].slice(0, 10) : '—' }}
-        </span>
-        <input
-          type="range"
-          class="timeline-slider"
-          :min="0"
-          :max="timelinePoints.length"
-          :value="sliderIndex"
-          :disabled="timelinePoints.length === 0"
-          aria-label="Bi-temporal as-of timeline slider"
-          data-testid="bitemporal-slider"
-          @input="onSliderInput"
-        />
-        <span class="mono muted bound">Now</span>
-        <BaseButton v-if="!isLive" size="sm" variant="primary" @click="jumpToLive">
-          Live
-        </BaseButton>
       </div>
     </div>
   </div>
@@ -339,7 +447,11 @@ onMounted(() => void loadGraph());
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  padding: 6px 8px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
 }
 .kg-search-box {
   display: inline-flex;
@@ -348,8 +460,9 @@ onMounted(() => void loadGraph());
   padding: 4px 8px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  background: var(--bg-surface);
-  min-width: 165px;
+  background: var(--bg-canvas);
+  min-width: 145px;
+  flex-shrink: 0;
   transition: border-color var(--transition-fast);
 }
 .kg-search-box:focus-within {
@@ -363,26 +476,52 @@ onMounted(() => void loadGraph());
   font-size: var(--text-xs);
   width: 100%;
 }
-.kg-type-chips {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: 1;
-  flex-wrap: wrap;
-}
-.type-chip {
-  padding: 3px 8px;
+.kg-type-select {
+  padding: 4px 8px;
   font-size: 11px;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  flex-shrink: 0;
+}
+.kg-type-strip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  flex-wrap: nowrap;
+  scrollbar-width: none;
+}
+.kg-type-strip::-webkit-scrollbar {
+  display: none;
+}
+.type-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  font-size: 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-canvas);
   color: var(--text-secondary);
   cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
-.type-chip.active {
+.type-pill.active {
   border-color: var(--accent-primary);
-  color: var(--accent-primary);
+  color: var(--text-primary);
   background: var(--bg-elevated);
+}
+.type-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
 }
 .kg-canvas {
   position: relative;
@@ -441,11 +580,23 @@ onMounted(() => void loadGraph());
   cursor: pointer;
 }
 .kg-canvas :deep(.kg-edge-active path) {
-  stroke: var(--accent-primary);
+  stroke: var(--text-muted);
+  stroke-width: 1.1;
+  opacity: 0.28;
 }
 .kg-canvas :deep(.kg-edge-inactive path) {
   stroke: var(--border-subtle);
   stroke-dasharray: 4 4;
+  opacity: 0.18;
+}
+.kg-canvas :deep(.kg-edge-dim path) {
+  stroke: var(--border-subtle);
+  opacity: 0.08;
+}
+.kg-canvas :deep(.kg-edge-highlight path) {
+  stroke: var(--accent-primary);
+  stroke-width: 2;
+  opacity: 0.95;
 }
 .kg-canvas :deep(.vue-flow__edge-text) {
   fill: var(--text-secondary);

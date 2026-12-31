@@ -158,7 +158,10 @@ def build_admin_mcp_server(
             payload = {
                 "maintenance": inv.get("maintenance", {}),
                 "runtime": inv.get("runtime", {}),
+                "harvest": inv.get("harvest", {}),
             }
+        elif normalized == "harvest":
+            payload = {"harvest": inv.get("harvest", {})}
         else:
             payload = {
                 "summary": inv.get("summary", {}),
@@ -169,6 +172,7 @@ def build_admin_mcp_server(
                 "helpers": inv.get("helpers", []),
                 "runtime": inv.get("runtime", {}),
                 "maintenance": inv.get("maintenance", {}),
+                "harvest": inv.get("harvest", {}),
             }
         return json.dumps(payload, sort_keys=True)
 
@@ -183,6 +187,59 @@ def build_admin_mcp_server(
         async with httpx.AsyncClient(timeout=60.0) as client:
             resp = await client.post(
                 f"{resolved_hub_url}/internal/admin/mcp-drift/check",
+                headers={"Authorization": f"Bearer {resolved_hub_token}"},
+                json=body,
+            )
+            resp.raise_for_status()
+            return json.dumps(resp.json(), sort_keys=True)
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True, destructive_hint=False))
+    async def get_harvest_details(run_id: str = "", limit: int = 5) -> str:
+        """Return Memory Harvest status, recipes, recent runs, conflicts, or one run's step tree."""
+        if not use_hub_proxy:
+            return json.dumps({"error": "Hub proxy unavailable for Memory Harvest details"})
+        url = (
+            f"{resolved_hub_url}/internal/admin/harvest/runs/{run_id.strip()}"
+            if run_id.strip()
+            else f"{resolved_hub_url}/internal/admin/harvest/status"
+        )
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            resp = await client.get(
+                url,
+                headers={"Authorization": f"Bearer {resolved_hub_token}"},
+                params={"limit": max(1, min(int(limit), 25))} if not run_id.strip() else None,
+            )
+            resp.raise_for_status()
+            return json.dumps(resp.json(), sort_keys=True)
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=False))
+    async def summon_harvest(agent_id: str = "", dry_run: bool = False) -> str:
+        """Trigger an on-demand Memory Harvest sweep across all integrations or one agent_id."""
+        if not use_hub_proxy:
+            return json.dumps({"error": "Hub proxy unavailable to summon Memory Harvest"})
+        body: dict[str, Any] = {"dry_run": bool(dry_run)}
+        if agent_id.strip():
+            body["agent_id"] = agent_id.strip()
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            resp = await client.post(
+                f"{resolved_hub_url}/internal/admin/harvest/run",
+                headers={"Authorization": f"Bearer {resolved_hub_token}"},
+                json=body,
+            )
+            resp.raise_for_status()
+            return json.dumps(resp.json(), sort_keys=True)
+
+    @server.tool(annotations=ToolAnnotations(read_only_hint=False, destructive_hint=True))
+    async def rebuild_harvest(agent_id: str = "") -> str:
+        """Purge non-locked harvested data & delta cache, then run a fresh sweep (HITL-gated)."""
+        if not use_hub_proxy:
+            return json.dumps({"error": "Hub proxy unavailable to rebuild Memory Harvest"})
+        body: dict[str, Any] = {}
+        if agent_id.strip():
+            body["agent_id"] = agent_id.strip()
+        async with httpx.AsyncClient(timeout=180.0) as client:
+            resp = await client.post(
+                f"{resolved_hub_url}/internal/admin/harvest/rebuild",
                 headers={"Authorization": f"Bearer {resolved_hub_token}"},
                 json=body,
             )

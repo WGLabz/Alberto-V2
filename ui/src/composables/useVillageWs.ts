@@ -354,9 +354,11 @@ export function useVillageWs() {
                 : `${agentName} headed to ${venueLabel}`;
               pushTicker(line);
             }
-          } else if (msg.type === 'memory.graph_updated') {
+          } else if (msg.type === 'memory.graph_updated' || msg.type === 'memory.updated') {
             lastGraphPulseTs.value = Date.now();
-            pushTicker('Memory Vault updated the Knowledge Graph');
+            if (msg.type === 'memory.graph_updated') {
+              pushTicker('Memory Vault updated the Knowledge Graph');
+            }
           } else if (msg.type === 'attention.created') {
             const count = Number(msg.data.unread_count);
             if (Number.isFinite(count) && count >= 0) {

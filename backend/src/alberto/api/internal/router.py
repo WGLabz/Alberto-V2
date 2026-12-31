@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from contextlib import suppress
 from typing import Any, Literal
@@ -191,6 +192,9 @@ def create_internal_router(
     provisioning: Any = None,
     launcher: Any = None,
     approvals_svc: ApprovalService | None = None,
+    harvest_status_fn: Callable[[], Any] | None = None,
+    harvest_pipeline: Any = None,
+    bot_notes_svc: Any = None,
 ) -> APIRouter:
     """Build /internal router with worker heartbeat & Master-only /internal/mcp/master."""
     router = APIRouter(prefix="/internal", include_in_schema=False)
@@ -240,6 +244,185 @@ def create_internal_router(
     ) -> dict[str, Any]:
         ok = await hub.record_heartbeat(worker.agent_id)
         return {"ok": ok, "agent_id": worker.agent_id}
+
+    @router.post("/bots/notes")
+    async def internal_save_bot_note(
+        body: dict[str, Any],
+        worker: RegisteredWorker = Depends(_require_worker),  # noqa: B008
+    ) -> dict[str, Any]:
+        if bot_notes_svc is None:
+            raise HTTPException(status_code=503, detail="Bot notes service unavailable")
+        heading = str(body.get("heading") or "General").strip()
+        content = str(body.get("content") or "").strip()
+        mode = str(body.get("mode") or "append").strip()
+        if mode not in ("append", "replace_section"):
+            raise HTTPException(status_code=422, detail="mode must be 'append' or 'replace_section'")
+        if not content:
+            raise HTTPException(status_code=422, detail="content is required")
+        try:
+            return await bot_notes_svc.write_note(
+                worker.agent_id,
+                heading=heading,
+                content=content,
+                mode=mode,
+            )
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @router.get("/goals/active")
+    async def internal_list_active_goals(
+        _master: RegisteredWorker = Depends(_require_master),  # noqa: B008
+    ) -> dict[str, Any]:
+        if settings is None:
+            return {"items": []}
+        from alberto.api.v1.goals import serialize_goal
+        from alberto.stores.automation import list_goals as repo_list_goals
+
+        speaker = hub.get_active_speaker()
+        uid = str(getattr(speaker, "id", None) or "usr_primary")
+        role = str(getattr(speaker, "role", None) or "owner")
+        rows = await repo_list_goals(
+            settings.control_db_path("automation"),
+            user_id=uid,
+            role=role,
+            status="active",
+            limit=5,
+        )
+        return {"items": [serialize_goal(r) for r in rows]}
+
+    @router.post("/goals/manage")
+    async def internal_manage_goals(
+        body: dict[str, Any],
+        _master: RegisteredWorker = Depends(_require_master),  # noqa: B008
+    ) -> dict[str, Any]:
+        if settings is None:
+            raise HTTPException(status_code=503, detail="Goals store unavailable")
+        from alberto.api.v1.goals import serialize_goal
+        from alberto.core.ids import new_ulid
+        from alberto.stores.automation import (
+            get_goal as repo_get_goal,
+        )
+        from alberto.stores.automation import (
+            insert_goal as repo_insert_goal,
+        )
+        from alberto.stores.automation import (
+            list_goals as repo_list_goals,
+        )
+        from alberto.stores.automation import (
+            update_goal as repo_update_goal,
+        )
+
+        auto_db = settings.control_db_path("automation")
+        speaker = hub.get_active_speaker()
+        uid = str(getattr(speaker, "id", None) or "usr_primary")
+        role = str(getattr(speaker, "role", None) or "owner")
+        action = str(body.get("action") or "list").strip().lower()
+
+        if action == "list":
+            rows = await repo_list_goals(auto_db, user_id=uid, role=role, status="active", limit=20)
+            items = [serialize_goal(r) for r in rows]
+            if not items:
+                return {"message": "You have no active goals right now.", "items": []}
+            lines = [
+                f"- **{g['title']}** (`{g['id']}`) — {g['done_count']}/{g['total_count']} done"
+                + (f" (due {g['target_date']})" if g.get("target_date") else "")
+                for g in items
+            ]
+            return {"message": "Active goals:\n" + "\n".join(lines), "items": items}
+
+        if action == "create":
+            title = str(body.get("title") or "").strip()
+            if not title:
+                raise HTTPException(status_code=422, detail="title is required for create")
+            raw_chk = body.get("checklist") or []
+            norm_chk = [
+                {
+                    "id": str(c.get("id") or new_ulid("chk")),
+                    "text": str(c.get("text") or "").strip(),
+                    "done": bool(c.get("done", False)),
+                }
+                for c in raw_chk
+                if isinstance(c, dict) and str(c.get("text") or "").strip()
+            ]
+            row = await repo_insert_goal(
+                auto_db,
+                goal_id=new_ulid("gol"),
+                user_id=uid,
+                visibility="private" if role == "child" else "shared",
+                title=title,
+                notes_md=str(body.get("notes_md") or "").strip(),
+                checklist_json=json.dumps(norm_chk, ensure_ascii=False),
+                target_date=str(body.get("target_date") or "").strip() or None,
+            )
+            g = serialize_goal(row)
+            return {
+                "message": (
+                    f"Created goal **{g['title']}** (`{g['id']}`)"
+                    + (f" with {g['total_count']} checklist item(s)" if g["total_count"] else "")
+                    + (f", target {g['target_date']}" if g.get("target_date") else "")
+                    + "."
+                ),
+                "goal": g,
+            }
+
+        goal_id = str(body.get("goal_id") or "").strip()
+        if not goal_id:
+            raise HTTPException(status_code=422, detail="goal_id is required")
+        existing = await repo_get_goal(auto_db, goal_id)
+        if existing is None:
+            return {"message": f"Goal `{goal_id}` was not found."}
+        if role == "child" and existing["user_id"] != uid:
+            raise HTTPException(status_code=403, detail="Goal access forbidden")
+
+        if action in ("complete", "archive"):
+            new_status = "completed" if action == "complete" else "archived"
+            updated = await repo_update_goal(auto_db, goal_id, status=new_status)
+            if updated is None:
+                return {"message": f"Goal `{goal_id}` was not found."}
+            g = serialize_goal(updated)
+            return {"message": f"Marked goal **{g['title']}** as {new_status}.", "goal": g}
+
+        if action == "update":
+            raw_chk = body.get("checklist")
+            chk_json: str | None = None
+            if isinstance(raw_chk, list):
+                norm_chk = [
+                    {
+                        "id": str(c.get("id") or new_ulid("chk")),
+                        "text": str(c.get("text") or "").strip(),
+                        "done": bool(c.get("done", False)),
+                    }
+                    for c in raw_chk
+                    if isinstance(c, dict) and str(c.get("text") or "").strip()
+                ]
+                chk_json = json.dumps(norm_chk, ensure_ascii=False)
+            updated = await repo_update_goal(
+                auto_db,
+                goal_id,
+                title=str(body["title"]).strip() if body.get("title") else None,
+                notes_md=(
+                    str(body["notes_md"]).strip() if body.get("notes_md") is not None else None
+                ),
+                checklist_json=chk_json,
+                target_date=(
+                    str(body["target_date"]).strip() or None
+                    if body.get("target_date") is not None
+                    else None
+                ),
+            )
+            if updated is None:
+                return {"message": f"Goal `{goal_id}` was not found."}
+            g = serialize_goal(updated)
+            return {
+                "message": (
+                    f"Updated goal **{g['title']}** "
+                    f"({g['done_count']}/{g['total_count']} done)."
+                ),
+                "goal": g,
+            }
+        raise HTTPException(status_code=422, detail=f"Unsupported goal action '{action}'")
 
     @router.post("/approvals")
     async def internal_create_approval(
@@ -772,6 +955,11 @@ def create_internal_router(
             "dlq_count": dlq_count,
         }
 
+        harvest_cfg: dict[str, Any] = {}
+        if harvest_status_fn is not None:
+            with suppress(Exception):
+                harvest_cfg = dict(await harvest_status_fn())
+
         total_master = 1 if master_row is not None else 0
         return {
             "summary": {
@@ -793,6 +981,7 @@ def create_internal_router(
             "memory": memory_cfg,
             "runtime": runtime_cfg,
             "maintenance": maintenance_cfg,
+            "harvest": harvest_cfg,
         }
 
     @router.post("/admin/mcp-drift/check")
@@ -1013,5 +1202,16 @@ def create_internal_router(
         if on_clock_changed is not None:
             on_clock_changed()
         return {"deleted": True, "id": item_id}
+
+    if settings is not None and harvest_pipeline is not None:
+        from alberto.harvest.api import create_harvest_internal_admin_router
+
+        router.include_router(
+            create_harvest_internal_admin_router(
+                settings=settings,
+                pipeline=harvest_pipeline,
+                require_admin_dep=_require_admin,
+            )
+        )
 
     return router

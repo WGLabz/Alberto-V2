@@ -25,9 +25,16 @@ from alberto.agents.bots.memory import (
 )
 from alberto.api.v1.auth import make_require_owner, make_require_user
 from alberto.core.ids import new_ulid
+from alberto.harvest.schemas import get_entity_property_schemas, normalize_entity_properties
 from alberto.hub.auth import AuthService
 from alberto.hub.visibility import session_user
 from alberto.models.api.auth import ClientSessionInfo
+from alberto.models.api.harvest import ReleaseLockRequest
+
+
+class EntityPropertiesUpdateRequest(BaseModel):
+    properties: dict[str, Any] = Field(default_factory=dict)
+    summary: str | None = None
 
 
 class FactUpsertRequest(BaseModel):
@@ -191,6 +198,12 @@ def create_memory_v1_router(
             include_historical=include_historical,
         )
 
+    @router.get("/schemas")
+    async def get_entity_schemas(
+        _session: ClientSessionInfo = Depends(require_user),  # noqa: B008
+    ) -> dict[str, Any]:
+        return {"schemas": get_entity_property_schemas()}
+
     @router.get("/entities/{entity_id}")
     async def get_entity(
         entity_id: str,
@@ -204,6 +217,81 @@ def create_memory_v1_router(
         if detail is None:
             raise HTTPException(status_code=404, detail=f"Entity '{entity_id}' not found")
         return detail
+
+    @router.patch("/entities/{entity_id}/properties")
+    async def update_entity_properties(
+        entity_id: str,
+        body: EntityPropertiesUpdateRequest,
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
+    ) -> dict[str, Any]:
+        token = await _user_token(session)
+        detail = graph.get_entity_detail(
+            entity_id,
+            authorized_scope_keys=set(token.authorized_scope_keys),
+        )
+        if detail is None:
+            raise HTTPException(status_code=404, detail=f"Entity '{entity_id}' not found")
+        etype = str(detail["entity_type"])
+        clean_props = normalize_entity_properties(etype, body.properties)
+        await graph.upsert_entity(
+            entity_type=etype,
+            canonical_name=str(detail["canonical_name"]),
+            scope=str(detail["scope"]),
+            owner_id=str(detail["owner_id"]),
+            entity_id=entity_id,
+            summary=body.summary if body.summary is not None else detail.get("summary"),
+            properties=clean_props,
+            origin="user",
+            source=f"user:{session_user(session).id}",
+        )
+        updated = graph.get_entity_detail(
+            entity_id,
+            authorized_scope_keys=set(token.authorized_scope_keys),
+        )
+        eff = updated or detail
+        from alberto.harvest.recall_format import format_entity_vector_card
+
+        merged_props = graph.get_entity_card_info(entity_id)
+        if merged_props is not None:
+            card_text = format_entity_vector_card(
+                entity_type=etype,
+                canonical_name=str(eff["canonical_name"]),
+                summary=str(eff.get("summary") or ""),
+                properties=merged_props.get("properties") or {},
+            )
+            await vector.upsert(
+                vec_id=f"vec_{entity_id}",
+                source_id=entity_id,
+                source_kind="entity",
+                scope_key=f"{eff['scope']}:{eff['owner_id']}",
+                document_text=card_text,
+                metadata={
+                    "entity_id": entity_id,
+                    "entity_type": etype,
+                    "source_tier": 1,
+                    "source_type": "user",
+                },
+            )
+        return eff
+
+    @router.post("/locks/release")
+    async def release_memory_lock(
+        body: ReleaseLockRequest,
+        session: ClientSessionInfo = Depends(require_user),  # noqa: B008
+    ) -> dict[str, Any]:
+        viewer = session_user(session)
+        if viewer.role not in ("owner", "adult"):
+            raise HTTPException(
+                status_code=403, detail="Lock release requires adult/owner role"
+            )
+        released = graph.release_lock(
+            target_type=body.target_type,
+            target_id=body.target_id,
+            field=body.field,
+        )
+        if not released:
+            raise HTTPException(status_code=404, detail="Target entity/fact not found")
+        return {"ok": True, "released": True}
 
     @router.post("/facts")
     async def upsert_fact(
@@ -235,6 +323,11 @@ def create_memory_v1_router(
             "conflict_ids": list(res.conflict_ids),
         }
 
+    def _can_access_doc(session: ClientSessionInfo, token: CallerScopeToken, scope: str, owner_id: str) -> bool:
+        if scope == "agent_private":
+            return session_user(session).role in ("owner", "adult")
+        return f"{scope}:{owner_id}" in token.authorized_scope_keys
+
     @router.get("/documents")
     async def list_documents(
         session: ClientSessionInfo = Depends(require_user),  # noqa: B008
@@ -243,7 +336,7 @@ def create_memory_v1_router(
         docs = [
             d
             for d in markdown.list_documents()
-            if f"{d.scope}:{d.owner_id}" in token.authorized_scope_keys
+            if _can_access_doc(session, token, d.scope, d.owner_id)
         ]
         return {
             "items": [
@@ -271,7 +364,7 @@ def create_memory_v1_router(
         if doc is None:
             raise HTTPException(status_code=404, detail=f"Document '{rel_path}' not found")
         token = await _user_token(session)
-        if f"{doc.scope}:{doc.owner_id}" not in token.authorized_scope_keys:
+        if not _can_access_doc(session, token, doc.scope, doc.owner_id):
             raise HTTPException(status_code=403, detail="Document scope forbidden for user")
         return {
             "doc_id": doc.doc_id,
@@ -291,7 +384,7 @@ def create_memory_v1_router(
         session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
         token = await _user_token(session)
-        if f"{body.scope}:{body.owner_id}" not in token.authorized_scope_keys:
+        if not _can_access_doc(session, token, body.scope, body.owner_id):
             raise HTTPException(status_code=403, detail="Document scope forbidden for user")
         try:
             doc = markdown.write_document(
@@ -308,6 +401,19 @@ def create_memory_v1_router(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except OptimisticConcurrencyError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        await vector.delete_by_source_id(doc.doc_id)
+        from alberto.agents.bots.memory.markdown import split_markdown_sections
+
+        sections = split_markdown_sections(doc.body, default_heading=doc.title)
+        for sec in sections:
+            await vector.upsert(
+                vec_id=f"vec_{doc.doc_id}_{sec.anchor}",
+                source_id=doc.doc_id,
+                source_kind="markdown",
+                scope_key=f"{doc.scope}:{doc.owner_id}",
+                document_text=f"{doc.title} — {sec.heading}\n{sec.text}",
+                metadata={"rel_path": doc.rel_path, "heading": sec.heading, "source_tier": 1},
+            )
         return {
             "doc_id": doc.doc_id,
             "rel_path": doc.rel_path,

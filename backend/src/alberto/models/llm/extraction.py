@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
+PropertyValue = str | int | float | bool
+
 
 class ExtractedEntity(BaseModel):
     """A single node in the Knowledge Graph along with its unary attributes."""
@@ -25,6 +27,14 @@ class ExtractedEntity(BaseModel):
     attributes: list[str] = Field(
         default_factory=list,
         description="Unary properties/specs belonging strictly to THIS entity (not relationships)",
+    )
+    properties: dict[str, PropertyValue] = Field(
+        default_factory=dict,
+        description="Typed scalar properties belonging strictly to THIS entity (snake_case keys)",
+    )
+    external_ids: dict[str, str] = Field(
+        default_factory=dict,
+        description="Stable external identifiers/aliases (e.g. email, phone, gcal_event, gh_user)",
     )
 
 

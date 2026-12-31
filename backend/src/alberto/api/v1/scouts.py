@@ -118,6 +118,7 @@ class ScoutUpdateRequest(BaseModel):
     enabled: bool | None = None
     owner_user_id: str | None = Field(default=None, max_length=64)
     thinking_mode: Literal["fast", "butler", "deep"] | None = None
+    working_state_md: str | None = Field(default=None, max_length=1500)
 
 
 class ScoutAnalyzePromptRequest(BaseModel):
@@ -506,6 +507,7 @@ def create_scouts_v1_router(
             enabled=body.enabled,
             owner_user_id=new_owner_id,
             thinking_mode=body.thinking_mode,
+            working_state_md=body.working_state_md,
         )
         _notify_roster_changed()
         if updated is None:

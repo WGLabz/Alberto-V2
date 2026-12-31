@@ -550,6 +550,8 @@ async def update_scout(
     last_run_status: str | None = None,
     last_run_summary: str | None = None,
     consecutive_failures: int | None = None,
+    working_state_md: str | None = None,
+    working_state_updated_at: str | None = None,
 ) -> dict[str, Any] | None:
     sets: list[str] = ["updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"]
     params: list[Any] = []
@@ -597,6 +599,14 @@ async def update_scout(
     if consecutive_failures is not None:
         sets.append("consecutive_failures = ?")
         params.append(consecutive_failures)
+    if working_state_md is not None:
+        sets.append("working_state_md = ?")
+        params.append(working_state_md)
+        if working_state_updated_at is not None:
+            sets.append("working_state_updated_at = ?")
+            params.append(working_state_updated_at)
+        else:
+            sets.append("working_state_updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')")
     params.append(scout_id)
     async with open_sqlite(db) as conn:
         await conn.execute("BEGIN IMMEDIATE;")
@@ -922,6 +932,199 @@ async def prune_old_attention_items(db: Path, *, days: int = 30) -> int:
             )
             await conn.execute("COMMIT;")
             return cur.rowcount
+        except Exception:
+            if conn.in_transaction:
+                await conn.execute("ROLLBACK;")
+            raise
+
+
+# --- Master Butler Goals & Checklists ---
+
+
+async def insert_goal(
+    db: Path,
+    *,
+    goal_id: str,
+    user_id: str = "usr_primary",
+    visibility: str = "shared",
+    title: str,
+    status: str = "active",
+    notes_md: str = "",
+    checklist_json: str = "[]",
+    target_date: str | None = None,
+) -> dict[str, Any]:
+    async with open_sqlite(db) as conn:
+        await conn.execute("BEGIN IMMEDIATE;")
+        try:
+            await conn.execute(
+                """
+                INSERT INTO goals (
+                    id, user_id, visibility, title, status, notes_md, checklist_json, target_date
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    goal_id,
+                    user_id,
+                    visibility,
+                    title.strip(),
+                    status,
+                    notes_md,
+                    checklist_json,
+                    target_date,
+                ),
+            )
+            await conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                await conn.execute("ROLLBACK;")
+            raise
+    row = await get_goal(db, goal_id)
+    if row is None:
+        raise RuntimeError(f"Inserted goal '{goal_id}' could not be read back")
+    return row
+
+
+async def get_goal(db: Path, goal_id: str) -> dict[str, Any] | None:
+    async with open_sqlite(db) as conn:
+        async with conn.execute("SELECT * FROM goals WHERE id = ?", (goal_id,)) as cur:
+            row = await cur.fetchone()
+            return dict(row) if row else None
+
+
+async def list_goals(
+    db: Path,
+    *,
+    user_id: str = "usr_primary",
+    role: str = "owner",
+    status: str | None = None,
+    limit: int = 50,
+) -> list[dict[str, Any]]:
+    clauses: list[str] = []
+    params: list[Any] = []
+    if role == "child":
+        clauses.append("user_id = ?")
+        params.append(user_id)
+    else:
+        clauses.append("(visibility = 'shared' OR user_id = ?)")
+        params.append(user_id)
+    if status is not None and status != "all":
+        clauses.append("status = ?")
+        params.append(status)
+    where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    params.append(max(1, min(limit, 200)))
+    async with open_sqlite(db) as conn:
+        async with conn.execute(
+            f"""
+            SELECT * FROM goals
+            {where}
+            ORDER BY
+                CASE status WHEN 'active' THEN 0 WHEN 'paused' THEN 1 WHEN 'completed' THEN 2 ELSE 3 END,
+                COALESCE(target_date, '9999-12-31') ASC,
+                updated_at DESC
+            LIMIT ?
+            """,  # noqa: S608
+            tuple(params),
+        ) as cur:
+            return [dict(r) for r in await cur.fetchall()]
+
+
+async def update_goal(
+    db: Path,
+    goal_id: str,
+    *,
+    title: str | None = None,
+    status: str | None = None,
+    notes_md: str | None = None,
+    checklist_json: str | None = None,
+    target_date: str | None = None,
+    clear_target_date: bool = False,
+    reminded_at: str | None = None,
+    clear_reminded_at: bool = False,
+) -> dict[str, Any] | None:
+    sets: list[str] = ["updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"]
+    params: list[Any] = []
+    if title is not None:
+        sets.append("title = ?")
+        params.append(title.strip())
+    if status is not None and status in ("active", "paused", "completed", "archived"):
+        sets.append("status = ?")
+        params.append(status)
+    if notes_md is not None:
+        sets.append("notes_md = ?")
+        params.append(notes_md)
+    if checklist_json is not None:
+        sets.append("checklist_json = ?")
+        params.append(checklist_json)
+    if clear_target_date:
+        sets.append("target_date = NULL")
+        sets.append("reminded_at = NULL")
+    elif target_date is not None:
+        sets.append("target_date = ?")
+        params.append(target_date)
+    if clear_reminded_at:
+        sets.append("reminded_at = NULL")
+    elif reminded_at is not None:
+        sets.append("reminded_at = ?")
+        params.append(reminded_at)
+    params.append(goal_id)
+    async with open_sqlite(db) as conn:
+        await conn.execute("BEGIN IMMEDIATE;")
+        try:
+            await conn.execute(
+                f"UPDATE goals SET {', '.join(sets)} WHERE id = ?",  # noqa: S608
+                tuple(params),
+            )
+            await conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                await conn.execute("ROLLBACK;")
+            raise
+    return await get_goal(db, goal_id)
+
+
+async def delete_goal(db: Path, goal_id: str) -> bool:
+    async with open_sqlite(db) as conn:
+        await conn.execute("BEGIN IMMEDIATE;")
+        try:
+            cur = await conn.execute("DELETE FROM goals WHERE id = ?", (goal_id,))
+            await conn.execute("COMMIT;")
+            return cur.rowcount > 0
+        except Exception:
+            if conn.in_transaction:
+                await conn.execute("ROLLBACK;")
+            raise
+
+
+async def list_due_goals_for_reminder(
+    db: Path, *, now_iso: str, horizon_iso: str
+) -> list[dict[str, Any]]:
+    """Return active goals with target_date <= horizon_iso that have not been reminded yet."""
+    async with open_sqlite(db) as conn:
+        async with conn.execute(
+            """
+            SELECT * FROM goals
+            WHERE status = 'active'
+              AND target_date IS NOT NULL
+              AND target_date != ''
+              AND reminded_at IS NULL
+              AND target_date <= ?
+            ORDER BY target_date ASC
+            LIMIT 20
+            """,
+            (horizon_iso,),
+        ) as cur:
+            return [dict(r) for r in await cur.fetchall()]
+
+
+async def mark_goal_reminded(db: Path, goal_id: str, *, reminded_at: str) -> None:
+    async with open_sqlite(db) as conn:
+        await conn.execute("BEGIN IMMEDIATE;")
+        try:
+            await conn.execute(
+                "UPDATE goals SET reminded_at = ? WHERE id = ?",
+                (reminded_at, goal_id),
+            )
+            await conn.execute("COMMIT;")
         except Exception:
             if conn.in_transaction:
                 await conn.execute("ROLLBACK;")

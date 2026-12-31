@@ -6,6 +6,7 @@ import BaseButton from '@/components/base/BaseButton.vue';
 import BaseCard from '@/components/base/BaseCard.vue';
 import BaseDrawer from '@/components/base/BaseDrawer.vue';
 import BaseInput from '@/components/base/BaseInput.vue';
+import HarvestTab from '@/components/observability/harvest/HarvestTab.vue';
 import { useApi } from '@/composables/useApi';
 import { useVillageWs } from '@/composables/useVillageWs';
 import { useUiStore } from '@/stores/ui';
@@ -26,6 +27,7 @@ const ui = useUiStore();
 const auditRows = ref<UnifiedEvent[]>([]);
 const loading = ref(true);
 const search = ref('');
+const activeTab = ref<'events' | 'harvest'>('events');
 const category = ref<'all' | 'mesh' | 'scout' | 'memory' | 'approval' | 'maintenance' | 'error'>('all');
 const selectedEvent = ref<UnifiedEvent | null>(null);
 
@@ -172,12 +174,39 @@ onMounted(() => void loadAudit());
           Live mesh telemetry, agent health, and audit log inspector.
         </p>
       </div>
-      <BaseButton size="sm" :loading="loading" @click="loadAudit">
-        <RefreshCw :size="14" />
-        Refresh
-      </BaseButton>
+      <div class="row" style="gap: 8px">
+        <div class="obs-tabs" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === 'events'"
+            class="obs-tab-btn"
+            :class="{ active: activeTab === 'events' }"
+            @click="activeTab = 'events'"
+          >
+            Events
+          </button>
+          <button
+            type="button"
+            role="tab"
+            :aria-selected="activeTab === 'harvest'"
+            class="obs-tab-btn"
+            :class="{ active: activeTab === 'harvest' }"
+            @click="activeTab = 'harvest'"
+          >
+            Harvest
+          </button>
+        </div>
+        <BaseButton v-if="activeTab === 'events'" size="sm" :loading="loading" @click="loadAudit">
+          <RefreshCw :size="14" />
+          Refresh
+        </BaseButton>
+      </div>
     </div>
 
+    <HarvestTab v-if="activeTab === 'harvest'" />
+
+    <template v-else>
     <!-- Health Summary Strip -->
     <div class="stats-grid">
       <BaseCard padding="md">
@@ -319,10 +348,30 @@ onMounted(() => void loadAudit());
         <pre class="json-block mono">{{ JSON.stringify(selectedEvent.raw, null, 2) }}</pre>
       </div>
     </BaseDrawer>
+    </template>
   </div>
 </template>
 
 <style scoped>
+.obs-tabs {
+  display: inline-flex;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+.obs-tab-btn {
+  background: transparent;
+  color: var(--text-muted);
+  border: none;
+  padding: 5px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.obs-tab-btn.active {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
 .obs-page {
   width: 100%;
   max-width: var(--page-max-width);

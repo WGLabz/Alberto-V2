@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import os
+from contextlib import suppress
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -150,13 +151,24 @@ def create_oauth_router(
                 status_code=502,
             )
 
+        inst_id = str(result.get("integration_instance_id", ""))
+        if inst_id:
+            with suppress(Exception):
+                from alberto.stores.harvest import reset_auth_required_recipes
+
+                await reset_auth_required_recipes(
+                    settings.control_db_path("automation"),
+                    settings.control_db_path("registry"),
+                    integration_instance_id=inst_id,
+                )
+
         return HTMLResponse(
             content=_callback_html(
                 ok=True,
                 message=(
                     "Connected! Tokens saved securely in Alberto Vault. You can close this tab."
                 ),
-                instance_id=str(result.get("integration_instance_id", "")),
+                instance_id=inst_id,
                 provider_id=str(result.get("provider_id", "")),
             )
         )

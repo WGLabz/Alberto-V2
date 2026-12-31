@@ -190,6 +190,11 @@ async def upsert_worker_instance(
     async with open_sqlite(rt_db) as conn:
         await conn.execute("BEGIN IMMEDIATE;")
         try:
+            if port is not None:
+                await conn.execute(
+                    "UPDATE worker_instances SET port = NULL WHERE port = ? AND agent_id != ?",
+                    (port, agent_id),
+                )
             await conn.execute(
                 """
                 INSERT INTO worker_instances(

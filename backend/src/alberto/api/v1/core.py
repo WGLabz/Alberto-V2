@@ -156,6 +156,7 @@ def create_core_v1_router(
     soul_director: Any = None,
     on_schedule_changed: Callable[[], None] | None = None,
     maintenance_tracker: MaintenanceTracker | None = None,
+    bot_notes_svc: Any = None,
 ) -> APIRouter:
     """Create shared /api/v1 core router."""
     router = APIRouter(prefix="/api/v1", tags=["v1"])
@@ -410,11 +411,27 @@ def create_core_v1_router(
                         min_vector_score=0.52,
                     )
                     hits = mem.get("items") or mem.get("results") or []
-                    lines = [
-                        f"- {h.get('statement') or h.get('text')}"
-                        for h in hits[:4]
-                        if h.get("statement") or h.get("text")
-                    ]
+                    from alberto.harvest.recall_format import (
+                        format_memory_context,
+                        recall_hit_tracker,
+                    )
+                    from alberto.stores.harvest import list_stale_agent_ids
+
+                    stale_sources: set[str] = set()
+                    try:
+                        stale_sources = await list_stale_agent_ids(
+                            settings.control_db_path("automation")
+                        )
+                    except Exception:  # noqa: BLE001
+                        stale_sources = set()
+
+                    lines, had_harvest = format_memory_context(
+                        hits,
+                        graph=getattr(retrieval, "_graph", None),
+                        stale_sources=stale_sources,
+                        max_tokens=400,
+                    )
+                    recall_hit_tracker.record(had_harvest=had_harvest)
                     speaker_hdr = _build_speaker_block()
                     if lines:
                         outbound_text = (
@@ -1286,6 +1303,8 @@ def create_core_v1_router(
             hub.deregister_worker(detached_agent_id)
             if launcher is not None:
                 await launcher.stop_worker(detached_agent_id)
+            if bot_notes_svc is not None:
+                await bot_notes_svc.delete_note(detached_agent_id)
         return {
             "disconnected": True,
             "integration_id": integration_id,

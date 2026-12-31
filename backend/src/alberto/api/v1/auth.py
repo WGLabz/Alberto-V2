@@ -58,12 +58,23 @@ async def sync_user_profile_to_graph(
         eid = normalize_entity_id(
             "me", speaker_user_id=user.id, speaker_display_name=user.display_name
         )
+        profile_props = {
+            k: v
+            for k, v in {
+                "role": user.role.strip(),
+                "email": user.email.strip(),
+                "birthday": user.dob.strip(),
+                "family_role": user.relationship_label.strip(),
+            }.items()
+            if v
+        }
         await graph.upsert_entity(
             entity_type="Person",
             canonical_name=user.display_name,
             scope="user",
             owner_id=user.id,
             entity_id=eid,
+            properties=profile_props or None,
         )
         tok = scope_token_for_user(
             user.id, role="owner", caller_agent_id="master", all_user_ids=[user.id]

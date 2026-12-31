@@ -51,6 +51,7 @@ from alberto.api.v1.auth import (
 )
 from alberto.api.v1.clock import create_clock_v1_router
 from alberto.api.v1.core import create_core_v1_router
+from alberto.api.v1.goals import create_goals_v1_router, serialize_goal
 from alberto.api.v1.helpers import create_helpers_v1_router
 from alberto.api.v1.idempotency import IdempotencyMiddleware
 from alberto.api.v1.memory import create_memory_v1_router
@@ -71,6 +72,7 @@ from alberto.events.push import PushNotificationService
 from alberto.events.scheduler import DeterministicScheduler
 from alberto.hub.approvals import ApprovalService
 from alberto.hub.auth import AuthService
+from alberto.hub.bot_notes import BotNotesService
 from alberto.hub.event_bus import AgentEvent, AgentEventBus
 from alberto.hub.mesh import MeshHub, RegisteredWorker
 from alberto.hub.soul_director import SoulDirector
@@ -273,6 +275,8 @@ def create_hub_app(
         "compaction-minion": compaction_minion,
         "briefing-minion": briefing_minion,
     }
+
+    from alberto.harvest.register import register_harvest
 
     soul_director = SoulDirector(
         settings=cfg,
@@ -548,6 +552,8 @@ def create_hub_app(
         village_bus=village_bus,
         chat_idle_event=chat_idle_event,
         briefing_minion=briefing_minion,
+        retrieval=retrieval,
+        auth=auth,
     )
 
     async def _on_scout_memory_candidate(ev: AgentEvent) -> None:
@@ -604,12 +610,88 @@ def create_hub_app(
         max_retries=1,
         backoff_base_sec=2.0,
     )
+
+    async def _on_bot_memory_candidate(ev: AgentEvent) -> None:
+        src_bot = str(ev.payload.get("agent_id") or "bot")
+        text = str(ev.payload.get("text") or "").strip()
+        if not text:
+            return
+        await chat_idle_event.wait()
+        async with observer_lock:
+            await chat_idle_event.wait()
+            mem_state = await hub.resolve_agent_state("memory-agent")
+            if mem_state in ("online", "sleeping"):
+                obs_prompt = (
+                    "[Bot Notes Compaction Sync]\n"
+                    f"Source Bot: {src_bot}\n"
+                    f"Candidate Household Fact:\n{text}\n\n"
+                    "Evaluate this durable personal/household fact offloaded during bot-note "
+                    "compaction. Call extract_to_graph(text) or save_note if valuable, or reply "
+                    "NO_MEMORY if purely operational or already known."
+                )
+                await hub.ask_bot(
+                    target_agent_id="memory-agent",
+                    instruction=obs_prompt,
+                    caller_agent_id="master",
+                    caller_role="master",
+                    hop_count=0,
+                    context_id=f"bot_mem_{src_bot}",
+                    enable_thinking=False,
+                )
+            else:
+                event_bus.publish(
+                    "memory.graph_requested",
+                    publisher_id="hub",
+                    correlation_id=ev.correlation_id,
+                    causation_id=ev.event_id,
+                    payload={
+                        "text": f"Bot ({src_bot}): {text}",
+                        "source_agent": src_bot,
+                        "user_id": "usr_primary",
+                    },
+                )
+
+    event_bus.subscribe(
+        "bot.memory_candidate",
+        subscriber_id="memory-agent",
+        handler=_on_bot_memory_candidate,
+        timeout_sec=120.0,
+        max_retries=1,
+        backoff_base_sec=2.0,
+    )
+
+    bot_notes_svc = BotNotesService(
+        markdown=markdown,
+        vector=vector,
+        retrieval=retrieval,
+        on_event=lambda ev_type, data: village_bus.publish(ev_type, data),  # type: ignore[arg-type]
+        compact_invoker=compaction_minion._summarize,
+        on_memory_candidate=lambda aid, txt: event_bus.publish(
+            "bot.memory_candidate",
+            publisher_id="hub",
+            payload={"agent_id": aid, "text": txt},
+        ),
+        chat_idle_event=chat_idle_event,
+    )
+    hub.set_bot_notes_provider(bot_notes_svc.build_prompt_context)
+    hub.set_on_delegation_completed(bot_notes_svc.schedule_observe_delegation)
     event_bus.subscribe(
         "agent.alert",
         subscriber_id="village-projector",
         handler=_project_agent_alert,
         timeout_sec=60.0,
         max_retries=0,
+    )
+    harvest_rt = register_harvest(
+        settings=cfg,
+        hub=hub,
+        graph=graph,
+        village_bus=village_bus,
+        chat_idle_event=chat_idle_event,
+        observer_lock=observer_lock,
+        wake_worker=_wake_worker,
+        auth=auth,
+        vector=vector,
     )
 
     async def _boot_active_workers() -> None:
@@ -780,6 +862,54 @@ def create_hub_app(
         except RuntimeError:
             pass
 
+    from alberto.agents.bots.memory.reconciler import MarkdownReconciler
+
+    md_reconciler = MarkdownReconciler(settings=cfg, markdown=markdown, vector=vector)
+    _md_ticks = {"n": 0}
+
+    async def _check_due_goal_reminders() -> int:
+        from datetime import timedelta
+
+        from alberto.stores.automation import (
+            list_due_goals_for_reminder,
+            mark_goal_reminded,
+        )
+
+        auto_db = cfg.control_db_path("automation")
+        now_dt = datetime.now(UTC)
+        now_iso = now_dt.strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        horizon_date = (now_dt + timedelta(hours=24)).strftime("%Y-%m-%d")
+        due_rows = await list_due_goals_for_reminder(
+            auto_db, now_iso=now_iso, horizon_iso=horizon_date
+        )
+        for row in due_rows:
+            g = serialize_goal(row)
+            prog = f"{g['done_count']}/{g['total_count']} checklist items done" if g["total_count"] else "no checklist items"
+            summary = f"Goal '{g['title']}' is due {g['target_date']} ({prog})."
+            details_lines = [f"**Target date:** {g['target_date']}", f"**Progress:** {prog}"]
+            if g["notes_md"]:
+                details_lines.append(f"\n{g['notes_md']}")
+            if g["checklist"]:
+                details_lines.append(
+                    "\n" + "\n".join(f"- [{'x' if c.get('done') else ' '}] {c.get('text')}" for c in g["checklist"])
+                )
+            event_bus.publish(
+                "agent.alert",
+                publisher_id="master",
+                payload={
+                    "source_type": "goal",
+                    "source_name": "Butler Goals",
+                    "severity": "warning",
+                    "title": f"Goal due soon: {g['title']}"[:80],
+                    "summary": summary[:220],
+                    "details_md": "\n".join(details_lines),
+                    "owner_user_id": g["user_id"],
+                    "visibility": g["visibility"],
+                },
+            )
+            await mark_goal_reminded(auto_db, g["id"], reminded_at=now_iso)
+        return len(due_rows)
+
     async def _maintenance_loop() -> None:
         while True:
             await asyncio.sleep(15.0)
@@ -797,6 +927,11 @@ def create_hub_app(
                 synthesizer.check_idle_sleep()
                 compaction_minion.check_idle_sleep()
                 briefing_minion.check_idle_sleep()
+                await harvest_rt.tick()
+                _md_ticks["n"] += 1
+                if _md_ticks["n"] % 4 == 0:
+                    await md_reconciler.reconcile_all()
+                    await _check_due_goal_reminders()
                 if cfg.env != "test" and maintenance_tracker.should_run_drift_sweep(
                     cfg.mcp_drift_check_sec
                 ):
@@ -827,9 +962,12 @@ def create_hub_app(
         await seed_builtin_helpers(cfg)
         await seed_builtin_minions(cfg)
         await seed_builtin_soul_agent(cfg)
-        event_bus.start()
         if cfg.env != "test":
             await sync_all_users_to_graph(auth, memory_api, graph)
+        await harvest_rt.on_startup()
+        await md_reconciler.reconcile_all()
+        event_bus.start()
+        if cfg.env != "test":
             soul_director.start()
         telegram_runner: TelegramPollingRunner | None = None
         tg_token = cfg.telegram_bot_token.get_secret_value().strip()
@@ -1006,7 +1144,6 @@ def create_hub_app(
             auth=auth,
             hub=hub,
             maintenance_tracker=maintenance_tracker,
-            notification_engine=notification_engine,
             vault=vault,
             provisioning=provisioning,
             launcher=launcher,
@@ -1021,6 +1158,7 @@ def create_hub_app(
             on_chat_turn_end=_on_chat_turn_end,
             soul_director=soul_director,
             on_schedule_changed=_trigger_timer_rearm,
+            bot_notes_svc=bot_notes_svc,
         )
     )
     app.include_router(
@@ -1116,6 +1254,14 @@ def create_hub_app(
         )
     )
     app.include_router(
+        create_goals_v1_router(
+            settings=cfg,
+            auth=auth,
+        )
+    )
+    if harvest_rt.v1_router is not None:
+        app.include_router(harvest_rt.v1_router)
+    app.include_router(
         create_internal_router(
             hub,
             settings=cfg,
@@ -1137,6 +1283,9 @@ def create_hub_app(
             on_clock_changed=_trigger_timer_rearm,
             maintenance_tracker=maintenance_tracker,
             notification_engine=notification_engine,
+            harvest_status_fn=harvest_rt.status_summary,
+            harvest_pipeline=harvest_rt.pipeline,
+            bot_notes_svc=bot_notes_svc,
             vault=vault,
             provisioning=provisioning,
             launcher=launcher,
@@ -1192,4 +1341,5 @@ def create_hub_app(
     app.state.synthesis_minion = synthesizer
     app.state.memory_reranker = reranker
     app.state.push_service = push_service
+    app.state.bot_notes_svc = bot_notes_svc
     return app

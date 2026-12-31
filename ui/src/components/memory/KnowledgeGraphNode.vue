@@ -2,16 +2,21 @@
 import { computed } from 'vue';
 import { Handle, Position } from '@vue-flow/core';
 import {
+  Bot,
   Building2,
+  Calendar,
   Cpu,
   FolderKanban,
   GitBranch,
   MapPin,
+  Plug,
   Sliders,
   Sparkles,
   User,
   Wrench,
+  Zap,
 } from 'lucide-vue-next';
+import { entityTypeColor } from './entityTypeColors';
 
 export interface KGNodeData {
   id: string;
@@ -22,130 +27,136 @@ export interface KGNodeData {
   active_fact_count: number;
   selected?: boolean;
   focused?: boolean;
+  dimmed?: boolean;
+  highlighted?: boolean;
 }
 
 const props = defineProps<{ data: KGNodeData }>();
 
 const typeMeta = computed(() => {
-  const t = (props.data.entity_type || 'Concept').toLowerCase();
-  if (t === 'person') return { icon: User, accent: 'var(--accent-primary)' };
-  if (t === 'project') return { icon: FolderKanban, accent: 'var(--status-online)' };
-  if (t === 'organization') return { icon: Building2, accent: 'var(--status-working)' };
-  if (t === 'place') return { icon: MapPin, accent: 'var(--status-approval)' };
-  if (t === 'system') return { icon: Cpu, accent: 'var(--status-working)' };
-  if (t === 'tool') return { icon: Wrench, accent: 'var(--accent-primary)' };
-  if (t === 'decision') return { icon: GitBranch, accent: 'var(--status-approval)' };
-  if (t === 'preference') return { icon: Sliders, accent: 'var(--status-online)' };
-  return { icon: Sparkles, accent: 'var(--text-secondary)' };
+  const raw = props.data.entity_type || 'Entity';
+  const t = raw.toLowerCase();
+  const accent = entityTypeColor(raw);
+  if (t === 'person') return { icon: User, accent };
+  if (t === 'device') return { icon: Cpu, accent };
+  if (t === 'area' || t === 'zone' || t === 'place') return { icon: MapPin, accent };
+  if (t === 'agent' || t === 'minion' || t === 'scout') return { icon: Bot, accent };
+  if (t === 'integration' || t === 'integrationdigest') return { icon: Plug, accent };
+  if (t === 'automation') return { icon: Zap, accent };
+  if (t === 'event') return { icon: Calendar, accent };
+  if (t === 'project') return { icon: FolderKanban, accent };
+  if (t === 'organization') return { icon: Building2, accent };
+  if (t === 'system' || t === 'systemstatus') return { icon: Cpu, accent };
+  if (t === 'tool' || t === 'helper') return { icon: Wrench, accent };
+  if (t === 'decision') return { icon: GitBranch, accent };
+  if (t === 'preference') return { icon: Sliders, accent };
+  return { icon: Sparkles, accent };
 });
 </script>
 
 <template>
   <div
-    class="kg-card"
+    class="kg-pill"
     :class="{
       'is-selected': data.selected,
       'is-focused': data.focused,
-      'is-dim': data.active_fact_count === 0,
+      'is-highlighted': data.highlighted,
+      'is-dim': data.dimmed || data.active_fact_count === 0,
     }"
     :style="{ '--node-accent': typeMeta.accent }"
   >
     <Handle type="target" :position="Position.Top" class="kg-handle" />
-    <div class="kg-card-head">
-      <span class="kg-icon">
-        <component :is="typeMeta.icon" :size="13" />
-      </span>
-      <span class="kg-type mono">{{ data.entity_type }}</span>
-      <span class="kg-count mono" :title="`${data.active_fact_count} active / ${data.fact_count} total facts`">
-        {{ data.active_fact_count }}/{{ data.fact_count }}
-      </span>
+    <span class="kg-avatar">
+      <component :is="typeMeta.icon" :size="13" />
+    </span>
+    <div class="kg-body">
+      <div class="kg-label">{{ data.label }}</div>
+      <div class="kg-meta">
+        <span class="kg-type">{{ data.entity_type }}</span>
+        <span v-if="data.active_fact_count > 0" class="kg-count mono">
+          · {{ data.active_fact_count }}
+        </span>
+      </div>
     </div>
-    <div class="kg-label">{{ data.label }}</div>
-    <div v-if="data.summary" class="kg-summary">{{ data.summary }}</div>
     <Handle type="source" :position="Position.Bottom" class="kg-handle" />
   </div>
 </template>
 
 <style scoped>
-.kg-card {
-  min-width: 158px;
-  max-width: 210px;
-  padding: 8px 10px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-top: 2px solid var(--node-accent, var(--accent-primary));
-  border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-sm);
-  color: var(--text-primary);
-  cursor: pointer;
-  transition: border-color var(--transition-fast), background var(--transition-fast);
-}
-.kg-card:hover {
-  border-color: var(--border-strong);
-  background: var(--bg-elevated);
-}
-.kg-card.is-selected {
-  border-color: var(--accent-primary);
-  box-shadow: none;
-}
-.kg-card.is-focused {
-  border-color: var(--status-online);
-  box-shadow: none;
-}
-.kg-card.is-dim {
-  opacity: 0.56;
-}
-.kg-card-head {
+.kg-pill {
   display: flex;
   align-items: center;
-  gap: 5px;
-  margin-bottom: 4px;
+  gap: 8px;
+  min-width: 140px;
+  max-width: 210px;
+  padding: 6px 10px 6px 7px;
+  background: var(--bg-surface);
+  border: 1px solid var(--node-accent, var(--border-subtle));
+  border-radius: 999px;
+  color: var(--text-primary);
+  cursor: pointer;
 }
-.kg-icon {
+.kg-pill:hover,
+.kg-pill.is-highlighted {
+  border-color: var(--node-accent, var(--accent-primary));
+}
+.kg-pill.is-selected,
+.kg-pill.is-focused {
+  border-width: 2px;
+  border-color: var(--node-accent, var(--accent-primary));
+  background: var(--bg-elevated);
+}
+.kg-pill.is-dim {
+  opacity: 0.22;
+}
+.kg-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
   display: inline-flex;
   align-items: center;
-  color: var(--node-accent, var(--accent-primary));
+  justify-content: center;
+  flex-shrink: 0;
+  color: #ffffff;
+  background: var(--node-accent, var(--accent-primary));
+}
+.kg-body {
+  min-width: 0;
+  flex: 1;
+}
+.kg-label {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kg-meta {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 1px;
+  font-size: 10px;
+  line-height: 1.1;
 }
 .kg-type {
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--text-secondary);
-  flex: 1;
+  font-weight: 600;
+  color: var(--node-accent, var(--text-secondary));
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .kg-count {
-  font-size: 10px;
-  padding: 1px 5px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-secondary);
-}
-.kg-label {
-  font-size: var(--text-sm);
-  font-weight: 600;
-  line-height: 1.25;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.kg-summary {
-  margin-top: 3px;
-  font-size: 11px;
-  color: var(--text-secondary);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
+  color: var(--text-muted);
+  flex-shrink: 0;
 }
 .kg-handle {
-  width: 6px;
-  height: 6px;
-  background: var(--border-subtle);
+  width: 4px;
+  height: 4px;
+  background: transparent;
   border: none;
-  opacity: 0.4;
+  opacity: 0;
+  pointer-events: none;
 }
 </style>

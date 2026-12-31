@@ -24,6 +24,7 @@ from alberto.models.domain.mcp import (
     ToolPermission,
     canonical_args_hash,
 )
+from alberto.worker.scratchpad import ToolScratchpad
 from alberto.worker.tool_cache import ReadOnlyToolCache
 
 _JSON_TYPE_MAP: dict[str, type[Any]] = {
@@ -162,7 +163,13 @@ def _resolve_json_type(prop_def: dict[str, Any]) -> type[Any]:
     return Any
 
 
-def _format_mcp_result(call_result: Any, *, max_chars: int = 24_000) -> str:
+def _format_mcp_result(
+    call_result: Any,
+    *,
+    max_chars: int = 24_000,
+    scratchpad: ToolScratchpad | None = None,
+    preview_chars: int = 4_000,
+) -> str:
     blocks = getattr(call_result, "content", None) or []
     parts = [getattr(b, "text", str(b)) for b in blocks]
     text = "\n".join(parts)
@@ -172,6 +179,15 @@ def _format_mcp_result(call_result: Any, *, max_chars: int = 24_000) -> str:
         with suppress(Exception):
             text = json.dumps(json.loads(stripped), separators=(",", ":"), ensure_ascii=False)
     if len(text) > max_chars:
+        if scratchpad is not None:
+            ref_id = scratchpad.put(text)
+            cut = min(preview_chars, max_chars)
+            return (
+                f"{text[:cut]}\n"
+                f"...[stored {len(text)} chars as ref={ref_id}; "
+                f"call read_tool_output(ref_id=\"{ref_id}\", offset={cut}, query=...) "
+                f"to inspect more]"
+            )
         return f"{text[:max_chars]}\n...[truncated {len(text) - max_chars} chars]"
     return text
 
@@ -197,9 +213,14 @@ class MCPClientManager:
             ttl_sec=read_cache_ttl_sec,
             max_entries=read_cache_max_entries,
         )
+        self._scratchpad = ToolScratchpad()
         self._stack: AsyncExitStack | None = None
         self._sessions: dict[str, ClientSession] = {}
         self._discovered: dict[str, DiscoveredMCPTool] = {}
+
+    @property
+    def scratchpad(self) -> ToolScratchpad:
+        return self._scratchpad
 
     async def __aenter__(self) -> MCPClientManager:
         await self.connect()
@@ -295,6 +316,12 @@ class MCPClientManager:
         """Return all discovered MCP tools sorted alphabetically by tool_name."""
         return list(self._discovered.values())
 
+    def get_discovered_tool(self, tool_name: str) -> DiscoveredMCPTool | None:
+        return self._discovered.get(tool_name)
+
+    def permissions_map(self) -> dict[str, ToolPermission] | None:
+        return dict(self._permissions) if self._permissions is not None else None
+
     def _check_permission(self, tool_name: str) -> ToolPermission | None:
         if self._permissions is None:
             return None
@@ -305,7 +332,9 @@ class MCPClientManager:
             )
         return perm
 
-    async def call_tool(self, tool_name: str, args: dict[str, Any]) -> str:
+    async def call_tool(
+        self, tool_name: str, args: dict[str, Any], *, use_cache: bool = True
+    ) -> str:
         """Invoke an allowed MCP tool with deterministic allowlist and timeout enforcement."""
         self._check_permission(tool_name)
         meta = self._discovered.get(tool_name)
@@ -315,7 +344,7 @@ class MCPClientManager:
         clean_args = {k: v for k, v in args.items() if v is not None}
         is_read_only = meta.read_only_hint is True
         cache_key: tuple[str, str] | None = None
-        if is_read_only and self._read_cache.enabled:
+        if use_cache and is_read_only and self._read_cache.enabled:
             cache_key = self._read_cache.make_key(tool_name, clean_args)
             cached = self._read_cache.get(cache_key)
             if cached is not None:
@@ -352,7 +381,7 @@ class MCPClientManager:
         is_tool_error = bool(
             getattr(result, "is_error", False) or getattr(result, "isError", False)
         )
-        formatted = _format_mcp_result(result)
+        formatted = _format_mcp_result(result, scratchpad=self._scratchpad)
         if cache_key is not None and not is_tool_error:
             self._read_cache.set(cache_key, formatted, expected_epoch=read_epoch)
         return formatted

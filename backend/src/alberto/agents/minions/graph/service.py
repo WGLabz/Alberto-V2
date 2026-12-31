@@ -80,6 +80,9 @@ _GROUNDING_STOPWORDS = frozenset(
 )
 
 
+_PLACEHOLDER_ID_RE = re.compile(r"^(entity|ent|item|node|obj|rec|id)[_-]?\d+$", re.IGNORECASE)
+
+
 def _is_internal_system_id(entity_id: str) -> bool:
     """Return True if an entity ID looks like an ephemeral internal ULID (e.g. apr_*, msg_*)."""
     low = entity_id.strip().lower()
@@ -308,7 +311,7 @@ class GraphMinionService:
             base_url=base_url,
             api_key=SecretStr(llm_secret) if llm_secret else None,
             model_params=model_params,
-            read_timeout_sec=30.0,
+            read_timeout_sec=120.0,
         )
 
     async def _run_llm_extraction(self, text: str) -> GraphExtractionBatch:
@@ -424,12 +427,29 @@ class GraphMinionService:
 
             id_map: dict[str, str] = {}
             rejected_ids: set[str] = set()
+            conflicts: list[dict[str, Any]] = []
+            write_origin = "harvest" if caller_agent_id.startswith("harvest_") else "chat"
+            write_source = caller_agent_id if write_origin == "harvest" else None
+
+            _forbidden_types = frozenset({"relationship", "edge", "link", "concept"})
             for ent in batch.entities:
+                raw_id = (ent.id or "").strip()
+                if not raw_id or _PLACEHOLDER_ID_RE.match(raw_id):
+                    raw_id = ent.canonical_name
                 eid = normalize_entity_id(
-                    ent.id or ent.canonical_name,
+                    raw_id,
                     speaker_user_id=user_id,
                     speaker_display_name=display_name,
                 )
+                if (ent.entity_type or "").strip().lower() in _forbidden_types:
+                    rejected_ids.add(ent.id)
+                    rejected_ids.add(eid)
+                    logger.info(
+                        "graph_minion_meta_entity_skipped",
+                        entity_id=eid,
+                        entity_type=ent.entity_type,
+                    )
+                    continue
                 if not _is_grounded_target(eid, ent.canonical_name):
                     rejected_ids.add(ent.id)
                     rejected_ids.add(eid)
@@ -439,12 +459,24 @@ class GraphMinionService:
                         canonical_name=ent.canonical_name,
                     )
                     continue
+                for alias_kind, alias_val in (ent.external_ids or {}).items():
+                    matched_eid = self._graph.find_entity_by_alias(
+                        alias_kind,
+                        alias_val,
+                        scope=target_scope,
+                        owner_id=target_owner_id,
+                    )
+                    if matched_eid:
+                        eid = matched_eid
+                        break
                 id_map[ent.id] = eid
                 id_map[eid] = eid
                 etype = await ensure_entity_type_registered(self._settings, ent.entity_type)
                 name = canonical_entity_label(
                     ent.canonical_name, eid, speaker_display_name=display_name
                 )
+                src_int = str((ent.external_ids or {}).get("source_integration") or "").strip()
+                ent_source = f"integration:{src_int}" if src_int else write_source
                 await self._graph.upsert_entity(
                     entity_type=etype,
                     canonical_name=name,
@@ -452,7 +484,19 @@ class GraphMinionService:
                     owner_id=target_owner_id,
                     entity_id=eid,
                     summary=ent.summary,
+                    properties=dict(ent.properties) if ent.properties else None,
+                    origin=write_origin,
+                    source=ent_source,
+                    conflicts_out=conflicts,
                 )
+                for alias_kind, alias_val in (ent.external_ids or {}).items():
+                    self._graph.add_alias(
+                        entity_id=eid,
+                        kind=alias_kind,
+                        value=alias_val,
+                        scope=target_scope,
+                        owner_id=target_owner_id,
+                    )
                 saved_entities.append(eid)
 
                 # Store unary entity attributes directly on this entity (object_id="")
@@ -541,7 +585,12 @@ class GraphMinionService:
                         owner_id=target_owner_id,
                         source_tier=2,
                         confidence=rel.confidence,
+                        origin=write_origin,
+                        source=write_source,
                     )
+                    if res.locked_conflict:
+                        conflicts.append(res.locked_conflict)
+                        continue
                     await self._vector.upsert(
                         vec_id=f"vec_{res.fact_id}",
                         source_id=res.fact_id,
@@ -579,6 +628,7 @@ class GraphMinionService:
                 "minion_id": GRAPH_MINION_ID,
                 "entities_saved": len(saved_entities),
                 "facts_saved": len(saved_facts),
+                "conflicts": conflicts,
             }
         except Exception as exc:  # noqa: BLE001
             logger.warning("graph_minion_failed", caller=caller_agent_id, error=str(exc))

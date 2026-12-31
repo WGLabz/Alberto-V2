@@ -602,7 +602,12 @@ def create_worker_app(
     sessions = SessionStore(bundle.sessions_db_path)
     usage_ledger = UsageLedger(bundle.sessions_db_path)
     ready_event = asyncio.Event()
-    state_box: dict[str, Any] = {"graph": graph_override, "error": None, "recovered_on_boot": 0}
+    state_box: dict[str, Any] = {
+        "graph": graph_override,
+        "mcp_mgr": None,
+        "error": None,
+        "recovered_on_boot": 0,
+    }
 
     async def _get_graph() -> Any:
         await ready_event.wait()
@@ -641,7 +646,10 @@ def create_worker_app(
                         bundle.tool_permissions,
                     )
                     await mcp_mgr.connect()
+                    state_box["mcp_mgr"] = mcp_mgr
                     tools = mcp_mgr.build_langchain_tools()
+                    if tools:
+                        tools.append(mcp_mgr.scratchpad.build_read_tool())
                 else:
                     tools = []
 
@@ -701,6 +709,36 @@ def create_worker_app(
 
                         eff_ask = _hub_ask
 
+                eff_manage_goals = None
+                eff_list_active_goals = None
+                if bundle.runtime_type == "master_graph" and hub_token and bundle.hub_url:
+                    _g_hub = bundle.hub_url.rstrip("/")
+                    _g_headers = {"Authorization": f"Bearer {hub_token}"}
+
+                    async def _hub_list_active_goals() -> list[dict[str, Any]]:
+                        import httpx
+
+                        async with httpx.AsyncClient(timeout=5.0) as cli:
+                            resp = await cli.get(f"{_g_hub}/internal/goals/active", headers=_g_headers)
+                            if resp.status_code >= 400:
+                                return []
+                            return list(resp.json().get("items") or [])
+
+                    async def _hub_manage_goals(args: dict[str, Any]) -> str:
+                        import httpx
+
+                        async with httpx.AsyncClient(timeout=10.0) as cli:
+                            resp = await cli.post(
+                                f"{_g_hub}/internal/goals/manage",
+                                json=args,
+                                headers=_g_headers,
+                            )
+                            resp.raise_for_status()
+                            return str(resp.json().get("message") or "Goal updated.")
+
+                    eff_list_active_goals = _hub_list_active_goals
+                    eff_manage_goals = _hub_manage_goals
+
                 state_box["graph"] = build_runtime_graph(
                     bundle=bundle,
                     model=model,
@@ -708,6 +746,8 @@ def create_worker_app(
                     checkpointer=checkpointer,
                     discover_agents=eff_discover,
                     ask_bot=eff_ask,
+                    manage_goals=eff_manage_goals,
+                    list_active_goals=eff_list_active_goals,
                 )
             ready_event.set()
             hb_task: asyncio.Task[None] | None = None
@@ -826,6 +866,10 @@ def create_worker_app(
             "runtime_ready": ready_event.is_set() and state_box["error"] is None,
             "recovered_on_boot": state_box["recovered_on_boot"],
         }
+
+    from alberto.harvest.worker_routes import build_harvest_worker_router
+
+    app.include_router(build_harvest_worker_router(lambda: state_box.get("mcp_mgr")))
 
     @app.post("/internal/resume/{thread_id}")
     async def resume_checkpoint(thread_id: str, body: ResumeRequest) -> dict[str, Any]:

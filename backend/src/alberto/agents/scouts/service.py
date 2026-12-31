@@ -28,6 +28,7 @@ from zoneinfo import ZoneInfo
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import SecretStr
 
+from alberto.agents.bots.memory.scrubber import SecretScrubber
 from alberto.agents.minions.briefing.service import markdown_to_safe_html
 from alberto.core.bot_files import read_bot_prompt_files
 from alberto.core.config import Settings
@@ -118,11 +119,13 @@ _SCOUT_PLANNER_SYSTEM_PROMPT = (
     "Never include markdown fences or extra text."
 )
 
+_SCOUT_WORKING_STATE_MAX_CHARS = 1_500
+
 _SCOUT_ANALYSIS_SYSTEM_PROMPT = (
     "You are an autonomous Alberto Scout analyzing fresh data fetched from the user's "
     "integrations. Follow the Scout's instructions carefully and output ONLY valid JSON matching:\n"
     '{"publish_attention": false, "title": "", "severity": "info", "summary": "", '
-    '"details_md": "", "memory_candidate": null}\n'
+    '"details_md": "", "memory_candidate": null, "working_state_md": null}\n'
     "Rules:\n"
     "- publish_attention: true when there is an actionable briefing, important update, or alert "
     "matching the Scout's instructions (and NOT already covered in Recently Published Briefings "
@@ -136,6 +139,9 @@ _SCOUT_ANALYSIS_SYSTEM_PROMPT = (
     "names, and items for the Attention Hub detail page.\n"
     "- memory_candidate: concise durable personal facts/entities/preferences worth remembering "
     "long-term, or null if only transient telemetry.\n"
+    "- working_state_md: optional concise Markdown baseline/checklist (<= 1200 chars) for THIS "
+    "Scout's next run (e.g. tracked baselines, pending checks, already-seen items), or null to "
+    "keep existing working state unchanged.\n"
     "Never include markdown fences or extra text."
 )
 
@@ -235,6 +241,11 @@ def _parse_analysis_json(raw: str, *, fallback_title: str = "Scout Briefing") ->
                     if data.get("memory_candidate")
                     else None
                 ),
+                "working_state_md": (
+                    str(data.get("working_state_md")).strip()[:_SCOUT_WORKING_STATE_MAX_CHARS]
+                    if data.get("working_state_md") is not None
+                    else None
+                ),
                 "summary": summary[:180],
             }
     fallback = raw.strip()[:180] or "Scout analysis completed."
@@ -247,6 +258,7 @@ def _parse_analysis_json(raw: str, *, fallback_title: str = "Scout Briefing") ->
         "butler_summary": "",
         "details_md": "",
         "memory_candidate": None,
+        "working_state_md": None,
         "summary": fallback,
     }
 
@@ -274,6 +286,8 @@ class ScoutService:
         chat_idle_event: asyncio.Event | None = None,
         llm_invoker: LLMInvoker | None = None,
         briefing_minion: Any | None = None,
+        retrieval: Any | None = None,
+        auth: Any | None = None,
     ) -> None:
         self._cfg = settings
         self._hub = hub
@@ -282,6 +296,8 @@ class ScoutService:
         self._chat_idle_event = chat_idle_event
         self._llm_invoker = llm_invoker
         self._briefing_minion = briefing_minion
+        self._retrieval = retrieval
+        self._auth = auth
         self._run_locks: dict[str, asyncio.Lock] = {}
 
     def _lock_for(self, scout_id: str) -> asyncio.Lock:
@@ -776,12 +792,83 @@ class ScoutService:
                     + "\n".join(lines)
                 )
 
+            memory_block = ""
+            if self._retrieval is not None:
+                t_mem = time.monotonic()
+                try:
+                    from alberto.agents.bots.memory import scope_token_for_user
+                    from alberto.harvest.recall_format import format_memory_context
+                    from alberto.stores.harvest import list_stale_agent_ids
+
+                    owner_uid = str(scout.get("owner_user_id") or "usr_primary")
+                    owner_role = "owner" if owner_uid == "usr_primary" else "adult"
+                    all_uids = [owner_uid]
+                    if self._auth is not None and hasattr(self._auth, "list_users"):
+                        users = await self._auth.list_users()
+                        for u in users:
+                            if str(u.id) == owner_uid:
+                                owner_role = str(getattr(u, "role", owner_role) or owner_role)
+                        if owner_role in ("owner", "adult"):
+                            all_uids = [str(u.id) for u in users]
+                    mem_tok = scope_token_for_user(
+                        owner_uid,
+                        role=owner_role,
+                        caller_agent_id=scout_id,
+                        all_user_ids=all_uids,
+                    )
+                    recall_q = f"{scout['name']} {prompt_md[:400]} {fetched_text[:400]}"
+                    mem_res = await self._retrieval.retrieve(
+                        mem_tok,
+                        query=recall_q,
+                        max_tokens=400,
+                        min_vector_score=0.52,
+                    )
+                    hits = mem_res.get("items") or mem_res.get("results") or []
+                    stale_sources = await list_stale_agent_ids(
+                        self._cfg.control_db_path("automation")
+                    )
+                    mem_lines, _ = format_memory_context(
+                        hits,
+                        graph=getattr(self._retrieval, "_graph", None),
+                        stale_sources=stale_sources,
+                        max_tokens=400,
+                    )
+                    if mem_lines:
+                        memory_block = "\n\n[Relevant Memory Context]\n" + "\n".join(mem_lines)
+                    steps.append(
+                        {
+                            "name": "memory_recall",
+                            "status": "ok",
+                            "duration_ms": int((time.monotonic() - t_mem) * 1000),
+                            "detail": f"{len(mem_lines)} context line(s)",
+                        }
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    steps.append(
+                        {
+                            "name": "memory_recall",
+                            "status": "skipped",
+                            "duration_ms": int((time.monotonic() - t_mem) * 1000),
+                            "detail": type(exc).__name__,
+                        }
+                    )
+
+            existing_working_state = str(scout.get("working_state_md") or "").strip()[
+                :_SCOUT_WORKING_STATE_MAX_CHARS
+            ]
+            working_state_block = (
+                f"\n\n[Scout Working State]\n{existing_working_state}"
+                if existing_working_state
+                else ""
+            )
             user_prompt = (
                 (f"{user_context}\n\n" if user_context else "")
                 + f"Scout Name: {scout['name']}\n"
                 f"Queried Bot(s): {', '.join(queried_bots)}\n"
                 f"Scout Instructions:\n{prompt_md}"
-                f"{recent_block}\n\n"
+                f"{recent_block}"
+                f"{working_state_block}"
+                f"{memory_block}\n\n"
                 f"Fetched Data:\n{fetched_text[:5000]}"
             )
             t_analyze = time.monotonic()
@@ -929,6 +1016,15 @@ class ScoutService:
                         },
                     )
 
+                new_working_state: str | None = None
+                raw_ws = parsed.get("working_state_md")
+                if raw_ws is not None:
+                    scrubbed_ws = SecretScrubber().scrub(str(raw_ws)).scrubbed_text.strip()[
+                        :_SCOUT_WORKING_STATE_MAX_CHARS
+                    ]
+                    if scrubbed_ws != existing_working_state:
+                        new_working_state = scrubbed_ws
+
                 await update_scout(
                     auto_db,
                     scout_id,
@@ -937,6 +1033,7 @@ class ScoutService:
                     last_run_status="ok",
                     last_run_summary=parsed["summary"] or "Scout run completed.",
                     consecutive_failures=0,
+                    working_state_md=new_working_state,
                 )
                 await record_scout_run(
                     auto_db,
