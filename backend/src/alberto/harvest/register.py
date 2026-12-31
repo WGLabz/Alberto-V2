@@ -142,6 +142,7 @@ def register_harvest(
                         "agent_id": aid,
                         "integration_id": int_id,
                         "owner_user_id": owner_id,
+                        "status": "active",
                     },
                     origin="harvest",
                     source="harvest:ownership",

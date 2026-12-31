@@ -82,6 +82,7 @@ class DeviceProps(BaseEntityProps):
     ip_address: str | None = None
     mac_address: str | None = None
     hostname: str | None = None
+    device_type: str | None = None
     manufacturer: str | None = None
     model: str | None = None
     sw_version: str | None = None
@@ -89,6 +90,7 @@ class DeviceProps(BaseEntityProps):
     vlan: str | None = None
     vendor: str | None = None
     status: str | None = None
+    is_trusted: bool | None = None
     ha_device_id: str | None = None
     iploom_device_id: str | None = None
     configuration_url: str | None = None

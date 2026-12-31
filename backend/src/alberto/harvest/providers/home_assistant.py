@@ -21,6 +21,8 @@ class HomeAssistantHarvester(ProviderHarvester):
     async def harvest(self, ctx: HarvestContext) -> ProviderHarvestResult:
         res = ProviderHarvestResult()
         area_key_by_id: dict[str, tuple[str, str]] = {}
+        area_ent_by_id: dict[str, HarvestEntity] = {}
+        area_dev_counts: dict[str, int] = {}
 
         # 1. Floors & Areas (supports top-level areas, unassigned_areas, and floor-nested areas)
         fa = await ctx.call_tool("ha_list_floors_areas", {})
@@ -64,6 +66,7 @@ class HomeAssistantHarvester(ProviderHarvester):
                 res.item_shas[ent.item_key or akey] = ent.content_sha()
                 if aid:
                     area_key_by_id[aid] = (akey, name)
+                    area_ent_by_id[aid] = ent
 
         # 2. Zones
         zones_raw = await ctx.call_tool("ha_get_zone", {})
@@ -212,6 +215,7 @@ class HomeAssistantHarvester(ProviderHarvester):
             res.item_shas[ent.item_key or dkey] = ent.content_sha()
 
             if area_info is not None:
+                area_dev_counts[area_id] = area_dev_counts.get(area_id, 0) + 1
                 res.edges.append(
                     HarvestEdge(
                         source_key=dkey,
@@ -228,6 +232,10 @@ class HomeAssistantHarvester(ProviderHarvester):
                     statement=f"{name} is monitored by Home Assistant",
                 )
             )
+
+        for aid, aent in area_ent_by_id.items():
+            aent.properties["device_count"] = area_dev_counts.get(aid, 0)
+            res.item_shas[aent.item_key or aent.key] = aent.content_sha()
 
         res.errors = list(ctx.errors)
         res.auth_error = ctx.auth_error

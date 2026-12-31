@@ -71,6 +71,7 @@ class InventoHarvester(ProviderHarvester):
                 properties={
                     "status": proj.get("status"),
                     "category": "electronics",
+                    "owner": ctx.owner_name,
                     "repository_url": proj.get("git_repository") or proj.get("repository_url"),
                     "start_date": proj.get("start_date"),
                     "end_date": proj.get("end_date"),

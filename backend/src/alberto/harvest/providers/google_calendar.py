@@ -46,10 +46,10 @@ class GoogleCalendarHarvester(ProviderHarvester):
         res = ProviderHarvestResult()
         now = datetime.now(UTC)
         now_iso = now.isoformat().replace("+00:00", "Z")
-        time_min = now_iso
-        time_max = (now + timedelta(days=14)).isoformat().replace("+00:00", "Z")
+        start_local = now.strftime("%Y-%m-%dT%H:%M:%S")
+        end_local = (now + timedelta(days=14)).strftime("%Y-%m-%dT%H:%M:%S")
 
-        cals = await ctx.call_paginated_list("list_calendars", list_key="items")
+        cals = await ctx.call_paginated_list("list_calendars", list_key="calendars")
         cal_ids: list[tuple[str, str]] = []
         for c in cals[:5]:
             cid = str(c.get("id") or "").strip()
@@ -65,14 +65,13 @@ class GoogleCalendarHarvester(ProviderHarvester):
         for cal_id, cal_name in cal_ids:
             events = await ctx.call_paginated_list(
                 "list_events",
-                list_key="items",
+                list_key="events",
                 base_args={
                     "calendarId": cal_id,
-                    "timeMin": time_min,
-                    "timeMax": time_max,
-                    "singleEvents": True,
+                    "startTime": start_local,
+                    "endTime": end_local,
                     "orderBy": "startTime",
-                    "maxResults": 50,
+                    "pageSize": 50,
                 },
                 cursor_key="nextPageToken",
                 cursor_arg="pageToken",
