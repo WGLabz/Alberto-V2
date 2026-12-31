@@ -372,6 +372,14 @@ def create_memory_v1_router(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except OptimisticConcurrencyError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        await vector.upsert(
+            vec_id=f"vec_{doc.doc_id}",
+            source_id=doc.doc_id,
+            source_kind="markdown",
+            scope_key=f"{doc.scope}:{doc.owner_id}",
+            document_text=f"{doc.title}\n{doc.body}",
+            metadata={"rel_path": doc.rel_path, "source_tier": 1},
+        )
         return {
             "doc_id": doc.doc_id,
             "rel_path": doc.rel_path,
