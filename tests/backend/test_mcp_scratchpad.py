@@ -83,6 +83,40 @@ async def test_scratchpad_langchain_tool() -> None:
     assert "gamma" in res
 
 
+def test_scratchpad_respects_budget_read_limits() -> None:
+    pad = ToolScratchpad(default_read_limit=500, max_read_limit=1000)
+    big = "x" * 5000
+    ref_id = pad.put(big)
+
+    default_slice = pad.read(ref_id)
+    assert "chars 0..500 of 5000" in default_slice
+
+    clamped_slice = pad.read(ref_id, limit=9999)
+    assert "chars 0..1000 of 5000" in clamped_slice
+
+    tool = pad.build_read_tool()
+    schema = tool.args_schema.model_json_schema()  # type: ignore[union-attr]
+    assert schema["properties"]["limit"]["default"] == 500
+    assert schema["properties"]["limit"]["maximum"] == 1000
+
+
+def test_compact_active_tool_messages_preserves_latest() -> None:
+    from langchain_core.messages import HumanMessage, ToolMessage
+
+    from alberto.worker.adapters import compact_active_tool_messages
+
+    msgs = [
+        HumanMessage(content="count online devices"),
+        ToolMessage(content="a" * 3000, tool_call_id="c1", name="invoke_tool"),
+        ToolMessage(content="b" * 3000, tool_call_id="c2", name="read_tool_output"),
+        ToolMessage(content="c" * 2500, tool_call_id="c3", name="read_tool_output"),
+    ]
+    out = compact_active_tool_messages(msgs, max_active_tool_chars=5000)
+    assert isinstance(out[1], ToolMessage) and "omitted" in str(out[1].content)
+    assert isinstance(out[2], ToolMessage) and "omitted" in str(out[2].content)
+    assert isinstance(out[3], ToolMessage) and str(out[3].content) == "c" * 2500
+
+
 def test_gemma_raw_tool_call_recovery_and_invoke_tool_arg_nesting() -> None:
     from langchain.agents.middleware import ModelResponse
     from langchain_core.messages import AIMessage
