@@ -19,7 +19,64 @@ interface EndpointRow {
   default_model: string;
   is_default_master?: number | boolean;
   is_default_specialist?: number | boolean;
+  extra_config_json?: string;
 }
+
+interface TokenBudgetState {
+  context_window: number | string;
+  compact_ratio: number;
+  max_summary_chars: number;
+  prior_tool_max_chars: number;
+  max_tool_result_chars: number;
+  tool_preview_chars: number;
+  deferred_tool_threshold: number;
+  deferred_schema_bytes: number;
+  tool_desc_max_len: number;
+  tool_timeout_sec: number;
+  max_iterations_override: number | string;
+}
+
+const TINY_8K_BUDGET: TokenBudgetState = {
+  context_window: 8192,
+  compact_ratio: 0.75,
+  max_summary_chars: 1800,
+  prior_tool_max_chars: 400,
+  max_tool_result_chars: 6000,
+  tool_preview_chars: 2800,
+  deferred_tool_threshold: 16,
+  deferred_schema_bytes: 16000,
+  tool_desc_max_len: 220,
+  tool_timeout_sec: 30,
+  max_iterations_override: '',
+};
+
+const MEDIUM_32K_BUDGET: TokenBudgetState = {
+  context_window: 32768,
+  compact_ratio: 0.8,
+  max_summary_chars: 4000,
+  prior_tool_max_chars: 1500,
+  max_tool_result_chars: 28000,
+  tool_preview_chars: 8000,
+  deferred_tool_threshold: 32,
+  deferred_schema_bytes: 48000,
+  tool_desc_max_len: 320,
+  tool_timeout_sec: 45,
+  max_iterations_override: '',
+};
+
+const LARGE_128K_BUDGET: TokenBudgetState = {
+  context_window: 128000,
+  compact_ratio: 0.85,
+  max_summary_chars: 8000,
+  prior_tool_max_chars: 4000,
+  max_tool_result_chars: 60000,
+  tool_preview_chars: 12000,
+  deferred_tool_threshold: 64,
+  deferred_schema_bytes: 96000,
+  tool_desc_max_len: 500,
+  tool_timeout_sec: 60,
+  max_iterations_override: '',
+};
 
 interface EndpointDraft {
   id: string;
@@ -63,6 +120,73 @@ const endpoints = ref<EndpointRow[]>([]);
 const discoveredModels = ref<Record<string, string[]>>({});
 const testing = ref<Record<string, boolean>>({});
 const saving = ref(false);
+
+// ---- Token & Tool Budget modal ----------------------------------------
+const budgetModalEp = ref<EndpointRow | null>(null);
+const savingBudget = ref(false);
+const budgetForm = reactive<TokenBudgetState>({ ...TINY_8K_BUDGET });
+
+function openBudgetModal(ep: EndpointRow) {
+  budgetModalEp.value = ep;
+  let parsed: Partial<TokenBudgetState> = {};
+  try {
+    const extra = JSON.parse(ep.extra_config_json || '{}') as Record<string, unknown>;
+    if (extra.token_budget && typeof extra.token_budget === 'object') {
+      parsed = extra.token_budget as Partial<TokenBudgetState>;
+    }
+  } catch {
+    parsed = {};
+  }
+  Object.assign(budgetForm, TINY_8K_BUDGET, {
+    ...parsed,
+    context_window: parsed.context_window ?? 8192,
+    max_iterations_override: parsed.max_iterations_override ?? '',
+  });
+}
+
+function applyBudgetPreset(preset: TokenBudgetState) {
+  Object.assign(budgetForm, preset);
+}
+
+async function saveBudget() {
+  const ep = budgetModalEp.value;
+  if (!ep) return;
+  savingBudget.value = true;
+  try {
+    const payload = {
+      context_window: budgetForm.context_window ? Number(budgetForm.context_window) : null,
+      compact_ratio: Number(budgetForm.compact_ratio),
+      max_summary_chars: Number(budgetForm.max_summary_chars),
+      prior_tool_max_chars: Number(budgetForm.prior_tool_max_chars),
+      max_tool_result_chars: Number(budgetForm.max_tool_result_chars),
+      tool_preview_chars: Number(budgetForm.tool_preview_chars),
+      deferred_tool_threshold: Number(budgetForm.deferred_tool_threshold),
+      deferred_schema_bytes: Number(budgetForm.deferred_schema_bytes),
+      tool_desc_max_len: Number(budgetForm.tool_desc_max_len),
+      tool_timeout_sec: Number(budgetForm.tool_timeout_sec),
+      max_iterations_override: budgetForm.max_iterations_override
+        ? Number(budgetForm.max_iterations_override)
+        : null,
+    };
+    const res = await request<{ endpoint: EndpointRow }>(
+      `/api/v1/llm-endpoints/${encodeURIComponent(ep.id)}/budget`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      },
+    );
+    const idx = endpoints.value.findIndex((e) => e.id === ep.id);
+    if (idx !== -1 && res.endpoint) {
+      endpoints.value[idx] = res.endpoint;
+    }
+    ui.showToast(`Saved token budget for ${ep.display_name}`, 'success');
+    budgetModalEp.value = null;
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    savingBudget.value = false;
+  }
+}
 const draft = ref<EndpointDraft | null>(null);
 const draftErrors = reactive<{ id?: string; base_url?: string; default_model?: string }>({});
 
@@ -764,6 +888,7 @@ onMounted(() => void loadAll());
             <BaseButton size="sm" :loading="testing[ep.id]" @click="testConnection(ep.id)">Test connection</BaseButton>
             <template v-if="auth.isOwner">
               <BaseButton size="sm" @click="startEdit(ep)">Edit</BaseButton>
+              <BaseButton size="sm" @click="openBudgetModal(ep)">Budget</BaseButton>
               <BaseButton size="sm" :loading="applying[ep.id]" @click="applyToAll(ep)">Apply to all agents</BaseButton>
               <BaseButton v-if="!isMaster(ep)" size="sm" @click="setDefault(ep, 'master')">Set default for Butler</BaseButton>
               <BaseButton v-if="!isSpecialist(ep)" size="sm" @click="setDefault(ep, 'specialist')">Set default for bots</BaseButton>
@@ -1117,6 +1242,120 @@ onMounted(() => void loadAll());
         </BaseButton>
       </template>
     </BaseModal>
+
+    <BaseModal
+      :open="budgetModalEp !== null"
+      :title="`Token & Tool Budget · ${budgetModalEp?.display_name ?? ''}`"
+      @close="budgetModalEp = null"
+    >
+      <div class="stack" style="gap: var(--space-3)">
+        <div class="row" style="flex-wrap: wrap; gap: var(--space-2)">
+          <BaseButton size="sm" @click="applyBudgetPreset(TINY_8K_BUDGET)">Tiny 8K (Default)</BaseButton>
+          <BaseButton size="sm" @click="applyBudgetPreset(MEDIUM_32K_BUDGET)">Medium 32K</BaseButton>
+          <BaseButton size="sm" @click="applyBudgetPreset(LARGE_128K_BUDGET)">Large 128K</BaseButton>
+        </div>
+
+        <div class="budget-section-label">Context &amp; Compaction</div>
+        <div class="grid-2">
+          <BaseInput
+            :model-value="String(budgetForm.context_window ?? '')"
+            type="number"
+            label="Context Window (tokens)"
+            monospace
+            @update:model-value="budgetForm.context_window = $event"
+          />
+          <BaseInput
+            :model-value="String(budgetForm.compact_ratio)"
+            type="number"
+            step="0.05"
+            label="Auto-compact Ratio (0.3–0.95)"
+            monospace
+            @update:model-value="budgetForm.compact_ratio = Number($event)"
+          />
+          <BaseInput
+            :model-value="String(budgetForm.max_summary_chars)"
+            type="number"
+            label="Max Summary Chars"
+            monospace
+            @update:model-value="budgetForm.max_summary_chars = Number($event)"
+          />
+          <BaseInput
+            :model-value="String(budgetForm.prior_tool_max_chars)"
+            type="number"
+            label="Prior-Turn Tool Chars"
+            monospace
+            @update:model-value="budgetForm.prior_tool_max_chars = Number($event)"
+          />
+        </div>
+
+        <div class="budget-section-label">MCP Tool Budget &amp; Deferred Search</div>
+        <div class="grid-2">
+          <BaseInput
+            :model-value="String(budgetForm.max_tool_result_chars)"
+            type="number"
+            label="Max Inline Tool Result (chars)"
+            monospace
+            @update:model-value="budgetForm.max_tool_result_chars = Number($event)"
+          />
+          <BaseInput
+            :model-value="String(budgetForm.tool_preview_chars)"
+            type="number"
+            label="Scratchpad Preview (chars)"
+            monospace
+            @update:model-value="budgetForm.tool_preview_chars = Number($event)"
+          />
+          <BaseInput
+            :model-value="String(budgetForm.deferred_tool_threshold)"
+            type="number"
+            label="Deferred Tool Threshold"
+            monospace
+            @update:model-value="budgetForm.deferred_tool_threshold = Number($event)"
+          />
+          <BaseInput
+            :model-value="String(budgetForm.deferred_schema_bytes)"
+            type="number"
+            label="Deferred Schema Bytes"
+            monospace
+            @update:model-value="budgetForm.deferred_schema_bytes = Number($event)"
+          />
+          <BaseInput
+            :model-value="String(budgetForm.tool_desc_max_len)"
+            type="number"
+            label="Tool Description Max Len"
+            monospace
+            @update:model-value="budgetForm.tool_desc_max_len = Number($event)"
+          />
+        </div>
+
+        <div class="budget-section-label">Execution &amp; Timeouts</div>
+        <div class="grid-2">
+          <BaseInput
+            :model-value="String(budgetForm.tool_timeout_sec)"
+            type="number"
+            label="MCP Tool Timeout (sec)"
+            monospace
+            @update:model-value="budgetForm.tool_timeout_sec = Number($event)"
+          />
+          <BaseInput
+            :model-value="String(budgetForm.max_iterations_override ?? '')"
+            type="number"
+            label="Max Iterations (blank = agent default)"
+            monospace
+            @update:model-value="budgetForm.max_iterations_override = $event"
+          />
+        </div>
+      </div>
+
+      <template #footer>
+        <BaseButton variant="ghost" size="sm" @click="applyBudgetPreset(TINY_8K_BUDGET)">
+          Reset defaults
+        </BaseButton>
+        <BaseButton variant="ghost" size="sm" @click="budgetModalEp = null">Cancel</BaseButton>
+        <BaseButton variant="primary" size="sm" :loading="savingBudget" @click="saveBudget">
+          Save budget
+        </BaseButton>
+      </template>
+    </BaseModal>
   </div>
 </template>
 
@@ -1161,5 +1400,17 @@ onMounted(() => void loadAll());
   .grid-3--weighted {
     grid-template-columns: 1fr;
   }
+}
+</style>
+
+<!-- Token & Tool Budget Modal -->
+<style scoped>
+.budget-section-label {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+  margin-top: var(--space-2);
 }
 </style>
