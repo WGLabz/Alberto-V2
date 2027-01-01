@@ -33,6 +33,13 @@ Store a typed `TokenBudgetConfig` per LLM endpoint inside the existing `llm_endp
 
 > **Zero data loss invariant:** When an MCP tool output exceeds `max_tool_result_chars`, the full raw payload is saved to `ToolScratchpad` and the worker receives a `tool_preview_chars` preview plus `read_tool_output(ref_id=..., offset=..., query=...)`.
 
+### Local Gemma 12B Tool-Call Hardening
+Small local models (e.g. `gemma-4-12B-it-qat-4bit` on 16 GB oMLX) occasionally emit raw `<|tool_call>call:name{...}<tool_call|>` tags as plain text or produce empty/malformed tool calls:
+- **Specialists (`worker/adapters.py`):** `_PriorToolCompactionMiddleware` recovers flat `<|tool_call>` tags and normalizes deferred `invoke_tool` calls.
+- **Master (`agents/butler/master_graph.py`):** Standalone nested-aware `_parse_gemma_master_tool_calls()` recovers both nested `delegate_to_specialists{subtasks:[...]}` and flat `manage_goals{...}` calls without circular imports. Empty replies with `invalid_tool_calls` (or unparseable `<|tool_call>`) trigger one non-thinking retry (`enable_thinking_context(False)`) before returning a clear retry message.
+- **Streaming guard (`worker/server.py`):** `_ToolCallTagFilter` suppresses `<|tool_call>...<tool_call|>` blocks even when split across multiple token chunks, while streaming normal text token-by-token.
+- **Delegation completeness (`master_graph.py`):** `synthesize()` strips injected `turn_context` from `"User request:"`, returns deterministic offline replies when zero specialists succeed (zero extra LLM hop), preserves single-bot pass-through when nothing was skipped, and forwards offline/unknown/over-limit (`> max_parallel_delegations`) notices into `MASTER_SYNTHESIS_PROMPT` when combining partial results.
+
 ---
 
 ## 2. Mobile Voice & Chat Latency Invariants
