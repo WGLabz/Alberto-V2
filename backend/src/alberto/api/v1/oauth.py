@@ -54,12 +54,28 @@ def create_oauth_router(
         redirect_uri = (body.redirect_uri or settings.public_callback_url).strip()
 
         if preset is not None and preset.oauth_authorize_url and preset.oauth_token_url:
-            client_id = (body.client_id or "").strip() or os.environ.get(
-                "ALBERTO_GOOGLE_OAUTH_CLIENT_ID", ""
+            stored_client_id = (
+                await vault.get_secret(
+                    "integration_instance", body.integration_instance_id, "OAUTH_CLIENT_ID"
+                )
+                or ""
             ).strip()
-            client_secret = (body.client_secret or "").strip() or os.environ.get(
-                "ALBERTO_GOOGLE_OAUTH_CLIENT_SECRET", ""
+            stored_client_secret = (
+                await vault.get_secret(
+                    "integration_instance", body.integration_instance_id, "OAUTH_CLIENT_SECRET"
+                )
+                or ""
             ).strip()
+            client_id = (
+                (body.client_id or "").strip()
+                or stored_client_id
+                or os.environ.get("ALBERTO_GOOGLE_OAUTH_CLIENT_ID", "").strip()
+            )
+            client_secret = (
+                (body.client_secret or "").strip()
+                or stored_client_secret
+                or os.environ.get("ALBERTO_GOOGLE_OAUTH_CLIENT_SECRET", "").strip()
+            )
             if not client_id:
                 raise HTTPException(
                     status_code=400,
