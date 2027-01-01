@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from contextlib import suppress
 from typing import Any, Literal
 
@@ -14,6 +15,8 @@ from alberto.hub.auth import AuthError, AuthService
 from alberto.hub.visibility import session_user
 from alberto.models.api.auth import ClientSessionInfo
 from alberto.notifications.engine import NotificationEngine, NotificationKind, NotificationSeverity
+
+logger = logging.getLogger(__name__)
 
 
 class TestNotificationRequest(BaseModel):
@@ -70,11 +73,13 @@ def create_notifications_v1_router(
         after_id: int | None = None,
     ) -> None:
         if not ticket:
+            logger.warning("notifications_ws rejected: missing ws-ticket")
             await websocket.close(code=4401, reason="Missing ws-ticket")
             return
         try:
             session_id = auth.consume_ws_ticket(ticket)
-        except AuthError:
+        except AuthError as exc:
+            logger.warning("notifications_ws rejected: invalid/expired ws-ticket (%s)", exc.code)
             await websocket.close(code=4401, reason="Invalid or expired ws-ticket")
             return
 
@@ -82,10 +87,12 @@ def create_notifications_v1_router(
 
         sess_row = await get_client_session(auth._settings.control_db_path("auth"), session_id)
         if sess_row is None or sess_row.get("revoked_at") is not None:
+            logger.warning("notifications_ws rejected: session %s revoked or missing", session_id)
             await websocket.close(code=4401, reason="Session revoked or invalid")
             return
         viewer = await auth.get_user(str(sess_row.get("user_id") or "usr_primary"))
         if viewer is None or not viewer.is_active:
+            logger.warning("notifications_ws rejected: user missing or inactive for session %s", session_id)
             await websocket.close(code=4401, reason="User disabled or missing")
             return
         await websocket.accept()
