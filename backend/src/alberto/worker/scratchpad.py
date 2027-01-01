@@ -1,4 +1,4 @@
-"""Ephemeral in-memory LRU scratchpad for oversized (>24k char) MCP tool outputs.
+"""Ephemeral in-memory LRU scratchpad for oversized MCP tool outputs.
 
 Zero host disk writes; automatically cleared when the worker sleeps or closes.
 """
@@ -14,27 +14,8 @@ from pydantic import BaseModel, Field
 
 DEFAULT_MAX_ENTRIES = 16
 DEFAULT_MAX_TOTAL_BYTES = 512 * 1024
-DEFAULT_READ_LIMIT = 8_000
-MAX_READ_LIMIT = 12_000
-
-
-class _ReadToolOutputArgs(BaseModel):
-    ref_id: str = Field(..., description="Scratchpad reference ID (e.g. 'out_a1b2c3').")
-    offset: int = Field(
-        default=0,
-        ge=0,
-        description="Character offset to start reading from (ignored when query is set).",
-    )
-    limit: int = Field(
-        default=DEFAULT_READ_LIMIT,
-        ge=1,
-        le=MAX_READ_LIMIT,
-        description="Maximum characters to return (max 12000).",
-    )
-    query: str | None = Field(
-        default=None,
-        description="Optional case-insensitive substring filter to search inside the stored output.",
-    )
+DEFAULT_READ_LIMIT = 2_800
+MAX_READ_LIMIT = 6_000
 
 
 class ToolScratchpad:
@@ -45,9 +26,13 @@ class ToolScratchpad:
         *,
         max_entries: int = DEFAULT_MAX_ENTRIES,
         max_total_bytes: int = DEFAULT_MAX_TOTAL_BYTES,
+        default_read_limit: int = DEFAULT_READ_LIMIT,
+        max_read_limit: int = MAX_READ_LIMIT,
     ) -> None:
         self._max_entries = max(1, max_entries)
         self._max_total_bytes = max(1024, max_total_bytes)
+        self._max_read_limit = max(256, int(max_read_limit))
+        self._default_read_limit = max(1, min(int(default_read_limit), self._max_read_limit))
         self._store: OrderedDict[str, tuple[str, int]] = OrderedDict()
         self._total_bytes = 0
 
@@ -90,7 +75,7 @@ class ToolScratchpad:
         ref_id: str,
         *,
         offset: int = 0,
-        limit: int = DEFAULT_READ_LIMIT,
+        limit: int | None = None,
         query: str | None = None,
     ) -> str:
         """Read a slice or search matches from a stored payload."""
@@ -106,7 +91,8 @@ class ToolScratchpad:
         self._store.move_to_end(ref_id)
         text, _ = entry
         total = len(text)
-        clamped_limit = max(1, min(int(limit), MAX_READ_LIMIT))
+        requested_limit = self._default_read_limit if limit is None else int(limit)
+        clamped_limit = max(1, min(requested_limit, self._max_read_limit))
 
         q = (query or "").strip()
         if q:
@@ -172,11 +158,33 @@ class ToolScratchpad:
 
     def build_read_tool(self) -> BaseTool:
         """Build a read-only LangChain tool to inspect spilled tool outputs."""
+        default_limit = self._default_read_limit
+        max_limit = self._max_read_limit
+
+        class _BoundReadToolOutputArgs(BaseModel):
+            ref_id: str = Field(..., description="Scratchpad reference ID (e.g. 'out_a1b2c3').")
+            offset: int = Field(
+                default=0,
+                ge=0,
+                description="Character offset to start reading from (ignored when query is set).",
+            )
+            limit: int = Field(
+                default=default_limit,
+                ge=1,
+                le=max_limit,
+                description=f"Maximum characters to return (max {max_limit}).",
+            )
+            query: str | None = Field(
+                default=None,
+                description=(
+                    "Optional case-insensitive substring filter to search inside the stored output."
+                ),
+            )
 
         async def _read_tool_output(
             ref_id: str,
             offset: int = 0,
-            limit: int = DEFAULT_READ_LIMIT,
+            limit: int = default_limit,
             query: str | None = None,
         ) -> str:
             return self.read(ref_id, offset=offset, limit=limit, query=query)
@@ -188,5 +196,5 @@ class ToolScratchpad:
                 "Read slices or search inside an oversized tool output stored in the "
                 "ephemeral scratchpad (referenced by ref_id like 'out_a1b2c3')."
             ),
-            args_schema=_ReadToolOutputArgs,
+            args_schema=_BoundReadToolOutputArgs,
         )

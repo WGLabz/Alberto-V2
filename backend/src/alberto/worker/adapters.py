@@ -29,6 +29,58 @@ from alberto.core.compaction_ctx import (
 from alberto.models.domain.worker import WorkerBootBundle
 
 _PRIOR_TOOL_MAX_CHARS = 400
+_ACTIVE_TOOL_TOTAL_MAX_CHARS = 6_000
+
+
+def compact_active_tool_messages(
+    messages: Sequence[BaseMessage],
+    *,
+    max_active_tool_chars: int = _ACTIVE_TOOL_TOTAL_MAX_CHARS,
+) -> list[BaseMessage]:
+    """Keep active-turn ToolMessage total bounded by eliding older active-turn outputs first.
+
+    Always leaves the newest ToolMessage intact so the model can act on its latest result,
+    while preventing repeated `invoke_tool` / `read_tool_output` calls inside a single turn
+    from accumulating past an 8K context window.
+    """
+    last_human_idx = -1
+    for idx, msg in enumerate(messages):
+        if isinstance(msg, HumanMessage):
+            last_human_idx = idx
+
+    tool_indices: list[tuple[int, int]] = []
+    total_chars = 0
+    for idx in range(last_human_idx + 1, len(messages)):
+        msg = messages[idx]
+        if isinstance(msg, ToolMessage):
+            raw = msg.content if isinstance(msg.content, str) else str(msg.content)
+            tool_indices.append((idx, len(raw)))
+            total_chars += len(raw)
+
+    if total_chars <= max_active_tool_chars or len(tool_indices) <= 1:
+        return list(messages)
+
+    out = list(messages)
+    # Compact oldest active-turn ToolMessages first, always preserving the latest one.
+    for idx, length in tool_indices[:-1]:
+        if total_chars <= max_active_tool_chars:
+            break
+        msg = out[idx]
+        if not isinstance(msg, ToolMessage) or length <= _PRIOR_TOOL_MAX_CHARS:
+            continue
+        tname = msg.name or "tool"
+        placeholder = (
+            f"[Earlier `{tname}` output omitted ({length:,} chars) "
+            f"to stay within the context window budget]"
+        )
+        out[idx] = ToolMessage(
+            content=placeholder,
+            tool_call_id=msg.tool_call_id,
+            name=msg.name,
+            id=msg.id,
+        )
+        total_chars -= max(0, length - len(placeholder))
+    return out
 
 
 def compact_prior_tool_messages(
@@ -139,10 +191,15 @@ def _apply_compaction_to_request(
     request: ModelRequest[Any],
     *,
     max_prior_tool_chars: int = _PRIOR_TOOL_MAX_CHARS,
+    max_active_tool_chars: int = _ACTIVE_TOOL_TOTAL_MAX_CHARS,
 ) -> ModelRequest[Any]:
     compacted = compact_prior_tool_messages(
         request.messages,
         max_prior_tool_chars=max_prior_tool_chars,
+    )
+    compacted = compact_active_tool_messages(
+        compacted,
+        max_active_tool_chars=max_active_tool_chars,
     )
     summary = get_session_compaction_summary()
     sys_msg = request.system_message
@@ -313,8 +370,14 @@ def _rewrite_deferred_tool_calls(
 class _PriorToolCompactionMiddleware(AgentMiddleware[Any, Any]):
     """Middleware compacting oversized prior-turn ToolMessages & rolling conversation history."""
 
-    def __init__(self, *, max_prior_tool_chars: int = _PRIOR_TOOL_MAX_CHARS) -> None:
+    def __init__(
+        self,
+        *,
+        max_prior_tool_chars: int = _PRIOR_TOOL_MAX_CHARS,
+        max_active_tool_chars: int = _ACTIVE_TOOL_TOTAL_MAX_CHARS,
+    ) -> None:
         self._max_prior_tool_chars = max_prior_tool_chars
+        self._max_active_tool_chars = max_active_tool_chars
 
     def wrap_model_call(
         self,
@@ -324,6 +387,7 @@ class _PriorToolCompactionMiddleware(AgentMiddleware[Any, Any]):
         req = _apply_compaction_to_request(
             request,
             max_prior_tool_chars=self._max_prior_tool_chars,
+            max_active_tool_chars=self._max_active_tool_chars,
         )
         return _rewrite_deferred_tool_calls(req, handler(req))
 
@@ -335,6 +399,7 @@ class _PriorToolCompactionMiddleware(AgentMiddleware[Any, Any]):
         req = _apply_compaction_to_request(
             request,
             max_prior_tool_chars=self._max_prior_tool_chars,
+            max_active_tool_chars=self._max_active_tool_chars,
         )
         return _rewrite_deferred_tool_calls(req, await handler(req))
 
@@ -347,13 +412,19 @@ def build_specialist_graph(
     checkpointer: Any = None,
     name: str | None = None,
     prior_tool_max_chars: int = _PRIOR_TOOL_MAX_CHARS,
+    active_tool_max_chars: int = _ACTIVE_TOOL_TOTAL_MAX_CHARS,
 ) -> CompiledStateGraph[Any, Any, Any, Any]:
     """Compile a specialist bot graph via canonical langchain.agents.create_agent."""
     return create_agent(
         model=model,
         tools=list(tools),
         system_prompt=system_prompt or None,
-        middleware=[_PriorToolCompactionMiddleware(max_prior_tool_chars=prior_tool_max_chars)],
+        middleware=[
+            _PriorToolCompactionMiddleware(
+                max_prior_tool_chars=prior_tool_max_chars,
+                max_active_tool_chars=active_tool_max_chars,
+            )
+        ],
         checkpointer=checkpointer,
         name=name,
     )
@@ -395,4 +466,5 @@ def build_runtime_graph(
         checkpointer=checkpointer,
         name=bundle.agent_id,
         prior_tool_max_chars=budget.prior_tool_max_chars,
+        active_tool_max_chars=budget.max_tool_result_chars,
     )

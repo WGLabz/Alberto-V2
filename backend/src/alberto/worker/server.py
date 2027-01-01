@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import hmac
 import os
+import re
 import signal
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -65,6 +66,27 @@ logger = get_logger(__name__)
 
 _PUBLIC_PATHS = frozenset({"/health", "/.well-known/agent-card.json"})
 _USER_MSG_MARKER = "\n\n[User Message]\n"
+_SECRET_REDACT_RE = re.compile(
+    r"(Bearer\s+[A-Za-z0-9._\-]+|sk-[A-Za-z0-9_\-]{8,}|api[_-]?key[\"']?\s*[:=]\s*[\"']?[^\s\"',}]+)",
+    re.IGNORECASE,
+)
+
+
+def _summarize_worker_error(exc: Exception) -> str:
+    """Return a concise, secret-redacted error summary for logs and A2A failure messages."""
+    raw = " ".join(str(exc).split())
+    sanitized = _SECRET_REDACT_RE.sub("[REDACTED]", raw)
+    lowered = sanitized.lower()
+    if any(
+        needle in lowered
+        for needle in ("prompt too long", "exceeds max context", "context window", "context length")
+    ):
+        snippet = sanitized[:180].rstrip()
+        return f"Worker execution error ({type(exc).__name__} — context limit): {snippet}"
+    if sanitized:
+        snippet = sanitized[:180].rstrip()
+        return f"Worker execution error ({type(exc).__name__}): {snippet}"
+    return f"Worker execution error ({type(exc).__name__})."
 
 
 def _strip_injected_memory_context(text: str) -> str:
@@ -653,17 +675,16 @@ class ButlerAgentExecutor(AgentExecutor):
                 )
             )
         except Exception as exc:  # noqa: BLE001
+            summary = _summarize_worker_error(exc)
             logger.exception(
                 "worker_execute_failed",
                 agent_id=self._bundle.agent_id,
                 error_type=type(exc).__name__,
-                error_detail=str(exc)[:300],
+                error_detail=summary,
             )
             await self._sessions.set_session_status(context_id, "failed", last_a2a_task_id=task_id)
             await updater.failed(
-                message=updater.new_agent_message(
-                    [Part(text=f"Worker execution error ({type(exc).__name__}).")]
-                )
+                message=updater.new_agent_message([Part(text=summary)])
             )
         finally:
             self._active_tasks.pop(task_id, None)

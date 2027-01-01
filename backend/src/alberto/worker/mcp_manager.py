@@ -223,7 +223,10 @@ class MCPClientManager:
             ttl_sec=read_cache_ttl_sec,
             max_entries=read_cache_max_entries,
         )
-        self._scratchpad = ToolScratchpad()
+        self._scratchpad = ToolScratchpad(
+            default_read_limit=preview_chars,
+            max_read_limit=max_result_chars,
+        )
         self._stack: AsyncExitStack | None = None
         self._sessions: dict[str, ClientSession] = {}
         self._discovered: dict[str, DiscoveredMCPTool] = {}
@@ -481,8 +484,9 @@ class MCPClientManager:
                 description="JSON arguments object matching the tool's input_schema.",
             )
 
-        async def _search_tools(query: str = "") -> str:
+        async def _search_tools(query: str = "", limit: int = 5) -> str:
             q = query.strip().lower()
+            clamped_limit = max(1, min(int(limit), 12))
             matches: list[dict[str, Any]] = []
             for meta, req_apr in allowed:
                 hay = f"{meta.tool_name} {meta.description}".lower()
@@ -495,7 +499,7 @@ class MCPClientManager:
                             "input_schema": _compact_json_schema(meta.input_schema),
                         }
                     )
-                if len(matches) >= 5:
+                if len(matches) >= clamped_limit:
                     break
             return json.dumps(
                 {
