@@ -21,10 +21,12 @@ from alberto.agents.bots.memory import (
     default_owner_scope_token,
     normalize_entity_id,
 )
+from alberto.agents.bots.memory.scrubber import SecretScrubber
 from alberto.agents.bots.memory.ops_db import (
     ensure_entity_type_registered,
     ensure_predicate_registered,
 )
+from alberto.stores import learning as learning_store
 from alberto.core.bot_files import read_bot_prompt_files
 from alberto.core.config import Settings
 from alberto.core.ids import new_ulid
@@ -609,6 +611,51 @@ class GraphMinionService:
                 except SecretBlockedError:
                     logger.warning("graph_minion_secret_blocked", subject_id=src_id)
 
+            # Route durable agent-behavior feedback (`reflect` rubric) into learning_proposals
+            # instead of polluting the Knowledge Graph.
+            feedback_saved = 0
+            if batch.behavior_feedback:
+                scrubber = SecretScrubber()
+                auto_db = self._settings.control_db_path("automation")
+                fb_scope = (
+                    "household"
+                    if not user_id or user_id == "usr_primary"
+                    else f"user:{user_id}"
+                )
+                for fb in batch.behavior_feedback:
+                    summary_scrub = scrubber.scrub(fb.summary)
+                    title_scrub = scrubber.scrub(fb.title)
+                    if summary_scrub.blocked_entirely or title_scrub.blocked_entirely:
+                        logger.warning("graph_minion_feedback_secret_blocked")
+                        continue
+                    quotes: list[dict[str, Any]] = []
+                    if fb.evidence_quote.strip():
+                        q_scrub = scrubber.scrub(fb.evidence_quote.strip())
+                        if not q_scrub.blocked_entirely and q_scrub.scrubbed_text:
+                            quotes.append({"quote": q_scrub.scrubbed_text})
+                    t_kind = "structural_gap" if fb.kind == "structural_gap" else "bot_skills"
+                    t_id = (fb.target_agent_id or "").strip() or (
+                        None if caller_agent_id.startswith("harvest_") else caller_agent_id
+                    )
+                    try:
+                        await learning_store.create_or_bump_proposal(
+                            auto_db,
+                            source="reflect",
+                            target_kind=t_kind,
+                            target_id=t_id,
+                            title=title_scrub.scrubbed_text,
+                            summary=summary_scrub.scrubbed_text,
+                            evidence_quotes=quotes,
+                            scope=fb_scope,
+                            owner_user_id=None if fb_scope == "household" else user_id,
+                        )
+                        feedback_saved += 1
+                    except Exception as fb_exc:  # noqa: BLE001
+                        logger.warning(
+                            "graph_minion_feedback_persist_failed",
+                            error=str(fb_exc),
+                        )
+
             self._emit(
                 "mesh.message_routed",
                 {
@@ -628,6 +675,7 @@ class GraphMinionService:
                 "minion_id": GRAPH_MINION_ID,
                 "entities_saved": len(saved_entities),
                 "facts_saved": len(saved_facts),
+                "feedback_saved": feedback_saved,
                 "conflicts": conflicts,
             }
         except Exception as exc:  # noqa: BLE001

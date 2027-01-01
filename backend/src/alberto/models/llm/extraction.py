@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 PropertyValue = str | int | float | bool
@@ -53,8 +55,40 @@ class ExtractedRelationship(BaseModel):
     confidence: float = Field(default=0.9, ge=0.0, le=1.0)
 
 
+class BehaviorFeedback(BaseModel):
+    """Durable feedback about how an agent should behave (routed out of the Knowledge Graph)."""
+
+    target_agent_id: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Target agent slug if specific (e.g. 'master', 'google-calendar-abc123')",
+    )
+    kind: Literal["correction", "preference", "workflow", "structural_gap"] = Field(
+        default="correction",
+        description="Category of behavior feedback",
+    )
+    title: str = Field(..., min_length=1, max_length=120, description="Short rule headline")
+    summary: str = Field(
+        ...,
+        min_length=1,
+        max_length=240,
+        description="Concise durable instruction or structural gap description",
+    )
+    evidence_quote: str = Field(
+        default="",
+        max_length=240,
+        description="Short verbatim snippet from the user message (no secrets)",
+    )
+    durability_note: str = Field(
+        default="",
+        max_length=200,
+        description="Why this still matters on future unrelated tasks",
+    )
+
+
 class GraphExtractionBatch(BaseModel):
     """Structured E-R batch returned by graph-minion via json_schema output."""
 
     entities: list[ExtractedEntity] = Field(default_factory=list)
     relationships: list[ExtractedRelationship] = Field(default_factory=list)
+    behavior_feedback: list[BehaviorFeedback] = Field(default_factory=list)

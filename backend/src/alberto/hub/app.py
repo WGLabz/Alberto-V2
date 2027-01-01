@@ -277,6 +277,7 @@ def create_hub_app(
     }
 
     from alberto.harvest.register import register_harvest
+    from alberto.learning.register import register_learning
 
     soul_director = SoulDirector(
         settings=cfg,
@@ -693,6 +694,11 @@ def create_hub_app(
         auth=auth,
         vector=vector,
     )
+    learning_rt = register_learning(
+        settings=cfg,
+        chat_idle_event=chat_idle_event,
+        auth=auth,
+    )
 
     async def _boot_active_workers() -> None:
         if launcher is None:
@@ -928,6 +934,7 @@ def create_hub_app(
                 compaction_minion.check_idle_sleep()
                 briefing_minion.check_idle_sleep()
                 await harvest_rt.tick()
+                await learning_rt.tick()
                 _md_ticks["n"] += 1
                 if _md_ticks["n"] % 4 == 0:
                     await md_reconciler.reconcile_all()
@@ -1261,6 +1268,8 @@ def create_hub_app(
     )
     if harvest_rt.v1_router is not None:
         app.include_router(harvest_rt.v1_router)
+    if learning_rt.v1_router is not None:
+        app.include_router(learning_rt.v1_router)
     app.include_router(
         create_internal_router(
             hub,
@@ -1285,6 +1294,7 @@ def create_hub_app(
             notification_engine=notification_engine,
             harvest_status_fn=harvest_rt.status_summary,
             harvest_pipeline=harvest_rt.pipeline,
+            learning_status_fn=learning_rt.status_summary,
             bot_notes_svc=bot_notes_svc,
             vault=vault,
             provisioning=provisioning,

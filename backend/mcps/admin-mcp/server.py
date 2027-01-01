@@ -159,9 +159,12 @@ def build_admin_mcp_server(
                 "maintenance": inv.get("maintenance", {}),
                 "runtime": inv.get("runtime", {}),
                 "harvest": inv.get("harvest", {}),
+                "learning": inv.get("learning", {}),
             }
         elif normalized == "harvest":
             payload = {"harvest": inv.get("harvest", {})}
+        elif normalized == "learning":
+            payload = {"learning": inv.get("learning", {})}
         else:
             payload = {
                 "summary": inv.get("summary", {}),
@@ -173,6 +176,7 @@ def build_admin_mcp_server(
                 "runtime": inv.get("runtime", {}),
                 "maintenance": inv.get("maintenance", {}),
                 "harvest": inv.get("harvest", {}),
+                "learning": inv.get("learning", {}),
             }
         return json.dumps(payload, sort_keys=True)
 

@@ -194,6 +194,7 @@ def create_internal_router(
     approvals_svc: ApprovalService | None = None,
     harvest_status_fn: Callable[[], Any] | None = None,
     harvest_pipeline: Any = None,
+    learning_status_fn: Callable[[], Any] | None = None,
     bot_notes_svc: Any = None,
 ) -> APIRouter:
     """Build /internal router with worker heartbeat & Master-only /internal/mcp/master."""
@@ -960,6 +961,11 @@ def create_internal_router(
             with suppress(Exception):
                 harvest_cfg = dict(await harvest_status_fn())
 
+        learning_cfg: dict[str, Any] = {}
+        if learning_status_fn is not None:
+            with suppress(Exception):
+                learning_cfg = dict(await learning_status_fn())
+
         total_master = 1 if master_row is not None else 0
         return {
             "summary": {
@@ -982,6 +988,7 @@ def create_internal_router(
             "runtime": runtime_cfg,
             "maintenance": maintenance_cfg,
             "harvest": harvest_cfg,
+            "learning": learning_cfg,
         }
 
     @router.post("/admin/mcp-drift/check")

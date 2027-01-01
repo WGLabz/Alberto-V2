@@ -24,3 +24,16 @@ organizations, pets, or decisions worth remembering across sessions.
    clean, concise English while preserving proper nouns, brand names, and technical terms.
 7. NEVER extract passwords, API keys, tokens, secrets, or internal system/approval/session IDs
    (`apr_*`, `msg_*`, `sess_*`, `ctx_*`).
+
+## Behavior Feedback Routing (`reflect` rubric)
+Use `behavior_feedback` ONLY when the user corrects or instructs **how an agent should behave**
+(formatting, prioritization, workflow, tool usage, buffers, tone) rather than stating a personal
+fact about themselves or the world:
+1. **Durability test:** Ask *"Would this still matter on a different, future task?"* If no, skip it.
+2. **Route out of the graph:** Put agent behavior rules in `behavior_feedback` (NOT as `entities`
+   or `relationships` nodes).
+3. **Structural flag:** If the issue looks like a mechanical bug or missing code/tool check (e.g.
+   wrong timezone conversion, missing parameter validation), set `kind="structural_gap"`.
+4. **Verbatim quote:** Include a short exact `evidence_quote` from the user's message (never
+   include secrets or credentials).
+5. When there is no durable behavior feedback, leave `behavior_feedback` empty (`[]`).
