@@ -24,6 +24,7 @@ import BaseBadge from '@/components/base/BaseBadge.vue';
 import BaseButton from '@/components/base/BaseButton.vue';
 import BaseCard from '@/components/base/BaseCard.vue';
 import BaseModal from '@/components/base/BaseModal.vue';
+import LearningPanel from '@/components/learning/LearningPanel.vue';
 import { useApi } from '@/composables/useApi';
 import { useUiStore } from '@/stores/ui';
 
@@ -70,6 +71,7 @@ interface ChatMsg {
 const route = useRoute();
 const { request } = useApi();
 const ui = useUiStore();
+const learningOpen = ref(false);
 
 interface EndpointOption {
   id: string;
@@ -811,6 +813,10 @@ onUnmounted(() => {
           <Sliders :size="14" />
           Soul Director
         </BaseButton>
+        <BaseButton size="sm" @click="learningOpen = true">
+          <Sparkles :size="14" />
+          Learning
+        </BaseButton>
         <BaseButton size="sm" @click="registryOpen = true">
           <MapIcon :size="14" />
           Town Registry ({{ townPlaces.length }})
@@ -1361,6 +1367,18 @@ onUnmounted(() => {
       </div>
       <template #footer>
         <BaseButton @click="registryOpen = false">Close</BaseButton>
+      </template>
+    </BaseModal>
+
+    <BaseModal
+      :open="learningOpen"
+      title="Self-Learning Loop (reflect · ruminate · meditate)"
+      size="lg"
+      @close="learningOpen = false"
+    >
+      <LearningPanel v-if="learningOpen" />
+      <template #footer>
+        <BaseButton @click="learningOpen = false">Close</BaseButton>
       </template>
     </BaseModal>
   </div>
