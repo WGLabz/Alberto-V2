@@ -124,6 +124,30 @@ final voiceIdProvider = StateNotifierProvider<VoiceIdNotifier, String>(
   (ref) => VoiceIdNotifier(ref.watch(authStorageProvider)),
 );
 
+/// Persists selected TTS voice locale (e.g. 'en-GB', 'en-IN'; empty = default 'en-US').
+class VoiceLocaleNotifier extends StateNotifier<String> {
+  VoiceLocaleNotifier(this._storage) : super('') {
+    _hydrate();
+  }
+
+  final AuthCredentialStorage _storage;
+
+  Future<void> _hydrate() async {
+    final saved = await _storage.readVoiceLocale();
+    if (!mounted) return;
+    if (saved != null) state = saved;
+  }
+
+  Future<void> setLocale(String locale) async {
+    state = locale;
+    await _storage.saveVoiceLocale(locale);
+  }
+}
+
+final voiceLocaleProvider = StateNotifierProvider<VoiceLocaleNotifier, String>(
+  (ref) => VoiceLocaleNotifier(ref.watch(authStorageProvider)),
+);
+
 /// Persists selected notification / alarm tone preset (e.g. 'pulse', 'bell', 'chime', 'alarm').
 class AlertToneNotifier extends StateNotifier<String> {
   AlertToneNotifier(this._storage, this._notifs) : super('pulse') {

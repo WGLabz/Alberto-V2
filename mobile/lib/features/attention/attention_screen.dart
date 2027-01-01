@@ -7,8 +7,10 @@ import 'package:go_router/go_router.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../api/models.dart';
+import '../../shared/error_mapper.dart';
 import '../../shared/providers/session_provider.dart';
 import '../../shared/theme.dart';
+import '../../shared/widgets/segmented_control.dart';
 import '../chat/chat_controller.dart';
 
 final attentionUnreadCountProvider = StateProvider<int>((ref) => 0);
@@ -26,6 +28,7 @@ class _AttentionScreenState extends ConsumerState<AttentionScreen> {
   bool _loading = true;
   String? _error;
   List<AttentionItem> _items = const [];
+  final Set<String> _expandedGroups = {};
 
   @override
   void initState() {
@@ -50,7 +53,7 @@ class _AttentionScreenState extends ConsumerState<AttentionScreen> {
     } catch (err) {
       if (!mounted) return;
       setState(() {
-        _error = err.toString();
+        _error = mapApiError(err);
         _loading = false;
       });
     }
@@ -64,7 +67,7 @@ class _AttentionScreenState extends ConsumerState<AttentionScreen> {
       await _load();
     } catch (err) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$err')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(mapApiError(err))));
     }
   }
 
@@ -102,6 +105,229 @@ class _AttentionScreenState extends ConsumerState<AttentionScreen> {
     return '${iso.substring(5, 10)} ${iso.substring(11, 16)}';
   }
 
+  Widget _buildSingleCard(AlbertoColors c, AttentionItem item) {
+    final sevColor = _severityColor(c, item.severity);
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: () => _openDetail(item),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: c.bgSurface,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: item.isUnread ? sevColor.withValues(alpha: 0.55) : c.borderSubtle,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: sevColor.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    item.severity.toUpperCase(),
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color: sevColor,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    item.sourceName,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 11, color: c.textSecondary),
+                  ),
+                ),
+                if (item.pinned)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: Icon(Icons.push_pin_rounded, size: 13, color: c.accentPrimary),
+                  ),
+                Text(
+                  _shortTime(item.createdAt),
+                  style: TextStyle(fontSize: 10, color: c.textSecondary),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              item.title,
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w600,
+                color: c.textPrimary,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              item.summary,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, color: c.textSecondary, height: 1.35),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildGroupedList(AlbertoColors c) {
+    final groups = <({String key, List<AttentionItem> items})>[];
+    final byKey = <String, List<AttentionItem>>{};
+    for (final item in _items) {
+      final canGroup = !item.pinned && item.summary.trim().isNotEmpty;
+      final key = canGroup
+          ? '${item.severity}|${item.sourceName}|${item.summary.trim().toLowerCase()}'
+          : 'single:${item.id}';
+      final existing = byKey[key];
+      if (existing != null) {
+        existing.add(item);
+      } else {
+        final list = [item];
+        byKey[key] = list;
+        groups.add((key: key, items: list));
+      }
+    }
+
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
+      itemCount: groups.length,
+      separatorBuilder: (_, __) => const SizedBox(height: 8),
+      itemBuilder: (_, idx) {
+        final group = groups[idx];
+        if (group.items.length == 1) {
+          return _buildSingleCard(c, group.items.first);
+        }
+        final expanded = _expandedGroups.contains(group.key);
+        final first = group.items.first;
+        final sevColor = _severityColor(c, first.severity);
+        final unreadInGroup = group.items.where((i) => i.isUnread).length;
+        return Container(
+          decoration: BoxDecoration(
+            color: c.bgSurface,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(
+              color: unreadInGroup > 0 ? sevColor.withValues(alpha: 0.55) : c.borderSubtle,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              InkWell(
+                borderRadius: BorderRadius.circular(10),
+                onTap: () => setState(() {
+                  if (expanded) {
+                    _expandedGroups.remove(group.key);
+                  } else {
+                    _expandedGroups.add(group.key);
+                  }
+                }),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                            decoration: BoxDecoration(
+                              color: sevColor.withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              '${first.severity.toUpperCase()} · ${group.items.length}',
+                              style: TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w700,
+                                color: sevColor,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              first.sourceName,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 11, color: c.textSecondary),
+                            ),
+                          ),
+                          Text(
+                            _shortTime(first.createdAt),
+                            style: TextStyle(fontSize: 10, color: c.textSecondary),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded,
+                            size: 17,
+                            color: c.textSecondary,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '${group.items.length} similar alerts · ${first.summary}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                          color: c.textPrimary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (expanded) ...[
+                Divider(height: 1, color: c.borderSubtle),
+                for (var i = 0; i < group.items.length; i++) ...[
+                  if (i > 0) Divider(height: 1, color: c.borderSubtle),
+                  InkWell(
+                    onTap: () => _openDetail(group.items[i]),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              group.items[i].title,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight:
+                                    group.items[i].isUnread ? FontWeight.w600 : FontWeight.w500,
+                                color: c.textPrimary,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Text(
+                            _shortTime(group.items[i].createdAt),
+                            style: TextStyle(fontSize: 10, color: c.textSecondary),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = context.albertoColors;
@@ -112,7 +338,7 @@ class _AttentionScreenState extends ConsumerState<AttentionScreen> {
       body: Column(
         children: [
           Container(
-            height: 48,
+            height: 44,
             padding: const EdgeInsets.symmetric(horizontal: 14),
             decoration: BoxDecoration(
               color: c.bgSurface,
@@ -152,20 +378,30 @@ class _AttentionScreenState extends ConsumerState<AttentionScreen> {
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
-            child: SegmentedButton<String>(
-              segments: [
-                ButtonSegment(
-                  value: 'unread',
-                  label: Text(unread > 0 ? 'Unread ($unread)' : 'Unread'),
-                ),
-                const ButtonSegment(value: 'all', label: Text('All')),
-                const ButtonSegment(value: 'archived', label: Text('Archived')),
-              ],
-              selected: {_tab},
-              onSelectionChanged: (sel) {
-                setState(() => _tab = sel.first);
+            child: AlbertoSegmentedControl<String>(
+              value: _tab,
+              onChanged: (v) {
+                setState(() => _tab = v);
                 unawaited(_load());
               },
+              options: [
+                SegmentOption(
+                  value: 'unread',
+                  label: 'Unread',
+                  count: unread > 0 ? unread : null,
+                  icon: Icons.mark_email_unread_outlined,
+                ),
+                const SegmentOption(
+                  value: 'all',
+                  label: 'All',
+                  icon: Icons.inbox_outlined,
+                ),
+                const SegmentOption(
+                  value: 'archived',
+                  label: 'Archived',
+                  icon: Icons.archive_outlined,
+                ),
+              ],
             ),
           ),
           Expanded(
@@ -207,105 +443,7 @@ class _AttentionScreenState extends ConsumerState<AttentionScreen> {
                           )
                         : RefreshIndicator(
                             onRefresh: _load,
-                            child: ListView.separated(
-                              padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
-                              itemCount: _items.length,
-                              separatorBuilder: (_, __) => const SizedBox(height: 8),
-                              itemBuilder: (_, idx) {
-                                final item = _items[idx];
-                                final sevColor = _severityColor(c, item.severity);
-                                return InkWell(
-                                  borderRadius: BorderRadius.circular(10),
-                                  onTap: () => _openDetail(item),
-                                  child: Container(
-                                    padding: const EdgeInsets.all(12),
-                                    decoration: BoxDecoration(
-                                      color: c.bgSurface,
-                                      borderRadius: BorderRadius.circular(10),
-                                      border: Border.all(
-                                        color: item.isUnread
-                                            ? sevColor.withValues(alpha: 0.55)
-                                            : c.borderSubtle,
-                                      ),
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          children: [
-                                            Container(
-                                              padding: const EdgeInsets.symmetric(
-                                                horizontal: 6,
-                                                vertical: 2,
-                                              ),
-                                              decoration: BoxDecoration(
-                                                color: sevColor.withValues(alpha: 0.14),
-                                                borderRadius: BorderRadius.circular(4),
-                                              ),
-                                              child: Text(
-                                                item.severity.toUpperCase(),
-                                                style: TextStyle(
-                                                  fontSize: 10,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: sevColor,
-                                                ),
-                                              ),
-                                            ),
-                                            const SizedBox(width: 6),
-                                            Expanded(
-                                              child: Text(
-                                                item.sourceName,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontSize: 11,
-                                                  color: c.textSecondary,
-                                                ),
-                                              ),
-                                            ),
-                                            if (item.pinned)
-                                              Padding(
-                                                padding: const EdgeInsets.only(right: 6),
-                                                child: Icon(
-                                                  Icons.push_pin_rounded,
-                                                  size: 13,
-                                                  color: c.accentPrimary,
-                                                ),
-                                              ),
-                                            Text(
-                                              _shortTime(item.createdAt),
-                                              style: TextStyle(
-                                                fontSize: 10,
-                                                color: c.textSecondary,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                        const SizedBox(height: 6),
-                                        Text(
-                                          item.title,
-                                          style: TextStyle(
-                                            fontSize: 14,
-                                            fontWeight: FontWeight.w600,
-                                            color: c.textPrimary,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          item.summary,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            color: c.textSecondary,
-                                            height: 1.35,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
+                            child: _buildGroupedList(c),
                           ),
           ),
         ],
@@ -401,6 +539,23 @@ class _AttentionDetailScreenState extends ConsumerState<AttentionDetailScreen> {
   }
 
   Future<void> _delete() async {
+    final c = context.albertoColors;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete briefing?'),
+        content: const Text('This removes the briefing from your Attention Hub.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: c.statusDanger),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
     try {
       await ref.read(apiClientProvider).deleteAttention(widget.item.id);
       if (mounted) Navigator.of(context).pop();
@@ -423,38 +578,70 @@ class _AttentionDetailScreenState extends ConsumerState<AttentionDetailScreen> {
 
     return Scaffold(
       backgroundColor: c.bgCanvas,
-      appBar: AppBar(
-        backgroundColor: c.bgSurface,
-        elevation: 0,
-        title: Text(
-          item.sourceName,
-          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: c.textPrimary),
-        ),
-        actions: [
-          IconButton(
-            tooltip: _pinned ? 'Unpin' : 'Pin',
-            icon: Icon(
-              _pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
-              size: 19,
-              color: _pinned ? c.accentPrimary : c.textSecondary,
+      body: SafeArea(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              height: 44,
+              padding: const EdgeInsets.symmetric(horizontal: AlbertoSpacing.s2),
+              decoration: BoxDecoration(
+                color: c.bgSurface,
+                border: Border(bottom: BorderSide(color: c.borderSubtle, width: 1)),
+              ),
+              child: Row(
+                children: [
+                  IconButton(
+                    tooltip: 'Back',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                    icon: Icon(Icons.arrow_back_rounded, size: 18, color: c.textPrimary),
+                    onPressed: () => Navigator.of(context).maybePop(),
+                  ),
+                  Expanded(
+                    child: Text(
+                      item.sourceName,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: -0.2,
+                        color: c.textPrimary,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: _pinned ? 'Unpin' : 'Pin',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                    icon: Icon(
+                      _pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+                      size: 18,
+                      color: _pinned ? c.accentPrimary : c.textSecondary,
+                    ),
+                    onPressed: _togglePin,
+                  ),
+                  IconButton(
+                    tooltip: 'Archive',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                    icon: Icon(Icons.archive_outlined, size: 18, color: c.textSecondary),
+                    onPressed: _archive,
+                  ),
+                  IconButton(
+                    tooltip: 'Delete',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                    icon: Icon(Icons.delete_outline_rounded, size: 18, color: c.textSecondary),
+                    onPressed: _delete,
+                  ),
+                ],
+              ),
             ),
-            onPressed: _togglePin,
-          ),
-          IconButton(
-            tooltip: 'Archive',
-            icon: Icon(Icons.archive_outlined, size: 19, color: c.textSecondary),
-            onPressed: _archive,
-          ),
-          IconButton(
-            tooltip: 'Delete',
-            icon: Icon(Icons.delete_outline_rounded, size: 19, color: c.textSecondary),
-            onPressed: _delete,
-          ),
-        ],
-      ),
-      body: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
           Container(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
             decoration: BoxDecoration(
@@ -496,7 +683,11 @@ class _AttentionDetailScreenState extends ConsumerState<AttentionDetailScreen> {
                     ),
                   ),
           ),
-        ],
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -144,10 +144,14 @@ class VoiceService {
 
   Future<void> setVoice(String voiceId, {String? locale}) async {
     _voiceId = voiceId;
-    if (locale != null && locale.isNotEmpty) _voiceLocale = locale;
-    if (!_useHubTts && _ttsInitialized && voiceId.isNotEmpty) {
+    _voiceLocale = (locale != null && locale.isNotEmpty) ? locale : 'en-US';
+    if (!_useHubTts && _ttsInitialized) {
       try {
-        await _tts.setVoice({'name': voiceId, 'locale': _voiceLocale});
+        if (voiceId.isNotEmpty) {
+          await _tts.setVoice({'name': voiceId, 'locale': _voiceLocale});
+        } else {
+          await _tts.setLanguage('en-US');
+        }
       } catch (e) {
         debugPrint('VoiceService setVoice warning: $e');
       }
@@ -469,12 +473,33 @@ class VoiceService {
 }
 
 final voiceServiceProvider = Provider<VoiceService>((ref) {
-  final api = ref.watch(apiClientProvider);
-  final engine = ref.watch(voiceEngineProvider);
-  final voiceId = ref.watch(voiceIdProvider);
-  final svc = VoiceService(api: api)
-    ..configureHubTts(api: api, enabled: engine == 'hub')
-    ..setVoice(voiceId);
+  final svc = VoiceService(api: ref.read(apiClientProvider))
+    ..configureHubTts(
+      api: ref.read(apiClientProvider),
+      enabled: ref.read(voiceEngineProvider) == 'hub',
+    );
+  unawaited(
+    svc.setVoice(
+      ref.read(voiceIdProvider),
+      locale: ref.read(voiceLocaleProvider),
+    ),
+  );
+
+  // Keep a single stable VoiceService instance so changing voice/engine never
+  // disposes AudioPlayer or wipes speech rate / mute / STT initialization.
+  ref.listen<AlbertoApiClient>(apiClientProvider, (_, nextApi) {
+    svc.configureHubTts(api: nextApi, enabled: ref.read(voiceEngineProvider) == 'hub');
+  });
+  ref.listen<String>(voiceEngineProvider, (_, nextEngine) {
+    svc.configureHubTts(api: ref.read(apiClientProvider), enabled: nextEngine == 'hub');
+  });
+  ref.listen<String>(voiceIdProvider, (_, nextVoiceId) {
+    unawaited(svc.setVoice(nextVoiceId, locale: ref.read(voiceLocaleProvider)));
+  });
+  ref.listen<String>(voiceLocaleProvider, (_, nextLocale) {
+    unawaited(svc.setVoice(ref.read(voiceIdProvider), locale: nextLocale));
+  });
+
   ref.onDispose(() {
     unawaited(svc.dispose());
   });

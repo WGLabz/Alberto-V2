@@ -18,6 +18,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   late final TextEditingController _urlCtrl;
   final _userCtrl = TextEditingController();
   final _passCtrl = TextEditingController();
+  bool _obscurePassword = true;
 
   @override
   void initState() {
@@ -104,17 +105,34 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             hintText: 'http://192.168.1.50:8000',
                           ),
                           keyboardType: TextInputType.url,
+                          textInputAction: TextInputAction.next,
                         ),
                         const SizedBox(height: 10),
                         TextField(
                           controller: _userCtrl,
                           decoration: const InputDecoration(labelText: 'Username'),
+                          textInputAction: TextInputAction.next,
                         ),
                         const SizedBox(height: 10),
                         TextField(
                           controller: _passCtrl,
-                          obscureText: true,
-                          decoration: const InputDecoration(labelText: 'Password'),
+                          obscureText: _obscurePassword,
+                          textInputAction: TextInputAction.done,
+                          decoration: InputDecoration(
+                            labelText: 'Password',
+                            suffixIcon: IconButton(
+                              tooltip: _obscurePassword ? 'Show password' : 'Hide password',
+                              icon: Icon(
+                                _obscurePassword
+                                    ? Icons.visibility_outlined
+                                    : Icons.visibility_off_outlined,
+                                size: 18,
+                                color: c.textSecondary,
+                              ),
+                              onPressed: () =>
+                                  setState(() => _obscurePassword = !_obscurePassword),
+                            ),
+                          ),
                           onSubmitted: (_) => _submit(),
                         ),
                         if (session.error != null) ...[

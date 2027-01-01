@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../api/api_client.dart';
 import '../../api/auth_storage.dart';
 import '../../api/models.dart';
+import '../../shared/error_mapper.dart';
 import '../../shared/location/location_service.dart';
 import '../../shared/providers/session_provider.dart';
 
@@ -169,7 +170,7 @@ class ChatController extends StateNotifier<ChatState> {
       );
       return res;
     } catch (err) {
-      state = state.copyWith(compacting: false, error: err.toString());
+      state = state.copyWith(compacting: false, error: mapApiError(err));
       return null;
     }
   }
@@ -197,7 +198,7 @@ class ChatController extends StateNotifier<ChatState> {
         thinkingMode: state.thinkingMode,
       );
     } catch (err) {
-      state = state.copyWith(error: err.toString());
+      state = state.copyWith(error: mapApiError(err));
     }
   }
 
@@ -418,7 +419,7 @@ class ChatController extends StateNotifier<ChatState> {
       state = state.copyWith(
         sessionId: discoveredSessionId,
         streaming: false,
-        error: err.toString(),
+        error: mapApiError(err),
       );
     }
   }

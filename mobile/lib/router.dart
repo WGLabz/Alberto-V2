@@ -8,6 +8,7 @@ import 'features/auth/qr_pair_screen.dart';
 import 'features/chat/chat_screen.dart';
 import 'features/map/map_screen.dart';
 import 'features/memory/memory_screen.dart';
+import 'features/observability/observability_screen.dart';
 import 'features/reminders/reminders_screen.dart';
 import 'features/settings/settings_screen.dart';
 import 'features/village/village_screen.dart';
@@ -49,17 +50,31 @@ final routerProvider = Provider<GoRouter>((ref) {
           queryParameters: state.uri.queryParameters,
         ),
       ),
-      ShellRoute(
-        builder: (context, state, child) => AppShell(
-          location: state.matchedLocation,
-          child: child,
+      GoRoute(
+        path: '/observability',
+        builder: (_, __) => const ObservabilityScreen(),
+      ),
+      StatefulShellRoute.indexedStack(
+        builder: (context, state, navigationShell) => AppShell(
+          location: state.uri.path,
+          child: navigationShell,
         ),
-        routes: [
-          GoRoute(path: '/village', builder: (_, __) => const VillageScreen()),
-          GoRoute(path: '/attention', builder: (_, __) => const AttentionScreen()),
-          GoRoute(path: '/memory', builder: (_, __) => const MemoryScreen()),
-          GoRoute(path: '/approvals', builder: (_, __) => const ApprovalsScreen()),
-          GoRoute(path: '/settings', builder: (_, __) => const SettingsScreen()),
+        branches: [
+          StatefulShellBranch(
+            routes: [GoRoute(path: '/village', builder: (_, __) => const VillageScreen())],
+          ),
+          StatefulShellBranch(
+            routes: [GoRoute(path: '/attention', builder: (_, __) => const AttentionScreen())],
+          ),
+          StatefulShellBranch(
+            routes: [GoRoute(path: '/memory', builder: (_, __) => const MemoryScreen())],
+          ),
+          StatefulShellBranch(
+            routes: [GoRoute(path: '/approvals', builder: (_, __) => const ApprovalsScreen())],
+          ),
+          StatefulShellBranch(
+            routes: [GoRoute(path: '/settings', builder: (_, __) => const SettingsScreen())],
+          ),
         ],
       ),
     ],

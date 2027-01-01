@@ -9,7 +9,7 @@ import '../../shared/theme.dart';
 import '../../shared/widgets/segmented_control.dart';
 import '../../shared/widgets/status_badge.dart';
 import '../../shared/widgets/surface_card.dart';
-import 'memory_graph_view.dart';
+import 'memory_graph_embed_view.dart';
 
 /// Clean mobile Memory explorer: hybrid semantic/graph search, Markdown notes (view & edit),
 /// and structured Knowledge Graph entities & facts. Pull down to refresh.
@@ -23,6 +23,7 @@ class MemoryScreen extends ConsumerStatefulWidget {
 class _MemoryScreenState extends ConsumerState<MemoryScreen> {
   final _searchCtrl = TextEditingController();
   int _tab = 0; // 0 = Notes, 1 = Facts, 2 = Graph
+  bool _autoSelectedTab = false;
   bool _loading = true;
   bool _searching = false;
   String _activeQuery = '';
@@ -71,6 +72,14 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen> {
         _nodes = nodes;
         _edges = edges;
         _facts = facts;
+        if (!_autoSelectedTab) {
+          _autoSelectedTab = true;
+          if (docs.isEmpty && facts.isNotEmpty) {
+            _tab = 1;
+          } else if (docs.isEmpty && nodes.isNotEmpty) {
+            _tab = 2;
+          }
+        }
         _loading = false;
       });
     }
@@ -563,10 +572,10 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen> {
             ),
           ),
           Expanded(
-            child: _activeQuery.isNotEmpty
-                ? _buildSearchResults(c)
-                : _tab == 2
-                    ? _buildGraphView(c)
+            child: _tab == 2
+                ? _buildGraphView(c)
+                : _activeQuery.isNotEmpty
+                    ? _buildSearchResults(c)
                     : RefreshIndicator(
                         onRefresh: _loadAll,
                         child: _tab == 0 ? _buildNotesList(c) : _buildFactsList(c),
@@ -838,7 +847,13 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen> {
         c: c,
       );
     }
-    return MemoryGraphView(nodes: _nodes, edges: _edges);
+    return EmbeddedMemoryGraphView(
+      nodes: _nodes,
+      edges: _edges,
+      facts: _facts,
+      filterQuery: _activeQuery,
+      onRefresh: _loadAll,
+    );
   }
 
   Widget _buildFactsList(AlbertoColors c) {
@@ -872,8 +887,13 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen> {
           final e = rows[idx];
           final subj = nodeNames[(e['subject_id'] ?? e['source'] ?? '').toString()] ??
               (e['subject_id'] ?? e['source'] ?? '').toString();
+          final obj = nodeNames[(e['object_id'] ?? e['target'] ?? '').toString()] ??
+              (e['object_id'] ?? e['target'] ?? '').toString();
           final pred = (e['predicate'] ?? e['label'] ?? '').toString();
           final stmt = (e['statement'] ?? '').toString().trim();
+          final headline = obj.isNotEmpty && subj.isNotEmpty
+              ? '$subj → $obj'
+              : (subj.isNotEmpty ? subj : (obj.isNotEmpty ? obj : 'Fact'));
           return SurfaceCard(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -882,7 +902,7 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen> {
                   children: [
                     Expanded(
                       child: Text(
-                        subj.isNotEmpty ? subj : 'Fact',
+                        headline,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
                       ),

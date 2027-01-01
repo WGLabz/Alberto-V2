@@ -5,8 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../api/models.dart';
+import '../../shared/error_mapper.dart';
 import '../../shared/providers/session_provider.dart';
 import '../../shared/theme.dart';
+import '../../shared/widgets/segmented_control.dart';
 
 /// Unified Clock & Reminders screen: Alarms, Timers & Reminders, and Stopwatch with Laps.
 class RemindersScreen extends ConsumerStatefulWidget {
@@ -73,7 +75,7 @@ class _RemindersScreenState extends ConsumerState<RemindersScreen>
     } catch (err) {
       if (!mounted) return;
       setState(() {
-        _error = err.toString();
+        _error = mapApiError(err);
         _loading = false;
       });
     }
@@ -96,7 +98,7 @@ class _RemindersScreenState extends ConsumerState<RemindersScreen>
       }
     } catch (err) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$err')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(mapApiError(err))));
       }
     }
   }
@@ -111,7 +113,7 @@ class _RemindersScreenState extends ConsumerState<RemindersScreen>
       await _load();
     } catch (err) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$err')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(mapApiError(err))));
       }
     }
   }
@@ -124,7 +126,7 @@ class _RemindersScreenState extends ConsumerState<RemindersScreen>
       await _load();
     } catch (err) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$err')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(mapApiError(err))));
       }
     }
   }
@@ -136,7 +138,7 @@ class _RemindersScreenState extends ConsumerState<RemindersScreen>
       await _load();
     } catch (err) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$err')));
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(mapApiError(err))));
       }
     }
   }
@@ -290,26 +292,6 @@ class _RemindersScreenState extends ConsumerState<RemindersScreen>
 
     return Scaffold(
       backgroundColor: c.bgCanvas,
-      appBar: AppBar(
-        title: const Text('Clock & Reminders'),
-        backgroundColor: c.bgSurface,
-        elevation: 0,
-        actions: [
-          IconButton(
-            tooltip: 'Refresh',
-            icon: const Icon(Icons.refresh_rounded, size: 20),
-            onPressed: _load,
-          ),
-        ],
-        bottom: TabBar(
-          controller: _tabCtrl,
-          tabs: [
-            Tab(icon: const Icon(Icons.alarm_outlined, size: 18), text: 'Alarms (${_alarmJobs.length})'),
-            Tab(icon: const Icon(Icons.notifications_active_outlined, size: 18), text: 'Reminders (${_reminderJobs.length})'),
-            const Tab(icon: Icon(Icons.timer_outlined, size: 18), text: 'Stopwatch'),
-          ],
-        ),
-      ),
       floatingActionButton: tabIdx == 2
           ? null
           : FloatingActionButton.extended(
@@ -317,13 +299,90 @@ class _RemindersScreenState extends ConsumerState<RemindersScreen>
               icon: Icon(tabIdx == 0 ? Icons.add_alarm_rounded : Icons.add_rounded),
               label: Text(tabIdx == 0 ? 'New Alarm' : 'New Reminder'),
             ),
-      body: TabBarView(
-        controller: _tabCtrl,
-        children: [
-          _buildAlarmsTab(c),
-          _buildRemindersTab(c),
-          _buildStopwatchTab(c),
-        ],
+      body: SafeArea(
+        child: Column(
+          children: [
+            Container(
+              height: 44,
+              padding: const EdgeInsets.symmetric(horizontal: AlbertoSpacing.s2),
+              decoration: BoxDecoration(
+                color: c.bgSurface,
+                border: Border(bottom: BorderSide(color: c.borderSubtle, width: 1)),
+              ),
+              child: Row(
+                children: [
+                  IconButton(
+                    tooltip: 'Back',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                    icon: Icon(Icons.arrow_back_rounded, size: 18, color: c.textPrimary),
+                    onPressed: () => Navigator.of(context).maybePop(),
+                  ),
+                  Icon(Icons.alarm_outlined, size: 16, color: c.accentPrimary),
+                  const SizedBox(width: 6),
+                  Text(
+                    'Clock & Reminders',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: -0.2,
+                      color: c.textPrimary,
+                    ),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    tooltip: 'Refresh',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                    icon: Icon(Icons.refresh_rounded, size: 18, color: c.textSecondary),
+                    onPressed: _load,
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AlbertoSpacing.s3,
+                AlbertoSpacing.s2,
+                AlbertoSpacing.s3,
+                AlbertoSpacing.s1,
+              ),
+              child: AlbertoSegmentedControl<int>(
+                value: tabIdx,
+                onChanged: (idx) => _tabCtrl.animateTo(idx),
+                options: [
+                  SegmentOption(
+                    value: 0,
+                    label: 'Alarms',
+                    count: _alarmJobs.isNotEmpty ? _alarmJobs.length : null,
+                    icon: Icons.alarm_outlined,
+                  ),
+                  SegmentOption(
+                    value: 1,
+                    label: 'Reminders',
+                    count: _reminderJobs.isNotEmpty ? _reminderJobs.length : null,
+                    icon: Icons.notifications_active_outlined,
+                  ),
+                  const SegmentOption(
+                    value: 2,
+                    label: 'Stopwatch',
+                    icon: Icons.timer_outlined,
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: TabBarView(
+                controller: _tabCtrl,
+                children: [
+                  _buildAlarmsTab(c),
+                  _buildRemindersTab(c),
+                  _buildStopwatchTab(c),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -793,7 +852,7 @@ class _CreateAlarmSheetState extends State<_CreateAlarmSheet> {
       if (mounted) {
         setState(() {
           _saving = false;
-          _error = err.toString();
+          _error = mapApiError(err);
         });
       }
     }
@@ -974,7 +1033,7 @@ class _CreateReminderSheetState extends State<_CreateReminderSheet> {
       if (mounted) {
         setState(() {
           _saving = false;
-          _error = err.toString();
+          _error = mapApiError(err);
         });
       }
     }
@@ -994,14 +1053,14 @@ class _CreateReminderSheetState extends State<_CreateReminderSheet> {
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 12),
-          SegmentedButton<String>(
-            segments: const [
-              ButtonSegment(value: 'timer', label: Text('Timer')),
-              ButtonSegment(value: 'once', label: Text('One-Shot')),
-              ButtonSegment(value: 'cron', label: Text('Recurring')),
+          AlbertoSegmentedControl<String>(
+            value: _mode,
+            onChanged: (v) => setState(() => _mode = v),
+            options: const [
+              SegmentOption(value: 'timer', label: 'Timer'),
+              SegmentOption(value: 'once', label: 'One-Shot'),
+              SegmentOption(value: 'cron', label: 'Recurring'),
             ],
-            selected: {_mode},
-            onSelectionChanged: (sel) => setState(() => _mode = sel.first),
           ),
           const SizedBox(height: 12),
           TextField(

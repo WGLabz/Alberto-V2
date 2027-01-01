@@ -467,6 +467,7 @@ class AlbertoTheme {
         elevation: 0,
         showDragHandle: true,
         dragHandleColor: c.borderStrong,
+        dragHandleSize: const Size(36, 4),
         shape: RoundedRectangleBorder(
           borderRadius: const BorderRadius.vertical(
             top: Radius.circular(AlbertoSpacing.radiusLg),

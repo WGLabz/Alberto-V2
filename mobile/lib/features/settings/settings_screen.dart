@@ -379,6 +379,27 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                                   onPressed: deletingId == s.id
                                       ? null
                                       : () async {
+                                          final confirmed = await showDialog<bool>(
+                                            context: sheetCtx,
+                                            builder: (ctx) => AlertDialog(
+                                              title: const Text('Delete schedule?'),
+                                              content: Text('Remove "${s.title}" permanently?'),
+                                              actions: [
+                                                TextButton(
+                                                  onPressed: () => Navigator.pop(ctx, false),
+                                                  child: const Text('Cancel'),
+                                                ),
+                                                FilledButton(
+                                                  style: FilledButton.styleFrom(
+                                                    backgroundColor: c.statusDanger,
+                                                  ),
+                                                  onPressed: () => Navigator.pop(ctx, true),
+                                                  child: const Text('Delete'),
+                                                ),
+                                              ],
+                                            ),
+                                          );
+                                          if (confirmed != true) return;
                                           setSheetState(() => deletingId = s.id);
                                           try {
                                             await ref.read(apiClientProvider).deleteSchedule(s.id);
@@ -527,6 +548,29 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                               onPressed: revokingAll
                                   ? null
                                   : () async {
+                                      final confirmed = await showDialog<bool>(
+                                        context: sheetCtx,
+                                        builder: (ctx) => AlertDialog(
+                                          title: const Text('Revoke other devices?'),
+                                          content: Text(
+                                            'Sign out ${otherIds.length} other ${otherIds.length == 1 ? 'device' : 'devices'}? This device will stay signed in.',
+                                          ),
+                                          actions: [
+                                            TextButton(
+                                              onPressed: () => Navigator.pop(ctx, false),
+                                              child: const Text('Cancel'),
+                                            ),
+                                            FilledButton(
+                                              style: FilledButton.styleFrom(
+                                                backgroundColor: c.statusDanger,
+                                              ),
+                                              onPressed: () => Navigator.pop(ctx, true),
+                                              child: const Text('Revoke all'),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                      if (confirmed != true) return;
                                       setSheetState(() => revokingAll = true);
                                       final api = ref.read(apiClientProvider);
                                       for (final sid in otherIds) {
@@ -1198,6 +1242,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   c: c,
                 ),
                 Divider(height: 1, color: c.borderSubtle),
+                _navRow(
+                  icon: Icons.monitor_heart_outlined,
+                  title: 'Observability',
+                  subtitle: 'Live events, MCP drift & Memory Harvest runs',
+                  onTap: () => context.push('/observability'),
+                  c: c,
+                ),
+                Divider(height: 1, color: c.borderSubtle),
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                   child: Row(
@@ -1480,6 +1532,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                         value: voiceEngine,
                         onChanged: (v) {
                           ref.read(voiceEngineProvider.notifier).setEngine(v);
+                          ref.read(voiceLocaleProvider.notifier).setLocale('');
                           ref.read(voiceIdProvider.notifier).setVoiceId('');
                         },
                         options: const [

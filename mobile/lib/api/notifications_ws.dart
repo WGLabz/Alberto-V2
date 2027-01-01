@@ -48,7 +48,8 @@ class NotificationsWsClient {
       );
 
       _channel = WebSocketChannel.connect(wsUri);
-      _reconnectDelaySec = 2;
+      await _channel!.ready;
+      if (_disposed || !_shouldConnect) return;
       _pingTimer?.cancel();
       _pingTimer = Timer.periodic(const Duration(seconds: 25), (_) {
         try {
@@ -64,6 +65,7 @@ class NotificationsWsClient {
             if (decoded is Map<String, dynamic>) {
               final type = decoded['type']?.toString() ?? '';
               if (type == 'pong' || type == 'ping' || type == 'connected') {
+                if (type == 'connected') _reconnectDelaySec = 2;
                 final latest = (decoded['latest_seq'] as num?)?.toInt();
                 if (latest != null && latest > _lastId) {
                   _lastId = latest;

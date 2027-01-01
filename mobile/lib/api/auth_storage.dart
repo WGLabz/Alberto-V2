@@ -33,6 +33,7 @@ abstract class AuthCredentialStorage {
   Future<String?> readThemeMode();
   Future<String?> readVoiceEngine();
   Future<String?> readVoiceId();
+  Future<String?> readVoiceLocale();
   Future<String?> readThinkingMode();
   Future<String?> readAlertTone();
   Future<bool?> readShareLocation();
@@ -42,6 +43,7 @@ abstract class AuthCredentialStorage {
   Future<void> saveThemeMode(String mode);
   Future<void> saveVoiceEngine(String engine);
   Future<void> saveVoiceId(String voiceId);
+  Future<void> saveVoiceLocale(String locale);
   Future<void> saveThinkingMode(String mode);
   Future<void> saveAlertTone(String tone);
   Future<void> saveShareLocation(bool enabled);
@@ -72,6 +74,7 @@ class SecureAuthStorage implements AuthCredentialStorage {
   static const _kThemeMode = 'alberto_theme_mode';
   static const _kVoiceEngine = 'alberto_voice_engine';
   static const _kVoiceId = 'alberto_voice_id';
+  static const _kVoiceLocale = 'alberto_voice_locale';
   static const _kThinkingMode = 'alberto_thinking_mode';
   static const _kAlertTone = 'alberto_alert_tone';
   static const _kShareLocation = 'alberto_share_location';
@@ -107,6 +110,9 @@ class SecureAuthStorage implements AuthCredentialStorage {
   Future<String?> readVoiceId() => _storage.read(key: _kVoiceId);
 
   @override
+  Future<String?> readVoiceLocale() => _storage.read(key: _kVoiceLocale);
+
+  @override
   Future<String?> readThinkingMode() => _storage.read(key: _kThinkingMode);
 
   @override
@@ -138,6 +144,10 @@ class SecureAuthStorage implements AuthCredentialStorage {
 
   @override
   Future<void> saveVoiceId(String voiceId) => _storage.write(key: _kVoiceId, value: voiceId);
+
+  @override
+  Future<void> saveVoiceLocale(String locale) =>
+      _storage.write(key: _kVoiceLocale, value: locale);
 
   @override
   Future<void> saveThinkingMode(String mode) =>
@@ -185,6 +195,7 @@ class InMemoryAuthStorage implements AuthCredentialStorage {
   String? _themeMode;
   String? _voiceEngine;
   String? _voiceId;
+  String? _voiceLocale;
   String? _thinkingMode;
   String? _alertTone;
   bool? _shareLocation;
@@ -214,6 +225,9 @@ class InMemoryAuthStorage implements AuthCredentialStorage {
   Future<String?> readVoiceId() async => _voiceId;
 
   @override
+  Future<String?> readVoiceLocale() async => _voiceLocale;
+
+  @override
   Future<String?> readThinkingMode() async => _thinkingMode;
 
   @override
@@ -236,6 +250,9 @@ class InMemoryAuthStorage implements AuthCredentialStorage {
 
   @override
   Future<void> saveVoiceId(String voiceId) async => _voiceId = voiceId;
+
+  @override
+  Future<void> saveVoiceLocale(String locale) async => _voiceLocale = locale;
 
   @override
   Future<void> saveThinkingMode(String mode) async => _thinkingMode = mode;

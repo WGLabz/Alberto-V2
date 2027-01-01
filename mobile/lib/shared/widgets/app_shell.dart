@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 
 import '../providers/session_provider.dart';
 import '../theme.dart';
+import '../../features/village/village_screen.dart' show villageMovieModeProvider;
 
 /// Compact Mobile Shell: no redundant static AppBar (each tab owns its contextual 44-48px header)
 /// + crisp 54px bottom NavigationBar with 1px top hairline border.
@@ -17,6 +18,7 @@ class AppShell extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final session = ref.watch(sessionProvider);
     final isChild = session.currentUser?.isChild == true;
+    final movieMode = location.startsWith('/village') && ref.watch(villageMovieModeProvider);
     final c = context.albertoColors;
     final pendingCount = session.pendingApprovals.length;
     final attentionUnread = session.unreadAttentionCount;
@@ -33,8 +35,10 @@ class AppShell extends ConsumerWidget {
     }
 
     return Scaffold(
-      body: SafeArea(bottom: false, child: child),
-      bottomNavigationBar: DecoratedBox(
+      body: SafeArea(bottom: !movieMode, top: !movieMode, child: child),
+      bottomNavigationBar: movieMode
+          ? null
+          : DecoratedBox(
         decoration: BoxDecoration(
           border: Border(top: BorderSide(color: c.borderSubtle, width: 1)),
         ),

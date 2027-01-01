@@ -127,6 +127,7 @@ Future<void> showVoicePickerSheet(BuildContext context, WidgetRef ref) async {
                               selectedId = opt.id;
                               previewingId = opt.id;
                             });
+                            await ref.read(voiceLocaleProvider.notifier).setLocale(opt.locale);
                             await ref.read(voiceIdProvider.notifier).setVoiceId(opt.id);
                             await voiceSvc.setVoice(opt.id, locale: opt.locale);
                             await voiceSvc.speak(
@@ -141,6 +142,7 @@ Future<void> showVoicePickerSheet(BuildContext context, WidgetRef ref) async {
                         ),
                         onTap: () async {
                           setSheetState(() => selectedId = opt.id);
+                          await ref.read(voiceLocaleProvider.notifier).setLocale(opt.locale);
                           await ref.read(voiceIdProvider.notifier).setVoiceId(opt.id);
                           await voiceSvc.setVoice(opt.id, locale: opt.locale);
                           if (context.mounted) {

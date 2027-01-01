@@ -117,6 +117,9 @@ class _ServerSettingsCardState extends ConsumerState<ServerSettingsCard> {
     setState(() => _saving = true);
     await ref.read(sessionProvider.notifier).updateServerUrl(_serverUrl);
     await ref.read(authStorageProvider).saveWebUiSettings(_webUi);
+    if (ref.read(sessionProvider).authenticated) {
+      await ref.read(sessionProvider.notifier).syncBootstrap();
+    }
     if (!mounted) return;
     setState(() => _saving = false);
     _toast('Server settings saved');
@@ -221,12 +224,9 @@ class _ServerSettingsCardState extends ConsumerState<ServerSettingsCard> {
                   ],
                 ),
               ),
-              Transform.scale(
-                scale: 0.85,
-                child: Switch.adaptive(
-                  value: _sameOrigin,
-                  onChanged: (v) => setState(() => _sameOrigin = v),
-                ),
+              Switch.adaptive(
+                value: _sameOrigin,
+                onChanged: (v) => setState(() => _sameOrigin = v),
               ),
             ],
           ),

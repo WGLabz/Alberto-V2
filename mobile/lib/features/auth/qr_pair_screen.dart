@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../api/models.dart';
+import '../../shared/error_mapper.dart';
 import '../../shared/providers/session_provider.dart';
 import '../../shared/theme.dart';
 
@@ -38,7 +39,7 @@ class _QrPairScreenState extends ConsumerState<QrPairScreen> {
       if (mounted) {
         setState(() {
           _claiming = false;
-          _error = 'Invalid or expired QR code: $err';
+          _error = 'Invalid or expired QR code: ${mapApiError(err)}';
         });
       }
     }
@@ -96,47 +97,78 @@ class _QrPairScreenState extends ConsumerState<QrPairScreen> {
   Widget build(BuildContext context) {
     final c = context.albertoColors;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Scan Web Console QR'),
-        actions: [
-          TextButton(
-            onPressed: _claiming ? null : _showManualCodeDialog,
-            child: const Text('Manual Code'),
-          ),
-        ],
-      ),
-      body: Column(
-        children: [
-          Expanded(
-            child: MobileScanner(
-              onDetect: (capture) {
-                for (final barcode in capture.barcodes) {
-                  final val = barcode.rawValue;
-                  if (val != null && val.isNotEmpty) {
-                    _handleCode(val);
-                    break;
-                  }
-                }
-              },
-            ),
-          ),
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(AlbertoSpacing.s4),
-            color: c.bgSurface,
-            child: Text(
-              _error ??
-                  (_claiming
-                      ? 'Claiming 60-second pairing token...'
-                      : 'Open Alberto Web Console -> Top Bar -> Pair Mobile QR.'),
-              style: TextStyle(
-                fontSize: 13,
-                color: _error != null ? c.statusDanger : c.textSecondary,
+      backgroundColor: c.bgCanvas,
+      body: SafeArea(
+        child: Column(
+          children: [
+            Container(
+              height: 44,
+              padding: const EdgeInsets.symmetric(horizontal: AlbertoSpacing.s2),
+              decoration: BoxDecoration(
+                color: c.bgSurface,
+                border: Border(bottom: BorderSide(color: c.borderSubtle, width: 1)),
               ),
-              textAlign: TextAlign.center,
+              child: Row(
+                children: [
+                  IconButton(
+                    tooltip: 'Back',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                    icon: Icon(Icons.arrow_back_rounded, size: 18, color: c.textPrimary),
+                    onPressed: () => Navigator.of(context).maybePop(),
+                  ),
+                  Icon(Icons.qr_code_scanner_rounded, size: 16, color: c.accentPrimary),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Scan Web Console QR',
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: -0.2,
+                        color: c.textPrimary,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _claiming ? null : _showManualCodeDialog,
+                    child: const Text('Manual Code', style: TextStyle(fontSize: 12.5)),
+                  ),
+                ],
+              ),
             ),
-          ),
-        ],
+            Expanded(
+              child: MobileScanner(
+                onDetect: (capture) {
+                  for (final barcode in capture.barcodes) {
+                    final val = barcode.rawValue;
+                    if (val != null && val.isNotEmpty) {
+                      _handleCode(val);
+                      break;
+                    }
+                  }
+                },
+              ),
+            ),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(AlbertoSpacing.s4),
+              color: c.bgSurface,
+              child: Text(
+                _error ??
+                    (_claiming
+                        ? 'Claiming 60-second pairing token...'
+                        : 'Open Alberto Web Console -> Top Bar -> Pair Mobile QR.'),
+                style: TextStyle(
+                  fontSize: 13,
+                  color: _error != null ? c.statusDanger : c.textSecondary,
+                ),
+                textAlign: TextAlign.center,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -648,7 +648,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
     return Container(
       decoration: BoxDecoration(
-        color: c.bgSurface.withValues(alpha: collapsed ? 0.92 : 0.97),
+        color: c.bgSurface.withValues(alpha: collapsed ? 0.98 : 0.99),
         borderRadius: collapsed
             ? BorderRadius.circular(AlbertoSpacing.radiusLg)
             : const BorderRadius.vertical(top: Radius.circular(AlbertoSpacing.radiusLg)),
@@ -799,9 +799,42 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                     ? Center(
                         child: Padding(
                           padding: const EdgeInsets.all(AlbertoSpacing.s4),
-                          child: Text(
-                            'Ask $agentName anything…',
-                            style: TextStyle(fontSize: 13, color: c.textSecondary),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                'Ask $agentName anything…',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w500,
+                                  color: c.textSecondary,
+                                ),
+                              ),
+                              const SizedBox(height: 10),
+                              Wrap(
+                                alignment: WrapAlignment.center,
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [
+                                  for (final prompt in const [
+                                    'Summarize my day',
+                                    'What needs attention?',
+                                    'Check my reminders',
+                                    'System status',
+                                  ])
+                                    ActionChip(
+                                      visualDensity: VisualDensity.compact,
+                                      label: Text(
+                                        prompt,
+                                        style: const TextStyle(fontSize: 11.5),
+                                      ),
+                                      onPressed: chat.streaming
+                                          ? null
+                                          : () => _send(prompt),
+                                    ),
+                                ],
+                              ),
+                            ],
                           ),
                         ),
                       )
@@ -1420,20 +1453,25 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     return Container(
       padding: EdgeInsets.fromLTRB(
         transparentBg ? AlbertoSpacing.s2 : AlbertoSpacing.s3,
-        6,
+        transparentBg ? 4 : 6,
         transparentBg ? AlbertoSpacing.s2 : AlbertoSpacing.s3,
-        transparentBg ? 6 : AlbertoSpacing.s2,
+        transparentBg ? 4 : AlbertoSpacing.s2,
       ),
       color: transparentBg ? Colors.transparent : c.bgSurface,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-        decoration: BoxDecoration(
-          color: c.bgInput,
-          borderRadius: BorderRadius.circular(AlbertoSpacing.radiusMd),
-          border: Border.all(color: c.borderSubtle, width: 0.75),
+        padding: EdgeInsets.symmetric(
+          horizontal: transparentBg ? 2 : 6,
+          vertical: transparentBg ? 0 : 3,
         ),
+        decoration: transparentBg
+            ? null
+            : BoxDecoration(
+                color: c.bgInput,
+                borderRadius: BorderRadius.circular(AlbertoSpacing.radiusMd),
+                border: Border.all(color: c.borderSubtle, width: 0.75),
+              ),
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.end,
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             if (_uploading || chat.compacting)
               SizedBox(
@@ -1563,7 +1601,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                   focusedBorder: InputBorder.none,
                   filled: false,
                   isDense: true,
-                  contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
                 ),
                 onSubmitted: (_) => _send(),
               ),

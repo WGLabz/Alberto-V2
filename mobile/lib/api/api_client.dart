@@ -742,4 +742,43 @@ class AlbertoApiClient {
   Future<void> deleteClockItem(String itemId) async {
     await _dio.delete<void>('/api/v1/clock/$itemId');
   }
+
+  // --- Observability & Harvest (/api/v1/bootstrap, /api/v1/harvest/*) ---
+
+  Future<Map<String, dynamic>> fetchBootstrapRaw({int? sinceEventId}) async {
+    final resp = await _dio.get<Map<String, dynamic>>(
+      '/api/v1/bootstrap',
+      queryParameters: sinceEventId != null ? {'since_event_id': sinceEventId} : null,
+    );
+    return resp.data ?? const {};
+  }
+
+  Future<Map<String, dynamic>> fetchHarvestStatus() async {
+    final resp = await _dio.get<Map<String, dynamic>>('/api/v1/harvest/status');
+    return resp.data ?? const {};
+  }
+
+  Future<List<Map<String, dynamic>>> fetchHarvestRuns({int limit = 30}) async {
+    final resp = await _dio.get<Map<String, dynamic>>(
+      '/api/v1/harvest/runs',
+      queryParameters: {'limit': limit},
+    );
+    final raw = resp.data?['items'] as List<dynamic>? ?? const [];
+    return raw.whereType<Map<String, dynamic>>().toList();
+  }
+
+  Future<Map<String, dynamic>> fetchHarvestRunDetail(String runId) async {
+    final resp = await _dio.get<Map<String, dynamic>>(
+      '/api/v1/harvest/runs/${Uri.encodeComponent(runId)}',
+    );
+    return resp.data ?? const {};
+  }
+
+  Future<Map<String, dynamic>> triggerHarvestRun({bool dryRun = false}) async {
+    final resp = await _dio.post<Map<String, dynamic>>(
+      '/api/v1/harvest/run',
+      data: {'dry_run': dryRun},
+    );
+    return resp.data ?? const {};
+  }
 }
