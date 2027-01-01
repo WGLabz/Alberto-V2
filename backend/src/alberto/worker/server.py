@@ -275,7 +275,11 @@ class ButlerAgentExecutor(AgentExecutor):
         split_idx = len(uncompacted_turns) - keep if keep > 0 else len(uncompacted_turns)
         to_fold = uncompacted_turns[:split_idx]
         kept_tail = uncompacted_turns[split_idx:]
-        new_summary, used_fallback = await self._invoke_compaction_minion(to_fold, prev_summary)
+        new_summary, used_fallback = await self._invoke_compaction_minion(
+            to_fold,
+            prev_summary,
+            max_summary_chars=budget.max_summary_chars,
+        )
         new_count = prev_count + len(to_fold)
         tokens_after = estimate_transcript_tokens(kept_tail, new_summary)
         saved_tokens = max(0, tokens_before - tokens_after)

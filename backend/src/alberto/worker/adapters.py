@@ -135,8 +135,15 @@ def _append_system_block(existing: SystemMessage | None, block: str) -> SystemMe
     return SystemMessage(content=block)
 
 
-def _apply_compaction_to_request(request: ModelRequest[Any]) -> ModelRequest[Any]:
-    compacted = compact_prior_tool_messages(request.messages)
+def _apply_compaction_to_request(
+    request: ModelRequest[Any],
+    *,
+    max_prior_tool_chars: int = _PRIOR_TOOL_MAX_CHARS,
+) -> ModelRequest[Any]:
+    compacted = compact_prior_tool_messages(
+        request.messages,
+        max_prior_tool_chars=max_prior_tool_chars,
+    )
     summary = get_session_compaction_summary()
     sys_msg = request.system_message
     final_msgs = compacted
@@ -306,12 +313,18 @@ def _rewrite_deferred_tool_calls(
 class _PriorToolCompactionMiddleware(AgentMiddleware[Any, Any]):
     """Middleware compacting oversized prior-turn ToolMessages & rolling conversation history."""
 
+    def __init__(self, *, max_prior_tool_chars: int = _PRIOR_TOOL_MAX_CHARS) -> None:
+        self._max_prior_tool_chars = max_prior_tool_chars
+
     def wrap_model_call(
         self,
         request: ModelRequest[Any],
         handler: Callable[[ModelRequest[Any]], ModelResponse[Any]],
     ) -> Any:
-        req = _apply_compaction_to_request(request)
+        req = _apply_compaction_to_request(
+            request,
+            max_prior_tool_chars=self._max_prior_tool_chars,
+        )
         return _rewrite_deferred_tool_calls(req, handler(req))
 
     async def awrap_model_call(
@@ -319,7 +332,10 @@ class _PriorToolCompactionMiddleware(AgentMiddleware[Any, Any]):
         request: ModelRequest[Any],
         handler: Callable[[ModelRequest[Any]], Awaitable[ModelResponse[Any]]],
     ) -> Any:
-        req = _apply_compaction_to_request(request)
+        req = _apply_compaction_to_request(
+            request,
+            max_prior_tool_chars=self._max_prior_tool_chars,
+        )
         return _rewrite_deferred_tool_calls(req, await handler(req))
 
 
@@ -330,13 +346,14 @@ def build_specialist_graph(
     system_prompt: str,
     checkpointer: Any = None,
     name: str | None = None,
+    prior_tool_max_chars: int = _PRIOR_TOOL_MAX_CHARS,
 ) -> CompiledStateGraph[Any, Any, Any, Any]:
     """Compile a specialist bot graph via canonical langchain.agents.create_agent."""
     return create_agent(
         model=model,
         tools=list(tools),
         system_prompt=system_prompt or None,
-        middleware=[_PriorToolCompactionMiddleware()],
+        middleware=[_PriorToolCompactionMiddleware(max_prior_tool_chars=prior_tool_max_chars)],
         checkpointer=checkpointer,
         name=name,
     )
@@ -368,10 +385,14 @@ def build_runtime_graph(
             list_active_goals=list_active_goals,
         )
 
+    from alberto.models.domain.llm import resolve_token_budget
+
+    budget = resolve_token_budget(bundle.model_spec.primary.model_params)
     return build_specialist_graph(
         model=model,
         tools=tools,
         system_prompt=bundle.system_prompt,
         checkpointer=checkpointer,
         name=bundle.agent_id,
+        prior_tool_max_chars=budget.prior_tool_max_chars,
     )
