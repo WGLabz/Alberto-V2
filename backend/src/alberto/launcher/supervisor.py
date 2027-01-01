@@ -560,11 +560,15 @@ class WorkerLauncher:
                 elif len(compact_lines) < 3 and stripped:
                     compact_lines.append(stripped[:160])
             layer2 = "\n".join(compact_lines)[:4000]
-        base_prompt = (
-            assemble_three_layer_prompt(layer2, layer3)
-            if role == "specialist"
-            else layer3 or layer2
-        )
+        if role == "specialist":
+            base_prompt = assemble_three_layer_prompt(layer2, layer3)
+        else:
+            l2 = layer2.strip()
+            l3 = layer3.strip()
+            if l2 and l3 and l2 != l3:
+                base_prompt = f"{l2}\n\n## Owner Preferences\n{l3}"
+            else:
+                base_prompt = l3 or l2
         md_files = read_bot_prompt_files(agent_id, settings=self._settings)
         # Keep soul.md for Soul Director / Cyber City only (never inject city lore into chat)
         prompt_parts = [

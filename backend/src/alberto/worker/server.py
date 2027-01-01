@@ -105,6 +105,69 @@ def _content_to_text(content: Any, extra: dict[str, Any] | None = None) -> str:
     return ""
 
 
+_TOOL_CALL_OPEN = "<|tool_call>"
+_TOOL_CALL_CLOSE = "<tool_call|>"
+
+
+class _ToolCallTagFilter:
+    """Chunk-safe streaming filter suppressing Gemma `<|tool_call>...<tool_call|>` blocks."""
+
+    def __init__(self) -> None:
+        self._buf = ""
+        self._in_tag = False
+
+    def feed(self, delta: str) -> str:
+        if not delta:
+            return ""
+        self._buf += delta
+        out: list[str] = []
+        while self._buf:
+            if self._in_tag:
+                end_idx = self._buf.find(_TOOL_CALL_CLOSE)
+                if end_idx == -1:
+                    # Keep only a tail long enough to match a split closing tag
+                    keep = len(_TOOL_CALL_CLOSE) - 1
+                    if len(self._buf) > keep:
+                        self._buf = self._buf[-keep:]
+                    break
+                self._buf = self._buf[end_idx + len(_TOOL_CALL_CLOSE) :]
+                self._in_tag = False
+                continue
+
+            start_idx = self._buf.find(_TOOL_CALL_OPEN)
+            if start_idx != -1:
+                if start_idx > 0:
+                    out.append(self._buf[:start_idx])
+                self._buf = self._buf[start_idx + len(_TOOL_CALL_OPEN) :]
+                self._in_tag = True
+                continue
+
+            # Hold back a trailing prefix that could start `<|tool_call>` in the next chunk
+            hold = 0
+            max_check = min(len(self._buf), len(_TOOL_CALL_OPEN) - 1)
+            for k in range(max_check, 0, -1):
+                if self._buf.endswith(_TOOL_CALL_OPEN[:k]):
+                    hold = k
+                    break
+            if hold > 0:
+                emit = self._buf[:-hold]
+                self._buf = self._buf[-hold:]
+                if emit:
+                    out.append(emit)
+                break
+            out.append(self._buf)
+            self._buf = ""
+        return "".join(out)
+
+    def flush(self) -> str:
+        if self._in_tag:
+            self._buf = ""
+            return ""
+        rem = self._buf
+        self._buf = ""
+        return rem
+
+
 def _chunk_text_delta(msg: Any) -> str:
     """Extract user-visible text delta from a streaming LLM chunk (no reasoning/final msg)."""
     if not isinstance(msg, AIMessageChunk):
@@ -419,6 +482,7 @@ class ButlerAgentExecutor(AgentExecutor):
             if hasattr(graph, "astream"):
                 try:
                     last_values: Any = None
+                    tag_filter = _ToolCallTagFilter()
                     async for mode, chunk in graph.astream(
                         inp,
                         config=cfg,
@@ -427,14 +491,22 @@ class ButlerAgentExecutor(AgentExecutor):
                         if mode == "messages" and isinstance(chunk, tuple) and len(chunk) >= 2:
                             msg_chunk = chunk[0]
                             delta = _chunk_text_delta(msg_chunk)
-                            if delta:
-                                streamed_chunks.append(delta)
+                            safe_delta = tag_filter.feed(delta) if delta else ""
+                            if safe_delta:
+                                streamed_chunks.append(safe_delta)
                                 await updater.update_status(
                                     TaskState.TASK_STATE_WORKING,
-                                    message=updater.new_agent_message([Part(text=delta)]),
+                                    message=updater.new_agent_message([Part(text=safe_delta)]),
                                 )
                         elif mode == "values":
                             last_values = chunk
+                    tail = tag_filter.flush()
+                    if tail:
+                        streamed_chunks.append(tail)
+                        await updater.update_status(
+                            TaskState.TASK_STATE_WORKING,
+                            message=updater.new_agent_message([Part(text=tail)]),
+                        )
                     if last_values is not None:
                         return last_values
                 except TypeError:

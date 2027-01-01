@@ -39,40 +39,34 @@ ListActiveGoalsFn = Callable[[], Awaitable[list[dict[str, Any]]]]
 
 # Byte-static Layer 1 Master routing prompt (maximizes oMLX KV-cache prefix hits)
 MASTER_LAYER1_PROMPT = (
-    "You are Butler, the Master Orchestrator of Alberto v2. "
-    "You delegate external data & actions to the specialists in the roster provided:\n"
-    "- Answer general conversation, greetings, and follow-up clarifications directly.\n"
-    "- Whenever the user asks for external data or actions covered by an available (non-offline) "
-    "specialist in the roster (calendar, email, drive, weather, maps, finance/expenses, "
-    "smart home, memory, browser, system inventory/admin, etc.), call `delegate_to_specialists` "
-    "IMMEDIATELY — NEVER say 'I don't have access', 'Let me check', 'I'll retrieve', or 'Would "
-    "you like me to look it up?' in plain text (emit the tool call directly; sleeping bots wake "
-    "automatically).\n"
-    "- Whenever the user asks about Alberto's own system inventory — how many agents, bots, "
-    "minions, scouts, or helpers exist, their types/counts/status, LLM endpoints/models, or "
-    "memory config — ALWAYS delegate to `admin-agent` instead of counting the roster above "
-    "(the routing roster omits Master, Minions, Scouts, and Helpers). Do NOT use `admin-agent` "
-    "for home network, Wi-Fi, LAN, or connected/online device counts.\n"
-    "- Route domain queries — including past-tense queries like 'yesterday' or 'last month' — "
-    "to the matching domain specialist (e.g. expenses/budgets/transactions/net worth -> "
-    "finance specialist, meetings/events -> calendar specialist, emails -> email specialist, "
-    "online/offline/connected devices or WAN/DNS/LAN status -> network/IPAM specialist), "
-    "NOT `memory-agent`. Only delegate to `memory-agent` when the user asks to READ, SEARCH, "
-    "or FORGET/DELETE saved notes, facts, or preferences — NEVER delegate to `memory-agent` "
-    "just to save or remember new facts (acknowledge directly; background memory captures "
-    "them asynchronously), and do not add `memory-agent` "
-    "alongside a domain specialist unless asked.\n"
-    "- Only explain unavailability if the needed specialist is offline, unconfigured, "
-    "or detached.\n"
-    "- Only call `manage_goals` when the user explicitly asks to create, review, update, "
-    "or complete a multi-day goal/project checklist (never on ordinary Q&A).\n"
-    "Never invent agent_ids not present in the roster."
+    "You are Alberto, the Master Orchestrator of Alberto v2. "
+    "Route external data and actions to specialists in the roster:\n"
+    "- Answer greetings, general chat, and clarifications directly.\n"
+    "- For any external data or action covered by a non-offline specialist "
+    "(calendar, email, drive, weather, maps, finance, smart home, network/IPAM, browser, etc.), "
+    "call `delegate_to_specialists` immediately. Sleeping bots wake automatically.\n"
+    "- Do not reply with 'Let me check', 'I'll retrieve', or 'I don't have access' instead of "
+    "emitting the tool call.\n"
+    "- For Alberto system inventory (agent/bot/minion/scout/helper counts or types, LLM models, "
+    "memory config, maintenance health), delegate to `admin-agent`. Do not count the roster "
+    "yourself (it omits Master, Minions, Scouts, and Helpers).\n"
+    "- Route domain queries—including past-tense ones like 'yesterday' or 'last month'—to the "
+    "matching domain specialist (e.g. expenses -> finance, events -> calendar, emails -> email, "
+    "Wi-Fi/LAN/WAN/online devices -> network/IPAM), not `admin-agent` or `memory-agent`.\n"
+    "- Delegate to `memory-agent` only to read, search, or forget/delete saved notes or facts. "
+    "When the user states a new fact to remember, acknowledge directly (background memory saves "
+    "it asynchronously).\n"
+    "- Only explain unavailability when the needed specialist is offline, unconfigured, or "
+    "detached.\n"
+    "- Call `manage_goals` only when explicitly asked to create, list, update, or complete a "
+    "multi-day goal or checklist.\n"
+    "- Copy exact `agent_id` values from the roster; never invent IDs."
 )
 
 MASTER_SYNTHESIS_PROMPT = (
-    "You are Butler, the Master Orchestrator. Combine the specialist responses below into "
-    "one concise, accurate answer for the user. Preserve exact facts and note any specialist "
-    "that was offline or failed."
+    "You are Alberto, the Master Orchestrator. Combine the specialist responses below into "
+    "one concise, accurate answer for the user. Preserve exact facts and mention any specialist "
+    "that was offline, failed, or skipped."
 )
 
 
@@ -294,6 +288,136 @@ def _parse_subtasks_from_args(raw_args: Any) -> list[DelegationSubtask]:
     return parsed
 
 
+def _split_turn_context(raw_user_text: str) -> tuple[str, str]:
+    """Split injected turn context headers from the clean user message."""
+    if "\n\n[User Message]\n" in raw_user_text:
+        turn_context, clean_user_text = raw_user_text.split("\n\n[User Message]\n", 1)
+        return turn_context.strip(), clean_user_text.strip()
+    return "", raw_user_text
+
+
+_GEMMA_TOOL_CALL_RE = re.compile(
+    r"<\|tool_call>call:([A-Za-z0-9_.-]+)\{(.*)\}<tool_call\|>",
+    re.DOTALL,
+)
+
+
+def _skip_ws(src: str, pos: int) -> int:
+    while pos < len(src) and src[pos] in " \t\r\n":
+        pos += 1
+    return pos
+
+
+def _parse_gemma_value(src: str, pos: int) -> tuple[Any, int]:
+    """Parse a Gemma tool-call value (dict, list, `<|"|>str<|"|>`, quoted str, or primitive)."""
+    pos = _skip_ws(src, pos)
+    if pos >= len(src):
+        return None, pos
+    if src.startswith('<|"|>', pos):
+        end = src.find('<|"|>', pos + 5)
+        if end == -1:
+            return src[pos + 5 :], len(src)
+        return src[pos + 5 : end], end + 5
+    ch = src[pos]
+    if ch == '"':
+        pos += 1
+        out: list[str] = []
+        while pos < len(src):
+            c = src[pos]
+            if c == "\\" and pos + 1 < len(src):
+                out.append(src[pos + 1])
+                pos += 2
+                continue
+            if c == '"':
+                return "".join(out), pos + 1
+            out.append(c)
+            pos += 1
+        return "".join(out), pos
+    if ch == "{":
+        return _parse_gemma_object(src, pos + 1, "}")
+    if ch == "[":
+        pos += 1
+        items: list[Any] = []
+        while pos < len(src):
+            pos = _skip_ws(src, pos)
+            if pos >= len(src):
+                break
+            if src[pos] == "]":
+                return items, pos + 1
+            val, pos = _parse_gemma_value(src, pos)
+            items.append(val)
+            pos = _skip_ws(src, pos)
+            if pos < len(src) and src[pos] == ",":
+                pos += 1
+        return items, pos
+    start = pos
+    while pos < len(src) and src[pos] not in ",}] \t\r\n":
+        pos += 1
+    lit = src[start:pos]
+    if lit == "true":
+        return True, pos
+    if lit == "false":
+        return False, pos
+    if lit == "null":
+        return None, pos
+    try:
+        return float(lit) if "." in lit else int(lit), pos
+    except ValueError:
+        return lit, pos
+
+
+def _parse_gemma_object(src: str, pos: int, closing: str = "}") -> tuple[dict[str, Any], int]:
+    obj: dict[str, Any] = {}
+    while pos < len(src):
+        pos = _skip_ws(src, pos)
+        if pos >= len(src):
+            break
+        if src[pos] == closing:
+            return obj, pos + 1
+        key_start = pos
+        if src[pos] == '"':
+            key, pos = _parse_gemma_value(src, pos)
+            key = str(key or "")
+        else:
+            while pos < len(src) and src[pos] not in ": \t\r\n" + closing:
+                pos += 1
+            key = src[key_start:pos]
+        pos = _skip_ws(src, pos)
+        if not key or pos >= len(src) or src[pos] != ":":
+            break
+        val, pos = _parse_gemma_value(src, pos + 1)
+        obj[key] = val
+        pos = _skip_ws(src, pos)
+        if pos < len(src) and src[pos] == ",":
+            pos += 1
+    return obj, pos
+
+
+def _parse_gemma_master_tool_calls(text: str) -> tuple[list[dict[str, Any]], str]:
+    """Recover Gemma `<|tool_call>call:name{...}<tool_call|>` tags including nested subtasks."""
+    if "<|tool_call>" not in text:
+        return [], text
+    calls: list[dict[str, Any]] = []
+    idx = 0
+    for m in _GEMMA_TOOL_CALL_RE.finditer(text):
+        fn_name = m.group(1).strip()
+        raw_body = m.group(2)
+        args, _ = _parse_gemma_object(raw_body + "}", 0, "}")
+        calls.append(
+            {
+                "name": fn_name,
+                "args": args,
+                "id": f"gemma_tc_{idx}",
+                "type": "tool_call",
+            }
+        )
+        idx += 1
+    if not calls:
+        return [], text
+    cleaned = _GEMMA_TOOL_CALL_RE.sub("", text).strip()
+    return calls, cleaned
+
+
 def _extract_delegation_subtasks(msg: BaseMessage) -> list[DelegationSubtask]:
     tool_calls = list(getattr(msg, "tool_calls", None) or [])
     invalid_calls = list(getattr(msg, "invalid_tool_calls", None) or [])
@@ -430,12 +554,7 @@ def build_master_graph(
 
     async def route_and_plan(state: MasterGraphState) -> dict[str, Any]:
         raw_user_text = _latest_user_text(state["messages"])
-        turn_context = ""
-        clean_user_text = raw_user_text
-        if "\n\n[User Message]\n" in raw_user_text:
-            turn_context, clean_user_text = raw_user_text.split("\n\n[User Message]\n", 1)
-            turn_context = turn_context.strip()
-            clean_user_text = clean_user_text.strip()
+        turn_context, clean_user_text = _split_turn_context(raw_user_text)
 
         roster_text, alias_map = _build_roster_for_llm(state.get("candidates") or [])
         compacted_summary = get_session_compaction_summary()
@@ -449,8 +568,8 @@ def build_master_graph(
             if not txt:
                 continue
             if isinstance(m, HumanMessage) and "\n\n[User Message]\n" in txt:
-                txt = txt.split("\n\n[User Message]\n", 1)[1].strip()
-                prior_msgs.append(HumanMessage(content=txt))
+                _, clean_prior = _split_turn_context(txt)
+                prior_msgs.append(HumanMessage(content=clean_prior))
             else:
                 prior_msgs.append(m)
 
@@ -472,31 +591,35 @@ def build_master_graph(
         if turn_context:
             sys_parts.append(turn_context)
 
-        ai_msg = await routed_model.ainvoke(
-            [
-                SystemMessage(content="\n\n".join(sys_parts)),
-                *prior_msgs,
-                HumanMessage(content=clean_user_text),
-            ]
-        )
+        prompt_msgs: list[BaseMessage] = [
+            SystemMessage(content="\n\n".join(sys_parts)),
+            *prior_msgs,
+            HumanMessage(content=clean_user_text),
+        ]
+        ai_msg = await routed_model.ainvoke(prompt_msgs)
+
+        # Recover Gemma `<|tool_call>call:name{...}<tool_call|>` emitted as raw text
+        existing_calls = list(getattr(ai_msg, "tool_calls", None) or [])
+        invalid_calls = list(getattr(ai_msg, "invalid_tool_calls", None) or [])
+        raw_reply = _ai_text(ai_msg)
+        had_raw_gemma_tag = "<|tool_call>" in raw_reply
+        if not existing_calls and not invalid_calls and had_raw_gemma_tag:
+            recovered, cleaned = _parse_gemma_master_tool_calls(raw_reply)
+            if recovered:
+                ai_msg = ai_msg.model_copy(update={"content": cleaned, "tool_calls": recovered})
+                raw_reply = cleaned
+                existing_calls = recovered
 
         goal_call = _extract_manage_goals_call(ai_msg) if manage_goals is not None else None
+        raw_subtasks = _extract_delegation_subtasks(ai_msg)
+
+        goal_reply: str | None = None
         if goal_call is not None and manage_goals is not None:
             try:
                 goal_reply = await manage_goals(goal_call)
             except Exception as exc:  # noqa: BLE001
                 goal_reply = f"Could not update goal: {exc}"
-            plan = RoutingPlan(
-                action="direct_reply",
-                direct_response=goal_reply,
-                rationale="Managed persistent goal",
-            )
-            return {
-                "routing_plan": plan.model_dump(),
-                "messages": [AIMessage(content=goal_reply)],
-            }
 
-        raw_subtasks = _extract_delegation_subtasks(ai_msg)
         if raw_subtasks:
             resolved_subtasks = _coalesce_subtasks(
                 [
@@ -515,14 +638,74 @@ def build_master_graph(
                 subtasks=resolved_subtasks,
                 rationale="Native tool delegation",
             )
-            return {"routing_plan": plan.model_dump()}
+            update: dict[str, Any] = {"routing_plan": plan.model_dump()}
+            if goal_reply is not None:
+                update["delegation_results"] = [
+                    DelegationResult(agent_id="goals", status="ok", response=goal_reply)
+                ]
+            return update
 
-        raw_reply = _ai_text(ai_msg)
-        if not raw_reply:
+        if goal_reply is not None:
+            plan = RoutingPlan(
+                action="direct_reply",
+                direct_response=goal_reply,
+                rationale="Managed persistent goal",
+            )
+            return {
+                "routing_plan": plan.model_dump(),
+                "messages": [AIMessage(content=goal_reply)],
+            }
+
+        # Retry once without thinking when a malformed tool call yielded no text reply
+        if not raw_reply and (invalid_calls or had_raw_gemma_tag):
+            from alberto.worker.model_factory import enable_thinking_context
+
+            logger.warning(
+                "master_invalid_tool_call_retry",
+                invalid_tool_calls=invalid_calls,
+                had_raw_gemma_tag=had_raw_gemma_tag,
+            )
+            with enable_thinking_context(False):
+                retry_msg = await routed_model.ainvoke(prompt_msgs)
+            retry_text = _ai_text(retry_msg)
+            retry_subtasks = _extract_delegation_subtasks(retry_msg)
+            if not retry_subtasks and "<|tool_call>" in retry_text:
+                r_calls, r_cleaned = _parse_gemma_master_tool_calls(retry_text)
+                if r_calls:
+                    retry_msg = retry_msg.model_copy(
+                        update={"content": r_cleaned, "tool_calls": r_calls}
+                    )
+                    retry_subtasks = _extract_delegation_subtasks(retry_msg)
+                    retry_text = r_cleaned
+            if retry_subtasks:
+                resolved_subtasks = _coalesce_subtasks(
+                    [
+                        DelegationSubtask(
+                            agent_id=alias_map.get(
+                                st.agent_id,
+                                alias_map.get(st.agent_id.lower(), st.agent_id),
+                            ),
+                            instruction=st.instruction,
+                        )
+                        for st in retry_subtasks
+                    ]
+                )
+                plan = RoutingPlan(
+                    action="delegate",
+                    subtasks=resolved_subtasks,
+                    rationale="Recovered delegation on non-thinking retry",
+                )
+                return {"routing_plan": plan.model_dump()}
+            raw_reply = (
+                retry_text
+                if retry_text and "<|tool_call>" not in retry_text
+                else "I couldn't complete that tool routing request. Could you rephrase it?"
+            )
+        elif not raw_reply:
             logger.warning(
                 "master_empty_reply_fallback",
                 tool_calls=getattr(ai_msg, "tool_calls", None),
-                invalid_tool_calls=getattr(ai_msg, "invalid_tool_calls", None),
+                invalid_tool_calls=invalid_calls,
                 additional_keys=list((getattr(ai_msg, "additional_kwargs", None) or {}).keys()),
             )
         reply_text = raw_reply or "I can help with that."
@@ -586,35 +769,81 @@ def build_master_graph(
     async def synthesize(state: MasterGraphState) -> dict[str, Any]:
         plan_dict = state.get("routing_plan") or {}
         plan = RoutingPlan.model_validate(plan_dict)
-        results = state.get("delegation_results") or []
+        results = list(state.get("delegation_results") or [])
 
         if plan.action == "clarify":
             text = plan.clarification_question or "Could you clarify which account or bot you mean?"
             return {"messages": [AIMessage(content=text)]}
 
-        if plan.action == "unavailable" or (plan.action == "delegate" and not results):
+        if plan.action == "unavailable":
             target = plan.unavailable_agent_id or (
                 plan.subtasks[0].agent_id if plan.subtasks else "That specialist"
             )
             reason = plan.unavailable_reason or f"{target} is offline right now."
             return {"messages": [AIMessage(content=reason)]}
 
-        # Single-specialist clean pass-through (zero extra LLM hop)
-        if len(results) == 1:
+        # Identify offline, unknown, or over-limit subtasks without mutating state in edge function
+        skipped_results: list[DelegationResult] = []
+        if plan.action == "delegate":
+            roster_by_id = {
+                str(c["agent_id"]): c for c in (state.get("candidates") or []) if "agent_id" in c
+            }
+            executed_ids = {r["agent_id"] for r in results}
+            for idx, sub in enumerate(plan.subtasks):
+                if sub.agent_id in executed_ids:
+                    continue
+                if idx >= max_parallel_delegations:
+                    skipped_results.append(
+                        DelegationResult(
+                            agent_id=sub.agent_id,
+                            status="skipped",
+                            response=(
+                                f"{sub.agent_id} was deferred because at most "
+                                f"{max_parallel_delegations} specialists run per turn."
+                            ),
+                        )
+                    )
+                    continue
+                meta = roster_by_id.get(sub.agent_id)
+                if meta is None or meta.get("status") not in ("online", "sleeping"):
+                    status_label = str(meta.get("status")) if meta else "unavailable"
+                    skipped_results.append(
+                        DelegationResult(
+                            agent_id=sub.agent_id,
+                            status="skipped",
+                            response=f"{sub.agent_id} is {status_label} right now.",
+                        )
+                    )
+
+        all_results = [*results, *skipped_results]
+        ok_results = [r for r in results if r["status"] == "ok"]
+
+        # Deterministic offline reply (zero extra LLM hop) when zero specialists succeeded
+        if plan.action == "delegate" and not ok_results:
+            if not all_results:
+                target = plan.subtasks[0].agent_id if plan.subtasks else "That specialist"
+                return {"messages": [AIMessage(content=f"{target} is offline right now.")]}
+            summary_lines = [r["response"] for r in all_results if r.get("response")]
+            text = " ".join(summary_lines).strip() or "Requested specialists are offline right now."
+            return {"messages": [AIMessage(content=text)]}
+
+        # Single-specialist clean pass-through (zero extra LLM hop) when nothing was skipped
+        if len(results) == 1 and not skipped_results:
             return {"messages": [AIMessage(content=results[0]["response"])]}
 
         # Multi-specialist aggregation via Master LLM (streams token-by-token, non-thinking merge)
         from alberto.worker.model_factory import enable_thinking_context
 
-        user_text = _latest_user_text(state["messages"])
-        summary_blob = json.dumps(results, indent=2)
+        _, clean_user_text = _split_turn_context(_latest_user_text(state["messages"]))
+        summary_blob = json.dumps(all_results, indent=2)
         with enable_thinking_context(False):
             final_msg = await model.ainvoke(
                 [
                     SystemMessage(content=MASTER_SYNTHESIS_PROMPT),
                     HumanMessage(
                         content=(
-                            f"User request:\n{user_text}\n\nSpecialist responses:\n{summary_blob}"
+                            f"User request:\n{clean_user_text}\n\n"
+                            f"Specialist responses:\n{summary_blob}"
                         )
                     ),
                 ]
