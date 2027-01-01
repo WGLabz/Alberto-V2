@@ -139,6 +139,8 @@ async def test_soul_director_zero_viewer_sleep_and_publish(tmp_path: Path) -> No
         config=SoulDirectorConfig(mode="live", tick_interval_sec=45, idle_cooldown_sec=3),
         llm_invoker=fake_llm,
     )
+    # Pin non-night phase so early_bird `master` is awake regardless of wall-clock cycle
+    director.update_city_clock(phase="dusk", season="summer")
 
     # 1. Zero viewers -> 0 LLM calls
     intents = await director.tick_once(trigger="ambient")
