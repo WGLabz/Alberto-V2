@@ -922,6 +922,17 @@ def create_core_v1_router(
         body: LLMEndpointCreate,
         _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
     ) -> dict[str, Any]:
+        # Preserve existing token_budget when caller does not send one.
+        merged_extra = dict(body.extra_config or {})
+        if "token_budget" not in merged_extra:
+            existing_ep = await get_llm_endpoint(body.id, settings)
+            if existing_ep is not None:
+                try:
+                    old_extra = json.loads(str(existing_ep.get("extra_config_json") or "{}"))
+                    if isinstance(old_extra, dict) and "token_budget" in old_extra:
+                        merged_extra["token_budget"] = old_extra["token_budget"]
+                except Exception:  # noqa: BLE001
+                    pass
         res = await repo_upsert_llm_endpoint(
             endpoint_id=body.id,
             display_name=body.display_name,
@@ -930,12 +941,44 @@ def create_core_v1_router(
             default_model=body.default_model,
             is_default_master=body.is_default_master,
             is_default_specialist=body.is_default_specialist,
-            extra_config=body.extra_config,
+            extra_config=merged_extra,
             settings=settings,
         )
         if body.api_key:
             await vault.put_secret("llm_provider", body.id, "LLM_API_KEY", body.api_key)
         return res
+
+    @router.put("/llm-endpoints/{endpoint_id}/budget")
+    async def update_llm_endpoint_budget(
+        endpoint_id: str,
+        body: dict[str, Any],
+        _session: ClientSessionInfo = Depends(require_owner),  # noqa: B008
+    ) -> dict[str, Any]:
+        from alberto.models.domain.llm import TokenBudgetConfig
+
+        ep = await get_llm_endpoint(endpoint_id, settings)
+        if ep is None:
+            raise _api_error(404, "ENDPOINT_NOT_FOUND", f"LLM endpoint '{endpoint_id}' not found")
+        budget = TokenBudgetConfig.model_validate(body)
+        try:
+            extra = json.loads(str(ep.get("extra_config_json") or "{}"))
+            if not isinstance(extra, dict):
+                extra = {}
+        except Exception:  # noqa: BLE001
+            extra = {}
+        extra["token_budget"] = budget.model_dump()
+        updated = await repo_upsert_llm_endpoint(
+            endpoint_id=str(ep["id"]),
+            display_name=str(ep["display_name"]),
+            provider_type=str(ep["provider_type"]),
+            base_url=ep.get("base_url"),
+            default_model=ep.get("default_model"),
+            is_default_master=bool(ep.get("is_default_master")),
+            is_default_specialist=bool(ep.get("is_default_specialist")),
+            extra_config=extra,
+            settings=settings,
+        )
+        return {"endpoint": updated, "token_budget": budget.model_dump()}
 
     @router.get("/llm-endpoints/{endpoint_id}/models")
     async def discover_endpoint_models(

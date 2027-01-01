@@ -15,6 +15,36 @@ LLMProviderType = Literal[
 ]
 
 
+class TokenBudgetConfig(BaseModel):
+    """Per-endpoint context, compaction, MCP tool, and timeout budgets.
+
+    Defaults match the tiny 8K local oMLX profile so small models stay fast & safe.
+    """
+
+    context_window: int | None = Field(default=None, ge=1024, le=2_000_000)
+    compact_ratio: float = Field(default=0.75, ge=0.3, le=0.95)
+    max_summary_chars: int = Field(default=1800, ge=300, le=20_000)
+    prior_tool_max_chars: int = Field(default=400, ge=100, le=16_000)
+    max_tool_result_chars: int = Field(default=6_000, ge=1000, le=120_000)
+    tool_preview_chars: int = Field(default=2_800, ge=500, le=40_000)
+    deferred_tool_threshold: int = Field(default=16, ge=2, le=200)
+    deferred_schema_bytes: int = Field(default=16_000, ge=2000, le=250_000)
+    tool_desc_max_len: int = Field(default=220, ge=40, le=1200)
+    tool_timeout_sec: float = Field(default=30.0, ge=3.0, le=300.0)
+    max_iterations_override: int | None = Field(default=None, ge=2, le=50)
+
+
+def resolve_token_budget(model_params: dict[str, Any] | None) -> TokenBudgetConfig:
+    """Safely parse `token_budget` from endpoint model_params / extra_config."""
+    raw = (model_params or {}).get("token_budget")
+    if isinstance(raw, dict):
+        try:
+            return TokenBudgetConfig.model_validate(raw)
+        except Exception:  # noqa: BLE001
+            return TokenBudgetConfig()
+    return TokenBudgetConfig()
+
+
 class LLMEndpointConfig(BaseModel):
     """Resolved LLM endpoint connection parameters for a single bot worker."""
 

@@ -166,9 +166,9 @@ def _resolve_json_type(prop_def: dict[str, Any]) -> type[Any]:
 def _format_mcp_result(
     call_result: Any,
     *,
-    max_chars: int = 24_000,
+    max_chars: int = 6_000,
     scratchpad: ToolScratchpad | None = None,
-    preview_chars: int = 4_000,
+    preview_chars: int = 2_800,
 ) -> str:
     blocks = getattr(call_result, "content", None) or []
     parts = [getattr(b, "text", str(b)) for b in blocks]
@@ -203,12 +203,22 @@ class MCPClientManager:
         tool_timeout_sec: float = 30.0,
         read_cache_ttl_sec: float = 15.0,
         read_cache_max_entries: int = 64,
+        max_result_chars: int = 6_000,
+        preview_chars: int = 2_800,
+        deferred_threshold: int = 16,
+        deferred_schema_bytes: int = 16_000,
+        tool_desc_max_len: int = 220,
     ) -> None:
         self._servers = list(servers)
         self._permissions: dict[str, ToolPermission] | None = (
             {p.tool_name: p for p in permissions} if permissions is not None else None
         )
         self._tool_timeout_sec = tool_timeout_sec
+        self._max_result_chars = max_result_chars
+        self._preview_chars = preview_chars
+        self._deferred_threshold = deferred_threshold
+        self._deferred_schema_bytes = deferred_schema_bytes
+        self._tool_desc_max_len = tool_desc_max_len
         self._read_cache = ReadOnlyToolCache(
             ttl_sec=read_cache_ttl_sec,
             max_entries=read_cache_max_entries,
@@ -381,7 +391,12 @@ class MCPClientManager:
         is_tool_error = bool(
             getattr(result, "is_error", False) or getattr(result, "isError", False)
         )
-        formatted = _format_mcp_result(result, scratchpad=self._scratchpad)
+        formatted = _format_mcp_result(
+            result,
+            max_chars=self._max_result_chars,
+            preview_chars=self._preview_chars,
+            scratchpad=self._scratchpad,
+        )
         if cache_key is not None and not is_tool_error:
             self._read_cache.set(cache_key, formatted, expected_epoch=read_epoch)
         return formatted
@@ -389,9 +404,17 @@ class MCPClientManager:
     def build_langchain_tools(
         self,
         *,
-        deferred_threshold: int = 16,
-        deferred_schema_bytes: int = 16_000,
+        deferred_threshold: int | None = None,
+        deferred_schema_bytes: int | None = None,
     ) -> list[BaseTool]:
+        eff_threshold = (
+            deferred_threshold if deferred_threshold is not None else self._deferred_threshold
+        )
+        eff_schema_bytes = (
+            deferred_schema_bytes
+            if deferred_schema_bytes is not None
+            else self._deferred_schema_bytes
+        )
         """Return allowlist-filtered, alphabetically sorted LangChain tools with HITL guards.
 
         Compacts JSON Schemas losslessly (no Pydantic anyOf/null/title bloat) and automatically
@@ -410,17 +433,22 @@ class MCPClientManager:
 
         allowed.sort(key=lambda pair: pair[0].tool_name)
 
-        if len(allowed) > deferred_threshold:
+        if len(allowed) > eff_threshold:
             return self._build_deferred_tools(allowed)
 
         compacted: list[tuple[DiscoveredMCPTool, bool, dict[str, Any]]] = [
-            (meta, req_apr, _compact_json_schema(meta.input_schema)) for meta, req_apr in allowed
+            (
+                meta,
+                req_apr,
+                _compact_json_schema(meta.input_schema, max_desc_len=self._tool_desc_max_len),
+            )
+            for meta, req_apr in allowed
         ]
         total_schema_bytes = sum(
             len(json.dumps(schema, separators=(",", ":"), ensure_ascii=False))
             for _, _, schema in compacted
         )
-        if total_schema_bytes > deferred_schema_bytes and len(compacted) > 2:
+        if total_schema_bytes > eff_schema_bytes and len(compacted) > 2:
             return self._build_deferred_tools(allowed)
 
         tools: list[BaseTool] = []

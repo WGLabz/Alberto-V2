@@ -221,7 +221,12 @@ class ButlerAgentExecutor(AgentExecutor):
         if prev_count > len(msgs):
             prev_count = 0
 
-        context_window = resolve_context_window(self._bundle.model_spec.primary.model_name)
+        from alberto.models.domain.llm import resolve_token_budget
+
+        budget = resolve_token_budget(self._bundle.model_spec.primary.model_params)
+        context_window = budget.context_window or resolve_context_window(
+            self._bundle.model_spec.primary.model_name
+        )
         uncompacted = msgs[prev_count:]
         uncompacted_turns = [
             {
@@ -237,7 +242,7 @@ class ButlerAgentExecutor(AgentExecutor):
         keep = max(0, keep)
 
         if not force:
-            threshold = int(context_window * DEFAULT_COMPACT_RATIO)
+            threshold = int(context_window * (budget.compact_ratio or DEFAULT_COMPACT_RATIO))
             if tokens_before < threshold or len(uncompacted_turns) <= keep:
                 return {
                     "compacted": False,
@@ -379,11 +384,19 @@ class ButlerAgentExecutor(AgentExecutor):
                 return await _run_graph_inner()
 
         async def _run_graph_inner() -> Any:
+            from alberto.models.domain.llm import resolve_token_budget
+
             graph = await self._get_graph()
+            _budget = resolve_token_budget(self._bundle.model_spec.primary.model_params)
+            _eff_iters = (
+                _budget.max_iterations_override
+                if _budget.max_iterations_override is not None
+                else self._bundle.max_iterations
+            )
             cfg: dict[str, Any] = {
                 "configurable": {"thread_id": context_id},
                 "callbacks": [usage_cb],
-                "recursion_limit": max(self._bundle.max_iterations * 3, 15),
+                "recursion_limit": max(_eff_iters * 3, 15),
             }
             import os
             from datetime import UTC, datetime
@@ -641,9 +654,18 @@ def create_worker_app(
                             if bundle.hub_url:
                                 merged_env["ALBERTO_HUB_URL"] = bundle.hub_url
                         effective_servers.append(srv.model_copy(update={"env": merged_env}))
+                    from alberto.models.domain.llm import resolve_token_budget
+
+                    budget = resolve_token_budget(bundle.model_spec.primary.model_params)
                     mcp_mgr = MCPClientManager(
                         effective_servers,
                         bundle.tool_permissions,
+                        tool_timeout_sec=budget.tool_timeout_sec,
+                        max_result_chars=budget.max_tool_result_chars,
+                        preview_chars=budget.tool_preview_chars,
+                        deferred_threshold=budget.deferred_tool_threshold,
+                        deferred_schema_bytes=budget.deferred_schema_bytes,
+                        tool_desc_max_len=budget.tool_desc_max_len,
                     )
                     await mcp_mgr.connect()
                     state_box["mcp_mgr"] = mcp_mgr
