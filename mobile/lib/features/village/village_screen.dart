@@ -959,8 +959,10 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
     _silentTimeouts = 0;
 
     final voice = ref.read(voiceServiceProvider);
-    await voice.cancelListening();
-    await voice.stopSpeaking();
+    await Future.wait([
+      voice.cancelListening(),
+      voice.stopSpeaking(),
+    ]);
     if (_disposed || !mounted || epoch != _turnEpoch) return;
 
     setState(() {
@@ -1032,7 +1034,7 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
         return;
       }
       if (_autoLoop) {
-        await Future<void>.delayed(const Duration(milliseconds: 350));
+        await Future<void>.delayed(const Duration(milliseconds: 120));
         if (!_disposed && mounted && epoch == _turnEpoch && _phase == _VoicePhase.speaking) {
           unawaited(_startListening());
         }
@@ -1082,8 +1084,10 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
     unawaited(_setWakeLock(false));
     final voice = ref.read(voiceServiceProvider);
     ref.read(chatControllerProvider.notifier).cancelActiveTurn();
-    await voice.cancelListening();
-    await voice.stopSpeaking();
+    await Future.wait([
+      voice.cancelListening(),
+      voice.stopSpeaking(),
+    ]);
     if (mounted) {
       setState(() {
         _phase = _VoicePhase.idle;
@@ -1108,8 +1112,10 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
   }) async {
     _turnEpoch++;
     final voice = ref.read(voiceServiceProvider);
-    await voice.cancelListening();
-    await voice.stopSpeaking();
+    await Future.wait([
+      voice.cancelListening(),
+      voice.stopSpeaking(),
+    ]);
     if (!mounted) return;
     setState(() {
       _resolvingApprovalId = item.id;
@@ -1199,8 +1205,10 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
     final epoch = ++_turnEpoch;
     unawaited(_setWakeLock(true));
     final voice = ref.read(voiceServiceProvider);
-    await voice.cancelListening();
-    await voice.stopSpeaking();
+    await Future.wait([
+      voice.cancelListening(),
+      voice.stopSpeaking(),
+    ]);
     if (_disposed || !mounted || epoch != _turnEpoch) return;
 
     final readableTool = item.toolName.replaceAll('_', ' ');

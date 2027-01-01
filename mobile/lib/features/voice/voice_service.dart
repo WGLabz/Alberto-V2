@@ -275,7 +275,7 @@ class VoiceService {
     void Function(double level)? onSoundLevel,
     void Function(String error)? onError,
     void Function(String status)? onStatus,
-    Duration pauseFor = const Duration(seconds: 3),
+    Duration pauseFor = const Duration(milliseconds: 1500),
     Duration listenFor = const Duration(seconds: 45),
   }) async {
     final gen = ++_listenGen;
@@ -290,7 +290,7 @@ class VoiceService {
     }
 
     // Give Android audio routing a brief beat to release TTS / previous recognizer focus.
-    await Future<void>.delayed(Duration(milliseconds: wasSpeaking ? 300 : 120));
+    await Future<void>.delayed(Duration(milliseconds: wasSpeaking ? 150 : 80));
     if (gen != _listenGen) return false;
 
     _activeOnError = (err) {
@@ -351,26 +351,44 @@ class VoiceService {
     }
   }
 
-  final List<String> _speechQueue = [];
+  final List<({String text, Future<List<int>>? audioFuture})> _speechQueue = [];
   Future<void>? _drainFuture;
   int _speechGen = 0;
 
+  Future<List<int>>? _prefetchHubTts(String clean) {
+    if (!_useHubTts || _api == null) return null;
+    final fut = _api!.synthesizeSpeech(
+      text: clean,
+      voice: _voiceId.isNotEmpty ? _voiceId : null,
+    );
+    // Attach no-op error handler so an unused/canceled prefetch never logs unhandled errors.
+    unawaited(fut.catchError((_) => const <int>[]));
+    return fut;
+  }
+
   /// Enqueues a streaming sentence chunk for immediate sequential TTS playback.
+  /// When Hub TTS is active, synthesis of the chunk starts immediately in parallel
+  /// so sentence N+1 is already downloaded while sentence N plays.
   void enqueueSpeech(String markdownChunk) {
     if (_muted) return;
     final clean = stripMarkdownForSpeech(markdownChunk);
     if (clean.isEmpty) return;
-    _speechQueue.add(clean);
+    _speechQueue.add((text: clean, audioFuture: _prefetchHubTts(clean)));
     _drainFuture ??= _drainSpeechQueue(_speechGen);
   }
 
-  Future<void> _speakSingle(String clean, int gen) async {
+  Future<void> _speakSingle(
+    String clean,
+    int gen, {
+    Future<List<int>>? prefetchedAudio,
+  }) async {
     if (_useHubTts && _api != null) {
       try {
-        final bytes = await _api!.synthesizeSpeech(
-          text: clean,
-          voice: _voiceId.isNotEmpty ? _voiceId : null,
-        );
+        final bytes = await (prefetchedAudio ??
+            _api!.synthesizeSpeech(
+              text: clean,
+              voice: _voiceId.isNotEmpty ? _voiceId : null,
+            ));
         if (gen != _speechGen || _muted) return;
         if (bytes.isNotEmpty) {
           final done = Completer<void>();
@@ -402,7 +420,7 @@ class VoiceService {
       while (_speechQueue.isNotEmpty && gen == _speechGen) {
         final next = _speechQueue.removeAt(0);
         try {
-          await _speakSingle(next, gen);
+          await _speakSingle(next.text, gen, prefetchedAudio: next.audioFuture);
         } catch (e) {
           debugPrint('VoiceService queued TTS error: $e');
         }

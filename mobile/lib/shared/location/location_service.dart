@@ -56,19 +56,26 @@ class LocationService {
       final last = await Geolocator.getLastKnownPosition();
       if (last != null) {
         final age = DateTime.now().difference(last.timestamp);
-        if (age.abs() <= const Duration(minutes: 5)) {
-          return ClientLocation(
-            lat: last.latitude,
-            lon: last.longitude,
-            accuracyM: last.accuracy,
-          );
+        if (age.abs() > const Duration(minutes: 5)) {
+          // Return cached fix immediately so chat turns never stall; refresh in background.
+          Geolocator.getCurrentPosition(
+            locationSettings: const LocationSettings(
+              accuracy: LocationAccuracy.medium,
+              timeLimit: Duration(seconds: 4),
+            ),
+          ).then((_) {}, onError: (_) {});
         }
+        return ClientLocation(
+          lat: last.latitude,
+          lon: last.longitude,
+          accuracyM: last.accuracy,
+        );
       }
 
       final pos = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
           accuracy: LocationAccuracy.medium,
-          timeLimit: Duration(seconds: 2),
+          timeLimit: Duration(milliseconds: 500),
         ),
       );
       return ClientLocation(
