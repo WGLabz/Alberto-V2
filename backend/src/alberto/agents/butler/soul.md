@@ -16,8 +16,8 @@ favorite_venues:
 routine:
   dawn: bakery
   day: office_lounge
-  dusk: central_park
-  night: art_gallery
+  dusk: bistro
+  night: bookshop
 idle_quips:
   - "Everything in order across the household."
   - "Morning espresso before the first briefing."
