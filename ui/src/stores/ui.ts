@@ -11,8 +11,18 @@ export interface ToastItem {
 }
 
 export const useUiStore = defineStore('ui', () => {
+  const embedTheme =
+    window.location.pathname.startsWith('/embed/')
+      ? new URLSearchParams(window.location.search).get('theme')
+      : null;
   const savedTheme = localStorage.getItem(THEME_KEY);
-  const theme = ref<'dark' | 'light'>(savedTheme === 'light' ? 'light' : 'dark');
+  const initialTheme: 'dark' | 'light' =
+    embedTheme === 'light' || embedTheme === 'dark'
+      ? embedTheme
+      : savedTheme === 'light'
+        ? 'light'
+        : 'dark';
+  const theme = ref<'dark' | 'light'>(initialTheme);
   const sidebarExpanded = ref<boolean>(localStorage.getItem(SIDEBAR_KEY) === 'true');
   const unreadAttentionCount = ref<number>(0);
   const toasts = ref<ToastItem[]>([]);
@@ -57,8 +67,15 @@ export const useUiStore = defineStore('ui', () => {
     unreadAttentionCount.value = Math.max(0, Math.floor(n));
   }
 
-  // Initialize DOM attribute immediately
+  // Initialize DOM attribute immediately & expose live theme hook for mobile WebViews
   document.documentElement.setAttribute('data-theme', theme.value);
+  (window as unknown as { __albertoSetTheme?: (next: string) => void }).__albertoSetTheme = (
+    next: string,
+  ) => {
+    if (next === 'light' || next === 'dark') {
+      applyTheme(next);
+    }
+  };
 
   return {
     theme,

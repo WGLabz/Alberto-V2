@@ -316,11 +316,19 @@ function toggleMovieMode() {
   engine?.setMovieMode(next);
 }
 
+function postMobileBridge(payload: Record<string, unknown>) {
+  const bridge = (window as { AlbertoBridge?: { postMessage(msg: string): void } }).AlbertoBridge;
+  if (bridge && typeof bridge.postMessage === 'function') {
+    bridge.postMessage(JSON.stringify(payload));
+  }
+}
+
 function exitMovieMode() {
   if (!movieMode.value) return;
   movieMode.value = false;
   movieShot.value = null;
   engine?.setMovieMode(false);
+  postMobileBridge({ type: 'movie_mode', enabled: false });
 }
 
 function cycleSkyMode() {
@@ -491,9 +499,14 @@ async function mountEngine() {
       onMovieModeChange: (enabled) => {
         movieMode.value = enabled;
         if (!enabled) movieShot.value = null;
+        postMobileBridge({ type: 'movie_mode', enabled });
       },
       onMovieShotChange: (shot) => {
         movieShot.value = shot;
+        postMobileBridge({
+          type: 'movie_shot',
+          shot: shot ? { kind: shot.kind, title: shot.title, subtitle: shot.subtitle } : null,
+        });
       },
       onDistrictsLoadProgress: (loaded, total) => {
         districtLoad.value = loaded < total ? { loaded, total } : null;
@@ -747,6 +760,19 @@ onMounted(() => {
     __albertoSetPaused?: (p: boolean) => void;
     __albertoIsContextLost?: () => boolean;
     __albertoFollowAgent?: (agentId: string | null) => void;
+    __albertoGetSceneState?: () => Record<string, unknown>;
+    __albertoSetSkyMode?: (mode: string) => void;
+    __albertoSetWeatherMode?: (mode: string) => void;
+    __albertoSetDramaticSeasons?: (enabled: boolean) => void;
+    __albertoSetSoulMode?: (mode: string) => void;
+    __albertoSetSoundEnabled?: (enabled: boolean) => void;
+    __albertoSetQuality?: (q: string) => void;
+    __albertoSetMinimap?: (visible: boolean) => void;
+    __albertoSetMovieMode?: (enabled: boolean) => void;
+    __albertoTriggerFireDrill?: () => void;
+    __albertoResetCamera?: () => void;
+    __albertoFocusPreset?: (preset: string) => void;
+    __albertoFollowResident?: (residentId: string) => void;
   };
   win.__albertoSetPaused = (p: boolean) => {
     paused.value = p;
@@ -760,6 +786,89 @@ onMounted(() => {
     }
     engine?.followAgent(agentId);
   };
+  win.__albertoGetSceneState = () => ({
+    paused: paused.value,
+    skyMode: skyMode.value,
+    weatherMode: weatherMode.value,
+    dramaticSeasons: dramaticSeasons.value,
+    soulMode: soulMode.value,
+    soundEnabled: soundEnabled.value,
+    quality: quality.value,
+    movieMode: movieMode.value,
+    showMinimap: showMinimap.value,
+    followingAgentId: followingAgentId.value,
+    followingResidentId: followingResidentId.value,
+    residents: props.residents.map((r) => ({
+      id: r.id,
+      display_name: r.display_name,
+      avatar_color: r.avatar_color ?? '#38bdf8',
+      relationship_label: r.relationship_label ?? r.role ?? '',
+    })),
+  });
+  win.__albertoSetSkyMode = (mode: string) => {
+    if (!SKY_MODE_CYCLE.includes(mode as SkyMode)) return;
+    skyMode.value = mode as SkyMode;
+    localStorage.setItem(SKY_MODE_STORAGE_KEY, skyMode.value);
+    cityClock.value = resolveCityClock(skyMode.value, new Date(), {
+      dramaticSeasons: dramaticSeasons.value,
+    });
+  };
+  win.__albertoSetWeatherMode = (mode: string) => {
+    if (!WEATHER_MODE_CYCLE.includes(mode as WeatherMode)) return;
+    weatherMode.value = mode as WeatherMode;
+    localStorage.setItem(WEATHER_MODE_STORAGE_KEY, weatherMode.value);
+  };
+  win.__albertoSetDramaticSeasons = (enabled: boolean) => {
+    dramaticSeasons.value = Boolean(enabled);
+    localStorage.setItem(DRAMATIC_SEASONS_KEY, String(dramaticSeasons.value));
+    cityClock.value = resolveCityClock(skyMode.value, new Date(), {
+      dramaticSeasons: dramaticSeasons.value,
+    });
+  };
+  win.__albertoSetSoulMode = (mode: string) => {
+    if (!SOUL_MODE_CYCLE.includes(mode as SoulDirectorMode)) return;
+    soulMode.value = mode as SoulDirectorMode;
+    void request('/api/v1/village/soul-director', {
+      method: 'PUT',
+      body: JSON.stringify({ mode }),
+    }).catch(() => undefined);
+  };
+  win.__albertoSetSoundEnabled = (enabled: boolean) => {
+    soundEnabled.value = Boolean(enabled);
+    localStorage.setItem(SOUND_ENABLED_STORAGE_KEY, String(soundEnabled.value));
+    engine?.setSoundEnabled(soundEnabled.value);
+  };
+  win.__albertoSetQuality = (q: string) => {
+    if (!QUALITY_CYCLE.includes(q as GraphicsQuality)) return;
+    quality.value = q as GraphicsQuality;
+    localStorage.setItem(QUALITY_STORAGE_KEY, quality.value);
+    engine?.setQuality(quality.value);
+  };
+  win.__albertoSetMinimap = (visible: boolean) => {
+    showMinimap.value = Boolean(visible);
+    localStorage.setItem(MINIMAP_STORAGE_KEY, String(showMinimap.value));
+  };
+  win.__albertoSetMovieMode = (enabled: boolean) => {
+    if (enabled) {
+      if (!movieMode.value) toggleMovieMode();
+    } else {
+      exitMovieMode();
+    }
+  };
+  win.__albertoTriggerFireDrill = () => triggerFireDrill();
+  win.__albertoResetCamera = () => resetCamera();
+  win.__albertoFocusPreset = (preset: string) => {
+    if (preset === 'overview') focusOverview();
+    else if (preset === 'office') focusOffice();
+    else if (preset === 'master') focusMaster();
+    else if (preset === 'tool-shed') focusToolShed();
+    else if (preset === 'floor-0') focusOfficeFloor(0);
+    else if (preset === 'floor-1') focusOfficeFloor(1);
+    else if (preset === 'floor-2') focusOfficeFloor(2);
+    else if (preset === 'floor-3') focusOfficeFloor(3);
+    else focusDistrict(preset);
+  };
+  win.__albertoFollowResident = (residentId: string) => followResident(residentId);
   hudClockTimer = setInterval(() => {
     if (paused.value || document.hidden) return;
     if (skyMode.value !== 'auto' && skyMode.value !== 'realtime') return;
@@ -775,14 +884,27 @@ onMounted(() => {
 onUnmounted(() => {
   document.removeEventListener('click', onDocumentClick);
   document.removeEventListener('keydown', onDocumentKeyDown);
-  const win = window as unknown as {
-    __albertoSetPaused?: (p: boolean) => void;
-    __albertoIsContextLost?: () => boolean;
-    __albertoFollowAgent?: (agentId: string | null) => void;
-  };
-  delete win.__albertoSetPaused;
-  delete win.__albertoIsContextLost;
-  delete win.__albertoFollowAgent;
+  const win = window as unknown as Record<string, unknown>;
+  for (const key of [
+    '__albertoSetPaused',
+    '__albertoIsContextLost',
+    '__albertoFollowAgent',
+    '__albertoGetSceneState',
+    '__albertoSetSkyMode',
+    '__albertoSetWeatherMode',
+    '__albertoSetDramaticSeasons',
+    '__albertoSetSoulMode',
+    '__albertoSetSoundEnabled',
+    '__albertoSetQuality',
+    '__albertoSetMinimap',
+    '__albertoSetMovieMode',
+    '__albertoTriggerFireDrill',
+    '__albertoResetCamera',
+    '__albertoFocusPreset',
+    '__albertoFollowResident',
+  ]) {
+    delete win[key];
+  }
   if (hudClockTimer) {
     clearInterval(hudClockTimer);
     hudClockTimer = null;
@@ -2154,6 +2276,8 @@ const embedHide = embedHiddenParts().join(' ');
 [data-hide~='controls'] .legend-bar .hud-btn,
 [data-hide~='controls'] .legend-bar .hud-sep,
 [data-hide~='controls'] .legend-bar .scene-menu-wrap,
+[data-hide~='controls'] .movie-exit-btn,
+[data-hide~='controls'] .movie-lower-third,
 [data-hide~='camera'] .cam-bar,
 [data-hide~='minimap'] .minimap-card,
 [data-hide~='toolshed'] .tool-shed-hud {

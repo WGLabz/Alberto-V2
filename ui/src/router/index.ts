@@ -82,6 +82,12 @@ const router = createRouter({
       meta: { title: 'Memory Vault' },
     },
     {
+      path: '/embed/graph',
+      name: 'embed-graph',
+      component: () => import('@/views/GraphEmbedView.vue'),
+      meta: { title: 'Knowledge Graph', embed: true },
+    },
+    {
       path: '/map',
       name: 'map',
       component: () => import('@/views/MapView.vue'),
