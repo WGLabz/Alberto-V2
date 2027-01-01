@@ -536,6 +536,9 @@ const editHasUrl = ref(false);
 const editConfigValues = reactive<Record<string, string>>({});
 const editSecrets = reactive<Record<string, string>>({});
 const editConfiguredSecrets = ref<string[]>([]);
+const editOAuthBusy = ref(false);
+const editOAuthJustConnected = ref(false);
+const editShowManualOAuth = ref(false);
 
 const editPreset = computed<ProviderPreset | null>(() => {
   if (!editTarget.value) return null;
@@ -543,12 +546,89 @@ const editPreset = computed<ProviderPreset | null>(() => {
   return presets.value.find((p) => p.provider_id === pid) ?? null;
 });
 
+const editIsOAuthPreset = computed(() => editPreset.value?.auth_method === 'oauth2_pkce');
+
+const editHasOAuthTokens = computed(
+  () =>
+    editOAuthJustConnected.value ||
+    editConfiguredSecrets.value.includes('OAUTH_ACCESS_TOKEN') ||
+    editConfiguredSecrets.value.includes('OAUTH_REFRESH_TOKEN'),
+);
+
+const editVisibleConfigFields = computed(() =>
+  (editPreset.value?.config_fields ?? []).filter(
+    (f) => !editIsOAuthPreset.value || !OAUTH_CRED_KEYS.has(f.key),
+  ),
+);
+
+const editVisibleSecretFields = computed(() =>
+  (editPreset.value?.secret_fields ?? []).filter(
+    (f) => !editIsOAuthPreset.value || !OAUTH_CRED_KEYS.has(f.key),
+  ),
+);
+
+const editManualOAuthConfigFields = computed(() =>
+  (editPreset.value?.config_fields ?? []).filter((f) => OAUTH_CRED_KEYS.has(f.key)),
+);
+
+const editManualOAuthSecretFields = computed(() =>
+  (editPreset.value?.secret_fields ?? []).filter((f) => OAUTH_CRED_KEYS.has(f.key)),
+);
+
+async function startEditOAuthConnect() {
+  if (!editTarget.value) return;
+  const target = editTarget.value;
+  editOAuthBusy.value = true;
+  try {
+    const res = await request<{ authorization_url: string; state: string }>('/api/v1/oauth/start', {
+      method: 'POST',
+      body: JSON.stringify({
+        provider_id: target.provider_id,
+        integration_instance_id: target.id,
+        mcp_url: editHasUrl.value ? editUrl.value.trim() || undefined : undefined,
+        client_id: editConfigValues.OAUTH_CLIENT_ID?.trim() || undefined,
+        client_secret: editSecrets.OAUTH_CLIENT_SECRET?.trim() || undefined,
+      }),
+    });
+    const popup = window.open(res.authorization_url, 'alberto_oauth', 'width=520,height=640');
+    const onMsg = async (ev: MessageEvent) => {
+      if (ev.data?.type !== 'alberto_oauth_complete') return;
+      window.removeEventListener('message', onMsg);
+      if (ev.data.ok) {
+        editOAuthJustConnected.value = true;
+        ui.showToast('Google account connected — tokens saved in Vault', 'success');
+        try {
+          const detail = await request<{ configured_secret_keys?: string[] }>(
+            `/api/v1/integrations/${encodeURIComponent(target.id)}`,
+          );
+          if (editTarget.value?.id === target.id) {
+            editConfiguredSecrets.value = detail.configured_secret_keys ?? [];
+          }
+        } catch {
+          // Badge already reflects editOAuthJustConnected
+        }
+      } else {
+        ui.showToast('OAuth did not complete', 'danger');
+      }
+      popup?.close();
+    };
+    window.addEventListener('message', onMsg);
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    editOAuthBusy.value = false;
+  }
+}
+
 async function openEditIntegration(item: IntegrationRow) {
   editTarget.value = item;
   editLabel.value = item.display_label;
   editUrl.value = '';
   editHasUrl.value = false;
   editConfiguredSecrets.value = [];
+  editOAuthBusy.value = false;
+  editOAuthJustConnected.value = false;
+  editShowManualOAuth.value = false;
   for (const k of Object.keys(editConfigValues)) delete editConfigValues[k];
   for (const k of Object.keys(editSecrets)) delete editSecrets[k];
 
@@ -1353,9 +1433,9 @@ onMounted(() => void loadAll());
           label="MCP Server URL"
           placeholder="https://..."
         />
-        <div v-if="editPreset && editPreset.config_fields.length > 0" class="stack">
+        <div v-if="editVisibleConfigFields.length > 0" class="stack">
           <BaseInput
-            v-for="field in editPreset.config_fields"
+            v-for="field in editVisibleConfigFields"
             :key="field.key"
             v-model="editConfigValues[field.key]"
             :label="field.label"
@@ -1363,8 +1443,37 @@ onMounted(() => void loadAll());
             :hint="field.help_text"
           />
         </div>
-        <div v-if="editPreset && editPreset.secret_fields.length > 0" class="stack">
-          <div v-for="field in editPreset.secret_fields" :key="field.key" class="stack" style="gap: 4px">
+        <div
+          v-if="editIsOAuthPreset"
+          class="oauth-callout row-between"
+          style="padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border-subtle); background: var(--bg-elevated);"
+        >
+          <div>
+            <div class="row" style="gap: 8px">
+              <span style="font-weight: 600; font-size: var(--text-sm);">OAuth 2.1 PKCE</span>
+              <BaseBadge v-if="editHasOAuthTokens" tone="online">Connected</BaseBadge>
+            </div>
+            <div class="muted" style="font-size: var(--text-xs);">
+              {{
+                editHasOAuthTokens
+                  ? 'Tokens saved in Vault. Re-authorize anytime to refresh access or switch account.'
+                  : 'Sign in with Google to save tokens securely in Vault.'
+              }}
+            </div>
+          </div>
+          <BaseButton
+            type="button"
+            variant="secondary"
+            size="sm"
+            :loading="editOAuthBusy"
+            data-testid="edit-oauth-btn"
+            @click="startEditOAuthConnect"
+          >
+            {{ editHasOAuthTokens ? 'Reconnect with Google' : 'Sign in with Google' }}
+          </BaseButton>
+        </div>
+        <div v-if="editVisibleSecretFields.length > 0" class="stack">
+          <div v-for="field in editVisibleSecretFields" :key="field.key" class="stack" style="gap: 4px">
             <div class="row-between">
               <span style="font-size: var(--text-xs); font-weight: 500">{{ field.label }}</span>
               <BaseBadge v-if="editConfiguredSecrets.includes(field.key)" tone="online">
@@ -1381,6 +1490,47 @@ onMounted(() => void loadAll());
               :hint="field.help_text"
               type="password"
             />
+          </div>
+        </div>
+        <div
+          v-if="editIsOAuthPreset && (editManualOAuthConfigFields.length || editManualOAuthSecretFields.length)"
+          class="oauth-guide-box"
+        >
+          <button
+            type="button"
+            class="oauth-guide-toggle row-between"
+            @click="editShowManualOAuth = !editShowManualOAuth"
+          >
+            <span>Advanced: Override Client ID / Secret or paste tokens manually</span>
+            <span class="muted">{{ editShowManualOAuth ? '▲' : '▼' }}</span>
+          </button>
+          <div v-if="editShowManualOAuth" class="stack" style="padding: 10px 12px; border-top: 1px solid var(--border-subtle);">
+            <BaseInput
+              v-for="field in editManualOAuthConfigFields"
+              :key="field.key"
+              v-model="editConfigValues[field.key]"
+              :label="field.label"
+              :placeholder="field.placeholder"
+              :hint="field.help_text"
+            />
+            <div v-for="field in editManualOAuthSecretFields" :key="field.key" class="stack" style="gap: 4px">
+              <div class="row-between">
+                <span style="font-size: var(--text-xs); font-weight: 500">{{ field.label }}</span>
+                <BaseBadge v-if="editConfiguredSecrets.includes(field.key)" tone="online">
+                  Saved in Vault
+                </BaseBadge>
+              </div>
+              <BaseInput
+                v-model="editSecrets[field.key]"
+                :placeholder="
+                  editConfiguredSecrets.includes(field.key)
+                    ? 'Leave blank to keep existing secret'
+                    : field.placeholder
+                "
+                :hint="field.help_text"
+                type="password"
+              />
+            </div>
           </div>
         </div>
         <div class="row" style="justify-content: flex-end; margin-top: 8px">
