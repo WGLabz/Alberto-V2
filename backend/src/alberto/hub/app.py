@@ -327,7 +327,7 @@ def create_hub_app(
                     f"Source Agent: {src_agent}\n"
                     f"Speaker: {display_name} (user_id={user_id})\n"
                     f"User: {user_msg}\n"
-                    f"Assistant: {bot_reply[:800]}\n\n"
+                    f"Assistant: {bot_reply[:1600]}\n\n"
                     "Evaluate if this turn contains ANY new durable personal fact, entity, "
                     "or preference — either stated by the User OR discovered by a specialist "
                     "bot (e.g., user's repositories, projects, accounts, contacts, devices, "
