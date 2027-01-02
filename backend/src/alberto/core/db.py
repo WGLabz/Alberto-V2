@@ -28,10 +28,9 @@ CONTROL_DBS: tuple[tuple[ControlDbName, bool], ...] = (
 )
 
 SQLITE_PRAGMAS: tuple[str, ...] = (
-    "PRAGMA journal_mode = WAL;",
+    "PRAGMA busy_timeout = 10000;",
     "PRAGMA synchronous = NORMAL;",
     "PRAGMA foreign_keys = ON;",
-    "PRAGMA busy_timeout = 5000;",
     "PRAGMA temp_store = MEMORY;",
 )
 
@@ -57,11 +56,15 @@ async def open_sqlite(
     """Open an aiosqlite connection configured with WAL mode, FK enforcement, and busy_timeout."""
     _prepare_db_parent(db_path, secure_file=secure_file)
 
-    conn = await aiosqlite.connect(str(db_path), isolation_level=None)
+    conn = await aiosqlite.connect(str(db_path), timeout=15.0, isolation_level=None)
     try:
         conn.row_factory = aiosqlite.Row
         for pragma in SQLITE_PRAGMAS:
             await conn.execute(pragma)
+        async with conn.execute("PRAGMA journal_mode;") as cur:
+            row = await cur.fetchone()
+        if row is None or str(row[0]).lower() != "wal":
+            await conn.execute("PRAGMA journal_mode = WAL;")
         _maybe_secure_db_file(db_path, secure_file=secure_file)
         yield conn
     finally:
