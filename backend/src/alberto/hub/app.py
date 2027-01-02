@@ -1250,6 +1250,7 @@ def create_hub_app(
             settings=cfg,
             auth=auth,
             push=push_service,
+            vault=vault,
             http_client=http_client,
         )
     )

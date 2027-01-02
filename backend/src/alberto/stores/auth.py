@@ -493,3 +493,37 @@ async def revoke_client_session(auth_db: Path, session_id: str, now_iso: str) ->
             if conn.in_transaction:
                 await conn.execute("ROLLBACK;")
             raise
+
+
+async def get_system_setting(auth_db: Path, key: str) -> dict[str, Any] | None:
+    """Return a JSON dict stored in system_settings by key, or None if absent."""
+    async with open_sqlite(auth_db, secure_file=True) as conn:
+        async with conn.execute(
+            "SELECT value_json FROM system_settings WHERE key = ?",
+            (key,),
+        ) as cur:
+            row = await cur.fetchone()
+    if row is None:
+        return None
+    data = json.loads(str(row["value_json"]))
+    return data if isinstance(data, dict) else None
+
+
+async def set_system_setting(auth_db: Path, key: str, value: dict[str, Any]) -> None:
+    """Upsert a JSON dict into system_settings."""
+    encoded = json.dumps(value)
+    async with open_sqlite(auth_db, secure_file=True) as conn:
+        await conn.execute("BEGIN IMMEDIATE;")
+        try:
+            await conn.execute(
+                """
+                INSERT INTO system_settings(key, value_json) VALUES (?, ?)
+                ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json
+                """,
+                (key, encoded),
+            )
+            await conn.execute("COMMIT;")
+        except Exception:
+            if conn.in_transaction:
+                await conn.execute("ROLLBACK;")
+            raise

@@ -121,4 +121,13 @@ class SpeechSynthesisRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=4096)
     model: str | None = None
     voice: str | None = None
-    response_format: Literal["mp3", "wav", "opus", "aac"] = "mp3"
+    response_format: Literal["mp3", "wav", "opus", "aac"] | None = None
+
+
+class AudioConfigUpdateRequest(BaseModel):
+    llm_endpoint_id: str | None = None
+    base_url: str | None = None
+    tts_model: str | None = None
+    tts_voice: str | None = None
+    tts_format: Literal["mp3", "wav", "opus", "aac"] | None = None
+    stt_model: str | None = None
