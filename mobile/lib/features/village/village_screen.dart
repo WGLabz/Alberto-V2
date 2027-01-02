@@ -922,6 +922,17 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
           }
           return;
         }
+        if (VoiceService.isRecognizerBusyError(err) && _silentTimeouts < 2) {
+          _silentTimeouts++;
+          unawaited(
+            Future<void>.delayed(const Duration(milliseconds: 450)).then((_) {
+              if (!_disposed && mounted && epoch == _turnEpoch && _phase == _VoicePhase.listening) {
+                unawaited(_startListening(resetSilentCount: false));
+              }
+            }),
+          );
+          return;
+        }
         unawaited(_setWakeLock(false));
         setState(() {
           _phase = _VoicePhase.idle;
@@ -986,6 +997,11 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
         });
         voice.enqueueSpeech(sentence);
       },
+      onResetSpeech: () {
+        if (_disposed || !mounted || epoch != _turnEpoch) return;
+        unawaited(voice.stopSpeaking());
+        setState(() => _hoveredReply = '');
+      },
     );
     if (_disposed || !mounted || epoch != _turnEpoch) return;
 
@@ -1034,7 +1050,7 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
         return;
       }
       if (_autoLoop) {
-        await Future<void>.delayed(const Duration(milliseconds: 120));
+        await Future<void>.delayed(const Duration(milliseconds: 350));
         if (!_disposed && mounted && epoch == _turnEpoch && _phase == _VoicePhase.speaking) {
           unawaited(_startListening());
         }

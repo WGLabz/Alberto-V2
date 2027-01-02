@@ -202,6 +202,7 @@ class VoiceService {
   bool _muted = false;
   double _speechRate = 0.54;
   int _listenGen = 0;
+  DateTime? _lastSpeechEndedAt;
 
   /// Returns true when the platform STT error simply indicates silence / end-of-speech timeout.
   static bool isSilenceTimeoutError(String err) {
@@ -209,6 +210,12 @@ class VoiceService {
     return lower.contains('no_match') ||
         lower.contains('timeout') ||
         lower.contains('error_client') && lower.contains('empty');
+  }
+
+  /// Returns true when Android SpeechRecognizer is briefly busy tearing down a prior session.
+  static bool isRecognizerBusyError(String err) {
+    final lower = err.toLowerCase();
+    return lower.contains('recognizer_busy') || lower.contains('error_busy');
   }
 
   // Dynamic callbacks so every new startListening() session receives its own events
@@ -253,17 +260,23 @@ class VoiceService {
 
   Future<void> _ensureTtsReady() async {
     if (_ttsInitialized) return;
-    _ttsInitialized = true;
     try {
+      _tts.setErrorHandler((msg) {
+        debugPrint('VoiceService TTS error: $msg');
+      });
       await _tts.setLanguage(_voiceLocale);
+      await _tts.setVolume(1.0);
       await _tts.setSpeechRate(_speechRate);
       await _tts.setPitch(1.0);
       if (_voiceId.isNotEmpty && !_useHubTts) {
         try {
           await _tts.setVoice({'name': _voiceId, 'locale': _voiceLocale});
-        } catch (_) {}
+        } catch (e) {
+          debugPrint('VoiceService TTS setVoice warning: $e');
+        }
       }
       await _tts.awaitSpeakCompletion(true);
+      _ttsInitialized = true;
     } catch (e) {
       debugPrint('VoiceService TTS init warning: $e');
     }
@@ -275,33 +288,52 @@ class VoiceService {
     void Function(double level)? onSoundLevel,
     void Function(String error)? onError,
     void Function(String status)? onStatus,
-    Duration pauseFor = const Duration(milliseconds: 1500),
+    Duration pauseFor = const Duration(seconds: 3),
     Duration listenFor = const Duration(seconds: 45),
   }) async {
     final gen = ++_listenGen;
-    final wasSpeaking = _speaking;
+    final wasSpeaking = _speaking ||
+        (_lastSpeechEndedAt != null &&
+            DateTime.now().difference(_lastSpeechEndedAt!) < const Duration(milliseconds: 500));
     await stopSpeaking();
 
-    // Always clear any lingering Android SpeechRecognizer session before starting a new one.
+    // Clear callbacks before cancelling any lingering Android SpeechRecognizer session
+    // so stale `notListening`/`done` events from the previous session cannot cancel the new one.
+    _activeOnError = null;
+    _activeOnStatus = null;
     if (_sttInitialized) {
       try {
         await _stt.cancel();
       } catch (_) {}
     }
 
-    // Give Android audio routing a brief beat to release TTS / previous recognizer focus.
-    await Future<void>.delayed(Duration(milliseconds: wasSpeaking ? 150 : 80));
+    // Give Android audio routing time to release TTS / previous recognizer focus.
+    await Future<void>.delayed(Duration(milliseconds: wasSpeaking ? 300 : 150));
     if (gen != _listenGen) return false;
-
-    _activeOnError = (err) {
-      if (gen == _listenGen) onError?.call(err);
-    };
-    _activeOnStatus = (status) {
-      if (gen == _listenGen) onStatus?.call(status);
-    };
 
     final ok = await _ensureSttReady();
     if (!ok || gen != _listenGen) return false;
+
+    var sawListeningStatus = false;
+    final listenStartedAt = DateTime.now();
+
+    _activeOnError = (err) {
+      debugPrint('VoiceService STT error: $err');
+      if (gen == _listenGen) onError?.call(err);
+    };
+    _activeOnStatus = (status) {
+      debugPrint('VoiceService STT status: $status');
+      if (gen != _listenGen) return;
+      if (status == 'listening') {
+        sawListeningStatus = true;
+      } else if ((status == 'notListening' || status == 'done') &&
+          !sawListeningStatus &&
+          DateTime.now().difference(listenStartedAt) < const Duration(milliseconds: 400)) {
+        // Ignore stale teardown status from the just-cancelled session.
+        return;
+      }
+      onStatus?.call(status);
+    };
 
     try {
       await _stt.listen(
@@ -324,6 +356,7 @@ class VoiceService {
       );
       return true;
     } catch (e) {
+      debugPrint('VoiceService STT listen exception: $e');
       if (gen == _listenGen) onError?.call(e.toString());
       return false;
     }
@@ -353,6 +386,7 @@ class VoiceService {
 
   final List<({String text, Future<List<int>>? audioFuture})> _speechQueue = [];
   Future<void>? _drainFuture;
+  Completer<void>? _activePlayerDone;
   int _speechGen = 0;
 
   Future<List<int>>? _prefetchHubTts(String clean) {
@@ -392,17 +426,27 @@ class VoiceService {
         if (gen != _speechGen || _muted) return;
         if (bytes.isNotEmpty) {
           final done = Completer<void>();
+          _activePlayerDone = done;
           late final StreamSubscription<void> sub;
           sub = _player.onPlayerComplete.listen((_) {
             if (!done.isCompleted) done.complete();
           });
           try {
-            await _player.setPlaybackRate((_speechRate / 0.50).clamp(0.75, 1.5));
-            await _player.play(BytesSource(Uint8List.fromList(bytes)));
+            await _player.play(
+              BytesSource(Uint8List.fromList(bytes), mimeType: 'audio/mpeg'),
+            );
+            try {
+              await _player.setPlaybackRate((_speechRate / 0.50).clamp(0.75, 1.5));
+            } catch (e) {
+              debugPrint('VoiceService Hub TTS setPlaybackRate warning: $e');
+            }
             await done.future.timeout(const Duration(seconds: 60), onTimeout: () {});
             return;
           } finally {
             await sub.cancel();
+            if (identical(_activePlayerDone, done)) {
+              _activePlayerDone = null;
+            }
           }
         }
       } catch (e) {
@@ -411,7 +455,10 @@ class VoiceService {
     }
     if (gen != _speechGen || _muted) return;
     await _ensureTtsReady();
-    await _tts.speak(clean);
+    final res = await _tts.speak(clean);
+    if (res != null && res != 1) {
+      debugPrint('VoiceService TTS speak returned non-success code: $res');
+    }
   }
 
   Future<void> _drainSpeechQueue(int gen) async {
@@ -429,6 +476,7 @@ class VoiceService {
       if (gen == _speechGen) {
         _speaking = false;
         _drainFuture = null;
+        _lastSpeechEndedAt = DateTime.now();
       }
     }
   }
@@ -461,6 +509,7 @@ class VoiceService {
     } finally {
       if (gen == _speechGen) {
         _speaking = false;
+        _lastSpeechEndedAt = DateTime.now();
       }
       onComplete?.call();
     }
@@ -470,15 +519,21 @@ class VoiceService {
     _speechGen++;
     _speechQueue.clear();
     _drainFuture = null;
+    final activeDone = _activePlayerDone;
+    _activePlayerDone = null;
+    if (activeDone != null && !activeDone.isCompleted) {
+      activeDone.complete();
+    }
     if (_speaking) {
       _speaking = false;
-      try {
-        await _tts.stop();
-      } catch (_) {}
-      try {
-        await _player.stop();
-      } catch (_) {}
+      _lastSpeechEndedAt = DateTime.now();
     }
+    try {
+      await _tts.stop();
+    } catch (_) {}
+    try {
+      await _player.stop();
+    } catch (_) {}
   }
 
   Future<void> dispose() async {

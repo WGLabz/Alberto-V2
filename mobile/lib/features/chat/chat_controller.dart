@@ -206,6 +206,7 @@ class ChatController extends StateNotifier<ChatState> {
     String text, {
     List<String> attachmentIds = const [],
     void Function(String sentence)? onSentence,
+    void Function()? onResetSpeech,
     bool? enableThinkingOverride,
   }) async {
     final trimmed = text.trim();
@@ -268,7 +269,34 @@ class ChatController extends StateNotifier<ChatState> {
         if (chunk.isNotEmpty) onSentence(chunk);
         return;
       }
-      // Don't wait for a long sentence to finish: flush on a natural clause break once >= 45 chars.
+      // First chunk: flush aggressively so TTS starts speaking right away.
+      if (spokenCursor == 0) {
+        if (remaining.length >= 24) {
+          final clauseMatches = clauseBoundary.allMatches(remaining).toList();
+          if (clauseMatches.isNotEmpty) {
+            final lastEnd = clauseMatches.last.end;
+            if (lastEnd >= 12) {
+              final chunk = remaining.substring(0, lastEnd).trim();
+              spokenCursor += lastEnd;
+              if (chunk.isNotEmpty) onSentence(chunk);
+              return;
+            }
+          }
+        }
+        if (remaining.length >= 36) {
+          final wsMatches = RegExp(r'\s+').allMatches(remaining).toList();
+          if (wsMatches.isNotEmpty) {
+            final lastEnd = wsMatches.last.end;
+            if (lastEnd >= 20) {
+              final chunk = remaining.substring(0, lastEnd).trim();
+              spokenCursor += lastEnd;
+              if (chunk.isNotEmpty) onSentence(chunk);
+              return;
+            }
+          }
+        }
+      }
+      // Subsequent chunks: flush on a natural clause break once >= 45 chars for smooth cadence.
       if (remaining.length >= 45) {
         final clauseMatches = clauseBoundary.allMatches(remaining).toList();
         if (clauseMatches.isNotEmpty) {
@@ -371,6 +399,7 @@ class ChatController extends StateNotifier<ChatState> {
                 prevClean.substring(0, spokenCursor.clamp(0, prevClean.length));
             if (alreadySpoken.isNotEmpty && !nextClean.startsWith(alreadySpoken)) {
               spokenCursor = 0;
+              onResetSpeech?.call();
             }
             acc = fullContent;
           }
