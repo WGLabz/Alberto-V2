@@ -493,6 +493,7 @@ def create_core_v1_router(
                             "role": viewer.role,
                             "enable_thinking": bool(body.enable_thinking),
                             "enable_subagent_thinking": bool(body.enable_subagent_thinking),
+                            "voice_mode": bool(body.voice_mode),
                         },
                     }
                 },

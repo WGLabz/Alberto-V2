@@ -57,7 +57,9 @@ from alberto.worker.model_factory import (
     ModelFactory,
     enable_thinking_context,
     is_subagent_thinking_enabled,
+    is_voice_mode_enabled,
     subagent_thinking_context,
+    voice_mode_context,
 )
 from alberto.worker.sessions import SessionStore
 from alberto.worker.usage import AsyncUsageCallback, UsageLedger
@@ -411,6 +413,7 @@ class ButlerAgentExecutor(AgentExecutor):
         caller_user_id = "usr_primary"
         turn_enable_thinking = True
         turn_enable_subagent_thinking = False
+        turn_voice_mode = False
         if raw_meta is not None:
             if isinstance(raw_meta, dict):
                 caller_user_id = str(raw_meta.get("user_id") or "usr_primary")
@@ -418,6 +421,8 @@ class ButlerAgentExecutor(AgentExecutor):
                     turn_enable_thinking = bool(raw_meta["enable_thinking"])
                 if "enable_subagent_thinking" in raw_meta:
                     turn_enable_subagent_thinking = bool(raw_meta["enable_subagent_thinking"])
+                if "voice_mode" in raw_meta:
+                    turn_voice_mode = bool(raw_meta["voice_mode"])
             else:
                 if "user_id" in raw_meta:
                     caller_user_id = str(raw_meta["user_id"] or "usr_primary")
@@ -425,6 +430,8 @@ class ButlerAgentExecutor(AgentExecutor):
                     turn_enable_thinking = bool(raw_meta["enable_thinking"])
                 if "enable_subagent_thinking" in raw_meta:
                     turn_enable_subagent_thinking = bool(raw_meta["enable_subagent_thinking"])
+                if "voice_mode" in raw_meta:
+                    turn_voice_mode = bool(raw_meta["voice_mode"])
         self.last_turn_thinking[context_id] = (
             turn_enable_thinking,
             turn_enable_subagent_thinking,
@@ -468,6 +475,7 @@ class ButlerAgentExecutor(AgentExecutor):
             with (
                 enable_thinking_context(turn_enable_thinking),
                 subagent_thinking_context(turn_enable_subagent_thinking),
+                voice_mode_context(turn_voice_mode),
                 session_compaction_summary_context(active_summary),
             ):
                 return await _run_graph_inner()
@@ -833,6 +841,7 @@ def create_worker_app(
                                     "agent_id": target_agent_id,
                                     "instruction": instruction,
                                     "enable_thinking": is_subagent_thinking_enabled(),
+                                    "voice_mode": is_voice_mode_enabled(),
                                 },
                             }
                             emitter = (

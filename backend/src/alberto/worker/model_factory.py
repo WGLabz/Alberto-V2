@@ -40,6 +40,13 @@ _ENABLE_THINKING_VAR: ContextVar[bool] = ContextVar("alberto_enable_thinking", d
 _ENABLE_SUBAGENT_THINKING_VAR: ContextVar[bool] = ContextVar(
     "alberto_enable_subagent_thinking", default=False
 )
+_VOICE_MODE_VAR: ContextVar[bool] = ContextVar("alberto_voice_mode", default=False)
+
+VOICE_MODE_INSTRUCTION = (
+    "[Voice conversation mode: Reply naturally as if speaking aloud to the user. "
+    "Use 1 to 3 concise, conversational sentences with contractions. "
+    "Never use Markdown, bullet lists, tables, URLs, backticks, code blocks, or raw IDs.]"
+)
 
 
 def is_thinking_enabled() -> bool:
@@ -50,6 +57,21 @@ def is_thinking_enabled() -> bool:
 def is_subagent_thinking_enabled() -> bool:
     """Return whether extended thinking is enabled for delegated specialist turns."""
     return bool(_ENABLE_SUBAGENT_THINKING_VAR.get())
+
+
+def is_voice_mode_enabled() -> bool:
+    """Return whether the active turn should reply in concise, spoken conversational style."""
+    return bool(_VOICE_MODE_VAR.get())
+
+
+@contextmanager
+def voice_mode_context(enabled: bool) -> Iterator[None]:
+    """Scope `voice_mode` for the duration of a worker turn."""
+    token = _VOICE_MODE_VAR.set(bool(enabled))
+    try:
+        yield
+    finally:
+        _VOICE_MODE_VAR.reset(token)
 
 
 @contextmanager
@@ -88,6 +110,15 @@ class _ThinkingAwareChatOpenAI(ChatOpenAI):
         ctk["enable_thinking"] = bool(_ENABLE_THINKING_VAR.get())
         extra_body["chat_template_kwargs"] = ctk
         payload["extra_body"] = extra_body
+        if _VOICE_MODE_VAR.get():
+            msgs = list(payload.get("messages") or [])
+            if msgs and isinstance(msgs[0], dict) and msgs[0].get("role") == "system":
+                first = dict(msgs[0])
+                first["content"] = f"{first.get('content', '')}\n\n{VOICE_MODE_INSTRUCTION}".strip()
+                msgs[0] = first
+            else:
+                msgs.insert(0, {"role": "system", "content": VOICE_MODE_INSTRUCTION})
+            payload["messages"] = msgs
         return payload
 
 

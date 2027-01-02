@@ -528,6 +528,7 @@ def create_internal_router(
 
         try:
             raw_think = body.arguments.get("enable_thinking")
+            raw_voice = body.arguments.get("voice_mode")
             result = await hub.ask_bot(
                 target_agent_id=target,
                 instruction=effective_instruction,
@@ -536,6 +537,7 @@ def create_internal_router(
                 hop_count=body.hop_count,
                 context_id=body.arguments.get("context_id"),
                 enable_thinking=bool(raw_think) if raw_think is not None else None,
+                voice_mode=bool(raw_voice) if raw_voice is not None else None,
             )
         except StarTopologyViolationError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -597,6 +599,8 @@ def create_internal_router(
 
         raw_think = body.arguments.get("enable_thinking")
         enable_thinking = bool(raw_think) if raw_think is not None else None
+        raw_voice = body.arguments.get("voice_mode")
+        voice_mode = bool(raw_voice) if raw_voice is not None else None
 
         async def _iter_sse() -> AsyncIterator[str]:
             try:
@@ -608,6 +612,7 @@ def create_internal_router(
                     hop_count=body.hop_count,
                     context_id=body.arguments.get("context_id"),
                     enable_thinking=enable_thinking,
+                    voice_mode=voice_mode,
                 ):
                     yield f"data: {json.dumps(item)}\n\n"
             except StarTopologyViolationError as exc:

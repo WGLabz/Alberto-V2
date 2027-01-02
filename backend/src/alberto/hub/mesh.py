@@ -384,6 +384,7 @@ class MeshHub:
         hop_count: int = 0,
         context_id: str | None = None,
         enable_thinking: bool | None = None,
+        voice_mode: bool | None = None,
         timeout_sec: float | None = None,
     ) -> dict[str, Any]:
         """Delegate a task over A2A 1.4.0 enforcing strict star topology (max_hops=1)."""
@@ -464,8 +465,13 @@ class MeshHub:
             "role": "ROLE_USER",
             "parts": [{"text": effective_instruction}],
         }
+        meta: dict[str, Any] = {}
         if enable_thinking is not None:
-            msg_payload["metadata"] = {"enable_thinking": bool(enable_thinking)}
+            meta["enable_thinking"] = bool(enable_thinking)
+        if voice_mode is not None:
+            meta["voice_mode"] = bool(voice_mode)
+        if meta:
+            msg_payload["metadata"] = meta
         payload = {
             "jsonrpc": "2.0",
             "id": new_ulid("rpc"),
@@ -620,6 +626,7 @@ class MeshHub:
         hop_count: int = 0,
         context_id: str | None = None,
         enable_thinking: bool | None = None,
+        voice_mode: bool | None = None,
         timeout_sec: float | None = None,
     ) -> AsyncIterator[dict[str, Any]]:
         """Stream a Hub-mediated specialist turn via A2A SendStreamingMessage.
@@ -674,8 +681,13 @@ class MeshHub:
             "role": "ROLE_USER",
             "parts": [{"text": effective_instruction}],
         }
+        meta: dict[str, Any] = {}
         if enable_thinking is not None:
-            msg_payload["metadata"] = {"enable_thinking": bool(enable_thinking)}
+            meta["enable_thinking"] = bool(enable_thinking)
+        if voice_mode is not None:
+            meta["voice_mode"] = bool(voice_mode)
+        if meta:
+            msg_payload["metadata"] = meta
         payload = {
             "jsonrpc": "2.0",
             "id": new_ulid("rpc"),

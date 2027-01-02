@@ -22,6 +22,7 @@ class ChatRequest(BaseModel):
     attachment_ids: list[str] = Field(default_factory=list)
     enable_thinking: bool = True
     enable_subagent_thinking: bool = False
+    voice_mode: bool = False
     client_location: ClientLocation | None = None
 
 
