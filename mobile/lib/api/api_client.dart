@@ -293,6 +293,7 @@ class AlbertoApiClient {
     List<String> attachmentIds = const [],
     bool enableThinking = true,
     bool enableSubagentThinking = false,
+    bool voiceMode = false,
     String? idempotencyKey,
     Map<String, dynamic>? clientLocation,
   }) async* {
@@ -304,6 +305,7 @@ class AlbertoApiClient {
         'attachment_ids': attachmentIds,
         'enable_thinking': enableThinking,
         'enable_subagent_thinking': enableSubagentThinking,
+        if (voiceMode) 'voice_mode': true,
         if (clientLocation != null) 'client_location': clientLocation,
       },
       options: Options(

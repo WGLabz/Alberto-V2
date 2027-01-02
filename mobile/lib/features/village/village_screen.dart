@@ -986,6 +986,7 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
     var startedSpeaking = false;
     await ref.read(chatControllerProvider.notifier).sendMessage(
       text,
+      voiceMode: true,
       onSentence: (sentence) {
         if (_disposed || !mounted || epoch != _turnEpoch) return;
         if (!startedSpeaking) {

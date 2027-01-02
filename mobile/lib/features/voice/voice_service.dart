@@ -14,16 +14,27 @@ String stripMarkdownForSpeech(String raw) {
   var text = raw;
   // Remove fenced code blocks (keep a brief spoken cue).
   text = text.replaceAll(RegExp(r'```[\s\S]*?```'), ' code block ');
+  // Remove Markdown table divider rows (e.g. | --- | --- |).
+  text = text.replaceAll(RegExp(r'^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*$', multiLine: true), ' ');
+  // Replace table pipes with brief natural pauses (dropping outer border pipes).
+  text = text.replaceAll(RegExp(r'^\s*\|\s*|\s*\|\s*$', multiLine: true), '');
+  text = text.replaceAll('|', ', ');
   // Inline code backticks.
   text = text.replaceAll('`', '');
   // Markdown links [label](url) -> label.
   text = text.replaceAllMapped(RegExp(r'\[([^\]]+)\]\([^\)]+\)'), (m) => m.group(1) ?? '');
   // Bare URLs -> "link" so TTS doesn't spell out raw query strings.
   text = text.replaceAll(RegExp(r'https?://\S+'), 'link');
+  // Strip noisy ISO timestamps down to natural date/time when speaking.
+  text = text.replaceAllMapped(
+    RegExp(r'\b(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::\d{2}(?:\.\d+)?)?Z?\b'),
+    (m) => '${m.group(1)} at ${m.group(2)}',
+  );
   // Headings, bold, italic, strikethrough, blockquotes, list markers.
   text = text.replaceAll(RegExp(r'^\s{0,3}(#{1,6}\s+|>\s+|[-*+]\s+)', multiLine: true), '');
   text = text.replaceAll(RegExp(r'[*_~]{1,3}'), '');
-  // Collapse excessive whitespace.
+  // Collapse excessive punctuation/whitespace from stripped tables or symbols.
+  text = text.replaceAll(RegExp(r'(?:,\s*){2,}'), ', ');
   text = text.replaceAll(RegExp(r'\s+'), ' ').trim();
   return text;
 }

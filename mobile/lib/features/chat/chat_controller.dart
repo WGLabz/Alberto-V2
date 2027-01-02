@@ -207,6 +207,7 @@ class ChatController extends StateNotifier<ChatState> {
     List<String> attachmentIds = const [],
     void Function(String sentence)? onSentence,
     void Function()? onResetSpeech,
+    bool voiceMode = false,
     bool? enableThinkingOverride,
   }) async {
     final trimmed = text.trim();
@@ -341,6 +342,7 @@ class ChatController extends StateNotifier<ChatState> {
         attachmentIds: attachmentIds,
         enableThinking: effThinking,
         enableSubagentThinking: effSubagentThinking,
+        voiceMode: voiceMode,
         idempotencyKey: idemKey,
         clientLocation: clientLocation,
       )) {
