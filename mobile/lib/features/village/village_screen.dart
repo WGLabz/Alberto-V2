@@ -984,20 +984,71 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
     });
 
     const fillerCues = [
-      'Let me check that for you.',
-      'One moment, checking.',
-      'Looking into that now.',
+      'One moment, checking on that.',
+      'Let me look into that.',
+      'Checking now.',
     ];
+    final normForFiller = text
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9\s]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    const skipFillerExact = {
+      'hi',
+      'hey',
+      'hello',
+      'yo',
+      'sup',
+      'thanks',
+      'thank you',
+      'thanks a lot',
+      'thank you so much',
+      'ok',
+      'okay',
+      'sure',
+      'got it',
+      'cool',
+      'nice',
+      'great',
+      'awesome',
+      'sounds good',
+      'alright',
+      'good morning',
+      'good afternoon',
+      'good evening',
+      'good night',
+      'bye',
+      'goodbye',
+      'see you',
+      'yes',
+      'yeah',
+      'yep',
+      'no',
+      'nope',
+      'never mind',
+      'cancel',
+      'stop',
+    };
+    final fillerWords = normForFiller.isEmpty ? const <String>[] : normForFiller.split(' ');
+    final looksLikeLookup = RegExp(
+      r'\b(what|whats|when|where|who|whom|which|how|why|check|find|list|count|show|tell|get|search|send|read|open|set|turn|create|add|delete|remind|schedule|weather|calendar|email|mail|drive|device|devices|online|light|lights|status|route|traffic|balance|expense)\b',
+    ).hasMatch(normForFiller);
+    final allowFiller = normForFiller.isNotEmpty &&
+        !skipFillerExact.contains(normForFiller) &&
+        (looksLikeLookup || fillerWords.length >= 4);
+
     var startedSpeaking = false;
     var fillerPlayed = false;
-    final fillerTimer = Timer(const Duration(milliseconds: 2800), () {
-      if (_disposed || !mounted || epoch != _turnEpoch || startedSpeaking) return;
-      if (_phase != _VoicePhase.thinking || _muted) return;
-      fillerPlayed = true;
-      final cue = fillerCues[epoch % fillerCues.length];
-      setState(() => _statusHint = cue);
-      voice.enqueueSpeech(cue);
-    });
+    final fillerTimer = allowFiller
+        ? Timer(const Duration(milliseconds: 3500), () {
+            if (_disposed || !mounted || epoch != _turnEpoch || startedSpeaking) return;
+            if (_phase != _VoicePhase.thinking || _muted) return;
+            fillerPlayed = true;
+            final cue = fillerCues[epoch % fillerCues.length];
+            setState(() => _statusHint = cue);
+            voice.enqueueSpeech(cue);
+          })
+        : null;
     try {
       await ref.read(chatControllerProvider.notifier).sendMessage(
         text,
@@ -1006,7 +1057,7 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
           if (_disposed || !mounted || epoch != _turnEpoch) return;
           if (!startedSpeaking) {
             startedSpeaking = true;
-            fillerTimer.cancel();
+            fillerTimer?.cancel();
             if (fillerPlayed) {
               unawaited(voice.stopSpeaking());
             }
@@ -1027,7 +1078,7 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
         },
       );
     } finally {
-      fillerTimer.cancel();
+      fillerTimer?.cancel();
     }
     if (_disposed || !mounted || epoch != _turnEpoch) return;
 
