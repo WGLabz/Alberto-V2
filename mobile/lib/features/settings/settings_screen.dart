@@ -13,6 +13,7 @@ import '../../shared/widgets/segmented_control.dart';
 import '../../shared/widgets/status_badge.dart';
 import '../../shared/widgets/surface_card.dart';
 import '../voice/voice_picker_sheet.dart';
+import '../voice/voice_service.dart';
 import 'server_settings_card.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -56,6 +57,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
         schedules = await api.listSchedules();
       } catch (_) {}
       if (mounted) {
+        ref.read(voiceServiceProvider).applyServerAudioStatus(results[1]);
+        unawaited(ref.read(voiceEngineProvider.notifier).autoSelectIfUnset(results[1]));
         setState(() {
           _pushStatus = results[0];
           _audioStatus = results[1];

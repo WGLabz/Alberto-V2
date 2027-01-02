@@ -82,15 +82,34 @@ class VoiceEngineNotifier extends StateNotifier<String> {
   }
 
   final AuthCredentialStorage _storage;
+  bool _hasExplicitChoice = false;
+  bool _hydrated = false;
 
   Future<void> _hydrate() async {
     final saved = await _storage.readVoiceEngine();
+    _hydrated = true;
     if (!mounted) return;
-    if (saved == 'hub' || saved == 'device') state = saved!;
+    if (saved == 'hub' || saved == 'device') {
+      _hasExplicitChoice = true;
+      state = saved!;
+    }
+  }
+
+  /// Auto-selects Hub (Kokoro) TTS when the server has a saved config and the user
+  /// has not manually chosen an engine yet.
+  Future<void> autoSelectIfUnset(Map<String, dynamic> audioStatus) async {
+    if (!_hydrated) {
+      await _hydrate();
+    }
+    if (!mounted || _hasExplicitChoice) return;
+    if (audioStatus['source'] == 'settings' && state != 'hub') {
+      state = 'hub';
+    }
   }
 
   Future<void> setEngine(String engine) async {
     final clean = engine == 'hub' ? 'hub' : 'device';
+    _hasExplicitChoice = true;
     state = clean;
     await _storage.saveVoiceEngine(clean);
   }

@@ -452,13 +452,13 @@ class AlbertoApiClient {
   Future<List<int>> synthesizeSpeech({
     required String text,
     String? voice,
-    String responseFormat = 'mp3',
+    String? responseFormat,
   }) async {
     final resp = await _dio.post<List<int>>(
       '/api/v1/audio/speech',
       data: {
         'text': text,
-        'response_format': responseFormat,
+        if (responseFormat != null && responseFormat.isNotEmpty) 'response_format': responseFormat,
         if (voice != null && voice.isNotEmpty) 'voice': voice,
       },
       options: Options(

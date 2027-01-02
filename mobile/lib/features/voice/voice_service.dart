@@ -144,14 +144,64 @@ class VoiceService {
   bool _useHubTts = false;
   String _voiceId = '';
   String _voiceLocale = 'en-US';
+  String _hubTtsFormat = 'mp3';
+  String _hubTtsModel = '';
+  String _hubDefaultVoice = '';
+  bool _hubConfigLoaded = false;
 
   void configureHubTts({AlbertoApiClient? api, required bool enabled}) {
-    if (api != null) _api = api;
+    if (api != null && !identical(api, _api)) {
+      _api = api;
+      _hubConfigLoaded = false;
+    }
     _useHubTts = enabled;
+    if (enabled && _api != null && !_hubConfigLoaded) {
+      unawaited(refreshHubAudioConfig());
+    }
+  }
+
+  /// Auto-detects server-configured TTS model, default voice, and format from `/api/v1/audio/status`.
+  void applyServerAudioStatus(Map<String, dynamic> status) {
+    final fmt = (status['tts_format'] ?? '').toString().trim().toLowerCase();
+    if (fmt == 'mp3' || fmt == 'wav' || fmt == 'opus' || fmt == 'aac') {
+      _hubTtsFormat = fmt;
+    }
+    _hubTtsModel = (status['tts_model'] ?? '').toString().trim();
+    _hubDefaultVoice = (status['tts_voice'] ?? '').toString().trim();
+    _hubConfigLoaded = true;
+  }
+
+  Future<Map<String, dynamic>?> refreshHubAudioConfig() async {
+    final api = _api;
+    if (api == null) return null;
+    try {
+      final status = await api.fetchAudioStatus();
+      applyServerAudioStatus(status);
+      return status;
+    } catch (e) {
+      debugPrint('VoiceService audio status auto-detect warning: $e');
+      return null;
+    }
+  }
+
+  static String _mimeForAudioFormat(String format) {
+    switch (format) {
+      case 'wav':
+        return 'audio/wav';
+      case 'opus':
+        return 'audio/opus';
+      case 'aac':
+        return 'audio/aac';
+      default:
+        return 'audio/mpeg';
+    }
   }
 
   bool get useHubTts => _useHubTts;
   String get voiceId => _voiceId;
+  String get hubTtsFormat => _hubTtsFormat;
+  String get hubTtsModel => _hubTtsModel;
+  String get hubDefaultVoice => _hubDefaultVoice;
 
   Future<void> setVoice(String voiceId, {String? locale}) async {
     _voiceId = voiceId;
@@ -405,6 +455,7 @@ class VoiceService {
     final fut = _api!.synthesizeSpeech(
       text: clean,
       voice: _voiceId.isNotEmpty ? _voiceId : null,
+      responseFormat: _hubConfigLoaded ? _hubTtsFormat : null,
     );
     // Attach no-op error handler so an unused/canceled prefetch never logs unhandled errors.
     unawaited(fut.catchError((_) => const <int>[]));
@@ -428,11 +479,15 @@ class VoiceService {
     Future<List<int>>? prefetchedAudio,
   }) async {
     if (_useHubTts && _api != null) {
+      if (!_hubConfigLoaded) {
+        await refreshHubAudioConfig();
+      }
       try {
         final bytes = await (prefetchedAudio ??
             _api!.synthesizeSpeech(
               text: clean,
               voice: _voiceId.isNotEmpty ? _voiceId : null,
+              responseFormat: _hubConfigLoaded ? _hubTtsFormat : null,
             ));
         if (gen != _speechGen || _muted) return;
         if (bytes.isNotEmpty) {
@@ -444,7 +499,10 @@ class VoiceService {
           });
           try {
             await _player.play(
-              BytesSource(Uint8List.fromList(bytes), mimeType: 'audio/mpeg'),
+              BytesSource(
+                Uint8List.fromList(bytes),
+                mimeType: _mimeForAudioFormat(_hubTtsFormat),
+              ),
             );
             try {
               await _player.setPlaybackRate((_speechRate / 0.50).clamp(0.75, 1.5));
@@ -562,6 +620,14 @@ final voiceServiceProvider = Provider<VoiceService>((ref) {
       api: ref.read(apiClientProvider),
       enabled: ref.read(voiceEngineProvider) == 'hub',
     );
+  unawaited(
+    svc.refreshHubAudioConfig().then((status) {
+      if (status != null) {
+        return ref.read(voiceEngineProvider.notifier).autoSelectIfUnset(status);
+      }
+      return null;
+    }),
+  );
   unawaited(
     svc.setVoice(
       ref.read(voiceIdProvider),
