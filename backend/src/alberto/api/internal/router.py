@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from contextlib import suppress
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from alberto.agents.bots.memory import (
@@ -539,6 +540,85 @@ def create_internal_router(
         except StarTopologyViolationError as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         return {"tool": "ask_bot", "result": result}
+
+    @router.post("/mcp/master/stream")
+    async def master_registry_mcp_stream(
+        body: MasterToolCallRequest,
+        caller: RegisteredWorker = Depends(_require_master),  # noqa: B008
+    ) -> StreamingResponse:
+        """Streaming SSE variant of `ask_bot` for low-latency single-specialist pass-through."""
+        speaker = hub.get_active_speaker(body.arguments.get("context_id"))
+        target = str(body.arguments.get("agent_id", "")).strip()
+        instruction = str(body.arguments.get("instruction", "")).strip()
+        if not target or not instruction:
+            raise HTTPException(
+                status_code=422, detail="ask_bot requires 'agent_id' and 'instruction'"
+            )
+        if (
+            speaker is not None
+            and getattr(speaker, "role", None) == "child"
+            and settings is not None
+        ):
+            rows = await repo_list_agents(settings, include_helpers=True)
+            match = next((r for r in rows if r["id"] == target), None)
+            if match is not None and not can_access_record(
+                speaker,
+                owner_user_id=match.get("owner_user_id"),
+                visibility=str(match.get("visibility") or "shared"),
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Agent '{target}' is not accessible to child speaker",
+                )
+
+        effective_instruction = instruction
+        if memory_api is not None and target.lower().startswith(
+            ("maps", "openrouteservice", "open_meteo", "open-meteo")
+        ):
+            with suppress(Exception):
+                if speaker is not None:
+                    place_tok = scope_token_for_user(
+                        str(getattr(speaker, "id", "usr_primary")),
+                        role=str(getattr(speaker, "role", "owner")),
+                        caller_agent_id="master",
+                    )
+                else:
+                    place_tok = default_owner_scope_token("master")
+                ctx_id = body.arguments.get("context_id")
+                speaker_uid = (
+                    (str(getattr(speaker, "id", "")) or None) if speaker is not None else None
+                )
+                places_block = memory_api.format_places_context(
+                    place_tok,
+                    client_location=hub.get_active_location(ctx_id, user_id=speaker_uid),
+                )
+                if places_block:
+                    effective_instruction = f"{places_block}\n\n{instruction}"
+
+        raw_think = body.arguments.get("enable_thinking")
+        enable_thinking = bool(raw_think) if raw_think is not None else None
+
+        async def _iter_sse() -> AsyncIterator[str]:
+            try:
+                async for item in hub.ask_bot_stream(
+                    target_agent_id=target,
+                    instruction=effective_instruction,
+                    caller_agent_id=caller.agent_id,
+                    caller_role=caller.role,
+                    hop_count=body.hop_count,
+                    context_id=body.arguments.get("context_id"),
+                    enable_thinking=enable_thinking,
+                ):
+                    yield f"data: {json.dumps(item)}\n\n"
+            except StarTopologyViolationError as exc:
+                err_payload = {"event": "error", "error": str(exc)}
+                yield f"data: {json.dumps(err_payload)}\n\n"
+
+        return StreamingResponse(
+            _iter_sse(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
 
     @router.post("/minions/graph/extract")
     async def invoke_graph_minion(

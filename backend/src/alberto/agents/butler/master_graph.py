@@ -12,7 +12,9 @@ from __future__ import annotations
 import json
 import operator
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Annotated, Any, TypedDict
 
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -33,6 +35,36 @@ from alberto.models.llm.routing import DelegationSubtask, RoutingPlan
 logger = get_logger(__name__)
 
 DiscoverAgentsFn = Callable[[], Awaitable[list[CandidateAgentMeta]]]
+StreamDeltaEmitterFn = Callable[[str], Awaitable[None]]
+
+_delegation_stream_allowed: ContextVar[bool] = ContextVar(
+    "alberto_delegation_stream_allowed", default=False
+)
+_delegation_stream_emitter: ContextVar[StreamDeltaEmitterFn | None] = ContextVar(
+    "alberto_delegation_stream_emitter", default=None
+)
+
+
+def is_delegation_stream_allowed() -> bool:
+    """Return True when the active delegate_worker call is a single-specialist pass-through."""
+    return _delegation_stream_allowed.get()
+
+
+def get_delegation_stream_emitter() -> StreamDeltaEmitterFn | None:
+    """Return the active async delta callback bound by worker/server.py during streaming turns."""
+    return _delegation_stream_emitter.get()
+
+
+@contextmanager
+def delegation_stream_emitter_context(
+    emitter: StreamDeltaEmitterFn | None,
+) -> Iterator[None]:
+    """Bind a delta callback for forwarding single-specialist streaming chunks to the caller."""
+    tok = _delegation_stream_emitter.set(emitter)
+    try:
+        yield
+    finally:
+        _delegation_stream_emitter.reset(tok)
 AskBotFn = Callable[[str, str], Awaitable[str]]
 ManageGoalsFn = Callable[[dict[str, Any]], Awaitable[str]]
 ListActiveGoalsFn = Callable[[], Awaitable[list[dict[str, Any]]]]
@@ -195,9 +227,10 @@ class MasterGraphState(TypedDict):
     delegation_results: Annotated[list[DelegationResult], _merge_delegation_results]
 
 
-class _SubtaskState(TypedDict):
+class _SubtaskState(TypedDict, total=False):
     agent_id: str
     instruction: str
+    stream: bool
 
 
 def _latest_user_text(messages: list[BaseMessage]) -> str:
@@ -733,14 +766,22 @@ def build_master_graph(
         }
         sends: list[Send] = []
         bounded: list[DelegationSubtask] = plan.subtasks[:max_parallel_delegations]
+        eligible: list[DelegationSubtask] = []
         for sub in bounded:
             meta = roster_by_id.get(sub.agent_id)
             if meta is None or meta.get("status") not in ("online", "sleeping"):
                 continue
+            eligible.append(sub)
+        allow_stream = len(eligible) == 1 and len(plan.subtasks) == 1
+        for sub in eligible:
             sends.append(
                 Send(
                     "delegate_worker",
-                    {"agent_id": sub.agent_id, "instruction": sub.instruction},
+                    {
+                        "agent_id": sub.agent_id,
+                        "instruction": sub.instruction,
+                        "stream": allow_stream,
+                    },
                 )
             )
         return sends if sends else "synthesize"
@@ -748,6 +789,7 @@ def build_master_graph(
     async def delegate_worker(subtask: _SubtaskState) -> dict[str, Any]:
         agent_id = subtask["agent_id"]
         instruction = subtask["instruction"]
+        tok = _delegation_stream_allowed.set(bool(subtask.get("stream", False)))
         try:
             reply = await ask_bot(agent_id, instruction)
             return {
@@ -765,6 +807,8 @@ def build_master_graph(
                     )
                 ]
             }
+        finally:
+            _delegation_stream_allowed.reset(tok)
 
     async def synthesize(state: MasterGraphState) -> dict[str, Any]:
         plan_dict = state.get("routing_plan") or {}

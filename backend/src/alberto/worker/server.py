@@ -505,23 +505,38 @@ class ButlerAgentExecutor(AgentExecutor):
                 try:
                     last_values: Any = None
                     tag_filter = _ToolCallTagFilter()
-                    async for mode, chunk in graph.astream(
-                        inp,
-                        config=cfg,
-                        stream_mode=["messages", "values"],
-                    ):
-                        if mode == "messages" and isinstance(chunk, tuple) and len(chunk) >= 2:
-                            msg_chunk = chunk[0]
-                            delta = _chunk_text_delta(msg_chunk)
-                            safe_delta = tag_filter.feed(delta) if delta else ""
-                            if safe_delta:
-                                streamed_chunks.append(safe_delta)
-                                await updater.update_status(
-                                    TaskState.TASK_STATE_WORKING,
-                                    message=updater.new_agent_message([Part(text=safe_delta)]),
-                                )
-                        elif mode == "values":
-                            last_values = chunk
+
+                    async def _emit_delegated_delta(delta: str) -> None:
+                        safe_delta = tag_filter.feed(delta) if delta else ""
+                        if safe_delta:
+                            streamed_chunks.append(safe_delta)
+                            await updater.update_status(
+                                TaskState.TASK_STATE_WORKING,
+                                message=updater.new_agent_message([Part(text=safe_delta)]),
+                            )
+
+                    from alberto.agents.butler.master_graph import (
+                        delegation_stream_emitter_context,
+                    )
+
+                    with delegation_stream_emitter_context(_emit_delegated_delta):
+                        async for mode, chunk in graph.astream(
+                            inp,
+                            config=cfg,
+                            stream_mode=["messages", "values"],
+                        ):
+                            if mode == "messages" and isinstance(chunk, tuple) and len(chunk) >= 2:
+                                msg_chunk = chunk[0]
+                                delta = _chunk_text_delta(msg_chunk)
+                                safe_delta = tag_filter.feed(delta) if delta else ""
+                                if safe_delta:
+                                    streamed_chunks.append(safe_delta)
+                                    await updater.update_status(
+                                        TaskState.TASK_STATE_WORKING,
+                                        message=updater.new_agent_message([Part(text=safe_delta)]),
+                                    )
+                            elif mode == "values":
+                                last_values = chunk
                     tail = tag_filter.flush()
                     if tail:
                         streamed_chunks.append(tail)
@@ -779,6 +794,8 @@ def create_worker_app(
                 eff_discover = discover_agents
                 eff_ask = ask_bot
                 if bundle.runtime_type == "master_graph":
+                    import json
+
                     import httpx
 
                     from alberto.models.domain.worker import CandidateAgentMeta
@@ -804,18 +821,67 @@ def create_worker_app(
                     if eff_ask is None:
 
                         async def _hub_ask(target_agent_id: str, instruction: str) -> str:
+                            from alberto.agents.butler.master_graph import (
+                                get_delegation_stream_emitter,
+                                is_delegation_stream_allowed,
+                            )
+
                             ask_timeout = max(float(bundle.task_timeout_sec) + 60.0, 180.0)
+                            req_payload = {
+                                "tool": "ask_bot",
+                                "arguments": {
+                                    "agent_id": target_agent_id,
+                                    "instruction": instruction,
+                                    "enable_thinking": is_subagent_thinking_enabled(),
+                                },
+                            }
+                            emitter = (
+                                get_delegation_stream_emitter()
+                                if is_delegation_stream_allowed()
+                                else None
+                            )
+                            if emitter is not None:
+                                async with httpx.AsyncClient(timeout=ask_timeout) as cli:
+                                    async with cli.stream(
+                                        "POST",
+                                        f"{hub_url}/internal/mcp/master/stream",
+                                        json=req_payload,
+                                        headers=hub_headers,
+                                    ) as resp:
+                                        resp.raise_for_status()
+                                        res: dict[str, Any] = {}
+                                        async for raw_line in resp.aiter_lines():
+                                            line = raw_line.strip()
+                                            if not line.startswith("data:"):
+                                                continue
+                                            try:
+                                                ev = json.loads(line[5:].strip())
+                                            except json.JSONDecodeError:
+                                                continue
+                                            if ev.get("event") == "delta":
+                                                chunk_text = str(ev.get("delta") or "")
+                                                if chunk_text:
+                                                    await emitter(chunk_text)
+                                            elif ev.get("event") == "done":
+                                                res = dict(ev.get("result") or {})
+                                            elif ev.get("event") == "error":
+                                                raise RuntimeError(str(ev.get("error") or "Error"))
+                                        reply = str(
+                                            res.get("reply") or res.get("message") or ""
+                                        ).strip()
+                                        if reply:
+                                            return reply
+                                        st = (
+                                            res.get("a2a_state")
+                                            or res.get("status")
+                                            or "completed"
+                                        )
+                                        return f"({target_agent_id} finished [{st}] with no text)"
+
                             async with httpx.AsyncClient(timeout=ask_timeout) as cli:
                                 resp = await cli.post(
                                     f"{hub_url}/internal/mcp/master",
-                                    json={
-                                        "tool": "ask_bot",
-                                        "arguments": {
-                                            "agent_id": target_agent_id,
-                                            "instruction": instruction,
-                                            "enable_thinking": is_subagent_thinking_enabled(),
-                                        },
-                                    },
+                                    json=req_payload,
                                     headers=hub_headers,
                                 )
                                 resp.raise_for_status()
