@@ -409,6 +409,36 @@ const rerankModel = ref('BAAI/bge-reranker-v2-m3');
 const rerankTopK = ref('20');
 const savingRerank = ref(false);
 
+// ---- Voice / Audio (TTS & STT) -----------------------------------------
+interface AudioConfigState {
+  base_url: string;
+  llm_endpoint_id: string;
+  stt_model: string;
+  tts_model: string;
+  tts_voice: string;
+  tts_format: 'mp3' | 'wav' | 'opus' | 'aac';
+  source: string;
+}
+const audioState = ref<AudioConfigState | null>(null);
+const audioEndpointId = ref('');
+const audioBaseUrl = ref('');
+const audioTtsModel = ref('kokoro');
+const audioTtsVoice = ref('bm_george');
+const audioTtsFormat = ref<'mp3' | 'wav' | 'opus' | 'aac'>('mp3');
+const audioSttModel = ref('whisper-large-v3-turbo');
+const savingAudio = ref(false);
+const testingAudio = ref(false);
+const kokoroVoices = [
+  { id: 'bm_george', label: 'George (British Male · Butler)' },
+  { id: 'bf_emma', label: 'Emma (British Female)' },
+  { id: 'af_heart', label: 'Heart (American Female · Warm)' },
+  { id: 'af_bella', label: 'Bella (American Female · Clear)' },
+  { id: 'af_nicole', label: 'Nicole (American Female · Soft)' },
+  { id: 'af_sky', label: 'Sky (American Female · Bright)' },
+  { id: 'am_adam', label: 'Adam (American Male · Calm)' },
+  { id: 'am_michael', label: 'Michael (American Male · Natural)' },
+];
+
 // ---- My Profile & Personality tab (all users) --------------------------
 const myProfile = reactive({
   display_name: '',
@@ -717,9 +747,10 @@ async function loadAll() {
     endpoints.value = epRes.items;
     await loadMyProfile();
     if (auth.isOwner) {
-      const [vec, rrk] = await Promise.all([
+      const [vec, rrk, aud] = await Promise.all([
         request<VectorConfigState>('/api/v1/memory/vectors?limit=1'),
         request<RerankerConfigState>('/api/v1/memory/reranker/config'),
+        request<AudioConfigState>('/api/v1/audio/status'),
       ]);
       vectorState.value = vec;
       embModel.value = vec.model_name;
@@ -732,6 +763,13 @@ async function loadAll() {
       rerankBaseUrl.value = rrk.base_url || embBaseUrl.value;
       rerankModel.value = rrk.model_name || 'BAAI/bge-reranker-v2-m3';
       rerankTopK.value = String(rrk.top_k || 20);
+      audioState.value = aud;
+      audioEndpointId.value = aud.llm_endpoint_id || '';
+      audioBaseUrl.value = aud.base_url || '';
+      audioTtsModel.value = aud.tts_model || 'kokoro';
+      audioTtsVoice.value = aud.tts_voice || 'bm_george';
+      audioTtsFormat.value = aud.tts_format || 'mp3';
+      audioSttModel.value = aud.stt_model || 'whisper-large-v3-turbo';
       await loadUsers();
     }
   } catch (err) {
@@ -766,6 +804,68 @@ async function saveRerankerConfig() {
     ui.showToast((err as Error).message, 'danger');
   } finally {
     savingRerank.value = false;
+  }
+}
+
+async function saveAudioConfig() {
+  savingAudio.value = true;
+  try {
+    const updated = await request<AudioConfigState>('/api/v1/audio/config', {
+      method: 'PUT',
+      body: JSON.stringify({
+        llm_endpoint_id: audioEndpointId.value,
+        base_url: audioBaseUrl.value.trim(),
+        tts_model: audioTtsModel.value.trim(),
+        tts_voice: audioTtsVoice.value.trim(),
+        tts_format: audioTtsFormat.value,
+        stt_model: audioSttModel.value.trim(),
+      }),
+    });
+    audioState.value = updated;
+    audioEndpointId.value = updated.llm_endpoint_id || '';
+    audioBaseUrl.value = updated.base_url || '';
+    audioTtsModel.value = updated.tts_model || 'kokoro';
+    audioTtsVoice.value = updated.tts_voice || 'bm_george';
+    audioTtsFormat.value = updated.tts_format || 'mp3';
+    audioSttModel.value = updated.stt_model || 'whisper-large-v3-turbo';
+    ui.showToast(`Voice TTS updated (${updated.tts_model})`, 'success');
+  } catch (err) {
+    ui.showToast((err as Error).message, 'danger');
+  } finally {
+    savingAudio.value = false;
+  }
+}
+
+async function testAudioTts() {
+  testingAudio.value = true;
+  try {
+    const token = auth.accessToken || '';
+    const resp = await fetch('/api/v1/audio/speech', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({
+        text: "Hello, I'm Alberto. Your Hub voice is ready.",
+        model: audioTtsModel.value.trim() || undefined,
+        voice: audioTtsVoice.value.trim() || undefined,
+        response_format: audioTtsFormat.value,
+      }),
+    });
+    if (!resp.ok) {
+      const errText = await resp.text();
+      throw new Error(errText || `HTTP ${resp.status}`);
+    }
+    const blob = await resp.blob();
+    const url = URL.createObjectURL(blob);
+    const player = new Audio(url);
+    player.onended = () => URL.revokeObjectURL(url);
+    await player.play();
+  } catch (err) {
+    ui.showToast(`TTS test failed: ${(err as Error).message}`, 'danger');
+  } finally {
+    testingAudio.value = false;
   }
 }
 
@@ -990,6 +1090,70 @@ onMounted(() => void loadAll());
         <div class="row">
           <BaseButton variant="primary" size="sm" :loading="savingRerank" data-testid="save-reranker-btn" @click="saveRerankerConfig">
             Save
+          </BaseButton>
+        </div>
+      </BaseCard>
+
+      <div>
+        <h3 class="section-title">Voice models</h3>
+        <p class="muted" style="margin: 2px 0 0">OpenAI-compatible TTS/STT endpoint (e.g. Kokoro-82M on oMLX). Mobile auto-detects these settings.</p>
+      </div>
+      <BaseCard class="stack" data-testid="audio-config-card">
+        <div class="row-between">
+          <div>
+            <strong>Speech synthesis (Hub TTS)</strong>
+            <p class="muted" style="margin: 2px 0 0">
+              Select an existing LLM endpoint (like your oMLX Mac mini) or override with a custom base URL.
+            </p>
+          </div>
+          <div v-if="audioState" class="row">
+            <BaseBadge tone="online">{{ audioState.tts_model }}</BaseBadge>
+            <BaseBadge tone="neutral">{{ audioState.tts_format.toUpperCase() }} · {{ audioState.source }}</BaseBadge>
+          </div>
+        </div>
+        <div class="grid-3">
+          <label class="field">
+            <span class="field-label">Endpoint</span>
+            <select v-model="audioEndpointId" class="input" data-testid="audio-endpoint-select">
+              <option value="">Default (.env / Custom URL)</option>
+              <option v-for="ep in endpoints" :key="ep.id" :value="ep.id">
+                {{ ep.display_name }} ({{ ep.base_url }})
+              </option>
+            </select>
+          </label>
+          <BaseInput
+            v-model="audioBaseUrl"
+            label="Custom Base URL (fallback)"
+            placeholder="http://192.168.0.8:8000/v1"
+            :disabled="!!audioEndpointId"
+            monospace
+          />
+          <BaseInput v-model="audioTtsModel" label="TTS Model" placeholder="mlx-community/Kokoro-82M-bf16" monospace />
+        </div>
+        <div class="grid-3">
+          <label class="field">
+            <span class="field-label">Default Voice</span>
+            <select v-model="audioTtsVoice" class="input" data-testid="audio-voice-select">
+              <option v-for="v in kokoroVoices" :key="v.id" :value="v.id">{{ v.label }}</option>
+            </select>
+          </label>
+          <label class="field">
+            <span class="field-label">Audio Format</span>
+            <select v-model="audioTtsFormat" class="input" data-testid="audio-format-select">
+              <option value="mp3">mp3</option>
+              <option value="wav">wav</option>
+              <option value="opus">opus</option>
+              <option value="aac">aac</option>
+            </select>
+          </label>
+          <BaseInput v-model="audioSttModel" label="STT Model (optional)" placeholder="whisper-large-v3-turbo" monospace />
+        </div>
+        <div class="row">
+          <BaseButton variant="primary" size="sm" :loading="savingAudio" data-testid="save-audio-btn" @click="saveAudioConfig">
+            Save
+          </BaseButton>
+          <BaseButton variant="secondary" size="sm" :loading="testingAudio" data-testid="test-audio-btn" @click="testAudioTts">
+            Test Voice
           </BaseButton>
         </div>
       </BaseCard>
