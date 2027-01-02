@@ -983,27 +983,52 @@ class _VillageScreenState extends ConsumerState<VillageScreen> with WidgetsBindi
       _voiceError = null;
     });
 
+    const fillerCues = [
+      'Let me check that for you.',
+      'One moment, checking.',
+      'Looking into that now.',
+    ];
     var startedSpeaking = false;
-    await ref.read(chatControllerProvider.notifier).sendMessage(
-      text,
-      voiceMode: true,
-      onSentence: (sentence) {
-        if (_disposed || !mounted || epoch != _turnEpoch) return;
-        if (!startedSpeaking) {
-          startedSpeaking = true;
-          setState(() => _phase = _VoicePhase.speaking);
-        }
-        setState(() {
-          _hoveredReply = _hoveredReply.isEmpty ? sentence : '$_hoveredReply $sentence';
-        });
-        voice.enqueueSpeech(sentence);
-      },
-      onResetSpeech: () {
-        if (_disposed || !mounted || epoch != _turnEpoch) return;
-        unawaited(voice.stopSpeaking());
-        setState(() => _hoveredReply = '');
-      },
-    );
+    var fillerPlayed = false;
+    final fillerTimer = Timer(const Duration(milliseconds: 2800), () {
+      if (_disposed || !mounted || epoch != _turnEpoch || startedSpeaking) return;
+      if (_phase != _VoicePhase.thinking || _muted) return;
+      fillerPlayed = true;
+      final cue = fillerCues[epoch % fillerCues.length];
+      setState(() => _statusHint = cue);
+      voice.enqueueSpeech(cue);
+    });
+    try {
+      await ref.read(chatControllerProvider.notifier).sendMessage(
+        text,
+        voiceMode: true,
+        onSentence: (sentence) {
+          if (_disposed || !mounted || epoch != _turnEpoch) return;
+          if (!startedSpeaking) {
+            startedSpeaking = true;
+            fillerTimer.cancel();
+            if (fillerPlayed) {
+              unawaited(voice.stopSpeaking());
+            }
+            setState(() {
+              _phase = _VoicePhase.speaking;
+              _statusHint = null;
+            });
+          }
+          setState(() {
+            _hoveredReply = _hoveredReply.isEmpty ? sentence : '$_hoveredReply $sentence';
+          });
+          voice.enqueueSpeech(sentence);
+        },
+        onResetSpeech: () {
+          if (_disposed || !mounted || epoch != _turnEpoch) return;
+          unawaited(voice.stopSpeaking());
+          setState(() => _hoveredReply = '');
+        },
+      );
+    } finally {
+      fillerTimer.cancel();
+    }
     if (_disposed || !mounted || epoch != _turnEpoch) return;
 
     final chat = ref.read(chatControllerProvider);

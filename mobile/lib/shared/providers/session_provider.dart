@@ -491,6 +491,7 @@ class SessionController extends StateNotifier<AppSessionState> {
           }
         }
       } catch (_) {}
+      if (!mounted || !state.authenticated) return;
       state = state.copyWith(
         agents: agents,
         pendingApprovals: snap.pendingApprovals,
@@ -504,6 +505,7 @@ class SessionController extends StateNotifier<AppSessionState> {
       unawaited(_notifWs.connect());
       unawaited(_syncLocalScheduledAlarms());
     } catch (err) {
+      if (!mounted || !state.authenticated) return;
       state = state.copyWith(error: mapApiError(err));
     }
   }
