@@ -258,7 +258,9 @@ def create_internal_router(
         content = str(body.get("content") or "").strip()
         mode = str(body.get("mode") or "append").strip()
         if mode not in ("append", "replace_section"):
-            raise HTTPException(status_code=422, detail="mode must be 'append' or 'replace_section'")
+            raise HTTPException(
+                status_code=422, detail="mode must be 'append' or 'replace_section'"
+            )
         if not content:
             raise HTTPException(status_code=422, detail="content is required")
         try:

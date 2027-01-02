@@ -5,8 +5,11 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import shutil
+import sys
 from collections.abc import Sequence
 from contextlib import AsyncExitStack, suppress
+from pathlib import Path
 from typing import Any
 
 import httpx2
@@ -274,8 +277,13 @@ class MCPClientManager:
     async def _connect_one(self, stack: AsyncExitStack, cfg: MCPServerConfig) -> ClientSession:
         if cfg.transport == "stdio":
             assert cfg.command is not None  # validated by MCPServerConfig  # noqa: S101
+            resolved_cmd = cfg.command
+            if shutil.which(resolved_cmd) is None:
+                cmd_name = Path(resolved_cmd).name.lower()
+                if cmd_name in ("python", "python3", "python3.12", "python3.13"):
+                    resolved_cmd = sys.executable
             params = StdioServerParameters(
-                command=cfg.command,
+                command=resolved_cmd,
                 args=cfg.args,
                 env=cfg.env or None,
             )

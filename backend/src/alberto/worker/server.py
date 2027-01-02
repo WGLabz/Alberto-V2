@@ -913,7 +913,9 @@ def create_worker_app(
                         import httpx
 
                         async with httpx.AsyncClient(timeout=5.0) as cli:
-                            resp = await cli.get(f"{_g_hub}/internal/goals/active", headers=_g_headers)
+                            resp = await cli.get(
+                                f"{_g_hub}/internal/goals/active", headers=_g_headers
+                            )
                             if resp.status_code >= 400:
                                 return []
                             return list(resp.json().get("items") or [])
