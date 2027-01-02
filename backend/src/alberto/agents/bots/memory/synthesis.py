@@ -439,6 +439,18 @@ class DeepKnowledgeSynthesizer:
                     if save_rel_path and save_rel_path.strip()
                     else f"synthesis/{_slugify(cleaned_topic)}-{synthesis_id[-6:].lower()}.md"
                 )
+                try:
+                    existing_doc = self._markdown.read_document(rel)
+                except FileNotFoundError:
+                    existing_doc = None
+                if (
+                    existing_doc is not None
+                    and f"{existing_doc.scope}:{existing_doc.owner_id}"
+                    not in token.authorized_scope_keys
+                ):
+                    raise MemoryAccessDeniedError(
+                        f"Cannot overwrite document '{rel}' outside authorized scope"
+                    )
                 doc = self._markdown.write_document(
                     rel_path=rel,
                     title=f"Synthesis: {cleaned_topic[:80]}",

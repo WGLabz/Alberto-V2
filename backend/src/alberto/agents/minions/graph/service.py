@@ -352,6 +352,7 @@ class GraphMinionService:
         text: str,
         user_id: str | None = None,
         display_name: str | None = None,
+        user_role: str = "owner",
     ) -> dict[str, Any]:
         """Extract typed E-R graph nodes/edges via graph-minion and emit live Village events."""
         self._working = True
@@ -376,11 +377,16 @@ class GraphMinionService:
         target_scope = "user" if user_id else "global"
         target_owner_id = user_id if user_id else "system"
         target_scope_key = f"{target_scope}:{target_owner_id}"
+        # Enforce child isolation: never expose adult/owner entities to child extraction prompts
+        if user_role == "child" and user_id:
+            allowed_scopes: set[str] = {"global:system", target_scope_key}
+        else:
+            allowed_scopes = set(DEFAULT_OWNER_SCOPES) | {target_scope_key}
         saved_entities: list[str] = []
         saved_facts: list[str] = []
         try:
             all_existing_entities = self._graph.list_entity_index(
-                authorized_scope_keys=set(DEFAULT_OWNER_SCOPES) | {target_scope_key},
+                authorized_scope_keys=allowed_scopes,
                 limit=50,
             )
             existing_by_id: dict[str, dict[str, str]] = {
@@ -412,7 +418,7 @@ class GraphMinionService:
             batch = await self._run_llm_extraction(extraction_input)
             token = default_owner_scope_token(
                 GRAPH_MINION_ID,
-                scopes=set(DEFAULT_OWNER_SCOPES) | {target_scope_key},
+                scopes=allowed_scopes,
             )
 
             def _is_grounded_target(eid: str, canonical_name: str = "") -> bool:
@@ -471,6 +477,14 @@ class GraphMinionService:
                     if matched_eid:
                         eid = matched_eid
                         break
+                # Prevent child-extracted entity slugs from colliding with adult/owner entities
+                if user_role == "child":
+                    existing_scope = self._graph.get_entity_scope(eid)
+                    if (
+                        existing_scope is not None
+                        and f"{existing_scope[0]}:{existing_scope[1]}" not in allowed_scopes
+                    ):
+                        eid = f"{eid}_{target_owner_id}"
                 id_map[ent.id] = eid
                 id_map[eid] = eid
                 etype = await ensure_entity_type_registered(self._settings, ent.entity_type)
@@ -575,6 +589,22 @@ class GraphMinionService:
                         target_id=dst_id,
                     )
                     continue
+                if user_role == "child":
+                    src_scope = self._graph.get_entity_scope(src_id)
+                    dst_scope = self._graph.get_entity_scope(dst_id)
+                    if (
+                        src_scope is not None
+                        and f"{src_scope[0]}:{src_scope[1]}" not in allowed_scopes
+                    ) or (
+                        dst_scope is not None
+                        and f"{dst_scope[0]}:{dst_scope[1]}" not in allowed_scopes
+                    ):
+                        logger.info(
+                            "graph_minion_cross_scope_relationship_skipped",
+                            source_id=src_id,
+                            target_id=dst_id,
+                        )
+                        continue
                 norm_pred = await ensure_predicate_registered(self._settings, rel.predicate)
                 try:
                     res = await self._memory_api.update_memory_fact(

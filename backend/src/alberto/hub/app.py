@@ -381,11 +381,22 @@ def create_hub_app(
         caller = str(ev.payload.get("source_agent") or ev.publisher_id)
         user_id = ev.payload.get("user_id")
         display_name = ev.payload.get("display_name")
+        user_role = str(ev.payload.get("user_role") or "")
+        if not user_role and user_id:
+            with suppress(Exception):
+                u_obj = await auth.get_user(str(user_id))
+                if u_obj is not None:
+                    user_role = str(u_obj.role)
+        # Fail-closed: unknown non-primary user_id defaults to 'child', never 'owner'
+        resolved_role = user_role or (
+            "owner" if (not user_id or str(user_id) == "usr_primary") else "child"
+        )
         res = await graph_minion.extract_and_persist(
             caller_agent_id=caller,
             text=text,
             user_id=str(user_id) if user_id else None,
             display_name=str(display_name) if display_name else None,
+            user_role=resolved_role,
         )
         if res.get("ok") and (res.get("entities_saved", 0) or res.get("facts_saved", 0)):
             event_bus.publish(

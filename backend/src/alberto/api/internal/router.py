@@ -230,6 +230,17 @@ def create_internal_router(
             )
         return worker
 
+    def _require_memory_caller(
+        worker: RegisteredWorker = Depends(_require_worker),  # noqa: B008
+    ) -> RegisteredWorker:
+        """Enforce Star Topology: only master or memory-agent may access internal memory routes."""
+        if worker.agent_id not in ("memory-agent", "master"):
+            raise HTTPException(
+                status_code=403,
+                detail="Specialist bots are forbidden from direct /internal/memory/* access",
+            )
+        return worker
+
     def _require_clock_bot(
         worker: RegisteredWorker = Depends(_require_worker),  # noqa: B008
     ) -> RegisteredWorker:
@@ -630,14 +641,21 @@ def create_internal_router(
     @router.post("/minions/graph/extract")
     async def invoke_graph_minion(
         body: GraphMinionInvokeRequest,
-        caller: RegisteredWorker = Depends(_require_worker),  # noqa: B008
+        caller: RegisteredWorker = Depends(_require_memory_caller),  # noqa: B008
     ) -> dict[str, Any]:
-        """Hub-mediated E-R graph extraction usable by Butler or any Bot (zero bot-to-bot)."""
+        """Hub-mediated E-R graph extraction restricted to master/memory-agent (Star Topology)."""
         if graph_minion is None:
             raise HTTPException(status_code=503, detail="Graph Minion service unavailable")
+        speaker = hub.get_active_speaker()
+        speaker_uid = str(getattr(speaker, "id", "") or "") or None
+        speaker_name = str(getattr(speaker, "display_name", "") or "") or None
+        speaker_role = str(getattr(speaker, "role", "owner") or "owner")
         res = await graph_minion.extract_and_persist(
             caller_agent_id=caller.agent_id,
             text=body.text,
+            user_id=speaker_uid,
+            display_name=speaker_name,
+            user_role=speaker_role,
         )
         if (
             event_bus is not None
@@ -797,7 +815,7 @@ def create_internal_router(
     @router.post("/memory/search")
     async def internal_memory_search(
         body: InternalMemorySearchRequest,
-        caller: RegisteredWorker = Depends(_require_worker),  # noqa: B008
+        caller: RegisteredWorker = Depends(_require_memory_caller),  # noqa: B008
     ) -> dict[str, Any]:
         if retrieval is None:
             raise HTTPException(status_code=503, detail="Memory retrieval unavailable")
@@ -811,34 +829,69 @@ def create_internal_router(
     @router.post("/memory/facts")
     async def internal_memory_remember_fact(
         body: InternalMemoryFactRequest,
-        caller: RegisteredWorker = Depends(_require_worker),  # noqa: B008
+        caller: RegisteredWorker = Depends(_require_memory_caller),  # noqa: B008
     ) -> dict[str, Any]:
         if settings is None or graph is None or memory_api is None or vector is None:
             raise HTTPException(status_code=503, detail="Memory store unavailable")
         raw_subj = " ".join(body.subject.strip().split())
         if not raw_subj:
             return {"status": "error", "error": "subject is required"}
-        subj_id = normalize_entity_id(raw_subj)
-        subj_label = canonical_entity_label(raw_subj, subj_id)
+        speaker = hub.get_active_speaker()
+        speaker_uid = str(getattr(speaker, "id", "") or "") or None
+        speaker_name = str(getattr(speaker, "display_name", "") or "") or None
+        is_child = speaker is not None and getattr(speaker, "role", None) == "child"
+        eff_scope = "user" if is_child else "global"
+        eff_owner = str(speaker.id) if is_child else "system"
+        eff_scope_key = f"{eff_scope}:{eff_owner}"
+        subj_id = normalize_entity_id(
+            raw_subj, speaker_user_id=speaker_uid, speaker_display_name=speaker_name
+        )
+        subj_label = canonical_entity_label(
+            raw_subj, subj_id, speaker_display_name=speaker_name
+        )
+        if is_child:
+            existing_subj_scope = graph.get_entity_scope(subj_id)
+            if existing_subj_scope is not None and existing_subj_scope not in (
+                ("global", "system"),
+                ("user", str(speaker.id)),
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Cannot mutate entity outside child authorized scope",
+                )
         try:
             stype = await ensure_entity_type_registered(settings, body.subject_type or "Person")
             await graph.upsert_entity(
                 entity_type=stype,
                 canonical_name=subj_label,
-                scope="global",
-                owner_id="system",
+                scope=eff_scope,
+                owner_id=eff_owner,
                 entity_id=subj_id,
             )
             obj_id = ""
             if body.object_name.strip():
                 raw_obj = " ".join(body.object_name.strip().split())
-                obj_id = normalize_entity_id(raw_obj)
+                obj_id = normalize_entity_id(
+                    raw_obj, speaker_user_id=speaker_uid, speaker_display_name=speaker_name
+                )
+                if is_child:
+                    existing_obj_scope = graph.get_entity_scope(obj_id)
+                    if existing_obj_scope is not None and existing_obj_scope not in (
+                        ("global", "system"),
+                        ("user", str(speaker.id)),
+                    ):
+                        raise HTTPException(
+                            status_code=403,
+                            detail="Cannot mutate object entity outside child authorized scope",
+                        )
                 otype = await ensure_entity_type_registered(settings, body.object_type or "Concept")
                 await graph.upsert_entity(
                     entity_type=otype,
-                    canonical_name=canonical_entity_label(raw_obj, obj_id),
-                    scope="global",
-                    owner_id="system",
+                    canonical_name=canonical_entity_label(
+                        raw_obj, obj_id, speaker_display_name=speaker_name
+                    ),
+                    scope=eff_scope,
+                    owner_id=eff_owner,
                     entity_id=obj_id,
                 )
             norm_pred = await ensure_predicate_registered(settings, body.predicate)
@@ -848,8 +901,8 @@ def create_internal_router(
                 object_id=obj_id,
                 predicate=norm_pred,
                 statement=body.statement,
-                scope="global",
-                owner_id="system",
+                scope=eff_scope,
+                owner_id=eff_owner,
                 source_tier=1,
                 confidence=0.95,
             )
@@ -857,7 +910,7 @@ def create_internal_router(
                 vec_id=f"vec_{res.fact_id}",
                 source_id=res.fact_id,
                 source_kind="fact",
-                scope_key="global:system",
+                scope_key=eff_scope_key,
                 document_text=body.statement,
                 metadata={
                     "subject_id": subj_id,
@@ -880,22 +933,50 @@ def create_internal_router(
     @router.post("/memory/notes")
     async def internal_memory_save_note(
         body: InternalMemoryNoteRequest,
-        _caller: RegisteredWorker = Depends(_require_worker),  # noqa: B008
+        _caller: RegisteredWorker = Depends(_require_memory_caller),  # noqa: B008
     ) -> dict[str, Any]:
         if markdown is None or vector is None:
             raise HTTPException(status_code=503, detail="Markdown store unavailable")
-        doc = markdown.write_document(
-            rel_path=body.rel_path,
-            title=body.title,
-            scope="global",
-            owner_id="system",
-            body=body.body,
-        )
+        from alberto.agents.bots.memory.scrubber import SecretScrubber
+
+        scrub_body = SecretScrubber().scrub(body.body)
+        if scrub_body.blocked_entirely:
+            return {"status": "blocked_secret", "error": "Secret material blocked from note"}
+        scrub_title = SecretScrubber().scrub(body.title)
+        speaker = hub.get_active_speaker()
+        is_child = speaker is not None and getattr(speaker, "role", None) == "child"
+        eff_scope = "user" if is_child else "global"
+        eff_owner = str(speaker.id) if is_child else "system"
+        if is_child:
+            try:
+                existing = markdown.read_document(body.rel_path)
+            except FileNotFoundError:
+                existing = None
+            except PathTraversalError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            if existing is not None and f"{existing.scope}:{existing.owner_id}" not in {
+                "global:system",
+                f"user:{speaker.id}",
+            }:
+                raise HTTPException(
+                    status_code=403,
+                    detail="Cannot overwrite document outside child authorized scope",
+                )
+        try:
+            doc = markdown.write_document(
+                rel_path=body.rel_path,
+                title=scrub_title.scrubbed_text,
+                scope=eff_scope,
+                owner_id=eff_owner,
+                body=scrub_body.scrubbed_text,
+            )
+        except PathTraversalError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         await vector.upsert(
             vec_id=f"vec_{doc.doc_id}",
             source_id=doc.doc_id,
             source_kind="markdown",
-            scope_key="global:system",
+            scope_key=f"{eff_scope}:{eff_owner}",
             document_text=f"{doc.title}\n{doc.body}",
             metadata={"rel_path": doc.rel_path, "source_tier": 2},
         )
@@ -904,26 +985,36 @@ def create_internal_router(
     @router.post("/memory/forget")
     async def internal_memory_forget(
         body: InternalMemoryForgetRequest,
-        caller: RegisteredWorker = Depends(_require_worker),  # noqa: B008
+        caller: RegisteredWorker = Depends(_require_memory_caller),  # noqa: B008
     ) -> dict[str, Any]:
         if memory_api is None:
             raise HTTPException(status_code=503, detail="Memory API unavailable")
-        return await memory_api.delete_memory(
-            await _internal_scope_token(caller.agent_id),
-            target_id=body.fact_id,
-            target_kind="fact",
-            scope="global",
-            owner_id="system",
-            reason=body.reason,
-        )
+        eff_scope, eff_owner = "global", "system"
+        if graph is not None:
+            found_scope = graph.get_fact_scope(body.fact_id)
+            if found_scope is not None:
+                eff_scope, eff_owner = found_scope
+        try:
+            return await memory_api.delete_memory(
+                await _internal_scope_token(caller.agent_id),
+                target_id=body.fact_id,
+                target_kind="fact",
+                scope=eff_scope,
+                owner_id=eff_owner,
+                reason=body.reason,
+            )
+        except MemoryAccessDeniedError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
 
     @router.post("/memory/synthesize")
     async def internal_memory_synthesize(
         body: InternalMemorySynthesizeRequest,
-        caller: RegisteredWorker = Depends(_require_worker),  # noqa: B008
+        caller: RegisteredWorker = Depends(_require_memory_caller),  # noqa: B008
     ) -> dict[str, Any]:
         if synthesizer is None:
             raise HTTPException(status_code=503, detail="Deep knowledge synthesis unavailable")
+        speaker = hub.get_active_speaker()
+        is_child = speaker is not None and getattr(speaker, "role", None) == "child"
         try:
             res = await synthesizer.synthesize(
                 await _internal_scope_token(caller.agent_id),
@@ -931,6 +1022,8 @@ def create_internal_router(
                 include_historical=body.include_historical,
                 save_note=body.save_note,
                 save_rel_path=body.save_rel_path,
+                save_scope="user" if is_child else "global",
+                save_owner_id=str(speaker.id) if is_child else "system",
                 timeout_sec=body.timeout_sec,
             )
         except TimeoutError as exc:

@@ -725,6 +725,15 @@ class GraphRepository(GraphHarvestMixin):
             return None
         return str(row["scope"] or "global"), str(row["owner_id"] or "system")
 
+    def get_entity_scope(self, entity_id: str) -> tuple[str, str] | None:
+        """Return (scope, owner_id) for an entity ID, or None if not found."""
+        row = self._conn.execute(
+            "SELECT scope, owner_id FROM Entity WHERE id = ?", (entity_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        return str(row["scope"] or "global"), str(row["owner_id"] or "system")
+
     def retract_matching_facts(
         self,
         *,

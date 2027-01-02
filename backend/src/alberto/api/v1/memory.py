@@ -298,7 +298,20 @@ def create_memory_v1_router(
         body: FactUpsertRequest,
         session: ClientSessionInfo = Depends(require_user),  # noqa: B008
     ) -> dict[str, Any]:
+        full_token = await _user_token(session)
         token = await _user_token(session, [f"{body.scope}:{body.owner_id}"])
+        # Block attaching facts onto existing entities outside caller's authorized scopes
+        for ref_eid in (body.subject_id, body.object_id):
+            if ref_eid:
+                ref_scope = graph.get_entity_scope(ref_eid)
+                if (
+                    ref_scope is not None
+                    and f"{ref_scope[0]}:{ref_scope[1]}" not in full_token.authorized_scope_keys
+                ):
+                    raise HTTPException(
+                        status_code=403,
+                        detail=f"Entity '{ref_eid}' is outside authorized scope",
+                    )
         try:
             res = await memory_api.update_memory_fact(
                 token,
@@ -361,6 +374,8 @@ def create_memory_v1_router(
             doc = markdown.read_document(rel_path)
         except PathTraversalError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=f"Document '{rel_path}' not found") from exc
         if doc is None:
             raise HTTPException(status_code=404, detail=f"Document '{rel_path}' not found")
         token = await _user_token(session)
@@ -386,6 +401,20 @@ def create_memory_v1_router(
         token = await _user_token(session)
         if not _can_access_doc(session, token, body.scope, body.owner_id):
             raise HTTPException(status_code=403, detail="Document scope forbidden for user")
+        # Prevent cross-scope overwrite of an existing document at rel_path
+        try:
+            existing_doc = markdown.read_document(body.rel_path)
+        except FileNotFoundError:
+            existing_doc = None
+        except PathTraversalError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if existing_doc is not None and not _can_access_doc(
+            session, token, existing_doc.scope, existing_doc.owner_id
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail="Cannot overwrite document outside authorized scope",
+            )
         try:
             doc = markdown.write_document(
                 rel_path=body.rel_path,
@@ -431,19 +460,80 @@ def create_memory_v1_router(
     ) -> dict[str, Any]:
         eff_scope = scope or "global"
         eff_owner = owner_id or "system"
-        if scope is None and owner_id is None and target_kind == "fact":
+        # Always authorize against the stored record's real (scope, owner_id), never client params
+        if target_kind == "fact":
             found_scope = graph.get_fact_scope(target_id)
             if found_scope is not None:
                 eff_scope, eff_owner = found_scope
-        token = await _user_token(session, [f"{eff_scope}:{eff_owner}"])
-        return await memory_api.delete_memory(
-            token,
-            target_id=target_id,
-            target_kind=target_kind,
-            scope=eff_scope,
-            owner_id=eff_owner,
-            rel_path=rel_path,
-        )
+        elif target_kind == "entity":
+            found_scope = graph.get_entity_scope(target_id)
+            if found_scope is not None:
+                eff_scope, eff_owner = found_scope
+        elif target_kind == "document":
+            existing_doc = None
+            doc_by_id = next(
+                (d for d in markdown.list_documents() if d.doc_id == target_id),
+                None,
+            )
+            if rel_path:
+                try:
+                    existing_doc = markdown.read_document(rel_path)
+                except FileNotFoundError:
+                    existing_doc = None
+                except PathTraversalError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
+            else:
+                existing_doc = doc_by_id
+            # Block target_id/rel_path mismatch spoofing (e.g. adult target_id + child rel_path)
+            if (
+                doc_by_id is not None
+                and existing_doc is not None
+                and doc_by_id.doc_id != existing_doc.doc_id
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Document ID does not match target rel_path",
+                )
+            resolved_doc = doc_by_id or existing_doc
+            if resolved_doc is not None:
+                eff_scope, eff_owner = resolved_doc.scope, resolved_doc.owner_id
+                rel_path = rel_path or resolved_doc.rel_path
+
+        base_token = await _user_token(session)
+        if target_kind == "document":
+            if not _can_access_doc(session, base_token, eff_scope, eff_owner):
+                raise HTTPException(status_code=403, detail="Document scope forbidden for user")
+            if eff_scope == "agent_private":
+                token = CallerScopeToken(
+                    caller_role=base_token.caller_role,
+                    caller_agent_id=base_token.caller_agent_id,
+                    authorized_scope_keys=base_token.authorized_scope_keys
+                    | {f"{eff_scope}:{eff_owner}"},
+                    include_restricted=base_token.include_restricted,
+                )
+            else:
+                token = base_token
+        else:
+            if f"{eff_scope}:{eff_owner}" not in base_token.authorized_scope_keys:
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Scope '{eff_scope}:{eff_owner}' forbidden for user",
+                )
+            token = base_token
+
+        try:
+            return await memory_api.delete_memory(
+                token,
+                target_id=target_id,
+                target_kind=target_kind,
+                scope=eff_scope,
+                owner_id=eff_owner,
+                rel_path=rel_path,
+            )
+        except PathTraversalError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except MemoryAccessDeniedError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
 
     @router.post("/synthesize")
     async def synthesize_knowledge(

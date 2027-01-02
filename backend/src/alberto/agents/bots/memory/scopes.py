@@ -42,9 +42,9 @@ def scope_token_for_user(
     authorized = scopes_for_user(role, user_id, all_user_ids=all_user_ids)
     if requested_scopes is not None:
         req_set = frozenset(s for s in requested_scopes if s)
-        # Never allow a child (or any caller) to escalate beyond their authorized ceiling
-        effective = req_set & authorized if role == "child" else (req_set or authorized)
-        if role == "child" and not effective:
+        # Never allow any caller to escalate beyond their authorized scope ceiling
+        effective = req_set & authorized
+        if not effective:
             effective = authorized
     else:
         effective = authorized
